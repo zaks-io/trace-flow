@@ -13,8 +13,8 @@ afterEach(() => {
 });
 
 // Answers Tinybird's delete endpoint with a job receipt and its job endpoint with a finished job,
-// recording the datasource and condition of each delete.
-function stubTinybird(deleteStatus = 200) {
+// recording the datasource and condition of each delete. Deletes for `failing` datasources fail.
+function stubTinybird(failing: (datasource: string) => boolean = () => false) {
   const deletes: { datasource: string; condition: string }[] = [];
   vi.stubGlobal(
     'fetch',
@@ -26,7 +26,7 @@ function stubTinybird(deleteStatus = 200) {
           datasource: deleteMatch[1]!,
           condition: new URLSearchParams(String(init?.body)).get('delete_condition')!,
         });
-        if (deleteStatus !== 200) return new Response(null, { status: deleteStatus });
+        if (failing(deleteMatch[1]!)) return new Response(null, { status: 500 });
         return Response.json({ job_id: `job-${deletes.length}` });
       }
       const jobId = url.pathname.split('/').pop();
@@ -66,7 +66,7 @@ describe('API key analytics erasure', () => {
   it('retries a failed erasure with backoff until its last attempt', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const keyId = await analyticsKeyId('removed-key');
-    stubTinybird(500);
+    stubTinybird(() => true);
     const t = initConvexTest();
     const retries = () =>
       t.run(async (ctx) =>
@@ -78,7 +78,9 @@ describe('API key analytics erasure', () => {
     await expect(
       t.action(internal.integrations.tinybird.deleteApiKeyTraces, { analyticsKeyId: keyId }),
     ).rejects.toThrow('API key analytics erasure incomplete');
-    expect(await retries()).toEqual([{ analyticsKeyId: keyId, attempt: 2 }]);
+    expect(await retries()).toEqual([
+      { analyticsKeyId: keyId, attempt: 2, datasources: [...LLM_API_KEY_DATASOURCES] },
+    ]);
 
     await expect(
       t.action(internal.integrations.tinybird.deleteApiKeyTraces, {
@@ -87,5 +89,43 @@ describe('API key analytics erasure', () => {
       }),
     ).rejects.toThrow('API key analytics erasure incomplete');
     expect(await retries()).toHaveLength(1);
+  });
+
+  it('retries only the datasources whose delete failed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const keyId = await analyticsKeyId('removed-key');
+    const deletes = stubTinybird((datasource) => datasource === 'trace_filter_options');
+    const t = initConvexTest();
+
+    await expect(
+      t.action(internal.integrations.tinybird.deleteApiKeyTraces, { analyticsKeyId: keyId }),
+    ).rejects.toThrow('API key analytics erasure incomplete: trace_filter_options');
+    const [retry] = await t.run(async (ctx) =>
+      (await ctx.db.system.query('_scheduled_functions').collect()).map((job) => job.args[0]),
+    );
+    expect(retry).toEqual({
+      analyticsKeyId: keyId,
+      attempt: 2,
+      datasources: ['trace_filter_options'],
+    });
+
+    deletes.length = 0;
+    await expect(
+      t.action(internal.integrations.tinybird.deleteApiKeyTraces, retry),
+    ).rejects.toThrow();
+    expect(deletes.map((entry) => entry.datasource)).toEqual(['trace_filter_options']);
+  });
+
+  it('refuses a retry that names a datasource outside the API key datasources', async () => {
+    const deletes = stubTinybird();
+    const t = initConvexTest();
+
+    await expect(
+      t.action(internal.integrations.tinybird.deleteApiKeyTraces, {
+        analyticsKeyId: await analyticsKeyId('removed-key'),
+        datasources: ['agent_sessions'],
+      }),
+    ).rejects.toThrow('Unknown API key datasources: agent_sessions');
+    expect(deletes).toEqual([]);
   });
 });

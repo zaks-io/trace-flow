@@ -384,15 +384,24 @@ describe('apiKeys.remove handler logic', () => {
     }).toThrow('API key not found');
   });
 
-  it('throws when user does not own the key', () => {
+  const removeHandler = (
+    remove as unknown as {
+      _handler: (context: unknown, args: { id: string }) => Promise<unknown>;
+    }
+  )._handler;
+
+  it('neither deletes nor erases a key the caller does not own', async () => {
     const user = makeUser({ _id: 'other_user' });
     const apiKey = makeApiKey({ userId: 'user_id', orgId: undefined });
+    authMocks.requireActiveOrganizationMembership.mockResolvedValue({ user, orgId: user.orgId });
+    const ctx = makeCtx();
+    ctx.db.get = vi.fn().mockResolvedValue(apiKey);
 
-    expect(() => {
-      if (!canAccessApiKey(user, apiKey)) {
-        throw new Error('You do not have permission to delete this API key');
-      }
-    }).toThrow('You do not have permission to delete this API key');
+    await expect(removeHandler(ctx, { id: apiKey._id })).rejects.toThrow(
+      'You do not have permission to delete this API key',
+    );
+    expect(ctx._dbDelete).not.toHaveBeenCalled();
+    expect(ctx._schedulerRunAfter).not.toHaveBeenCalled();
   });
 
   it('deletes the owned key and erases its analytics now and after in-flight spans land', async () => {
@@ -402,11 +411,7 @@ describe('apiKeys.remove handler logic', () => {
     const ctx = makeCtx();
     ctx.db.get = vi.fn().mockResolvedValue(apiKey);
 
-    await (
-      remove as unknown as {
-        _handler: (context: unknown, args: { id: string }) => Promise<unknown>;
-      }
-    )._handler(ctx, { id: apiKey._id });
+    await removeHandler(ctx, { id: apiKey._id });
 
     expect(ctx._dbDelete).toHaveBeenCalledWith('key_id');
     const erasure = { analyticsKeyId: await analyticsKeyId(apiKey.key) };

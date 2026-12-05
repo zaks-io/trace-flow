@@ -478,7 +478,8 @@ export default function ApiKeys({
         description={(apiKey) => (
           <>
             <code className="break-all font-mono text-foreground">{apiKey.key}</code> will stop
-            working immediately. This action cannot be undone.
+            working immediately, and the traces and usage recorded with it will be deleted. This
+            action cannot be undone.
           </>
         )}
         confirmLabel="Delete"

@@ -2568,7 +2568,11 @@ export declare const internal: {
       deleteApiKeyTraces: FunctionReference<
         "action",
         "internal",
-        { analyticsKeyId: string; attempt?: number },
+        {
+          analyticsKeyId: string;
+          attempt?: number;
+          datasources?: Array<string>;
+        },
         null
       >;
       deleteOrgTraces: FunctionReference<

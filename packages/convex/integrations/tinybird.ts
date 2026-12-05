@@ -449,20 +449,34 @@ export const deleteOrgTraces = internalAction({
 });
 
 // Convex runs a scheduled action at most once, so a failed erasure schedules its own retry,
-// waiting 1, 2, 4 and 8 minutes. Each run repeats every delete, which is safe because a delete
-// that finds no rows succeeds.
+// waiting 1, 2, 4 and 8 minutes. A retry repeats only the datasources whose delete failed or never
+// started, so a slow datasource cannot use up every attempt's budget before the later ones run.
 const API_KEY_ERASURE_ATTEMPTS = 5;
 const API_KEY_ERASURE_RETRY_BASE_MS = 60_000;
 
 /** Deletes a removed API key's LLM trace rows, retrying until they are gone or attempts run out. */
 export const deleteApiKeyTraces = internalAction({
-  args: { analyticsKeyId: v.string(), attempt: v.optional(v.number()) },
+  args: {
+    analyticsKeyId: v.string(),
+    attempt: v.optional(v.number()),
+    datasources: v.optional(v.array(v.string())),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
     const attempt = args.attempt ?? 1;
     const statements = buildApiKeyTraceDeleteConditions([args.analyticsKeyId]);
     if (statements.length === 0) throw new Error('Invalid analytics key id');
-    const failed = failedDatasources(await runTraceDeleteStatements(statements));
+    const pending = args.datasources ?? statements.map((statement) => statement.datasource);
+    const unknown = pending.filter(
+      (name) => !statements.some((statement) => statement.datasource === name),
+    );
+    if (unknown.length > 0) throw new Error(`Unknown API key datasources: ${unknown.join(', ')}`);
+
+    const failed = failedDatasources(
+      await runTraceDeleteStatements(
+        statements.filter((statement) => pending.includes(statement.datasource)),
+      ),
+    );
     if (failed.length === 0) return null;
 
     console.error(
@@ -473,7 +487,7 @@ export const deleteApiKeyTraces = internalAction({
       await ctx.scheduler.runAfter(
         API_KEY_ERASURE_RETRY_BASE_MS * 2 ** (attempt - 1),
         internal.integrations.tinybird.deleteApiKeyTraces,
-        { analyticsKeyId: args.analyticsKeyId, attempt: attempt + 1 },
+        { analyticsKeyId: args.analyticsKeyId, attempt: attempt + 1, datasources: failed },
       );
     }
     throw new Error(`API key analytics erasure incomplete: ${failed.join(', ')}`);
