@@ -1,0 +1,6 @@
+{
+  "$schema": "https://likec4.dev/schemas/config.json",
+  "name": "trace-flow",
+  "title": "Trace Flow architecture",
+  "exclude": ["**/node_modules/**", "dist/**"]
+}

@@ -1,0 +1,131 @@
+// Data plane: the Tinybird workspace defined by datasources/, pipes/, materializations/ and copies/.
+// Only Convex holds the admin token; Workers write with append tokens and read with scoped Pipe Tokens.
+// Each table group lists its datasources in metadata, and the coverage test checks the list.
+
+model {
+
+  extend traceflow {
+
+    tinybird = database 'Tinybird workspace' {
+      summary 'Managed ClickHouse holding OTel trace spans, LLM usage rollups and versioned agent facts and snapshots'
+      technology 'Tinybird, ClickHouse'
+      link https://github.com/zaks-io/trace-flow/tree/main/datasources 'Datasources'
+      link https://github.com/zaks-io/trace-flow/tree/main/pipes 'Pipes'
+
+      spans = tables 'Trace spans' {
+        #llm-capture
+        summary 'otel_trace_spans as written by the Proxy Consumer, with GenAI spans and filter options materialized from it'
+        technology 'Tinybird datasources'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/otel_trace_spans.datasource 'otel_trace_spans'
+        metadata {
+          tables ['otel_trace_spans', 'otel_genai_spans', 'trace_filter_options']
+        }
+      }
+
+      llmUsage = tables 'LLM usage rollups' {
+        #llm-capture
+        summary 'One fact row per LLM Request materialized from spans, its hourly, daily and monthly rollups, and the upstream accounts and plans of imported CLIProxyAPI executions'
+        technology 'Tinybird datasources'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/llm_request_facts.datasource 'llm_request_facts'
+        metadata {
+          tables ['llm_request_facts', 'llm_usage_hourly', 'llm_usage_daily', 'llm_usage_monthly', 'llm_execution_accounts', 'llm_execution_account_plans']
+        }
+      }
+
+      agentFacts = tables 'Agent fact versions' {
+        #agent-analytics
+        summary 'The six canonical fact datasources, versioned by DeliverySequence so a later delivery replaces or deletes a fact'
+        technology 'Tinybird datasources'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_message_fact_versions.datasource 'agent_message_fact_versions'
+        metadata {
+          tables ['agent_message_fact_versions', 'agent_tool_event_fact_versions', 'agent_file_event_fact_versions', 'agent_capability_snapshot_fact_versions', 'agent_pull_request_fact_versions', 'agent_review_unit_attribution_versions']
+        }
+      }
+
+      agentReceipts = tables 'Agent delivery receipts' {
+        #agent-analytics
+        summary 'Short-lived per-delivery receipts that resolve ambiguous writes, and the current event day of each live fact identity, materialized from every fact datasource'
+        technology 'Tinybird datasources'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_delivery_receipts.datasource 'agent_delivery_receipts'
+        metadata {
+          tables ['agent_delivery_receipts', 'agent_fact_identity_days']
+        }
+      }
+
+      agentSnapshots = tables 'Agent snapshots' {
+        #agent-analytics
+        summary 'Generations of the nine hourly and daily snapshot datasources, and agent_snapshot_manifest, which publishes a generation for an organization\'s rebuilt days'
+        technology 'Tinybird datasources'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_snapshot_manifest.datasource 'agent_snapshot_manifest'
+        metadata {
+          tables ['agent_usage_hourly_snapshots', 'agent_usage_daily_snapshots', 'agent_tool_usage_hourly_snapshots', 'agent_tool_usage_daily_snapshots', 'agent_session_summaries_snapshots', 'agent_repositories_snapshots', 'agent_context_call_buckets_hourly_snapshots', 'agent_session_signals_snapshots', 'agent_session_file_signals_snapshots', 'agent_snapshot_manifest']
+        }
+      }
+
+      legacySignals = tables 'Legacy session signals' {
+        #agent-analytics #legacy
+        summary 'Incremental signal tables that the signal snapshots replaced. Nothing writes or reads them; only organization deletion removes their rows'
+        technology 'Tinybird datasources'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_session_signals.datasource 'agent_session_signals'
+        metadata {
+          tables ['agent_session_signals', 'agent_session_file_signals']
+        }
+      }
+
+      materializations = pipeSet 'Materialized views' {
+        summary 'Incremental rollups from spans into LLM usage tables, and from agent facts into receipts and identity days'
+        technology 'Tinybird materialized pipes'
+        link https://github.com/zaks-io/trace-flow/tree/main/materializations 'Source'
+      }
+
+      copies = pipeSet 'Snapshot copy pipes' {
+        #agent-analytics
+        summary 'repair_* Copy pipes. The Agent Consumer runs one per snapshot datasource with organization, days and generation parameters to write every snapshot generation'
+        technology 'Tinybird copy pipes'
+        link https://github.com/zaks-io/trace-flow/tree/main/copies 'Source'
+      }
+
+      endpoints = pipeSet 'Endpoint pipes' {
+        summary 'Row-filtered read endpoints: traces_*, trace_detail, llm_usage_*, llm_cost_*, operations_*, mcp_trace_*, agent_*_published and agent_snapshot_manifest_latest'
+        technology 'Tinybird endpoint pipes'
+        link https://github.com/zaks-io/trace-flow/tree/main/pipes 'Source'
+      }
+
+      deliveryPipes = pipeSet 'Agent delivery helper pipes' {
+        #agent-analytics
+        summary 'agent_delivery_receipt, agent_fact_identity_day_batch and agent_snapshot_copy_intent_jobs, read only by the Agent Consumer'
+        technology 'Tinybird pipes'
+        link https://github.com/zaks-io/trace-flow/blob/main/pipes/agent_delivery_receipt.pipe 'agent_delivery_receipt'
+      }
+
+      materializations -> spans 'reads new span rows and writes GenAI spans and filter options'
+      materializations -> llmUsage 'writes request facts from spans, then rolls them up'
+      materializations -> agentFacts 'reads new fact rows'
+      materializations -> agentReceipts 'writes receipts and identity days'
+      copies -> agentFacts 'reads facts for the requested days'
+      copies -> agentSnapshots 'appends a snapshot generation'
+      endpoints -> spans 'reads'
+      endpoints -> llmUsage 'reads'
+      endpoints -> agentFacts 'reads fact versions for priced usage, cost by depth, review unit costs and session identity'
+      endpoints -> agentSnapshots 'reads the greatest committed generation per day through the manifest'
+      deliveryPipes -> agentReceipts 'reads receipts and identity days'
+    }
+  }
+
+  traceflow.convex.readGrants -> traceflow.tinybird 'runs admin SQL and deletes organization and removed-key data' {
+    #control-plane
+    technology 'Tinybird SQL and Datasources API'
+  }
+  traceflow.convex.analyst -> traceflow.tinybird.endpoints 'runs Analyst Tool queries with row-filtered tokens' {
+    technology 'Tinybird Pipes API over HTTPS'
+  }
+  traceflow.convex.costAlerts -> traceflow.tinybird.endpoints 'reads cost metrics for monitors' {
+    technology 'Tinybird Pipes API over HTTPS'
+  }
+  traceflow.convex.snapshotCleanup -> traceflow.tinybird.endpoints 'reads published days from agent_snapshot_manifest_latest' {
+    technology 'Tinybird Pipes API, snapshot token'
+  }
+  traceflow.convex.snapshotCleanup -> traceflow.tinybird.agentSnapshots 'deletes superseded generations and manifest rows' {
+    technology 'Tinybird Datasources API delete jobs, cleanup token'
+  }
+}

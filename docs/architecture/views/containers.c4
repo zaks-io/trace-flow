@@ -1,0 +1,100 @@
+// Container views: the whole system, then one view per product path.
+
+views 'Containers' {
+
+  view containers of traceflow {
+    title 'All containers'
+    description '''
+      Every deployable unit and data store in Trace Flow. Sentry and Axiom are left out here;
+      every Worker, Web and Convex report to them.
+    '''
+    order 1
+
+    group 'User machine' {
+      include desktop, cli, collectorState
+    }
+    group 'LLM capture' {
+      include proxy, proxyConsumer, requestQueue, requestDlq, storage, workersAnalytics
+    }
+    group 'Agent analytics' {
+      include agentIngest, agentConsumer, agentQueue, agentDlq, snapshotQueue, agentDeliveries, collectorCreds
+    }
+    group 'Read surfaces' {
+      include web, pipesApi, rawApi, mcp
+    }
+    group 'Control and data planes' {
+      include convex, convexDb, tinybird, apiKeysKv, modelPricing
+    }
+    include user, operator, clientApp, mcpClient, codingAgents, providers, auth0, stripe
+    global predicate runtimeOnly
+  }
+
+  view llmCapturePath of traceflow {
+    title 'LLM capture path'
+    description '''
+      A client calls an LLM provider through the [[traceflow.proxy|Proxy]]. The Proxy streams the
+      response back, persists a Trace Delivery Envelope in R2 before terminal EOF, then queues a
+      reference. The [[traceflow.proxyConsumer|Proxy Consumer]] copies the Body Object, batches
+      spans in Trace Shards and writes them to Tinybird.
+    '''
+    order 2
+
+    include clientApp, providers, proxy, proxyConsumer, requestQueue, storage, apiKeysKv, modelPricing, workersAnalytics, tinybird, convex
+    global predicate runtimeOnly
+  }
+
+  view agentAnalyticsPath of traceflow {
+    #gated
+    title 'Agent analytics path'
+    description '''
+      The Collector parses coding-agent transcripts on the user\'s machine and uploads redacted
+      typed facts. [[traceflow.agentIngest|Agent Ingest]] stages encrypted deliveries and the
+      [[traceflow.agentConsumer|Agent Consumer]] writes versioned facts and publishes snapshots.
+      Not production-ready until the Agent Conversation Analytics roadmap gates close.
+    '''
+    order 3
+
+    group 'User machine' {
+      include codingAgents, desktop, cli, collectorState, osCredentialStore
+    }
+    include user, agentIngest, agentConsumer, collectorCreds, agentDeliveries, agentQueue, snapshotQueue, modelPricing, convex, tinybird
+    global predicate runtimeOnly
+  }
+
+  view readPath of traceflow {
+    title 'Read path'
+    description '''
+      Web reads product data from Convex, analytics through the [[traceflow.pipesApi|Pipes API]]
+      and bodies through the [[traceflow.rawApi|Raw API]]. Convex issues every short-lived grant.
+      The [[traceflow.mcp|MCP server]] and the Analyst query Tinybird with Convex-minted tokens.
+    '''
+    order 4
+
+    include user, mcpClient, web, pipesApi, rawApi, mcp, convex, tinybird, storage, apiKeysKv, auth0, providers.openrouter
+    global predicate runtimeOnly
+  }
+
+  view controlPlane of traceflow {
+    title 'Control plane'
+    description '''
+      Convex owns identity, billing, credentials and access grants. It publishes subscription,
+      Collector Credential and pricing records to Workers KV, and is the only holder of the
+      Tinybird admin token.
+    '''
+    order 5
+
+    include convex, convexDb, proxy, rawApi, pipesApi, mcp, web, agentIngest, apiKeysKv, collectorCreds, modelPricing, tinybird
+    include auth0, stripe, resend, splitch, modelsDev, alertReceiver, providers.openrouter
+    global predicate runtimeOnly
+  }
+
+  view observability of traceflow {
+    title 'Observability'
+    description 'Where errors, logs, traces and operational metrics go.'
+    order 6
+
+    include proxy, proxyConsumer, agentIngest, agentConsumer, rawApi, pipesApi, mcp, web, convex, workersAnalytics, sentry, axiom
+    exclude * -> * where kind is imports
+    exclude * -> * where target.kind is not external and target.kind is not database
+  }
+}

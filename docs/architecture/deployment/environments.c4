@@ -1,0 +1,374 @@
+// Where each container runs. Names and routes come from each app's wrangler config, the
+// endpoint table in CONTEXT.md and .github/workflows/{deploy,preview}.yml.
+// Production deploys only from GitHub Actions on merge to main.
+
+deployment {
+
+  production = environment 'Production' {
+    summary 'Deployed by .github/workflows/deploy.yml on merge to main; the workflow also accepts a manual dispatch'
+    link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/deploy.yml 'Deploy workflow'
+
+    cloudflare = cloud 'Cloudflare' {
+      summary 'Ingress Workers on *.trace-flow.dev routes (Web\'s is not in its Wrangler config), queue consumers without routes, and workers.dev disabled on every Worker'
+
+      proxy = instanceOf traceflow.proxy {
+        title 'trace-flow-proxy'
+        summary 'gateway.trace-flow.dev, cron every 5 minutes'
+      }
+      proxyConsumer = instanceOf traceflow.proxyConsumer {
+        title 'trace-flow-consumer'
+        summary 'Queue consumer, TraceBatcher health check every 5 minutes'
+      }
+      rawApi = instanceOf traceflow.rawApi {
+        title 'trace-flow-raw-api'
+        summary 'raw.trace-flow.dev'
+      }
+      pipesApi = instanceOf traceflow.pipesApi {
+        title 'trace-flow-pipes-api'
+        summary 'pipes.trace-flow.dev'
+      }
+      mcp = instanceOf traceflow.mcp {
+        title 'trace-flow-mcp'
+        summary 'mcp.trace-flow.dev'
+      }
+      web = instanceOf traceflow.web {
+        title 'trace-flow-web'
+        summary 'OpenNext Worker with static assets'
+      }
+      agentIngest = instanceOf traceflow.agentIngest {
+        #gated
+        title 'trace-flow-agent-ingest'
+        summary 'collector.trace-flow.dev'
+      }
+      agentConsumer = instanceOf traceflow.agentConsumer {
+        #gated
+        title 'trace-flow-agent-consumer'
+        summary 'Queue consumer, no public route'
+      }
+
+      requestQueue = instanceOf traceflow.requestQueue {
+        title 'trace-flow-requests-prod'
+      }
+      requestDlq = instanceOf traceflow.requestDlq {
+        title 'trace-flow-requests-dlq-prod'
+      }
+      agentQueue = instanceOf traceflow.agentQueue {
+        title 'agent-ingest-prod'
+      }
+      agentDlq = instanceOf traceflow.agentDlq {
+        title 'agent-ingest-dlq-prod'
+      }
+      snapshotQueue = instanceOf traceflow.snapshotQueue {
+        title 'agent-snapshot-prod'
+      }
+      storage = instanceOf traceflow.storage {
+        title 'trace-flow-storage-prod'
+      }
+      agentDeliveries = instanceOf traceflow.agentDeliveries {
+        title 'trace-flow-agent-deliveries-prod'
+      }
+      apiKeysKv = instanceOf traceflow.apiKeysKv
+      collectorCreds = instanceOf traceflow.collectorCreds
+      modelPricing = instanceOf traceflow.modelPricing
+      workersAnalytics = instanceOf traceflow.workersAnalytics {
+        summary 'Datasets trace-flow-proxy and trace-flow-consumer'
+      }
+    }
+
+    convexCloud = cloud 'Convex' {
+      convex = instanceOf traceflow.convex {
+        title 'laudable-bison-427'
+        summary 'HTTP actions on laudable-bison-427.convex.site; MCP Connect on connect.trace-flow.dev'
+      }
+      convexDb = instanceOf traceflow.convexDb {
+        title 'laudable-bison-427 database'
+      }
+    }
+
+    tinybirdCloud = cloud 'Tinybird' {
+      summary 'us-west-2 region'
+      tinybird = instanceOf traceflow.tinybird {
+        title 'trace_flow_prod'
+      }
+    }
+
+    userMachine = device 'User machine' {
+      summary 'macOS arm64 or Windows x64 for Desktop; macOS or Linux for the CLI'
+      desktop = instanceOf traceflow.desktop {
+        summary 'Installed from downloads.zaks.sh, updated through the signed channel'
+      }
+      cli = instanceOf traceflow.cli {
+        summary 'Built by cli-release.yml with cargo-dist'
+      }
+      collectorState = instanceOf traceflow.collectorState
+    }
+  }
+
+  preview = environment 'Preview' {
+    summary 'Manually dispatched by the repository owner through .github/workflows/preview.yml. Shares non-production data resources'
+    link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/preview.yml 'Preview workflow'
+
+    cloudflare = cloud 'Cloudflare' {
+      summary '*.preview.trace-flow.dev custom domains, with workers.dev also enabled on the routed Workers. Data resources and Analytics Engine datasets are the development ones, except a dedicated COLLECTOR_CREDS namespace'
+
+      proxy = instanceOf traceflow.proxy {
+        title 'trace-flow-proxy-preview'
+        summary 'gateway.preview.trace-flow.dev'
+      }
+      proxyConsumer = instanceOf traceflow.proxyConsumer {
+        title 'trace-flow-consumer-preview'
+        summary 'Consumes trace-flow-requests-preview'
+      }
+      requestQueue = instanceOf traceflow.requestQueue {
+        title 'trace-flow-requests-preview'
+      }
+      requestDlq = instanceOf traceflow.requestDlq {
+        title 'trace-flow-requests-dlq-preview'
+      }
+      rawApi = instanceOf traceflow.rawApi {
+        title 'trace-flow-raw-api-preview'
+        summary 'raw.preview.trace-flow.dev'
+      }
+      pipesApi = instanceOf traceflow.pipesApi {
+        title 'trace-flow-pipes-api-preview'
+        summary 'pipes.preview.trace-flow.dev'
+      }
+      mcp = instanceOf traceflow.mcp {
+        title 'trace-flow-mcp-preview'
+        summary 'mcp.preview.trace-flow.dev'
+      }
+      web = instanceOf traceflow.web {
+        title 'trace-flow-web-preview'
+        summary 'preview.trace-flow.dev'
+      }
+      agentIngest = instanceOf traceflow.agentIngest {
+        #gated
+        title 'trace-flow-agent-ingest-preview'
+        summary 'collector.preview.trace-flow.dev'
+      }
+      collectorCreds = instanceOf traceflow.collectorCreds {
+        title 'COLLECTOR_CREDS preview namespace'
+        summary 'Dedicated to Preview. The preview workflow checks Agent Ingest binds it and points the branch Convex deployment at it'
+      }
+
+      // Shared with Development: the same physical resources appear here so the view shows them.
+      agentQueue = instanceOf traceflow.agentQueue {
+        title 'agent-ingest-dev (shared)'
+      }
+      agentDlq = instanceOf traceflow.agentDlq {
+        title 'agent-ingest-dlq-dev (shared)'
+      }
+      snapshotQueue = instanceOf traceflow.snapshotQueue {
+        title 'agent-snapshot-dev (shared)'
+      }
+      agentConsumer = instanceOf traceflow.agentConsumer {
+        #gated
+        title 'trace-flow-agent-consumer-dev (shared)'
+        summary 'Preview deploys the top-level Agent Consumer config'
+      }
+      storage = instanceOf traceflow.storage {
+        title 'trace-flow-storage-dev (shared)'
+      }
+      agentDeliveries = instanceOf traceflow.agentDeliveries {
+        title 'trace-flow-agent-deliveries-dev (shared)'
+      }
+      apiKeysKv = instanceOf traceflow.apiKeysKv {
+        title 'API_KEYS dev namespace (shared)'
+      }
+      modelPricing = instanceOf traceflow.modelPricing {
+        title 'MODEL_PRICING dev namespace (shared)'
+      }
+      workersAnalytics = instanceOf traceflow.workersAnalytics {
+        title 'Workers Analytics Engine (shared)'
+        summary 'Datasets trace-flow-proxy-dev and trace-flow-consumer-dev'
+      }
+    }
+
+    convexCloud = cloud 'Convex' {
+      convex = instanceOf traceflow.convex {
+        title 'Branch preview deployment'
+        summary 'Created per branch with convex deploy --preview-create'
+      }
+      convexDb = instanceOf traceflow.convexDb {
+        title 'Branch preview database'
+      }
+    }
+
+    tinybirdCloud = cloud 'Tinybird' {
+      tinybird = instanceOf traceflow.tinybird {
+        title 'trace_flow_dev (shared)'
+        summary 'The preview workflow refuses any other workspace'
+      }
+    }
+
+    // MCP Preview sends OAuth and backend calls to production Connect until Connect has preview
+    // deploys (apps/mcp/wrangler.toml), so its Tinybird tokens are minted for production.
+    cloudflare.mcp -> production.convexCloud.convex 'authorizes and mints tokens through production MCP Connect' {
+      technology 'HTTPS to connect.trace-flow.dev'
+    }
+    cloudflare.mcp -> production.tinybirdCloud.tinybird 'queries with production-minted tokens' {
+      technology 'Tinybird Pipes API'
+    }
+  }
+
+  development = environment 'Development' {
+    summary 'Everyday development. Top-level wrangler configs deployed with bun run deploy:dev; only Web runs locally'
+    link https://github.com/zaks-io/trace-flow/blob/main/CONTEXT.md 'Endpoint reference'
+
+    cloudflare = cloud 'Cloudflare' {
+      summary '*-dev Workers on isaac-a46.workers.dev'
+
+      proxy = instanceOf traceflow.proxy {
+        title 'trace-flow-proxy-dev'
+      }
+      proxyConsumer = instanceOf traceflow.proxyConsumer {
+        title 'trace-flow-consumer-dev'
+        summary 'TraceBatcher health check hourly'
+      }
+      rawApi = instanceOf traceflow.rawApi {
+        title 'trace-flow-raw-api-dev'
+      }
+      pipesApi = instanceOf traceflow.pipesApi {
+        title 'trace-flow-pipes-api-dev'
+      }
+      mcp = instanceOf traceflow.mcp {
+        title 'trace-flow-mcp-dev'
+      }
+      web = instanceOf traceflow.web {
+        title 'trace-flow-web-dev'
+      }
+      agentIngest = instanceOf traceflow.agentIngest {
+        title 'trace-flow-agent-ingest-dev'
+      }
+      agentConsumer = instanceOf traceflow.agentConsumer {
+        title 'trace-flow-agent-consumer-dev'
+        summary 'Also serves Preview Agent Ingest'
+      }
+      requestQueue = instanceOf traceflow.requestQueue {
+        title 'trace-flow-requests-dev'
+      }
+      requestDlq = instanceOf traceflow.requestDlq {
+        title 'trace-flow-requests-dlq-dev'
+      }
+      agentQueue = instanceOf traceflow.agentQueue {
+        title 'agent-ingest-dev'
+      }
+      agentDlq = instanceOf traceflow.agentDlq {
+        title 'agent-ingest-dlq-dev'
+      }
+      snapshotQueue = instanceOf traceflow.snapshotQueue {
+        title 'agent-snapshot-dev'
+      }
+      storage = instanceOf traceflow.storage {
+        title 'trace-flow-storage-dev'
+      }
+      agentDeliveries = instanceOf traceflow.agentDeliveries {
+        title 'trace-flow-agent-deliveries-dev'
+      }
+      apiKeysKv = instanceOf traceflow.apiKeysKv
+      collectorCreds = instanceOf traceflow.collectorCreds
+      modelPricing = instanceOf traceflow.modelPricing
+      workersAnalytics = instanceOf traceflow.workersAnalytics {
+        summary 'Datasets trace-flow-proxy-dev and trace-flow-consumer-dev'
+      }
+    }
+
+    convexCloud = cloud 'Convex' {
+      convex = instanceOf traceflow.convex {
+        title 'hardy-iguana-812'
+      }
+      convexDb = instanceOf traceflow.convexDb {
+        title 'hardy-iguana-812 database'
+      }
+    }
+
+    tinybirdCloud = cloud 'Tinybird' {
+      tinybird = instanceOf traceflow.tinybird {
+        title 'trace_flow_dev'
+      }
+    }
+
+    developerMachine = device 'Developer machine' {
+      summary 'bun run dev:web against the development Convex and Workers'
+      web = instanceOf traceflow.web {
+        title 'next dev'
+      }
+    }
+
+    // LikeC4 derives these calls only for the Web instance in Cloudflare, so the local next dev
+    // calls are stated explicitly.
+    developerMachine.web -> cloudflare.pipesApi 'queries Tinybird pipes with Pipe Access Grants' {
+      technology 'HTTPS'
+    }
+    developerMachine.web -> cloudflare.rawApi 'loads Body Objects with Body Access Tokens' {
+      technology 'HTTPS'
+    }
+  }
+
+  local = environment 'Self-contained local' {
+    summary 'Disposable stack from scripts/dev/local-stack.sh with mock sign-in. Starting it requires approval'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/agents/local-environment.md 'Local environment guide'
+
+    developerMachine = device 'Developer machine' {
+      llmWorkers = runtime 'wrangler dev: LLM capture' {
+        summary 'Proxy and Proxy Consumer share one process so their local queues connect'
+        proxy = instanceOf traceflow.proxy
+        proxyConsumer = instanceOf traceflow.proxyConsumer
+        requestQueue = instanceOf traceflow.requestQueue
+        requestDlq = instanceOf traceflow.requestDlq
+      }
+      agentWorkers = runtime 'wrangler dev: agent analytics' {
+        summary 'Agent Ingest and Agent Consumer share one process so their local queues connect'
+        agentIngest = instanceOf traceflow.agentIngest
+        agentConsumer = instanceOf traceflow.agentConsumer
+        agentQueue = instanceOf traceflow.agentQueue
+        agentDlq = instanceOf traceflow.agentDlq
+        snapshotQueue = instanceOf traceflow.snapshotQueue
+      }
+      readWorkers = runtime 'wrangler dev: read APIs' {
+        summary 'Pipes API and Raw API, each in its own process and port'
+        pipesApi = instanceOf traceflow.pipesApi
+        rawApi = instanceOf traceflow.rawApi
+      }
+      workerState = runtime 'Persisted Worker state' {
+        summary 'One private wrangler --persist-to directory shared by every local Worker process'
+        storage = instanceOf traceflow.storage
+        agentDeliveries = instanceOf traceflow.agentDeliveries
+        apiKeysKv = instanceOf traceflow.apiKeysKv
+        collectorCreds = instanceOf traceflow.collectorCreds
+        modelPricing = instanceOf traceflow.modelPricing
+      }
+      kvBridge = runtime 'KV bridge Worker' {
+        summary 'Answers the Cloudflare KV REST calls Convex makes and writes the local namespaces'
+        link https://github.com/zaks-io/trace-flow/blob/main/scripts/dev/kv-bridge.ts 'Source'
+      }
+      mockOidc = runtime 'Mock OIDC issuer' {
+        summary 'Replaces Auth0 and accepts any email. It must never serve a deployed environment'
+        link https://github.com/zaks-io/trace-flow/blob/main/scripts/dev/mock-oidc.ts 'Source'
+      }
+      docker = runtime 'Docker' {
+        convex = instanceOf traceflow.convex {
+          title 'Self-hosted Convex backend'
+        }
+        convexDb = instanceOf traceflow.convexDb {
+          title 'Self-hosted Convex database'
+          summary 'Kept in the stack\'s Docker volume'
+        }
+        tinybird = instanceOf traceflow.tinybird {
+          title 'Tinybird Local'
+        }
+      }
+      web = instanceOf traceflow.web {
+        title 'next dev'
+        summary 'Runs with only the stack\'s generated environment values'
+      }
+    }
+
+    developerMachine.docker.convex -> developerMachine.kvBridge 'publishes subscriptions, Collector Credentials and pricing' {
+      technology 'Cloudflare KV REST API shape over the Docker host gateway'
+    }
+    developerMachine.kvBridge -> developerMachine.workerState 'writes the local KV namespaces'
+    developerMachine.docker.convex -> developerMachine.mockOidc 'trusts the mock issuer for sign-in'
+    developerMachine.web -> developerMachine.mockOidc 'signs users in with any email'
+  }
+}

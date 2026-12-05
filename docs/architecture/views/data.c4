@@ -1,0 +1,35 @@
+// Data views: where Trace Flow keeps data and who reads or writes it. Table groups, Durable
+// Objects, buckets and namespaces list their tables, keys or prefixes in metadata, shown in each
+// element's details.
+
+views 'Data' {
+
+  view dataStores of traceflow {
+    title 'Data stores'
+    description '''
+      Every store Trace Flow keeps data in, with the containers that read or write it. Queues are
+      left out; they carry references, never data of record. Open a store for its tables.
+    '''
+    order 1
+
+    include * where kind is database or kind is bucket or kind is keyValue
+    include traceflow.* ->
+    global predicate runtimeOnly
+    autoLayout LeftRight
+  }
+
+  view convexData of traceflow.convexDb {
+    #control-plane
+    title 'Convex data model'
+    description '''
+      Table groups from packages/convex/schema.ts and the Convex components that read or write
+      each one. Open a group for its tables.
+    '''
+    order 2
+
+    include *
+    include traceflow.convex.* ->
+    exclude traceflow.convex
+    autoLayout LeftRight
+  }
+}

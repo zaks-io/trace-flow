@@ -41,28 +41,32 @@ SCHEMA >
     `StatusCode` LowCardinality(String) `json:$.StatusCode`,
     `StatusMessage` String `json:$.StatusMessage`,
     `ApiKey` LowCardinality(String) `json:$.ApiKey`,
-    `Events.Timestamp` Array(Int64),
-    `Events.Name` Array(String),
-    `Events.Attributes` Array(String),
-    `Links.TraceId` Array(String),
-    `Links.SpanId` Array(String),
-    `Links.TraceState` Array(String),
-    `Links.Attributes` Array(String)
+    `Events.Timestamp` Array(Int64) DEFAULT [] `json:$.Events.Timestamp[:]`,
+    `Events.Name` Array(String) DEFAULT [] `json:$.Events.Name[:]`,
+    `Events.Attributes` Array(String) DEFAULT [] `json:$.Events.Attributes[:]`,
+    `Links.TraceId` Array(String) DEFAULT [] `json:$.Links.TraceId[:]`,
+    `Links.SpanId` Array(String) DEFAULT [] `json:$.Links.SpanId[:]`,
+    `Links.TraceState` Array(String) DEFAULT [] `json:$.Links.TraceState[:]`,
+    `Links.Attributes` Array(String) DEFAULT [] `json:$.Links.Attributes[:]`,
+    `TierAtIngestion` LowCardinality(String) DEFAULT 'hobby' `json:$.TierAtIngestion`,
+    `RetentionExpiresAt` Int64 DEFAULT 0 `json:$.RetentionExpiresAt`
 
 ENGINE "MergeTree"
-ENGINE_SORTING_KEY "ReceivedAt, ApiKey, TraceId, SpanId"
+ENGINE_SORTING_KEY "ApiKey, ReceivedAt, TraceId, SpanId"
 ENGINE_PARTITION_KEY "toYYYYMMDD(toDateTime(ReceivedAt / 1000000000))"
-ENGINE_TTL "toDateTime(ReceivedAt / 1000000000) + INTERVAL 90 DAY"
+ENGINE_TTL "toDateTime(RetentionExpiresAt / 1000000000) + toIntervalDay(0)"
+
+TOKEN trace_flow_proxy_spans_append APPEND
 ```
 
 ### Schema Design Decisions
 
-#### Sorting Key: `ReceivedAt, ApiKey, TraceId, SpanId`
+#### Sorting Key: `ApiKey, ReceivedAt, TraceId, SpanId`
 
 The sorting key determines physical data layout and query performance:
 
-1. **ReceivedAt first**: Most queries filter by time range. Putting timestamp first enables efficient time-based scans.
-2. **ApiKey second**: Every query is scoped to a user's API keys (row-level security). This enables efficient filtering after time range.
+1. **ApiKey first**: Every query is scoped to a user's API keys (row-level security), so reads touch only their keys' ranges.
+2. **ReceivedAt second**: Within those keys, most queries filter by time range.
 3. **TraceId, SpanId last**: For drilling into specific traces after filtering.
 
 #### Partition Key: Daily Partitions
@@ -73,17 +77,21 @@ ENGINE_PARTITION_KEY "toYYYYMMDD(toDateTime(ReceivedAt / 1000000000))"
 
 Daily partitions provide:
 
-- **Efficient TTL**: Entire partitions are dropped, not individual rows
 - **Query isolation**: Date range queries only scan relevant partitions
-- **Manageable count**: ~90 partitions for 90-day retention
+- **Manageable count**: about 30 live partitions under the longest (Pro) retention
 
-#### TTL: 90-Day Retention
+Retention does not drop whole partitions. Hobby and Pro rows share a day's partition and expire at
+different times, so ClickHouse removes them row by row under the TTL below.
+
+#### TTL: Per-Row Retention
 
 ```
-ENGINE_TTL "toDateTime(ReceivedAt / 1000000000) + INTERVAL 90 DAY"
+ENGINE_TTL "toDateTime(RetentionExpiresAt / 1000000000) + toIntervalDay(0)"
 ```
 
-Automatic cleanup keeps storage costs manageable. Old partitions are dropped entirely.
+The Proxy Consumer stamps each span with `RetentionExpiresAt` from the organization's Subscription
+Tier at capture time: 7 days for Hobby and 30 days for Pro (`RETENTION_DAYS` in
+`packages/types/src/billing.ts`). ClickHouse removes rows once that moment passes.
 
 #### LowCardinality Columns
 
@@ -224,23 +232,10 @@ Convex provides real-time backend-as-a-service with strong consistency and react
 
 ### Schema Overview
 
-Defined in `packages/convex/schema.ts`:
-
-```typescript
-export default defineSchema({
-  users: defineTable({ ... }),
-  apiKeys: defineTable({ ... }),
-  modelPricing: defineTable({ ... }),
-  alerts: defineTable({ ... }),
-  collectorCredentials: defineTable({ ... }),
-  agentSessionOwners: defineTable({ ... }),
-  collectorCompatibilityPolicy: defineTable({ ... }),
-  mcpSessions: defineTable({ ... }),
-  mcpRefreshTokens: defineTable({ ... }),
-  mcpClients: defineTable({ ... }),
-  mcpAuthCodes: defineTable({ ... }),
-});
-```
+Defined in `packages/convex/schema.ts`. The **Convex data model** view in the
+[architecture map](../../docs/architecture/README.md) groups every table by domain and shows which
+Convex component reads or writes each group; its coverage test fails CI when a table is missing.
+The sections below cover the tables other systems depend on.
 
 ### Users Table
 
@@ -260,19 +255,24 @@ Created on first login via Auth0. The `enabled` flag allows soft-disabling users
 
 ```typescript
 apiKeys: defineTable({
-  key: v.string(), // UUID, stored in KV for proxy validation
+  permissions: v.optional(v.array(apiKeyPermissionValidator)),
+  key: v.string(),
   expiresAt: v.number(),
   userId: v.optional(v.id('users')),
+  orgId: v.optional(v.id('organizations')),
   name: v.optional(v.string()), // User-assigned label
-}).index('by_user_id', ['userId']);
+})
+  .index('by_key', ['key'])
+  .index('by_user_id', ['userId'])
+  .index('by_org_id', ['orgId']);
 ```
 
 API keys serve as the bridge between databases:
 
 1. **Created in Convex**: User generates key via dashboard
-2. **Synced to KV**: Cloudflare action writes to Workers KV for proxy auth
-3. **Stored in traces**: `ApiKey` column in Tinybird traces
-4. **Used for row-level security**: JWT `fixed_params` filters by user's keys
+2. **Authorized by Convex**: The Proxy posts each key to `/worker/authorize-api-key` and caches a grant in the isolate for 30 seconds. Keys are never copied to Workers KV
+3. **Stored in traces as analytics key IDs**: the `ApiKey` column holds `sha256:` and the hex SHA-256 of the key (`analyticsKeyId` in `packages/utils/src/analytics-key.ts`), never the key itself
+4. **Used for row-level security**: Tinybird JWT `fixed_params` limit reads to the caller's analytics key IDs
 
 ### Model Pricing Table
 
@@ -339,41 +339,56 @@ API keys connect the two databases:
 
 ```
 ┌─────────────────────────┐
-│        Convex           │
+│         Convex          │
 ├─────────────────────────┤
 │ users                   │
 │   └─> apiKeys (userId)  │
 └───────────┬─────────────┘
             │
-            │ key (UUID)
+            │ sha256:<hex of key>
             │
             ▼
 ┌─────────────────────────┐
-│       Tinybird          │
+│        Tinybird         │
 ├─────────────────────────┤
-│ otel_trace_spans             │
+│ otel_trace_spans        │
 │   ApiKey column         │
 └─────────────────────────┘
 ```
 
 ### Row-Level Security Flow
 
-1. User authenticates via Auth0
-2. Convex fetches user's API keys from `apiKeys` table
-3. Convex generates Tinybird JWT with `fixed_params: { api_keys: "key1,key2" }`
-4. Tinybird queries automatically filter: `WHERE ApiKey IN (splitByChar(',', {api_keys}))`
+1. The user signs in through Auth0, and Web asks Convex for a read grant (`generateWebReadToken`).
+   Convex signs a Pipes access grant naming the user, organization and, optionally, one pipe. It
+   is an HS256 JWT with issuer `trace-flow-convex` and audience `trace-flow-pipes-api`, valid for
+   five minutes (`packages/convex/pipesAccessGrant.ts`).
+2. Web calls the Pipes API with that grant. The Pipes API posts it to Convex's
+   `/worker/authorize-pipes-query` with its shared secret.
+3. Convex (`authorizePipesQuery`) checks the grant and the user's membership, hashes the user's API
+   keys into analytics key IDs and returns a Tinybird JWT for the one pipe, valid for 60 seconds.
+4. Tinybird pipes filter on its fixed parameters, for example
+   `WHERE ApiKey IN splitByChar(',', {api_keys})`.
 
 ```typescript
-// In Convex tinybird.ts
-const scopesWithApiKeys = args.scopes.map((scope) => ({
-  ...scope,
-  fixed_params: {
-    api_keys: userApiKeys.join(',') || '__NO_KEYS__',
-  },
-}));
+// packages/convex/integrations/tinybird.ts
+export function withRowSecurityParams(
+  scopes: TinybirdScope[],
+  params: { apiKeyString: string; retentionDays: number; orgId: string },
+): TinybirdScope[] {
+  return scopes.map((scope) => ({
+    ...scope,
+    fixed_params: {
+      ...scope.fixed_params,
+      api_keys: params.apiKeyString || NO_KEYS_SENTINEL,
+      retention_days: params.retentionDays,
+      org_id: params.orgId || NO_ORG_SENTINEL,
+    },
+  }));
+}
 ```
 
-The sentinel value `__NO_KEYS__` prevents matching empty strings when a user has no API keys.
+The sentinels `__NO_KEYS__` and `__NO_ORG__` keep an empty value from matching rows when a caller
+has no API keys or organization. `retention_days` caps reads at the Subscription Tier's retention.
 
 Agent pipes also receive `org_id` as a fixed parameter. Agent rows are scoped by organization rather than by user-facing API key because Collector Credentials are not API keys and never appear in API-key filters.
 
@@ -466,21 +481,44 @@ Agent dashboard and MCP surfaces should prefer serving tables and bounded pipes 
 ### Trace Data
 
 1. **Creation**: Consumer worker inserts via Tinybird Events API
-2. **Retention**: 90 days (TTL on partition)
-3. **Deletion**: Automatic via ClickHouse TTL mechanism
+2. **Retention**: 7 days on Hobby, 30 days on Pro, stamped per row as `RetentionExpiresAt`
+3. **Deletion**: ClickHouse TTL at `RetentionExpiresAt`, API key removal, or organization
+   deletion. Both deletions remove rows through the Datasources API by analytics key ID
+
+Removing an API key deletes its rows from every API key datasource, including
+`trace_filter_options`, which has no TTL. It runs when the key is removed and again an hour later,
+after spans the Proxy had already accepted have landed. Organization deletion does the same for
+the keys the organization still has. A span that reaches Tinybird after the last pass, replayed
+from the Proxy Consumer's dead-letter queue or flushed late by a TraceBatcher that could not reach
+Tinybird, can still land; dropping those at ingestion is tracked in TRA-460.
 
 ### User Data
 
 1. **Creation**: On first Auth0 login
 2. **Updates**: Via Convex mutations (real-time)
-3. **Deletion**: Manual (GDPR compliance)
+3. **Deletion**: Organization deletion, run by an admin or 30 days after a subscription is canceled
+
+### Organization Deletion
+
+1. **Start**: `deletionStartedAt` is set, which refuses new sign-ins to the organization, Analyst
+   answers, Collector session claims, usage snapshots, auto top-ups and add-on credits
+2. **Analytics**: Agent ingestion is drained and erased, then Tinybird rows are deleted for the
+   organization's API keys
+3. **Records**: Convex records are deleted in bounded batches, and the Stripe subscription is
+   canceled
+4. **Analyst conversations**: An Analyst answer that started before deletion can write until Convex
+   ends its action, 30 minutes later. A scheduled job erases each conversation from the Agent
+   component 31 minutes after deletion starts, then its `analystThreads` row
+5. **Finalization**: Records written since step 3 are swept again, then the subscription record is
+   deleted and `deletedAt` is set, immediately when the organization has no Analyst
+   conversations, otherwise once their erasure finishes
 
 ### API Keys
 
 1. **Creation**: User generates via dashboard
-2. **Sync**: Convex action writes to Cloudflare KV
-3. **Expiration**: Checked at proxy validation time
-4. **Deletion**: User revokes; Convex action removes from KV
+2. **Authorization**: Convex checks the key, its expiry and the owner's active membership on each Proxy authorization call
+3. **Deletion**: User revokes in Convex; cached Proxy grants lapse within 30 seconds. The key's
+   Tinybird rows are deleted at once and again an hour later (see Trace Data)
 
 ### Agent Facts
 

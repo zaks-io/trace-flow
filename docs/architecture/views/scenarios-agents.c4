@@ -1,0 +1,135 @@
+// Sequence diagrams for Agent Conversation Analytics.
+// Not production-ready until the roadmap gates in docs/guides/agent-conversation-analytics close.
+
+views 'Scenarios' {
+
+  dynamic view collectorSignIn {
+    #gated
+    title 'Agent analytics / Connect Trace Flow Desktop'
+    description '''
+      Start Syncing signs in first when needed (Connect signs in alone), then authorizes the engine
+      to upload. Sign-in is PKCE through Convex and Auth0. Convex keeps only the credential hash and
+      publishes it to COLLECTOR_CREDS; the plaintext credential lives in the OS credential store.
+    '''
+    variant sequence
+    order 6
+
+    user -> traceflow.desktop.ui 'clicks Start Syncing'
+    traceflow.desktop.ui -> traceflow.desktop.commands 'invokes start_syncing'
+    traceflow.desktop.commands -> traceflow.desktop.connector 'signs in unless already connected'
+    traceflow.desktop.connector -> traceflow.convex.collectorControl 'opens /collector/authorize with PKCE in the browser'
+    traceflow.convex.collectorControl -> auth0 'sends the user to sign in after consent'
+    traceflow.convex.collectorControl <- auth0 'returns to /mcp/callback'
+    traceflow.desktop.connector <- traceflow.convex.collectorControl 'one-time code on the loopback listener'
+    traceflow.desktop.connector -> traceflow.convex.collectorControl 'POST /collector/token with the code and verifier'
+    traceflow.convex.collectorControl -> traceflow.convex.kvSync 'schedules the credential record'
+    traceflow.desktop.connector <- traceflow.convex.collectorControl 'Collector Credential'
+    traceflow.convex.kvSync -> traceflow.collectorCreds 'writes collector:{sha256} after the mutation commits' {
+      notes 'Scheduled, so it can land after the Collector already holds the credential.'
+    }
+    traceflow.desktop.connector -> osCredentialStore 'stores the credential'
+    traceflow.desktop.connector -> traceflow.collectorState 'writes connection.json'
+    traceflow.desktop.commands -> traceflow.desktop.engine 'StartSyncing' {
+      notes 'The engine records the authorization in settings.json, so syncing resumes after a restart. Connect (start_login) stops before this step.'
+    }
+    traceflow.desktop.engine -> codingAgents.claudeCode 'discovers transcripts, starting with a 7-day backfill'
+    traceflow.desktop.engine -> traceflow.agentIngest.routes 'POST /v1/ingest' {
+      navigateTo agentUpload
+    }
+    traceflow.desktop.engine <- traceflow.agentIngest.routes '2xx'
+    traceflow.desktop.engine -> traceflow.collectorState 'advances cursors'
+  }
+
+  dynamic view agentUpload {
+    #gated
+    title 'Agent analytics / Upload a fact envelope'
+    description '''
+      Agent Ingest authenticates, re-redacts and stages one Collector upload, registers it with the
+      Agent Consumer and queues a reference for [[view:agentSnapshotPublish|fact writing]].
+    '''
+    variant sequence
+    order 7
+
+    traceflow.desktop.engine -> traceflow.agentIngest.routes 'POST /v1/ingest, gzip fact envelope'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.credentialGate 'authenticates and rate-limits'
+    traceflow.agentIngest.credentialGate -> traceflow.collectorCreds 'looks up the credential hash'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.policy 'checks Collector compatibility'
+    traceflow.agentIngest.policy -> traceflow.convex.collectorControl 'GET /agent-ingest/compatibility-policy'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.normalizer 're-redacts and normalizes identities'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.stager 'checks admission'
+    traceflow.agentIngest.stager -> traceflow.agentConsumer.ingestionRpc 'canAcceptDeliveries(orgId)'
+    traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.coordinator 'reads the erasure and gate state'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.stager 'records the retry manifest'
+    traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes the retry manifest' {
+      notes 'A retry with a different batch identity gets 409 batch_identity_conflict.'
+    }
+    traceflow.agentIngest.routes -> traceflow.agentIngest.ownership 'claims sessions'
+    traceflow.agentIngest.ownership -> traceflow.convex.collectorControl 'POST /agent-ingest/claim-sessions'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.stager 'publishes each delivery group'
+    traceflow.agentIngest.stager -> traceflow.agentDeliveries 'stages the encrypted envelope'
+    traceflow.agentIngest.stager -> traceflow.agentConsumer.ingestionRpc 'registerDelivery'
+    traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.delivery 'stores the receipt and sets its alarm'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'reserves a revision'
+    traceflow.agentIngest.stager -> traceflow.agentQueue 'sends AgentDeliveryReferences'
+    traceflow.desktop.engine <- traceflow.agentIngest.routes '202 with the receipt' {
+      navigateTo agentSnapshotPublish
+    }
+  }
+
+  dynamic view agentSnapshotPublish {
+    #gated
+    title 'Agent analytics / Write facts and publish a snapshot'
+    description '''
+      The Agent Consumer writes versioned facts for one delivery, then publishes a snapshot
+      generation after a per-organization debounce. Dashboards read only published generations.
+    '''
+    variant sequence
+    order 8
+
+    traceflow.agentQueue -> traceflow.agentConsumer.queueRouter 'delivers the reference'
+    traceflow.agentConsumer.queueRouter -> traceflow.agentConsumer.delivery 'processes the delivery'
+    traceflow.agentConsumer.delivery -> traceflow.agentDeliveries 'reads and decrypts the envelope'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'begins the write with its reservation and write permit'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.pricing 'prices message facts'
+    traceflow.agentConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.factWriter 'writes fact categories'
+    traceflow.agentConsumer.factWriter -> traceflow.tinybird.agentFacts 'inserts versioned facts into six datasources'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'finishes the delivery and marks dirty days'
+    traceflow.agentConsumer.coordinator -> traceflow.snapshotQueue 'publishes a snapshot request after the 60-second debounce'
+    traceflow.snapshotQueue -> traceflow.agentConsumer.queueRouter 'delivers the snapshot request'
+    traceflow.agentConsumer.queueRouter -> traceflow.agentConsumer.snapshotRunner 'runs the snapshot'
+    traceflow.agentConsumer.snapshotRunner -> traceflow.agentConsumer.coordinator 'claims the generation'
+    traceflow.agentConsumer.snapshotRunner -> traceflow.agentConsumer.capacity 'acquires one of two slots'
+    loop 'until every required Copy job completes' {
+      traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird.copies 'starts and polls repair_agent_* jobs'
+    }
+    traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird.agentSnapshots 'inserts the agent_snapshot_manifest row'
+    traceflow.agentConsumer.snapshotRunner -> traceflow.agentConsumer.coordinator 'finishes the generation'
+    traceflow.agentConsumer.snapshotRunner -> traceflow.agentConsumer.capacity 'releases the slot'
+  }
+
+  dynamic view deadLetterRecovery {
+    title 'Operations / Review dead-lettered deliveries'
+    description '''
+      Both consumers preserve dead letters in Durable Object storage before acknowledging them.
+      The LLM capture pipeline can replay a dead letter; the agent pipeline can only retire one.
+    '''
+    variant sequence
+    order 9
+
+    alt {
+      when 'LLM capture pipeline' {
+        traceflow.requestDlq -> traceflow.proxyConsumer.queueRouter 'delivers a dead letter'
+        traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher 'preserves the payload as a recovery record'
+        operator -> traceflow.proxyConsumer.recoveryRpc 'listRecovery, then replayDlq'
+        traceflow.proxyConsumer.recoveryRpc -> traceflow.proxyConsumer.batcher 'restages the payload and marks it replayed'
+      }
+      else 'Agent pipeline' {
+        traceflow.agentDlq -> traceflow.agentConsumer.queueRouter 'delivers a dead letter'
+        traceflow.agentConsumer.queueRouter -> traceflow.agentConsumer.deadLetters 'preserves the payload under __dlq__'
+        operator -> traceflow.agentConsumer.recoveryRpc 'listRecovery, then reconcileRecovery retire-dead-letter'
+        traceflow.agentConsumer.recoveryRpc -> traceflow.agentConsumer.deadLetters 'marks the record resolved and keeps the payload'
+      }
+    }
+  }
+}

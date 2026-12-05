@@ -1,0 +1,102 @@
+// System context: who uses Trace Flow and which systems it depends on.
+// Containers are added to `traceflow` by the other files in this folder with `extend`.
+
+model {
+
+  user = person 'Trace Flow user' {
+    summary 'Engineer who routes LLM traffic through Trace Flow, reviews traces and agent analytics, and runs Trace Flow Desktop'
+  }
+
+  operator = person 'Trace Flow operator' {
+    summary 'Maintainer who merges to main, dispatches previews and reviews dead-lettered deliveries'
+  }
+
+  traceflow = system 'Trace Flow' {
+    summary 'Model API and coding-agent observability on Cloudflare Workers'
+    link https://github.com/zaks-io/trace-flow 'Repository'
+  }
+
+  clientApp = external 'Customer LLM application' {
+    summary 'Code or SDK that sends LLM Requests through the Trace Flow gateway with an org API Key'
+  }
+
+  codingAgents = external 'Local coding agents' {
+    summary 'Claude Code, Codex and Cursor writing session transcripts on the user\'s machine'
+
+    claudeCode = external 'Claude Code' {
+      summary 'JSONL transcripts under ~/.claude/projects and any CLAUDE_CONFIG_DIR'
+    }
+    codex = external 'Codex' {
+      summary 'Rollout files under ~/.codex/sessions and archived_sessions, including compressed archives'
+    }
+    cursor = external 'Cursor' {
+      summary 'cursorDiskKV rows in User/globalStorage/state.vscdb, read from a read-only SQLite snapshot on macOS'
+    }
+  }
+
+  mcpClient = external 'MCP client' {
+    summary 'AI assistant that connects to the Trace Flow MCP server to read traces and usage'
+  }
+
+  providers = external 'LLM providers' {
+    summary 'Upstream model APIs the Proxy forwards to under /openai, /anthropic, /google, /openrouter, /groq and /typesafe. Their API keys pass through untouched'
+
+    openai = external 'OpenAI' {
+      style {
+        icon tech:openai
+      }
+    }
+    anthropic = external 'Anthropic' {
+      style {
+        icon tech:anthropic
+      }
+    }
+    google = external 'Google Gemini' {
+      style {
+        icon tech:google-gemini
+      }
+    }
+    openrouter = external 'OpenRouter'
+    groq = external 'Groq'
+    typesafe = external 'TypeSafe' {
+      summary 'JSON responses only; the Proxy does not infer a streaming protocol'
+    }
+  }
+
+  auth0 = external 'Auth0' {
+    summary 'Identity provider for Web sign-in'
+    style {
+      icon tech:auth0
+    }
+  }
+
+  stripe = external 'Stripe' {
+    summary 'Subscriptions, add-on purchases and billing webhooks'
+    style {
+      icon tech:stripe
+    }
+  }
+
+  sentry = external 'Sentry' {
+    summary 'Error and performance monitoring for every Worker, Web and Convex'
+    style {
+      icon tech:sentry
+    }
+  }
+
+  axiom = external 'Axiom' {
+    summary 'Log and trace sink for Workers observability exports and structured logs'
+  }
+
+  github = external 'GitHub' {
+    summary 'Source, CI and deploy workflows, and CLI release downloads'
+    style {
+      icon tech:github
+    }
+  }
+
+  operator -> github 'merges to main and dispatches previews'
+  github -> traceflow 'deploys Workers, Web, Convex and Tinybird on merge to main' {
+    technology 'GitHub Actions'
+  }
+}

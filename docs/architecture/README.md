@@ -1,0 +1,103 @@
+# Architecture map
+
+A [LikeC4](https://likec4.dev) model of the whole of Trace Flow: every app and package, the
+Convex control plane, the Tinybird data plane, every data store and its tables, external systems,
+the main scenarios as sequence diagrams, and the Production, Preview, Development and
+Self-Contained Local environments.
+
+The model is code. CI validates it on every change to this folder and runs its coverage test on
+every pull request, so a new, renamed or removed app, package, Convex table, Tinybird datasource
+or Durable Object SQLite table, or a moved linked file, fails the build. Calls, bindings, key
+formats and scenarios are not checked automatically; keep them current by hand.
+
+## Use it
+
+```bash
+bun run dev:architecture        # live diagrams at http://localhost:5173, reloads on save
+bun run --filter @trace-flow/architecture build:site   # static site in docs/architecture/dist
+```
+
+Start at **System context**, then open a product path under **Containers**. Click any
+container to drill into its components. **Data** shows every store with the containers that read
+or write it, and the Convex data model; open any store, table group or Durable Object to see its
+tables, keys or prefixes. **Scenarios** holds sequence diagrams; **Deployment** shows what runs
+where in each environment.
+
+The `serve` script clears LLM provider keys from its environment, because `likec4 serve`
+otherwise enables its AI layout features and installs an adapter package whenever it finds one.
+
+## Layout
+
+| Path                          | Contents                                                                     |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| `specification.c4`            | Element, relationship, tag and deployment node kinds, each with a notation   |
+| `model/landscape.c4`          | People, the Trace Flow system and external systems                           |
+| `model/llm-capture.c4`        | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine         |
+| `model/read-apis.c4`          | Raw API and Pipes API                                                        |
+| `model/web.c4`, `mcp.c4`      | Web and the MCP server                                                       |
+| `model/control-plane.c4`      | Convex components and the services only Convex calls                         |
+| `model/convex-data.c4`        | Convex table groups and what each Convex component reads or writes           |
+| `model/data-plane.c4`         | Tinybird datasource groups and pipes                                         |
+| `model/agent-analytics.c4`    | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                  |
+| `model/packages.c4`           | Workspace packages and `imports` edges mirroring package.json and Cargo.toml |
+| `deployment/environments.c4`  | Worker names, routes, queues, buckets and Convex and Tinybird deployments    |
+| `views/`                      | Context, container, component, data, code, scenario and deployment views     |
+| `test/model-coverage.test.ts` | Rules that tie the model to the repository                                   |
+
+## Conventions
+
+- Containers live inside `traceflow` and are added with `extend traceflow` in the file for their
+  product path. Give each one a `summary`, a `technology` and a GitHub `link` to its directory.
+  Components link to the file that implements them.
+- Use plain arrows for runtime calls, `-[rpc]->` for Workers RPC and service bindings,
+  `-[async]->` for Cloudflare Queues and `.imports` for code dependencies. Runtime views drop
+  `imports` with `global predicate runtimeOnly`.
+- Tags mark the product path (`#llm-capture`, `#agent-analytics`, `#read-path`,
+  `#control-plane`), cron-driven work (`#scheduled`) and Agent Conversation Analytics, which is not
+  production-ready (`#gated`).
+- Element names must stay unique enough to resolve inside `view of traceflow`. A child name that
+  matches a top-level element silently wins there, which is why the providers group is `providers`
+  and the KV namespace is `apiKeysKv`.
+- Sequence views accept only leaf elements, so scenarios use components and stores, not
+  containers.
+- Data stores are containers. Tables are grouped by domain into `tables` elements inside their
+  database, each listing its tables in `metadata { tables [...] }`. A Durable Object is titled with
+  its Wrangler `class_name`, lists `sqliteTables` and `storageKeys`, links the file that declares
+  its class as `'Source'`, and links every other file its code loads that creates one of its
+  tables, such as a shared schema helper, as `'SQLite schema'`. Buckets list `keyPrefixes`, KV
+  namespaces `keyFormats`, and Analytics Engine its production `datasets`. Draw reads and writes from the component that does them to the
+  table group it touches, and tag tables nothing writes any more `#legacy`.
+
+## Update it
+
+When you add, rename or remove an app, package, table, Worker binding or cross-service call,
+change the model in the same pull request. Then run:
+
+```bash
+bun run --filter @trace-flow/architecture format
+bun run --filter @trace-flow/architecture lint   # likec4 validate and format check
+bun run --filter @trace-flow/architecture test   # repository coverage rules
+```
+
+The tests fail when:
+
+- an `apps/*` or `packages/*` directory with a `package.json` or `Cargo.toml` does not map to
+  exactly one element of the expected kind (a container for an app; a library, or the backend for
+  `packages/convex`). This map's own workspace, `docs/architecture`, is not an element;
+- a table defined in `packages/convex/schema.ts` or a file in `datasources/` is not listed in
+  exactly one table group, or a group lists one that no longer exists;
+- a Durable Object class that an app's Wrangler config binds does not map to exactly one element
+  with its `class_name` as title. TypeScript resolves the class from the Worker's entry point and
+  follows the class file's value imports through every file its code loads, stopping at other
+  Durable Object classes. The element must link exactly the class file and the files on that path
+  that create SQLite tables, and its `sqliteTables` must match the tables they create;
+- a source file under an app's or package's `src/` creates a SQLite table outside any Durable
+  Object's code. The scan reads whole `CREATE TABLE` statements in string and template literals,
+  with SQL comments and string values removed, so an interpolated table name is not seen;
+- a GitHub link on an element or deployment node points at a path that no longer exists;
+- a container, store, table group, Durable Object or package lacks a summary, or a technology
+  from itself or its kind;
+- a container or store has no production instance, or an element appears in no view.
+
+The test is never cached, and CI runs it on every pull request because it reads directories
+outside this package.

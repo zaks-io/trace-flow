@@ -1,0 +1,141 @@
+// Web: the Next.js dashboard, public site and docs, served from a Worker through OpenNext.
+
+model {
+
+  extend traceflow {
+
+    web = webapp 'Web' {
+      #read-path
+      summary 'Dashboard, public site and docs. Reads Convex directly, analytics through the Pipes API Worker and bodies through the Raw API Worker'
+      technology 'Next.js 16, React 19, OpenNext on Cloudflare Workers'
+      icon tech:nextjs
+      link https://github.com/zaks-io/trace-flow/tree/main/apps/web 'Source'
+
+      workerEntry = component 'Worker entry' {
+        summary 'Wraps the OpenNext handler with Sentry and Axiom logging, CSP protection and Markdown negotiation for public pages'
+        technology 'Cloudflare Worker'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/worker-entry.ts 'Source'
+      }
+
+      authGate = component 'Auth gate' {
+        summary 'Middleware that sets security headers and requires an Auth0 session with a usable ID token for /app routes'
+        technology 'Next.js middleware, Auth0 Next.js SDK'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/middleware.ts 'Source'
+      }
+
+      publicSite = component 'Public site and docs' {
+        summary 'Marketing home, /docs, legal pages, invitation and waitlist confirmation'
+        technology 'Next.js App Router'
+        link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/(public) 'Source'
+      }
+
+      traceViews = component 'Traces and requests' {
+        summary '/app/traces, /app/trace/[traceId] and /app/requests: trace lists, span trees and request detail'
+        technology 'React'
+        link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/traces 'Source'
+      }
+
+      usageViews = component 'Usage and operations dashboards' {
+        summary '/app, /app/operations and /app/pricing: cost, token and operation analytics'
+        technology 'React'
+        link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/operations 'Source'
+      }
+
+      agentViews = component 'Agent analytics dashboard' {
+        #agent-analytics #gated
+        summary '/app/agents: Agent Session usage, cost, tools, files and signals from the published snapshots'
+        technology 'React'
+        link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/agents 'Source'
+      }
+
+      settingsViews = component 'Settings and alerts' {
+        summary '/app/api-keys, /app/alerts and /app/settings/billing'
+        technology 'React'
+        link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/api-keys 'Source'
+      }
+
+      adminViews = component 'Admin console' {
+        summary '/app/admin: users, invitations and platform analytics for administrators'
+        technology 'React'
+        link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/admin 'Source'
+      }
+
+      analystSidebar = component 'Analyst Sidebar' {
+        summary 'Pro-only chat surface for the Trace Flow Analyst with Page Context References'
+        technology 'React, Convex React'
+        link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/components/analyst 'Source'
+      }
+
+      convexClient = component 'Convex client session' {
+        summary 'Server preloads with the Auth0 ID token, the browser ConvexReactClient and the /api/token refresh endpoint'
+        technology 'Convex React, Next.js route handler'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/hooks/useConvexAuthSession.ts 'Auth hook'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts '/api/token'
+      }
+
+      pipeClient = component 'Pipe query client' {
+        summary 'Caches Convex-issued read grants and calls Tinybird Pipes through the Pipes API Worker'
+        technology 'TypeScript'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/lib/tinybird.ts 'Source'
+      }
+
+      bodyClient = component 'Body client' {
+        summary 'Requests a Body Access Token and fetches /bodies/:requestId from the Raw API Worker'
+        technology 'TypeScript'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/lib/bodies.ts 'Source'
+      }
+
+      workerEntry -> authGate 'runs middleware'
+      authGate -> publicSite 'serves public routes'
+      authGate -> traceViews 'serves signed-in routes'
+      authGate -> usageViews 'serves signed-in routes'
+      authGate -> agentViews 'serves signed-in routes'
+      authGate -> settingsViews 'serves signed-in routes'
+      authGate -> adminViews 'serves admin routes'
+      traceViews -> pipeClient 'queries trace pipes'
+      traceViews -> bodyClient 'loads request and response bodies'
+      usageViews -> pipeClient 'queries usage pipes'
+      agentViews -> pipeClient 'queries agent pipes'
+      traceViews -> convexClient 'reads alerts and API key metadata'
+      settingsViews -> convexClient 'manages keys, alerts and billing'
+      adminViews -> convexClient 'manages users and invitations'
+      analystSidebar -> convexClient 'sends messages and streams replies'
+      pipeClient -> convexClient 'requests read grants'
+      bodyClient -> convexClient 'requests Body Access Tokens'
+    }
+  }
+
+  user -> traceflow.web.workerEntry 'uses the dashboard and docs' {
+    technology 'HTTPS, browser'
+  }
+  traceflow.web.authGate -> auth0 'signs users in and refreshes sessions' {
+    technology 'OIDC'
+  }
+  traceflow.web.convexClient -> traceflow.convex 'runs authenticated queries, mutations and actions' {
+    technology 'Convex client over WebSocket and HTTPS'
+  }
+  traceflow.web.analystSidebar -> traceflow.convex.analyst 'asks the Analyst'
+  traceflow.web.settingsViews -> traceflow.convex.billing 'opens Stripe checkout and billing portal'
+  traceflow.web.pipeClient -> traceflow.convex.readGrants 'obtains a scoped Pipes grant'
+  traceflow.web.bodyClient -> traceflow.convex.bodyAccess 'obtains a Body Access Token'
+  traceflow.web.pipeClient -> traceflow.pipesApi.router 'runs Tinybird Pipe queries with the grant' {
+    #read-path
+    technology 'HTTPS GET /v0/pipes/*'
+  }
+  traceflow.web.bodyClient -> traceflow.rawApi.router 'fetches a Body Object' {
+    #read-path
+    technology 'HTTPS GET /bodies/:requestId'
+  }
+  traceflow.web.workerEntry -> workersAi 'converts public HTML to Markdown for agents' {
+    technology 'Workers AI binding'
+  }
+  traceflow.web.workerEntry -> sentry 'reports errors and traces'
+  traceflow.web.workerEntry -> axiom 'ships logs and traces'
+
+  workersAi = external 'Workers AI' {
+    summary 'Cloudflare inference binding used by Web for HTML-to-Markdown responses'
+    style {
+      icon tech:cloudflare
+    }
+  }
+}

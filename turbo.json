@@ -62,6 +62,10 @@
     "test": {
       "dependsOn": ["transit"]
     },
+    "@trace-flow/architecture#test": {
+      "dependsOn": ["transit"],
+      "cache": false
+    },
     "test:watch": {
       "cache": false,
       "persistent": true
