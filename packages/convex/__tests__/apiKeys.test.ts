@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
+import { getFunctionName } from 'convex/server';
+import { analyticsKeyId } from '@trace-flow/utils';
 
 const authMocks = vi.hoisted(() => ({
   requireAuthenticated: vi.fn(),
@@ -26,7 +28,15 @@ vi.mock('../auth/actionUser', () => ({
   requireEnabledActionUser: authMocks.requireEnabledActionUser,
 }));
 
-import { canAccessApiKey, list, listAnalytics, listForUser, remove, update } from '../apiKeys';
+import {
+  API_KEY_ERASURE_SECOND_PASS_MS,
+  canAccessApiKey,
+  list,
+  listAnalytics,
+  listForUser,
+  remove,
+  update,
+} from '../apiKeys';
 
 // ---------------------------------------------------------------------------
 // apiKeys.ts handler logic tests
@@ -383,6 +393,33 @@ describe('apiKeys.remove handler logic', () => {
         throw new Error('You do not have permission to delete this API key');
       }
     }).toThrow('You do not have permission to delete this API key');
+  });
+
+  it('deletes the owned key and erases its analytics now and after in-flight spans land', async () => {
+    const user = makeUser();
+    const apiKey = makeApiKey({ userId: user._id });
+    authMocks.requireActiveOrganizationMembership.mockResolvedValue({ user, orgId: user.orgId });
+    const ctx = makeCtx();
+    ctx.db.get = vi.fn().mockResolvedValue(apiKey);
+
+    await (
+      remove as unknown as {
+        _handler: (context: unknown, args: { id: string }) => Promise<unknown>;
+      }
+    )._handler(ctx, { id: apiKey._id });
+
+    expect(ctx._dbDelete).toHaveBeenCalledWith('key_id');
+    const erasure = { analyticsKeyId: await analyticsKeyId(apiKey.key) };
+    expect(
+      ctx._schedulerRunAfter.mock.calls.map(([delay, fn, args]) => [
+        delay,
+        getFunctionName(fn),
+        args,
+      ]),
+    ).toEqual([
+      [0, 'integrations/tinybird:deleteApiKeyTraces', erasure],
+      [API_KEY_ERASURE_SECOND_PASS_MS, 'integrations/tinybird:deleteApiKeyTraces', erasure],
+    ]);
   });
 
   it('deletes the owned key', async () => {

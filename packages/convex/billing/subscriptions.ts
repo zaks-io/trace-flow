@@ -12,6 +12,7 @@ import { requireAuthenticated } from '../auth/auth';
 import {
   getCurrentEnabledUser,
   getActiveOrganizationMembership,
+  isLiveOrganization,
   requireOrganizationOwner,
 } from '../auth/userHelpers';
 import { internal } from '../_generated/api';
@@ -376,6 +377,10 @@ export const reserveAutoTopup = internalMutation({
     ctx,
     args,
   ): Promise<{ ok: true; idempotencyKey: string } | { ok: false; reason: string }> => {
+    // Checked here, right before Stripe is charged, so a top-up queued before deletion began stops.
+    if (!isLiveOrganization(await ctx.db.get(args.orgId))) {
+      return { ok: false, reason: 'organization_deleting' };
+    }
     const subscription = await getSubscriptionByOrgId(mutationReadCtx(ctx), args.orgId);
     if (!subscription) return { ok: false, reason: 'subscription_not_found' };
     if (subscription.tier !== 'pro') return { ok: false, reason: 'not_pro' };
@@ -665,6 +670,19 @@ export const creditAddonPurchase = internalMutation({
       )
       .first();
     if (existing) return;
+
+    const organization = await ctx.db.get(args.orgId);
+    if (!organization) throw new Error('Organization not found');
+    // Organization deletion has already swept this organization's purchases, so a paid invoice that
+    // arrives during deletion must not record a new one. The log names the payment to refund.
+    if (!isLiveOrganization(organization)) {
+      console.warn('Skipped an add-on purchase for an organization that is being deleted', {
+        orgId: args.orgId,
+        stripePaymentIntentId: args.stripePaymentIntentId,
+        stripeInvoiceId: args.stripeInvoiceId,
+      });
+      return;
+    }
 
     const subscription = await getSubscriptionByOrgId(mutationReadCtx(ctx), args.orgId);
     if (!subscription) throw new Error('Subscription not found');

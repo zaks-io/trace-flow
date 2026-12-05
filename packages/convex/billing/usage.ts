@@ -3,6 +3,7 @@ import { v } from 'convex/values';
 import { internal } from '../_generated/api';
 import { TIER_CONFIG } from '@trace-flow/types';
 import { getSubscriptionByOrgId, mutationReadCtx } from './currentPeriod';
+import { isLiveOrganization } from '../auth/userHelpers';
 
 export const recordUsage = internalMutation({
   args: {
@@ -22,6 +23,10 @@ export const recordUsage = internalMutation({
     ) {
       throw new Error('Invalid usage snapshot');
     }
+    const organization = await ctx.db.get(args.orgId);
+    if (!organization) throw new Error('Organization not found');
+    // Organization deletion sweeps usage, so a snapshot that arrives during or after it is dropped.
+    if (!isLiveOrganization(organization)) return;
     const existing = await ctx.db
       .query('usage')
       .withIndex('by_org_id_period', (q) =>
@@ -58,6 +63,7 @@ export const checkAutoTopup = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    if (!isLiveOrganization(await ctx.db.get(args.orgId))) return;
     const subscription = await getSubscriptionByOrgId(mutationReadCtx(ctx), args.orgId);
     if (!subscription) return;
     if (subscription.tier !== 'pro') return;

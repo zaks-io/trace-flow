@@ -1,6 +1,7 @@
 import {
   Agent,
   abortStream,
+  createThread,
   listStreams,
   listUIMessages,
   saveMessage,
@@ -64,12 +65,6 @@ const pageContextReferenceValidator = v.object({
   filters: v.optional(v.record(v.string(), v.union(v.string(), v.number(), v.boolean(), v.null()))),
 });
 
-const bootstrapAgent = new Agent(components.agent, {
-  name: 'Trace Flow Analyst',
-  languageModel: createAnalystLanguageModel('bootstrap', { requireKey: false }),
-  instructions: BASE_ANALYST_INSTRUCTIONS,
-});
-
 export function buildAnalystThreadTitle(prompt: string): string {
   const title = prompt.replace(/\s+/g, ' ').trim();
   if (!title) return 'New analyst conversation';
@@ -105,17 +100,14 @@ ${agentAnalyticsInstructions}
 Resolve these references through tools before making data claims.`;
 }
 
-function createAnalystLanguageModel(
-  analystThreadId: string,
-  options: { requireKey: boolean } = { requireKey: true },
-) {
+function createAnalystLanguageModel(analystThreadId: string) {
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey && options.requireKey) {
+  if (!apiKey) {
     throw new Error('OPENROUTER_API_KEY environment variable is not set');
   }
 
   const openrouter = createOpenRouter({
-    apiKey: apiKey ?? 'missing-openrouter-key',
+    apiKey,
     appName: 'Trace Flow Analyst',
     appUrl: 'https://traceflow.dev',
   });
@@ -301,13 +293,7 @@ function watchAnalystStopRequest(
       await sleep(ANALYST_STOP_POLL_MS);
       if (closed || args.controller.signal.aborted) return;
 
-      const stopRequestedAt = await ctx
-        .runQuery(internal.analyst.getThreadStopRequestedAtForAction, {
-          threadId: args.threadId,
-          userId: args.userId,
-        })
-        .catch(() => null);
-      if (typeof stopRequestedAt === 'number' && stopRequestedAt >= args.baselineAt) {
+      if (await shouldStopAnalystRun(ctx, args).catch(() => false)) {
         args.controller.abort(ANALYST_STOP_REASON);
         return;
       }
@@ -323,19 +309,19 @@ function watchAnalystStopRequest(
   };
 }
 
-async function shouldStopAnalystRun(
+function shouldStopAnalystRun(
   ctx: ActionCtx,
   args: {
     threadId: Id<'analystThreads'>;
     userId: Id<'users'>;
     baselineAt: number;
   },
-) {
-  const stopRequestedAt = await ctx.runQuery(internal.analyst.getThreadStopRequestedAtForAction, {
+): Promise<boolean> {
+  return ctx.runQuery(internal.analyst.shouldStopAnalystRunForAction, {
     threadId: args.threadId,
     userId: args.userId,
+    baselineAt: args.baselineAt,
   });
-  return typeof stopRequestedAt === 'number' && stopRequestedAt >= args.baselineAt;
 }
 
 export const listThreads = query({
@@ -477,14 +463,9 @@ export const sendMessage = action({
       await requireAnalystProEntitlement(ctx, existing.orgId);
       analystThread = existing;
     } else {
-      const { threadId: agentThreadId } = await bootstrapAgent.createThread(ctx, {
-        userId: user._id,
-        title: buildAnalystThreadTitle(prompt),
-      });
       const threadId = await ctx.runMutation(internal.analyst.insertThread, {
         creatorUserId: user._id,
         orgId: user.orgId,
-        agentThreadId,
         title: buildAnalystThreadTitle(prompt),
         now: Date.now(),
       });
@@ -714,14 +695,20 @@ export const getOwnedThreadForAction = internalQuery({
   handler: async (ctx, args) => getOwnedThread(ctx, args.userId, args.threadId),
 });
 
-export const getThreadStopRequestedAtForAction = internalQuery({
+// A run also stops once the thread is no longer the user's to write to: organization deletion,
+// an ended membership or a closed thread. Otherwise it could keep saving messages that deletion
+// has already swept.
+export const shouldStopAnalystRunForAction = internalQuery({
   args: {
     threadId: v.id('analystThreads'),
     userId: v.id('users'),
+    baselineAt: v.number(),
   },
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const thread = await getOwnedThread(ctx, args.userId, args.threadId);
-    return thread?.stopRequestedAt ?? null;
+    if (!thread) return true;
+    return thread.stopRequestedAt !== undefined && thread.stopRequestedAt >= args.baselineAt;
   },
 });
 
@@ -743,7 +730,6 @@ export const insertThread = internalMutation({
   args: {
     creatorUserId: v.id('users'),
     orgId: v.id('organizations'),
-    agentThreadId: v.string(),
     title: v.string(),
     now: v.number(),
   },
@@ -752,10 +738,16 @@ export const insertThread = internalMutation({
     if (active?.orgId !== args.orgId) {
       throw new Error('Active organization membership required');
     }
+    // Created in the same transaction as the row that points at it, so organization deletion
+    // always finds the conversation.
+    const agentThreadId = await createThread(ctx, components.agent, {
+      userId: args.creatorUserId,
+      title: args.title,
+    });
     return ctx.db.insert('analystThreads', {
       creatorUserId: args.creatorUserId,
       orgId: args.orgId,
-      agentThreadId: args.agentThreadId,
+      agentThreadId,
       title: args.title,
       status: 'active',
       updatedAt: args.now,

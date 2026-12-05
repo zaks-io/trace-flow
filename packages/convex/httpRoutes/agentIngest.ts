@@ -97,6 +97,11 @@ export function registerAgentIngestRoutes(app: HonoWithConvex<ActionCtx>): void 
       userId,
       collectorId: body.collectorId,
     });
+    if (!results) {
+      logger.warn('convex.agent_claim_org_not_found');
+      await logger.flush();
+      return c.json({ error: 'Organization not found' }, 404);
+    }
 
     const conflicts = results.filter((r) => r.status === 'conflict').length;
     logger.info('convex.agent_sessions_claimed', {

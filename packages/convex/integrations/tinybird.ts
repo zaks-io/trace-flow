@@ -231,8 +231,10 @@ export async function joinAnalyticsKeyIds(apiKeys: { key: string }[]): Promise<s
 export const LLM_API_KEY_DATASOURCES = [
   'otel_trace_spans',
   'otel_genai_spans',
+  'trace_filter_options',
   'llm_request_facts',
   'llm_execution_accounts',
+  'llm_execution_account_plans',
   'llm_usage_hourly',
   'llm_usage_daily',
   'llm_usage_monthly',
@@ -268,32 +270,31 @@ export interface TinybirdDeleteStatement {
 
 export type TinybirdDeleteOutcome = 'deleted';
 
+/** Statements that delete the LLM trace rows of the given API keys, by analytics key id. */
+export function buildApiKeyTraceDeleteConditions(
+  analyticsKeyIds: string[],
+): TinybirdDeleteStatement[] {
+  const validIds = sanitizeAnalyticsKeyIds(analyticsKeyIds);
+  if (validIds.length === 0) return [];
+  const analyticsKeyIdsInClause = validIds.map(sqlStringLiteral).join(',');
+  return LLM_API_KEY_DATASOURCES.map((datasource) => ({
+    datasource,
+    condition: `${NORMALIZED_API_KEY_SQL} IN (${analyticsKeyIdsInClause})`,
+  }));
+}
+
 export function buildOrgTraceDeleteConditions(params: {
   analyticsKeyIds: string[];
   orgId: string;
 }): TinybirdDeleteStatement[] {
-  const validIds = sanitizeAnalyticsKeyIds(params.analyticsKeyIds);
-  const statements: TinybirdDeleteStatement[] = [];
-
-  if (validIds.length > 0) {
-    const analyticsKeyIdsInClause = validIds.map(sqlStringLiteral).join(',');
-    statements.push(
-      ...LLM_API_KEY_DATASOURCES.map((datasource) => ({
-        datasource,
-        condition: `${NORMALIZED_API_KEY_SQL} IN (${analyticsKeyIdsInClause})`,
-      })),
-    );
-  }
-
   const orgIdLiteral = sqlStringLiteral(params.orgId);
-  statements.push(
+  return [
+    ...buildApiKeyTraceDeleteConditions(params.analyticsKeyIds),
     ...AGENT_ORG_DATASOURCES.map((datasource) => ({
       datasource,
       condition: `OrgId = ${orgIdLiteral}`,
     })),
-  );
-
-  return statements;
+  ];
 }
 
 export async function deleteOrgTraceStatement(
@@ -377,6 +378,42 @@ export const generateTokenInternal = internalAction({
     }),
 });
 
+type TinybirdDeleteResults = Record<string, { success: boolean; error?: string }>;
+
+const TINYBIRD_DELETE_BUDGET_MS = 5 * 60_000;
+const TINYBIRD_DELETE_CONCURRENCY = 4;
+
+/** Runs the statements a few at a time and reports each datasource's result. */
+async function runTraceDeleteStatements(
+  statements: TinybirdDeleteStatement[],
+): Promise<TinybirdDeleteResults> {
+  const results: TinybirdDeleteResults = {};
+  const deadlineAt = Date.now() + TINYBIRD_DELETE_BUDGET_MS;
+  for (let offset = 0; offset < statements.length; offset += TINYBIRD_DELETE_CONCURRENCY) {
+    await Promise.all(
+      statements.slice(offset, offset + TINYBIRD_DELETE_CONCURRENCY).map(async (statement) => {
+        const { datasource } = statement;
+        try {
+          if (Date.now() >= deadlineAt) throw new Error('Analytics deletion deadline exceeded');
+          await deleteOrgTraceStatement(statement, deadlineAt);
+          results[datasource] = { success: true };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Unknown Tinybird deletion failure';
+          results[datasource] = { success: false, error: message };
+          console.error(`Failed to delete traces for ${datasource}:`, message);
+        }
+      }),
+    );
+  }
+  return results;
+}
+
+function failedDatasources(results: TinybirdDeleteResults): string[] {
+  return Object.entries(results)
+    .filter(([, result]) => !result.success)
+    .map(([name]) => name);
+}
+
 /**
  * Deletes all trace data for an organization across Tinybird datasources.
  * LLM traces are API-key scoped; agent analytics rows are org scoped and must
@@ -401,35 +438,44 @@ export const deleteOrgTraces = internalAction({
     const analyticsKeyIds = await Promise.all(
       apiKeys.map((apiKey: { key: string }) => analyticsKeyId(apiKey.key)),
     );
-    const statements = buildOrgTraceDeleteConditions({ analyticsKeyIds, orgId: args.orgId });
-
-    const results: Record<string, { success: boolean; error?: string }> = {};
-
-    const deadlineAt = Date.now() + 5 * 60_000;
-    for (let offset = 0; offset < statements.length; offset += 4) {
-      await Promise.all(
-        statements.slice(offset, offset + 4).map(async (statement) => {
-          const { datasource } = statement;
-          try {
-            if (Date.now() >= deadlineAt)
-              throw new Error('Organization analytics deletion deadline exceeded');
-            await deleteOrgTraceStatement(statement, deadlineAt);
-            results[datasource] = { success: true };
-          } catch (err) {
-            const message =
-              err instanceof Error ? err.message : 'Unknown Tinybird deletion failure';
-            results[datasource] = { success: false, error: message };
-            console.error(`Failed to delete traces for ${datasource}:`, message);
-          }
-        }),
-      );
-    }
-
-    const failed = Object.entries(results)
-      .filter(([, result]) => !result.success)
-      .map(([name]) => name);
+    const results = await runTraceDeleteStatements(
+      buildOrgTraceDeleteConditions({ analyticsKeyIds, orgId: args.orgId }),
+    );
+    const failed = failedDatasources(results);
     if (failed.length > 0)
       throw new Error(`Organization analytics deletion incomplete: ${failed.join(', ')}`);
     return { deleted: true as const, results };
+  },
+});
+
+// Convex runs a scheduled action at most once, so a failed erasure schedules its own retry,
+// waiting 1, 2, 4 and 8 minutes. Each run repeats every delete, which is safe because a delete
+// that finds no rows succeeds.
+const API_KEY_ERASURE_ATTEMPTS = 5;
+const API_KEY_ERASURE_RETRY_BASE_MS = 60_000;
+
+/** Deletes a removed API key's LLM trace rows, retrying until they are gone or attempts run out. */
+export const deleteApiKeyTraces = internalAction({
+  args: { analyticsKeyId: v.string(), attempt: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const attempt = args.attempt ?? 1;
+    const statements = buildApiKeyTraceDeleteConditions([args.analyticsKeyId]);
+    if (statements.length === 0) throw new Error('Invalid analytics key id');
+    const failed = failedDatasources(await runTraceDeleteStatements(statements));
+    if (failed.length === 0) return null;
+
+    console.error(
+      `API key analytics erasure failed on attempt ${attempt} of ${API_KEY_ERASURE_ATTEMPTS}`,
+      { failed },
+    );
+    if (attempt < API_KEY_ERASURE_ATTEMPTS) {
+      await ctx.scheduler.runAfter(
+        API_KEY_ERASURE_RETRY_BASE_MS * 2 ** (attempt - 1),
+        internal.integrations.tinybird.deleteApiKeyTraces,
+        { analyticsKeyId: args.analyticsKeyId, attempt: attempt + 1 },
+      );
+    }
+    throw new Error(`API key analytics erasure incomplete: ${failed.join(', ')}`);
   },
 });
