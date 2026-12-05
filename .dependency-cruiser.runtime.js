@@ -3,12 +3,20 @@ import sourceConfig, { TEST_CODE } from './.dependency-cruiser.js';
 const WORKER_ENTRY = '^apps/[^/]+/src/index[.]ts$';
 
 /**
- * Rules about what a bundle loads. They read the graph without type-only imports, which load
- * nothing at runtime.
+ * Rules about runtime cycles and what a bundle loads. They read the graph without type-only
+ * imports, which load nothing at runtime.
  * @type {import('dependency-cruiser').IConfiguration}
  */
 export default {
   forbidden: [
+    {
+      name: 'no-runtime-cycle',
+      comment:
+        'Modules that import each other at runtime can read each other before initialization. Move the shared code into a module both import.',
+      severity: 'error',
+      from: {},
+      to: { circular: true },
+    },
     {
       name: 'pipes-api-no-body-crypto',
       comment:

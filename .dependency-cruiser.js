@@ -1,21 +1,13 @@
 export const TEST_CODE =
-  '(^|/)__tests__/|[.](test|spec)[.]tsx?$|(^|/)vitest[.]config[.]ts$|^fixtures/';
+  '(^|/)(__tests__|fixtures)/|[.](test|spec)[.]tsx?$|(^|/)vitest[.]config[.]ts$';
 
 /**
  * Source rules, read with type-only imports included. `.dependency-cruiser.runtime.js` holds the
- * rules about what a bundle loads.
+ * rules about runtime cycles and what a bundle loads.
  * @type {import('dependency-cruiser').IConfiguration}
  */
 export default {
   forbidden: [
-    {
-      name: 'no-runtime-cycle',
-      comment:
-        'Modules that import each other at runtime can read each other before initialization. Move the shared code into a module both import.',
-      severity: 'error',
-      from: {},
-      to: { circular: true, viaOnly: { dependencyTypesNot: ['type-only'] } },
-    },
     {
       name: 'no-type-cycle',
       comment:
