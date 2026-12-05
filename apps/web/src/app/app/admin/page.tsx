@@ -437,7 +437,7 @@ function DangerZone() {
               .join(', ');
       const convex = r.convexDeleted;
       setResult(
-        `Tinybird: ${tinybirdSummary}. Convex: ${convex.apiKeys} keys, ${convex.usage} usage, ${convex.addonPurchases} addons, ${convex.membersRemoved} members, ${convex.invites} invites, ${convex.alerts} alerts, ${convex.mcpSessions} sessions, ${convex.mcpRefreshTokens} tokens, ${convex.collectorCredentials} Collector Credentials, ${convex.analystUsage} Analyst usage rows, ${convex.agentSessionOwners} Agent Session owners. Stripe: ${r.stripeCanceled ? 'canceled' : 'n/a'}. Analyst conversations: ${r.analystErasureAt === null ? 'none' : `erasure scheduled for ${new Date(r.analystErasureAt).toLocaleString()}, after which the organization is marked deleted`}`,
+        `Tinybird: ${tinybirdSummary}. Convex: ${convex.apiKeys} keys, ${convex.usage} usage, ${convex.addonPurchases} addons, ${convex.membersRemoved} members, ${convex.invites} invites, ${convex.alerts} alerts, ${convex.mcpSessions} sessions, ${convex.mcpRefreshTokens} tokens, ${convex.collectorCredentials} Collector Credentials, ${convex.analystUsage} Analyst usage rows, ${convex.agentSessionOwners} Agent Session owners. Stripe: ${r.stripeCanceled ? 'canceled' : 'n/a'}. Analyst conversations: ${r.analystErasureAt === null ? 'none' : `erasure scheduled for ${new Date(r.analystErasureAt).toLocaleString()}; the organization is marked deleted once it succeeds, and a failed erasure needs this deletion run again`}`,
       );
       setStatus('success');
       setSelectedOrgId('');
