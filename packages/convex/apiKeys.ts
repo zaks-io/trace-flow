@@ -1,5 +1,6 @@
 import { mutation, query, internalQuery, type QueryCtx } from './_generated/server';
 import { v } from 'convex/values';
+import { internal } from './_generated/api';
 import { requireAuthenticated } from './auth/auth';
 import {
   getActiveOrganizationMembership,
@@ -11,6 +12,11 @@ import { apiKeyPermissionValidator, type ApiKeyPermission } from './apiKeyPermis
 import { rateLimiter } from './rateLimits';
 import { analyticsKeyId } from '@trace-flow/utils';
 import type { Doc } from './_generated/dataModel';
+
+// Removing a key erases its analytics. The Proxy honors a key's grant for 30 seconds and the
+// trace batcher flushes stale spans within an hour, so a second pass erases spans that were
+// still in flight when the key was removed.
+export const API_KEY_ERASURE_SECOND_PASS_MS = 60 * 60_000;
 
 export function canAccessApiKey(
   user: Pick<Doc<'users'>, '_id' | 'orgId'>,
@@ -160,6 +166,14 @@ export const remove = mutation({
     }
 
     await ctx.db.delete(args.id);
+    const erasure = { analyticsKeyId: await analyticsKeyId(apiKey.key) };
+    await ctx.scheduler.runAfter(0, internal.integrations.tinybird.deleteApiKeyTraces, erasure);
+    await ctx.scheduler.runAfter(
+      API_KEY_ERASURE_SECOND_PASS_MS,
+      internal.integrations.tinybird.deleteApiKeyTraces,
+      erasure,
+    );
+    return null;
   },
 });
 

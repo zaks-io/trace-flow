@@ -110,7 +110,8 @@ export default defineSchema({
   })
     .index('by_creator_updated', ['creatorUserId', 'updatedAt'])
     .index('by_creator_status_updated', ['creatorUserId', 'status', 'updatedAt'])
-    .index('by_agent_thread_id', ['agentThreadId']),
+    .index('by_agent_thread_id', ['agentThreadId'])
+    .index('by_org_id', ['orgId']),
 
   // Analyst LLM usage accumulates at write time. The legacy 'pi' variant remains
   // valid until production documents are cleared with approval.

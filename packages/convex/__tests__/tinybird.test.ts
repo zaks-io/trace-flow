@@ -78,13 +78,24 @@ function readPipe(resource: string): string {
   return readFileSync(new URL(`../../../pipes/${resource}.pipe`, import.meta.url), 'utf8');
 }
 
-function readAgentOrgDatasources(): string[] {
-  const datasourceDir = new URL('../../../datasources/', import.meta.url);
+const datasourceDir = new URL('../../../datasources/', import.meta.url);
+
+function readDatasources(): string[] {
   return readdirSync(datasourceDir)
-    .filter((file) => file.startsWith('agent_') && file.endsWith('.datasource'))
-    .filter((file) => /\bOrgId\b/.test(readFileSync(new URL(file, datasourceDir), 'utf8')))
+    .filter((file) => file.endsWith('.datasource'))
     .map((file) => file.replace(/\.datasource$/, ''))
     .sort();
+}
+
+function datasourceHasColumn(datasource: string, column: string): boolean {
+  const definition = readFileSync(new URL(`${datasource}.datasource`, datasourceDir), 'utf8');
+  return new RegExp(`^\\s+\`${column}\``, 'm').test(definition);
+}
+
+function readAgentOrgDatasources(): string[] {
+  return readDatasources().filter(
+    (datasource) => datasource.startsWith('agent_') && datasourceHasColumn(datasource, 'OrgId'),
+  );
 }
 
 describe('Tinybird web read token scopes', () => {
@@ -206,6 +217,19 @@ describe('Tinybird MCP read token scopes', () => {
 describe('Tinybird org deletion SQL', () => {
   it('covers every org-scoped agent datasource', () => {
     expect([...AGENT_ORG_DATASOURCES].sort()).toEqual(readAgentOrgDatasources());
+  });
+
+  it('covers every datasource keyed by API key', () => {
+    const apiKeyDatasources = readDatasources().filter(
+      (datasource) => !datasource.startsWith('agent_') && datasourceHasColumn(datasource, 'ApiKey'),
+    );
+    expect([...LLM_API_KEY_DATASOURCES].sort()).toEqual(apiKeyDatasources);
+  });
+
+  it('deletes from every datasource in the workspace', () => {
+    expect([...LLM_API_KEY_DATASOURCES, ...AGENT_ORG_DATASOURCES].sort()).toEqual(
+      readDatasources(),
+    );
   });
 
   it('deletes both API-key scoped LLM rows and org-scoped agent rows', () => {

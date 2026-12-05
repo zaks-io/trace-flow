@@ -1,6 +1,7 @@
 import { internalMutation } from './_generated/server';
 import { v } from 'convex/values';
 import type { Id } from './_generated/dataModel';
+import { isLiveOrganization } from './auth/userHelpers';
 
 // First-writer ownership for an Agent Session within an Organization. The claim
 // exists only to protect ingestion ownership and dedupe — it is not a sharing or
@@ -33,6 +34,8 @@ export function decideClaim(existingUserId: string | null, userId: string): Clai
  * request is deduped so we never attempt two inserts for one key in one transaction.
  *
  * Returns one result per DISTINCT input `session_pk`; the caller maps statuses back by `sessionPk`.
+ * Returns null when the organization is gone or being deleted. The route checks that before calling,
+ * but only this transaction conflicts with deletion starting, so a claim cannot outlive its sweep.
  */
 export const claimSessionsBatch = internalMutation({
   args: {
@@ -41,14 +44,18 @@ export const claimSessionsBatch = internalMutation({
     userId: v.id('users'),
     collectorId: v.string(),
   },
-  returns: v.array(
-    v.object({
-      sessionPk: v.string(),
-      status: claimStatusValidator,
-      ownerUserId: v.id('users'),
-    }),
+  returns: v.union(
+    v.null(),
+    v.array(
+      v.object({
+        sessionPk: v.string(),
+        status: claimStatusValidator,
+        ownerUserId: v.id('users'),
+      }),
+    ),
   ),
   handler: async (ctx, args) => {
+    if (!isLiveOrganization(await ctx.db.get(args.orgId))) return null;
     const now = Date.now();
     const results: { sessionPk: string; status: ClaimStatus; ownerUserId: Id<'users'> }[] = [];
     // Dedup within the request: the same session can appear across multiple files/cursors in one

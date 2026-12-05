@@ -6,7 +6,7 @@ import {
   type ActionCtx,
   type MutationCtx,
 } from '../_generated/server';
-import { v } from 'convex/values';
+import { v, type Infer } from 'convex/values';
 import { requireAdmin } from '../auth/users';
 import { requireAuthenticated } from '../auth/auth';
 import { internal } from '../_generated/api';
@@ -271,6 +271,38 @@ export const forceActivateAndVerify = action({
 
 // --- Org Deletion ---
 
+const deleteCountsValidator = v.object({
+  apiKeys: v.number(),
+  collectorCredentials: v.number(),
+  usage: v.number(),
+  addonPurchases: v.number(),
+  membersRemoved: v.number(),
+  invites: v.number(),
+  alerts: v.number(),
+  mcpSessions: v.number(),
+  mcpRefreshTokens: v.number(),
+  analystUsage: v.number(),
+  agentSessionOwners: v.number(),
+});
+
+type DeleteCounts = Infer<typeof deleteCountsValidator>;
+
+function emptyDeleteCounts(): DeleteCounts {
+  return {
+    apiKeys: 0,
+    collectorCredentials: 0,
+    usage: 0,
+    addonPurchases: 0,
+    membersRemoved: 0,
+    invites: 0,
+    alerts: 0,
+    mcpSessions: 0,
+    mcpRefreshTokens: 0,
+    analystUsage: 0,
+    agentSessionOwners: 0,
+  };
+}
+
 const deleteResultValidator = v.object({
   tinybirdResults: v.union(
     v.object({ deleted: v.literal(false), reason: v.string() }),
@@ -282,18 +314,11 @@ const deleteResultValidator = v.object({
       ),
     }),
   ),
-  convexDeleted: v.object({
-    apiKeys: v.number(),
-    collectorCredentials: v.number(),
-    usage: v.number(),
-    addonPurchases: v.number(),
-    membersRemoved: v.number(),
-    invites: v.number(),
-    alerts: v.number(),
-    mcpSessions: v.number(),
-    mcpRefreshTokens: v.number(),
-  }),
+  convexDeleted: deleteCountsValidator,
   stripeCanceled: v.boolean(),
+  // When Analyst conversations are erased and the organization is finalized, or null when it
+  // had none and was finalized immediately.
+  analystErasureAt: v.union(v.null(), v.number()),
 });
 
 export const deleteOrgData = action({
@@ -315,18 +340,9 @@ export const deleteOrgDataScheduled = internalAction({
       const empty = { deleted: false as const, reason: 'Organization already deleted' };
       return {
         tinybirdResults: empty,
-        convexDeleted: {
-          apiKeys: 0,
-          collectorCredentials: 0,
-          usage: 0,
-          addonPurchases: 0,
-          membersRemoved: 0,
-          invites: 0,
-          alerts: 0,
-          mcpSessions: 0,
-          mcpRefreshTokens: 0,
-        },
+        convexDeleted: emptyDeleteCounts(),
         stripeCanceled: false,
+        analystErasureAt: null,
       };
     }
     return await deleteOrgDataImpl(ctx, args.orgId);
@@ -346,25 +362,7 @@ async function deleteOrgDataImpl(ctx: ActionCtx, orgId: Id<'organizations'>) {
   });
 
   // 2. Delete Convex records in paginated batches to stay under mutation limits
-  const convexDeleted = {
-    apiKeys: 0,
-    collectorCredentials: 0,
-    usage: 0,
-    addonPurchases: 0,
-    membersRemoved: 0,
-    invites: 0,
-    alerts: 0,
-    mcpSessions: 0,
-    mcpRefreshTokens: 0,
-  };
-  let hasMore = true;
-  while (hasMore) {
-    const batch = await ctx.runMutation(internal.admin.admin.deleteOrgRecordsBatch, { orgId });
-    for (const key of Object.keys(convexDeleted) as (keyof typeof convexDeleted)[]) {
-      convexDeleted[key] += batch.counts[key];
-    }
-    hasMore = batch.hasMore;
-  }
+  const convexDeleted = await sweepOrgRecords(ctx, orgId);
 
   // 3. Cancel Stripe subscription if active
   let stripeCanceled = false;
@@ -379,23 +377,41 @@ async function deleteOrgDataImpl(ctx: ActionCtx, orgId: Id<'organizations'>) {
     }
   }
 
-  // 4. Delete subscription and mark org as deleted
-  await ctx.runMutation(internal.admin.admin.finalizeOrgDeletion, { orgId });
+  // 4. Analyst conversations are erased once no answer can still write to them, and that erasure
+  // finalizes the organization. Without any, delete the subscription and mark the org deleted now.
+  const analystErasureAt = await ctx.runMutation(
+    internal.admin.analystErasure.scheduleAnalystErasure,
+    { orgId },
+  );
+  if (analystErasureAt === null) await finalizeSweptOrgDeletion(ctx, orgId);
 
-  return { tinybirdResults, convexDeleted, stripeCanceled };
+  return { tinybirdResults, convexDeleted, stripeCanceled, analystErasureAt };
 }
 
-const deleteBatchCountsValidator = v.object({
-  apiKeys: v.number(),
-  collectorCredentials: v.number(),
-  usage: v.number(),
-  addonPurchases: v.number(),
-  membersRemoved: v.number(),
-  invites: v.number(),
-  alerts: v.number(),
-  mcpSessions: v.number(),
-  mcpRefreshTokens: v.number(),
-});
+async function sweepOrgRecords(ctx: ActionCtx, orgId: Id<'organizations'>): Promise<DeleteCounts> {
+  const deleted = emptyDeleteCounts();
+  let hasMore = true;
+  while (hasMore) {
+    const batch = await ctx.runMutation(internal.admin.admin.deleteOrgRecordsBatch, { orgId });
+    for (const key of Object.keys(deleted) as (keyof DeleteCounts)[]) {
+      deleted[key] += batch.counts[key];
+    }
+    hasMore = batch.hasMore;
+  }
+  return deleted;
+}
+
+/**
+ * Sweeps records written since the main sweep, such as a usage sync or billing webhook that landed
+ * while Analyst erasure waited, then deletes the subscription and marks the organization deleted.
+ */
+export async function finalizeSweptOrgDeletion(
+  ctx: ActionCtx,
+  orgId: Id<'organizations'>,
+): Promise<void> {
+  await sweepOrgRecords(ctx, orgId);
+  await ctx.runMutation(internal.admin.admin.finalizeOrgDeletion, { orgId });
+}
 
 const PAGE_SIZE = 500;
 
@@ -424,23 +440,16 @@ export const beginOrgDeletion = internalMutation({
 export const deleteOrgRecordsBatch = internalMutation({
   args: { orgId: v.id('organizations') },
   returns: v.object({
-    counts: deleteBatchCountsValidator,
+    counts: deleteCountsValidator,
     hasMore: v.boolean(),
   }),
   handler: async (ctx, args) => {
-    const counts = {
-      apiKeys: 0,
-      collectorCredentials: 0,
-      usage: 0,
-      addonPurchases: 0,
-      membersRemoved: 0,
-      invites: 0,
-      alerts: 0,
-      mcpSessions: 0,
-      mcpRefreshTokens: 0,
-    };
+    const counts = emptyDeleteCounts();
     let ops = 0;
 
+    // Another deletion run finalized the organization after its own last sweep.
+    const org = await ctx.db.get(args.orgId);
+    if (org?.deletedAt !== undefined) return { counts, hasMore: false };
     await markOrgDeletionStarted(ctx, args.orgId);
 
     // Stop cost-alert work first, then remove every org-scoped row. Channels contain webhook
@@ -512,6 +521,19 @@ export const deleteOrgRecordsBatch = internalMutation({
       return ops >= PAGE_SIZE;
     }
 
+    // analystThreads rows stay until eraseAnalystConversations has removed what they point at.
+    const analystUsage = await ctx.db
+      .query('analystUsageLedger')
+      .withIndex('by_org', (q) => q.eq('orgId', args.orgId))
+      .take(PAGE_SIZE - ops);
+    if (await deleteBatch(analystUsage, 'analystUsage')) return { counts, hasMore: true };
+
+    const sessionOwners = await ctx.db
+      .query('agentSessionOwners')
+      .withIndex('by_org_session', (q) => q.eq('orgId', args.orgId))
+      .take(PAGE_SIZE - ops);
+    if (await deleteBatch(sessionOwners, 'agentSessionOwners')) return { counts, hasMore: true };
+
     const apiKeys = await ctx.db
       .query('apiKeys')
       .withIndex('by_org_id', (q) => q.eq('orgId', args.orgId))
@@ -571,7 +593,10 @@ export const deleteOrgRecordsBatch = internalMutation({
     }
     if (ops >= PAGE_SIZE) return { counts, hasMore: true };
 
-    // Mark active members as removed. The status index keeps prior batches from hiding later rows.
+    // Delete each active member's alerts, MCP sessions and refresh tokens, then mark it removed.
+    // The status index finds only active members, so a member keeps that status until its rows are
+    // gone, and the next batch returns to one whose rows outlast this batch's budget. These rows are
+    // keyed by user alone, so a user who has already joined another organization keeps them.
     const members = await ctx.db
       .query('organizationMembers')
       .withIndex('by_org_id_status', (q) => q.eq('orgId', args.orgId).eq('status', 'active'))
@@ -579,29 +604,30 @@ export const deleteOrgRecordsBatch = internalMutation({
     for (const member of members) {
       if (ops >= PAGE_SIZE) return { counts, hasMore: true };
 
-      if (member.status !== 'removed') {
-        await ctx.db.patch(member._id, { status: 'removed', removedAt: Date.now() });
-        counts.membersRemoved++;
-        ops++;
+      const user = await ctx.db.get(member.userId);
+      if (user?.orgId === undefined || user.orgId === args.orgId) {
+        const alerts = await ctx.db
+          .query('alerts')
+          .withIndex('by_user_id', (q) => q.eq('userId', member.userId))
+          .take(PAGE_SIZE - ops);
+        if (await deleteBatch(alerts, 'alerts')) return { counts, hasMore: true };
+
+        const sessions = await ctx.db
+          .query('mcpSessions')
+          .withIndex('by_user_id', (q) => q.eq('userId', member.userId))
+          .take(PAGE_SIZE - ops);
+        if (await deleteBatch(sessions, 'mcpSessions')) return { counts, hasMore: true };
+
+        const tokens = await ctx.db
+          .query('mcpRefreshTokens')
+          .withIndex('by_user_id', (q) => q.eq('userId', member.userId))
+          .take(PAGE_SIZE - ops);
+        if (await deleteBatch(tokens, 'mcpRefreshTokens')) return { counts, hasMore: true };
       }
 
-      const alerts = await ctx.db
-        .query('alerts')
-        .withIndex('by_user_id', (q) => q.eq('userId', member.userId))
-        .take(PAGE_SIZE - ops);
-      if (await deleteBatch(alerts, 'alerts')) return { counts, hasMore: true };
-
-      const sessions = await ctx.db
-        .query('mcpSessions')
-        .withIndex('by_user_id', (q) => q.eq('userId', member.userId))
-        .take(PAGE_SIZE - ops);
-      if (await deleteBatch(sessions, 'mcpSessions')) return { counts, hasMore: true };
-
-      const tokens = await ctx.db
-        .query('mcpRefreshTokens')
-        .withIndex('by_user_id', (q) => q.eq('userId', member.userId))
-        .take(PAGE_SIZE - ops);
-      if (await deleteBatch(tokens, 'mcpRefreshTokens')) return { counts, hasMore: true };
+      await ctx.db.patch(member._id, { status: 'removed', removedAt: Date.now() });
+      counts.membersRemoved++;
+      ops++;
     }
 
     // Delete invites
@@ -621,6 +647,10 @@ export const finalizeOrgDeletion = internalMutation({
   args: { orgId: v.id('organizations') },
   returns: v.null(),
   handler: async (ctx, args) => {
+    // Overlapping erasure runs can both finish; the first one's deletion time stands.
+    const org = await ctx.db.get(args.orgId);
+    if (org?.deletedAt !== undefined) return null;
+
     // Delete subscription record
     const subscription = await ctx.db
       .query('subscriptions')
@@ -641,7 +671,6 @@ export const finalizeOrgDeletion = internalMutation({
     }
 
     // Mark org as deleted
-    const org = await ctx.db.get(args.orgId);
     if (org) {
       await ctx.db.patch(args.orgId, {
         deletionStartedAt: undefined,
@@ -650,5 +679,6 @@ export const finalizeOrgDeletion = internalMutation({
         deletedAt: Date.now(),
       });
     }
+    return null;
   },
 });

@@ -309,6 +309,7 @@ export type DataModel = {
         "_creationTime",
       ];
       by_creator_updated: ["creatorUserId", "updatedAt", "_creationTime"];
+      by_org_id: ["orgId", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};

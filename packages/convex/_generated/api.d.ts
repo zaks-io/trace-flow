@@ -27,9 +27,12 @@ export declare const api: {
         "public",
         { orgId: Id<"organizations"> },
         {
+          analystErasureAt: null | number;
           convexDeleted: {
             addonPurchases: number;
+            agentSessionOwners: number;
             alerts: number;
+            analystUsage: number;
             apiKeys: number;
             collectorCredentials: number;
             invites: number;
@@ -1285,9 +1288,12 @@ export declare const internal: {
         "internal",
         { orgId: Id<"organizations"> },
         {
+          analystErasureAt: null | number;
           convexDeleted: {
             addonPurchases: number;
+            agentSessionOwners: number;
             alerts: number;
+            analystUsage: number;
             apiKeys: number;
             collectorCredentials: number;
             invites: number;
@@ -1312,7 +1318,9 @@ export declare const internal: {
         {
           counts: {
             addonPurchases: number;
+            agentSessionOwners: number;
             alerts: number;
+            analystUsage: number;
             apiKeys: number;
             collectorCredentials: number;
             invites: number;
@@ -1342,6 +1350,35 @@ export declare const internal: {
         Id<"subscriptions">
       >;
     };
+    analystErasure: {
+      deleteAnalystThreadRecords: FunctionReference<
+        "mutation",
+        "internal",
+        { analystThreadId: Id<"analystThreads"> },
+        null
+      >;
+      eraseAnalystConversations: FunctionReference<
+        "action",
+        "internal",
+        { attempt?: number; orgId: Id<"organizations"> },
+        null
+      >;
+      listAnalystThreadsToErase: FunctionReference<
+        "query",
+        "internal",
+        { orgId: Id<"organizations"> },
+        null | {
+          eraseAt: number;
+          threads: Array<{ _id: Id<"analystThreads">; agentThreadId: string }>;
+        }
+      >;
+      scheduleAnalystErasure: FunctionReference<
+        "mutation",
+        "internal",
+        { orgId: Id<"organizations"> },
+        null | number
+      >;
+    };
   };
   agentIngestionErasure: {
     eraseOrganization: FunctionReference<
@@ -1361,7 +1398,7 @@ export declare const internal: {
         sessionPks: Array<string>;
         userId: Id<"users">;
       },
-      Array<{
+      null | Array<{
         ownerUserId: Id<"users">;
         sessionPk: string;
         status: "claimed" | "owned" | "conflict";
@@ -1407,17 +1444,10 @@ export declare const internal: {
       { agentThreadId: string; userId: Id<"users"> },
       any
     >;
-    getThreadStopRequestedAtForAction: FunctionReference<
-      "query",
-      "internal",
-      { threadId: Id<"analystThreads">; userId: Id<"users"> },
-      any
-    >;
     insertThread: FunctionReference<
       "mutation",
       "internal",
       {
-        agentThreadId: string;
         creatorUserId: Id<"users">;
         now: number;
         orgId: Id<"organizations">;
@@ -1442,6 +1472,16 @@ export declare const internal: {
       "internal",
       { now: number; threadId: Id<"analystThreads">; userId: Id<"users"> },
       any
+    >;
+    shouldStopAnalystRunForAction: FunctionReference<
+      "query",
+      "internal",
+      {
+        baselineAt: number;
+        threadId: Id<"analystThreads">;
+        userId: Id<"users">;
+      },
+      boolean
     >;
     streamMessage: FunctionReference<
       "action",
@@ -2524,6 +2564,16 @@ export declare const internal: {
           userId: Id<"users">;
         },
         null | { expiresAt: number; token: string }
+      >;
+      deleteApiKeyTraces: FunctionReference<
+        "action",
+        "internal",
+        {
+          analyticsKeyId: string;
+          attempt?: number;
+          datasources?: Array<string>;
+        },
+        null
       >;
       deleteOrgTraces: FunctionReference<
         "action",
