@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
@@ -7,8 +7,10 @@ import ts from 'typescript';
 
 export const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 
+// A whole CREATE TABLE statement: it starts the literal or follows a semicolon, and its name is
+// followed by a column list, AS or USING, so prose that mentions CREATE TABLE creates nothing.
 const createTable =
-  /\bcreate\s+(?:temp(?:orary)?\s+|virtual\s+)?table\s+(?:if\s+not\s+exists\s+)?(?!if\s+not\s+exists\b)(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\w+))/gi;
+  /(?:^|;)\s*create\s+(?:temp(?:orary)?\s+|virtual\s+)?table\s+(?:if\s+not\s+exists\s+)?(?!if\s+not\s+exists\b)(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\w+))\s*(?:\(|as\b|using\b)/gi;
 
 export const isSource = (path: string) =>
   /\.tsx?$/.test(path) && !/(__tests__|\.test\.tsx?$)/.test(path);
@@ -30,19 +32,20 @@ function parseSource(code: string, fileName: string): ts.SourceFile {
   return ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest);
 }
 
-const quoteClosers: Record<string, string> = { "'": "'", '"': '"', '`': '`', '[': ']' };
+const identifierClosers: Record<string, string> = { '"': '"', '`': '`', '[': ']' };
 
-// Drops SQL comments but keeps quoted strings and identifiers whole, so a commented-out statement
-// creates no table and a comment inside a statement hides none.
-function withoutSqlComments(sql: string): string {
+// Drops SQL comments and the contents of string values but keeps quoted identifiers whole, so
+// neither a commented-out statement nor a value that holds SQL text creates a table, and a comment
+// inside a statement hides none.
+function sqlStructure(sql: string): string {
   let kept = '';
   let i = 0;
   while (i < sql.length) {
-    const closer = quoteClosers[sql[i]!];
+    const closer = sql[i] === "'" ? "'" : identifierClosers[sql[i]!];
     if (closer) {
       const end = sql.indexOf(closer, i + 1);
       const next = end === -1 ? sql.length : end + 1;
-      kept += sql.slice(i, next);
+      kept += closer === "'" ? "''" : sql.slice(i, next);
       i = next;
     } else if (sql.startsWith('--', i)) {
       const end = sql.indexOf('\n', i);
@@ -62,14 +65,14 @@ function withoutSqlComments(sql: string): string {
 
 /**
  * The tables that SQL in the code's string and template literals creates. Literals are read with
- * their escapes decoded and SQL comments removed, so neither comments nor escape sequences can hide
- * or invent a table.
+ * their escapes decoded and SQL comments and string values removed, so none of them can hide or
+ * invent a table.
  */
 export function createdTables(code: string, fileName = 'source.ts'): string[] {
   const tables: string[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
-      for (const match of withoutSqlComments(node.text).matchAll(createTable)) {
+      for (const match of sqlStructure(node.text).matchAll(createTable)) {
         tables.push(match.slice(1).find((name) => name !== undefined)!);
       }
     }
@@ -85,8 +88,7 @@ export function sqliteTablesIn(path: string): string[] {
   if (!existsSync(file)) return [];
   let tables = tablesByPath.get(path);
   if (!tables) {
-    const code = readFileSync(file, 'utf8');
-    tables = /create/i.test(code) ? createdTables(code, path) : [];
+    tables = createdTables(readFileSync(file, 'utf8'), path);
     tablesByPath.set(path, tables);
   }
   return tables;
@@ -106,86 +108,4 @@ function sourceFiles(): string[] {
 
 export function filesCreatingTables(): string[] {
   return sourceFiles().filter((path) => sqliteTablesIn(path).length > 0);
-}
-
-/** The names a file exports from its own class, function and variable declarations. */
-export function exportedValues(path: string): Set<string> {
-  const source = parseSource(readFileSync(join(repoRoot, path), 'utf8'), path);
-  const names = new Set<string>();
-  for (const statement of source.statements) {
-    const exported = ts.canHaveModifiers(statement)
-      ? ts.getModifiers(statement)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
-      : false;
-    if (!exported) continue;
-    if (ts.isClassDeclaration(statement) || ts.isFunctionDeclaration(statement)) {
-      if (statement.name) names.add(statement.name.text);
-    } else if (ts.isVariableStatement(statement)) {
-      for (const { name } of statement.declarationList.declarations) {
-        if (ts.isIdentifier(name)) names.add(name.text);
-      }
-    }
-  }
-  return names;
-}
-
-/**
- * For each source, the repository files that declare the values it imports. TypeScript resolves
- * them as the build does, through package exports, subpaths and re-exports, so a renamed or
- * re-exported schema helper is still found. Type-only imports load no code and are skipped; a
- * namespace or side-effect import counts every value the module exports.
- */
-export function importedDeclarations(paths: string[]): Map<string, string[]> {
-  const config = ts.getParsedCommandLineOfConfigFile(join(repoRoot, 'tsconfig.json'), undefined, {
-    ...ts.sys,
-    onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
-      throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
-    },
-  });
-  if (!config) throw new Error('The repository tsconfig.json could not be read');
-  const program = ts.createProgram(
-    paths.map((path) => join(repoRoot, path)),
-    { ...config.options, noEmit: true, types: [] },
-  );
-  const checker = program.getTypeChecker();
-
-  const declaringFiles = (symbol: ts.Symbol | undefined): string[] => {
-    const target =
-      symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-    return (target?.declarations ?? []).map((declaration) => declaration.getSourceFile().fileName);
-  };
-  const moduleFiles = (specifier: ts.Expression): string[] => {
-    const module = checker.getSymbolAtLocation(specifier);
-    if (!module) return [];
-    return [
-      ...declaringFiles(module),
-      ...checker.getExportsOfModule(module).flatMap(declaringFiles),
-    ];
-  };
-
-  return new Map(
-    paths.map((path) => {
-      const source = program.getSourceFile(join(repoRoot, path));
-      if (!source) throw new Error(`TypeScript could not load ${path}`);
-      const files = source.statements.filter(ts.isImportDeclaration).flatMap((statement) => {
-        const clause = statement.importClause;
-        if (clause?.isTypeOnly) return [];
-        const bindings = clause?.namedBindings;
-        if (!clause || (bindings && ts.isNamespaceImport(bindings))) {
-          return moduleFiles(statement.moduleSpecifier);
-        }
-        return [
-          ...(clause.name ? declaringFiles(checker.getSymbolAtLocation(clause.name)) : []),
-          ...(bindings && ts.isNamedImports(bindings)
-            ? bindings.elements
-                .filter((element) => !element.isTypeOnly)
-                .flatMap((element) => declaringFiles(checker.getSymbolAtLocation(element.name)))
-            : []),
-        ];
-      });
-      const inRepository = files
-        .map((file) => relative(repoRoot, file))
-        .filter((file) => !file.startsWith('..') && !file.includes('node_modules'));
-      return [path, [...new Set(inRepository)]];
-    }),
-  );
 }

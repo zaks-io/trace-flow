@@ -4,12 +4,13 @@ import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc
 import { parse as parseToml } from 'smol-toml';
 import { repoRoot, workspaceDirectories } from './source-scan';
 
-interface DurableObjectSection {
-  durable_objects?: { bindings?: { class_name: string }[] };
+interface WorkerSection {
+  main?: string;
+  durable_objects?: { bindings?: { class_name: string; script_name?: string }[] };
 }
 
-interface WranglerConfig extends DurableObjectSection {
-  env?: Record<string, DurableObjectSection>;
+interface WranglerConfig extends WorkerSection {
+  env?: Record<string, WorkerSection>;
 }
 
 const configNames = ['wrangler.toml', 'wrangler.jsonc', 'wrangler.json'];
@@ -27,14 +28,37 @@ function readConfig(file: string): WranglerConfig {
   return config;
 }
 
+/** A Durable Object class that a Worker binds, with the Worker entry point that exports it. */
+export interface DurableObjectBinding {
+  className: string;
+  entry: string;
+}
+
 /** The Durable Object classes that the apps' Wrangler configs bind, in any environment. */
-export function durableObjectClasses(): string[] {
-  const names = workspaceDirectories()
-    .flatMap((dir) => configNames.map((name) => join(repoRoot, dir, name)))
-    .filter((file) => existsSync(file))
-    .map(readConfig)
-    .flatMap((config) => [config, ...Object.values(config.env ?? {})])
-    .flatMap((section) => section.durable_objects?.bindings ?? [])
-    .map((binding) => binding.class_name);
-  return [...new Set(names)].sort();
+export function durableObjectBindings(): DurableObjectBinding[] {
+  const bindings = workspaceDirectories().flatMap((dir) =>
+    configNames
+      .filter((name) => existsSync(join(repoRoot, dir, name)))
+      .flatMap((name) => {
+        const config = readConfig(join(repoRoot, dir, name));
+        return [config, ...Object.values(config.env ?? {})].flatMap((section) =>
+          (section.durable_objects?.bindings ?? []).map((binding) => {
+            // A binding to another Worker's class says nothing about which file exports it.
+            if (binding.script_name) {
+              throw new Error(
+                `${dir}/${name}: resolve ${binding.class_name} in ${binding.script_name}`,
+              );
+            }
+            const main = section.main ?? config.main;
+            if (!main) throw new Error(`${dir}/${name} binds ${binding.class_name} without a main`);
+            return { className: binding.class_name, entry: join(dir, main) };
+          }),
+        );
+      }),
+  );
+  return [
+    ...new Map(
+      bindings.map((binding) => [`${binding.entry}#${binding.className}`, binding]),
+    ).values(),
+  ];
 }

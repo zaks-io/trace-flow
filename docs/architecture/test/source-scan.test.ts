@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createdTables, importedDeclarations } from './source-scan';
+import { repoProgram } from './repo-program';
+import { createdTables } from './source-scan';
 
 describe('createdTables', () => {
   it('reads SQL from string and template literals with escapes decoded', () => {
@@ -32,13 +33,44 @@ describe('createdTables', () => {
 
     expect(createdTables(code)).toEqual(['current_rows', 'with--dashes']);
   });
+
+  it('ignores prose and string values that mention CREATE TABLE', () => {
+    const code = [
+      "console.warn('CREATE TABLE failed');",
+      "console.warn('Run CREATE TABLE later (see the runbook)');",
+      `sql.exec("INSERT INTO notes VALUES ('x; CREATE TABLE phantom (id)')");`,
+      `sql.exec("INSERT INTO notes VALUES ('CREATE TABLE phantom (id)')");`,
+      "sql.exec('SELECT 1; CREATE TABLE after_select (id)');",
+    ].join('\n');
+
+    expect(createdTables(code)).toEqual(['after_select']);
+  });
 });
 
-describe('importedDeclarations', () => {
-  it('finds the file that declares an import renamed through a re-export, skipping type imports', () => {
-    const fixtures = 'docs/architecture/test/fixtures/imports';
-    const consumer = `${fixtures}/consumer.ts`;
+describe('repoProgram', () => {
+  const fixtures = 'docs/architecture/test/fixtures/imports';
+  const consumer = `${fixtures}/consumer.ts`;
+  const adapter = `${fixtures}/adapter.ts`;
+  const program = repoProgram([consumer, `${fixtures}/worker.ts`, `${fixtures}/barrel.ts`]);
 
-    expect(importedDeclarations([consumer]).get(consumer)).toEqual([`${fixtures}/schema.ts`]);
+  it('lists the files that declare imported values, skipping type-only imports and exports', () => {
+    expect(program.importedFiles(consumer).sort()).toEqual([adapter, `${fixtures}/toolkit.ts`]);
+  });
+
+  it('follows imports through local adapters and re-exports, stopping at boundaries', () => {
+    expect(program.runtimeDependencies(consumer, new Set()).sort()).toEqual([
+      adapter,
+      `${fixtures}/schema.ts`,
+      `${fixtures}/toolkit.ts`,
+    ]);
+    expect(program.runtimeDependencies(consumer, new Set([adapter]))).toEqual([
+      `${fixtures}/toolkit.ts`,
+    ]);
+  });
+
+  it('finds the file that declares an export, however it is exported', () => {
+    expect(program.exportedFrom(`${fixtures}/worker.ts`, 'Sweep')).toBe(`${fixtures}/worker.ts`);
+    expect(program.exportedFrom(`${fixtures}/barrel.ts`, 'Store')).toBe(`${fixtures}/schema.ts`);
+    expect(program.exportedFrom(`${fixtures}/barrel.ts`, 'Missing')).toBeUndefined();
   });
 });

@@ -62,10 +62,10 @@ otherwise enables its AI layout features and installs an adapter package wheneve
   containers.
 - Data stores are containers. Tables are grouped by domain into `tables` elements inside their
   database, each listing its tables in `metadata { tables [...] }`. A Durable Object is titled with
-  its Wrangler `class_name`, lists `sqliteTables` and `storageKeys`, links the file that exports its
-  class as `'Source'`, and links every other file that creates one of its tables, including a
-  shared schema helper its sources import, as `'SQLite schema'`. Buckets list `keyPrefixes`, KV namespaces `keyFormats`, and Analytics
-  Engine its production `datasets`. Draw reads and writes from the component that does them to the
+  its Wrangler `class_name`, lists `sqliteTables` and `storageKeys`, links the file that declares
+  its class as `'Source'`, and links every other file its code loads that creates one of its
+  tables, such as a shared schema helper, as `'SQLite schema'`. Buckets list `keyPrefixes`, KV
+  namespaces `keyFormats`, and Analytics Engine its production `datasets`. Draw reads and writes from the component that does them to the
   table group it touches, and tag tables nothing writes any more `#legacy`.
 
 ## Update it
@@ -86,13 +86,14 @@ The tests fail when:
   `packages/convex`). This map's own workspace, `docs/architecture`, is not an element;
 - a table defined in `packages/convex/schema.ts` or a file in `datasources/` is not listed in
   exactly one table group, or a group lists one that no longer exists;
-- the Durable Object elements' titles differ from the `class_name`s that the apps' Wrangler configs
-  bind, or an element links no file that exports its class;
-- a source file under an app's or package's `src/` that creates a SQLite table is not linked from
-  a Durable Object, a Durable Object's linked sources import a value from a schema helper it does
-  not link, or its `sqliteTables` differs from the tables its linked source files create. The scan
-  reads SQL in string and template literals with comments removed, so an interpolated table name
-  is not seen;
+- a Durable Object class that an app's Wrangler config binds does not map to exactly one element
+  with its `class_name` as title. TypeScript resolves the class from the Worker's entry point and
+  follows the class file's value imports through every file its code loads, stopping at other
+  Durable Object classes. The element must link exactly the class file and the files on that path
+  that create SQLite tables, and its `sqliteTables` must match the tables they create;
+- a source file under an app's or package's `src/` creates a SQLite table outside any Durable
+  Object's code. The scan reads whole `CREATE TABLE` statements in string and template literals,
+  with SQL comments and string values removed, so an interpolated table name is not seen;
 - a GitHub link on an element or deployment node points at a path that no longer exists;
 - a container, store, table group, Durable Object or package lacks a summary, or a technology
   from itself or its kind;

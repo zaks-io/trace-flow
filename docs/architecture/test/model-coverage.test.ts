@@ -3,16 +3,15 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LikeC4 } from 'likec4';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { repoProgram } from './repo-program';
 import {
-  exportedValues,
   filesCreatingTables,
-  importedDeclarations,
   isSource,
   repoRoot,
   sqliteTablesIn,
   workspaceDirectories,
 } from './source-scan';
-import { durableObjectClasses } from './wrangler-config';
+import { durableObjectBindings } from './wrangler-config';
 
 // These rules keep the architecture map honest as the repository changes: a new app, package or
 // table needs an element, a moved file breaks its link, and nothing deployable goes undocumented.
@@ -43,6 +42,12 @@ beforeAll(async () => {
   const likec4 = await LikeC4.fromWorkspace(projectDir, { throwIfInvalid: true, logger: false });
   model = await likec4.computedModel();
 }, 60_000);
+
+interface DurableObjectShape {
+  title: string;
+  sources: string[];
+  sqliteTables: string[];
+}
 
 interface Linked {
   id: string;
@@ -141,59 +146,63 @@ describe('architecture model', () => {
     expect(duplicated, 'Each table belongs to one group').toEqual([]);
   });
 
-  it('maps each Durable Object class to one element that lists its SQLite tables', () => {
-    const durableObjects = [...model.elements()].filter(
-      (element) => element.kind === 'durableObject',
-    );
-    const linkedSources = new Map(
-      durableObjects.map((element) => [
-        element.id,
-        linkedPaths([element])
-          .map(({ path }) => path)
-          .filter((path) => isSource(path) && existsSync(join(repoRoot, path))),
-      ]),
-    );
-    const classFiles = new Map(
-      durableObjects.map((element) => [
-        element.id,
-        linkedSources.get(element.id)!.find((path) => exportedValues(path).has(element.title)),
-      ]),
-    );
+  it('maps each Durable Object class to one element that links its schema and lists its tables', () => {
+    const bindings = durableObjectBindings();
+    const program = repoProgram([...new Set(bindings.map(({ entry }) => entry))]);
+    const classes = bindings.map((binding) => ({
+      ...binding,
+      file: program.exportedFrom(binding.entry, binding.className),
+    }));
+    const classFiles = new Set(classes.flatMap(({ file }) => (file ? [file] : [])));
     const creating = filesCreatingTables();
-    // A Durable Object's class file creates only that object's tables, so importing a value from
-    // it, such as an instance name, adds none.
-    const schemaHelpers = new Set(
-      creating.filter((path) => ![...classFiles.values()].includes(path)),
-    );
-    const imports = importedDeclarations([...new Set([...linkedSources.values()].flat())]);
-    const unlinkedHelpers = durableObjects.flatMap((element) => {
-      const sources = linkedSources.get(element.id)!;
-      return [...new Set(sources.flatMap((path) => imports.get(path)!))]
-        .filter((path) => schemaHelpers.has(path) && !sources.includes(path))
-        .map((path) => `${element.id}: ${path}`);
-    });
-    const mismatched = durableObjects.flatMap((element) => {
-      const created = [...new Set(linkedSources.get(element.id)!.flatMap(sqliteTablesIn))].sort();
-      const listed = metadataList(element, 'sqliteTables').sort();
-      return created.join() === listed.join() ? [] : [{ element: element.id, created, listed }];
-    });
-    const linked = new Set([...linkedSources.values()].flat());
+    const byIdentity = (a: DurableObjectShape, b: DurableObjectShape) =>
+      `${a.title}#${a.sources.join()}`.localeCompare(`${b.title}#${b.sources.join()}`);
+
+    // A Durable Object owns the tables that its class file and the code it loads create. Another
+    // Durable Object's class file creates only that object's tables, so importing a value from it,
+    // such as an instance name, adds none.
+    const expected = classes
+      .filter(({ file }) => file !== undefined)
+      .map(({ className, file }): DurableObjectShape => {
+        const sources = [file!, ...program.runtimeDependencies(file!, classFiles)]
+          .filter((path) => path === file || creating.includes(path))
+          .sort();
+        return {
+          title: className,
+          sources,
+          sqliteTables: [...new Set(sources.flatMap(sqliteTablesIn))].sort(),
+        };
+      })
+      .sort(byIdentity);
+    const actual = [...model.elements()]
+      .filter((element) => element.kind === 'durableObject')
+      .map(
+        (element): DurableObjectShape => ({
+          title: element.title,
+          sources: linkedPaths([element])
+            .map(({ path }) => path)
+            .filter(isSource)
+            .sort(),
+          sqliteTables: metadataList(element, 'sqliteTables').sort(),
+        }),
+      )
+      .sort(byIdentity);
 
     expect(
-      durableObjects.map((element) => element.title).sort(),
-      'Title one Durable Object element with each class a Wrangler config binds',
-    ).toEqual(durableObjectClasses());
-    expect(
-      durableObjects.filter((element) => !classFiles.get(element.id)).map((element) => element.id),
-      'Link each Durable Object to the file that exports its class',
+      classes
+        .filter(({ file }) => file === undefined)
+        .map(({ entry, className }) => ({ entry, className })),
+      'Export each bound Durable Object class from its Worker entry point',
     ).toEqual([]);
     expect(creating.length, 'The source scan found no CREATE TABLE statements').toBeGreaterThan(0);
     expect(
-      creating.filter((path) => !linked.has(path)),
-      'Link each file that creates SQLite tables from its Durable Object',
+      creating.filter((path) => !expected.some(({ sources }) => sources.includes(path))),
+      'Create SQLite tables only in Durable Object code',
     ).toEqual([]);
-    expect(unlinkedHelpers, 'Link each schema helper a Durable Object imports').toEqual([]);
-    expect(mismatched, 'Match sqliteTables to the tables its linked sources create').toEqual([]);
+    expect(
+      actual,
+      'Title one element per bound class, link its class file and each file in its code that creates tables, and list those tables',
+    ).toEqual(expected);
   });
 
   it('links only to repository paths that exist on disk', () => {
