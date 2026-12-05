@@ -7,7 +7,8 @@ import { withNativeTrace } from '@trace-flow/utils/native-tracing';
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { axiomConfigFromEnv, createWorkerLogger, type Logger } from '@trace-flow/logging';
-import { applySecurityHeaders, sentryTracesSampleRate } from '@trace-flow/utils';
+import { applySecurityHeaders } from '@trace-flow/utils/security-headers';
+import { sentryTracesSampleRate } from '@trace-flow/utils/sentry-sampling';
 import { buildCacheKey, computeTTL, hashString } from './cache';
 import { authorizePipesQuery } from './authorization';
 

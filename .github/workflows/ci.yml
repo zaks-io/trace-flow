@@ -165,6 +165,8 @@ jobs:
         run: bun test scripts/ci/rate-limit-namespaces.test.mjs --max-concurrency=2
       - name: Check unused code
         run: bun run knip
+      - name: Check module imports
+        run: bun run imports:check
       - name: Select package check scope
         id: selection
         env:

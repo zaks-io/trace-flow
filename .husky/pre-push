@@ -1,2 +1,3 @@
 bun run knip
+bun run imports:check
 bun turbo run type-check test --concurrency=2

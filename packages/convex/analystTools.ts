@@ -7,7 +7,7 @@ import {
   type ToolCallParams,
   type ToolCallResult,
 } from '@trace-flow/mcp-core';
-import { getEnabledActionUser, requireAnalystProEntitlement } from './analyst';
+import { getEnabledActionUser, requireAnalystProEntitlement } from './analystAccess';
 import { internal } from './_generated/api';
 import { createMcpBackend } from './mcp/backend';
 import { withTinybirdTracing } from './tinybirdTracing';

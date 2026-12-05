@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, internal } from '../_generated/api';
 import type { Id } from '../_generated/dataModel';
-import { ANALYST_PRO_REQUIRED_MESSAGE } from '../analyst';
+import { ANALYST_PRO_REQUIRED_MESSAGE } from '../analystAccess';
 import { buildAnalystTools } from '../analystTools';
 import { dispatchToolCall, LATEST_PROTOCOL_VERSION } from '@trace-flow/mcp-core';
 import { createMcpBackend } from '../mcp/backend';

@@ -17,4 +17,5 @@ node --test scripts/ci/body-retention.test.mjs scripts/ingest-recovery/worker.te
 python3 scripts/ci/ubuntu_https_sources_test.py
 bun test scripts/ci/rate-limit-namespaces.test.mjs --max-concurrency=2
 bun run duplicates:check
+bun run imports:check
 exec bun run check "$@"

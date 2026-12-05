@@ -16,6 +16,11 @@ import {
   getActiveOrganizationMembership,
   requireActiveOrganizationMembership,
 } from './auth/userHelpers';
+import {
+  getEnabledActionUser,
+  getEnabledUserById,
+  requireAnalystProEntitlement,
+} from './analystAccess';
 import { openRouterCost } from './analystUsage';
 import { accumulateLedger, readThreadLedger } from './analystUsageLedger';
 import { buildAnalystTools } from './analystTools';
@@ -32,7 +37,6 @@ import {
 import { components, internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import { rateLimiter } from './rateLimits';
-import { isActiveProSubscription } from './billing/subscriptions';
 
 export const ANALYST_DEFAULT_MODEL = 'z-ai/glm-5.2';
 export const ANALYST_MAX_STEPS = 50;
@@ -46,7 +50,6 @@ const ANALYST_STOP_REASON = 'user_stop';
 const ANALYST_FINAL_RESPONSE_PROMPT = `You reached the Analyst step limit. Do not call more tools. Provide the best final answer you can from the information already gathered. If the answer is incomplete, say what is missing and what follow-up would resolve it.`;
 const LEGACY_ANALYSIS_CONTINUATION_PREFIX =
   'A background Trace Flow data analysis run completed. Use this final composed response to answer the user';
-export const ANALYST_PRO_REQUIRED_MESSAGE = 'Analyst requires an active Pro subscription.';
 
 const BASE_ANALYST_INSTRUCTIONS = `You are Trace Flow Analyst.
 
@@ -225,39 +228,6 @@ function normalizePageContextReferences(
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-export type EnabledOrgUser = Doc<'users'> & { orgId: Id<'organizations'> };
-
-export async function getEnabledActionUser(ctx: ActionCtx): Promise<EnabledOrgUser> {
-  return (await requireActiveOrganizationMembership(ctx)).user;
-}
-
-export async function getEnabledUserById(
-  ctx: ActionCtx,
-  userId: Id<'users'>,
-): Promise<EnabledOrgUser> {
-  const user = await ctx.runQuery(internal.auth.users.getUserById, { id: userId });
-  if (!user) {
-    throw new Error('User not found. Please log in again.');
-  }
-  if (!user.enabled) {
-    throw new Error('User account is not enabled. Please contact support.');
-  }
-  if (!user.orgId) {
-    throw new Error('User is not attached to an organization.');
-  }
-  return user as EnabledOrgUser;
-}
-
-export async function requireAnalystProEntitlement(
-  ctx: ActionCtx,
-  orgId: Id<'organizations'>,
-): Promise<void> {
-  const subscription = await ctx.runQuery(internal.billing.subscriptions.getByOrgId, { orgId });
-  if (!isActiveProSubscription(subscription)) {
-    throw new Error(ANALYST_PRO_REQUIRED_MESSAGE);
-  }
 }
 
 export async function getOwnedThread(

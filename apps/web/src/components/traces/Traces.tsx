@@ -21,7 +21,7 @@ import {
   type SpanGroupRow,
 } from '@/components/traces/spans-table';
 import { evaluateAlertsForTraces } from '@/lib/alerts';
-import type { RequestRow } from '@/components/requests/data-table/columns';
+import type { RequestRow } from '@/types/requests';
 
 interface TracesProps {
   preloadedAlerts: Preloaded<typeof api.alerts.listEnabled>;

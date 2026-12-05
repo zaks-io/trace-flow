@@ -8,7 +8,7 @@ import {
   tryParseAccountKey,
   UNRECOGNIZED_ACCOUNT_LABEL,
 } from '@/lib/upstreamAccount';
-import type { RequestRow } from './columns';
+import type { RequestRow } from '@/types/requests';
 
 const empty = <span className="text-muted-foreground/50">-</span>;
 
