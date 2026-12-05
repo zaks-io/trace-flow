@@ -922,10 +922,11 @@ describe('affected package CI', () => {
       /node --input-type=module <<'NODE' >> "\$GITHUB_OUTPUT"\n([\s\S]*?)\nNODE/,
     )[1];
     for (const [packages, expected] of [
-      [['@trace-flow/mcp'], ['mcp=true', 'web=false']],
-      [['@trace-flow/web'], ['mcp=false', 'web=true']],
-      [[], ['mcp=false', 'web=false']],
-      [['@trace-flow/proxy'], ['mcp=false', 'web=false']],
+      [['@trace-flow/mcp'], ['architecture=false', 'mcp=true', 'web=false']],
+      [['@trace-flow/web'], ['architecture=false', 'mcp=false', 'web=true']],
+      [['@trace-flow/architecture'], ['architecture=true', 'mcp=false', 'web=false']],
+      [[], ['architecture=false', 'mcp=false', 'web=false']],
+      [['@trace-flow/proxy'], ['architecture=false', 'mcp=false', 'web=false']],
     ]) {
       const evaluate = new Function(
         'readFileSync',
@@ -941,6 +942,11 @@ describe('affected package CI', () => {
       );
       expect(output).toEqual(expected);
     }
+    const mapCoverage = ci.jobs.affected.steps.find(
+      (step) => step.name === 'Check architecture map coverage',
+    );
+    expect(mapCoverage.if).toBe("steps.graph.outputs.architecture == 'false'");
+    expect(mapCoverage.run.trim()).toBe('bun run --filter @trace-flow/architecture test');
     const webVerification = ci.jobs.affected.steps.find(
       (step) => step.name === 'Verify affected web Worker build',
     );
