@@ -1,0 +1,284 @@
+// LLM capture path: the Proxy records LLM Requests at the edge and the Proxy Consumer turns
+// them into Tinybird spans and canonical Body Objects.
+// The envelope must be durable in R2 before the response's terminal EOF (see AGENTS.md).
+
+model {
+
+  extend traceflow {
+
+    proxy = worker 'Proxy' {
+      #llm-capture
+      summary 'LLM gateway. Forwards provider calls, applies the Recording Policy and persists a Trace Delivery Envelope, with its body payload encrypted per tenant, before terminal EOF'
+      technology 'Cloudflare Workers, Hono, TypeScript'
+      link https://github.com/zaks-io/trace-flow/tree/main/apps/proxy 'Source'
+
+      router = component 'HTTP router' {
+        summary 'GET /healthz and /openapi.json, POST /v1/traces, ALL /{provider}/*, and the cron handler. Rejects every request when the body encryption key is invalid'
+        technology 'Hono OpenAPI'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/index.ts 'Source'
+      }
+
+      validateRequest = component 'Request validation' {
+        summary 'Per-IP and per-org rate limits, API Key authorization with a 30-second isolate cache, size and Provider route checks, body buffering'
+        technology 'Pipeline Stage, Workers Rate Limiting'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/pipeline/validateRequest.ts 'Source'
+      }
+
+      recordingPolicy = component 'Recording Policy' {
+        summary 'Decides record or skip from the subscription snapshot and metered usage; skips suspended, canceled and unsubscribed tenants. Snapshots are cached for 60 seconds in isolate memory and the Cache API, and an exceeded quota is cached in the isolate'
+        technology 'Two-layer cache over Workers KV'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/recordingPolicy.ts 'Source'
+      }
+
+      usageTracker = durableObject 'UsageTracker' {
+        summary 'One per organization. Counts Monthly Units in SQLite and syncs snapshots to Convex from an outbox on its alarm'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/usage-tracker.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/usage-period.ts 'SQLite schema'
+        metadata {
+          sqliteTables ['config', 'counters', 'usage_outbox']
+        }
+      }
+
+      forwarder = component 'Provider forwarder' {
+        summary 'Builds the Provider URL, strips Trace Flow, trace and client network headers, and forwards the caller\'s Provider credentials and body'
+        technology 'Pipeline Stage'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/pipeline/forwardToUpstream.ts 'Source'
+      }
+
+      capture = component 'Response capture' {
+        summary 'Tees bounded response bytes, parses SSE through the Provider adapter, and holds the terminal byte until the envelope is durable'
+        technology 'Pipeline Stages, TransformStream'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/pipeline/attachCapture.ts 'Source'
+      }
+
+      transaction = component 'Transaction builder' {
+        summary 'Parses tokens, messages and errors with the Provider adapter, redacts PII and credentials, and writes one analytics datapoint'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/transaction.ts 'Source'
+      }
+
+      delivery = component 'Delivery writer' {
+        summary 'Encrypts the optional Body Object payload with a per-tenant AES-GCM key, persists the JSON envelope, then publishes a small queue reference. OTLP envelopes carry no body'
+        technology 'AES-GCM, HKDF-SHA-256'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/delivery.ts 'Source'
+      }
+
+      otlpIngest = component 'OTLP ingest' {
+        summary 'Decodes OTLP JSON or protobuf, optionally compressed, into prebuilt spans that cross the same recording and delivery boundary'
+        technology 'OTLP/HTTP'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/otlp/index.ts 'Source'
+      }
+
+      deliverySweep = durableObject 'TraceDeliverySweep' {
+        #scheduled
+        summary 'Singleton that pages through envelopes with a stored cursor and republishes those older than five minutes'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/trace-delivery-sweep.ts 'Source'
+        metadata {
+          storageKeys ['position']
+        }
+      }
+
+      router -> validateRequest 'runs Provider requests through the Pipeline Stages'
+      router -> otlpIngest 'routes POST /v1/traces'
+      router -[rpc]-> deliverySweep 'runs the sweep on each cron tick'
+      validateRequest -> recordingPolicy 'starts the recording decision'
+      validateRequest -> forwarder 'hands off the buffered request'
+      recordingPolicy -> usageTracker 'checks and charges one unit' {
+        technology 'Durable Object fetch'
+      }
+      forwarder -> capture 'streams the upstream response'
+      capture -> transaction 'drains the captured Transaction'
+      transaction -> delivery 'hands off the redacted Transaction'
+      otlpIngest -> recordingPolicy 'applies the recording decision'
+      otlpIngest -> delivery 'persists prebuilt spans'
+    }
+
+    proxyConsumer = worker 'Proxy Consumer' {
+      #llm-capture
+      summary 'Consumes delivery references, copies Body Objects, builds and prices spans, and writes them to Tinybird through sharded TraceBatchers'
+      technology 'Cloudflare Workers, Queues consumer, Durable Objects, TypeScript'
+      link https://github.com/zaks-io/trace-flow/tree/main/apps/proxy-consumer 'Source'
+
+      queueRouter = component 'Queue dispatcher' {
+        summary 'Validates delivery, legacy LLM and OTLP messages, routes the main queue and its dead-letter queue, and acknowledges only after durable handoff'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/index.ts 'Source'
+      }
+
+      envelopeResolver = component 'Envelope resolver' {
+        summary 'Loads the envelope, copies its encrypted payload to bodies/{requestId}, and deletes the envelope once spans are staged'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/trace-delivery.ts 'Delivery contract'
+      }
+
+      spanBuilder = component 'Span builder' {
+        summary 'Builds Root, Response, Content Block and Tool Execution spans and picks a shard by API Key analytics ID, or by org for imports'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/spans.ts 'Source'
+      }
+
+      pricing = component 'Pricing resolver' {
+        summary 'Exact then dated-model lookup in MODEL_PRICING; on a miss, prices from the OpenRouter catalog and caches the rate for 24 hours'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/openrouter-pricing.ts 'Source'
+      }
+
+      batcher = durableObject 'TraceBatcher' {
+        summary 'Ten shards named batcher-{n}. Stages and deduplicates spans in SQLite, flushes inline at 10,000 staged traces or on its alarm, keeps recovery records'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/batcher.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/tinybird-client/src/recovery.ts 'SQLite schema'
+        metadata {
+          sqliteTables ['traces', 'trace_payload_chunks', 'processed_messages', 'trace_ledger', 'trace_repairs', 'metadata', 'recovery_records', 'recovery_items', 'recovery_payload_chunks', 'recovery_outcome_chunks']
+        }
+      }
+
+      tinybirdWriter = component 'Tinybird Events writer' {
+        summary 'Sends NDJSON with wait=true and requires every row confirmed with zero quarantined'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/tinybird.ts 'Source'
+      }
+
+      recoveryRpc = component 'TraceRecovery entrypoint' {
+        summary 'listRecovery, reconcileRecovery and replayDlq across TraceBatcher shards'
+        technology 'WorkerEntrypoint RPC'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/index.ts 'Source'
+      }
+
+      healthMonitor = component 'Batcher health monitor' {
+        #scheduled
+        summary 'Cron check of every shard; records health and forces a flush on unhealthy shards with queued spans'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/index.ts 'Source'
+      }
+
+      queueRouter -> envelopeResolver 'resolves delivery references'
+      queueRouter -> spanBuilder 'builds spans for each Transaction'
+      spanBuilder -> pricing 'prices the Root Span'
+      queueRouter -[rpc]-> batcher 'stages spans on the shard and preserves dead letters'
+      batcher -> tinybirdWriter 'flushes batches'
+      recoveryRpc -[rpc]-> batcher 'lists, reconciles and replays recovery records'
+      healthMonitor -[rpc]-> batcher 'reads stats and forces flushes'
+    }
+
+    requestQueue = queue 'trace-flow-requests queue' {
+      #llm-capture
+      summary 'Small Trace Delivery references, never bodies. Five retries, then the dead-letter queue'
+      link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/wrangler.toml 'Consumer config'
+    }
+
+    requestDlq = queue 'trace-flow-requests dead-letter queue' {
+      #llm-capture
+      summary 'References that failed five deliveries. The Proxy Consumer preserves each one as a TraceBatcher recovery record before acknowledging it'
+      link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/wrangler.toml 'Consumer config'
+    }
+
+    storage = bucket 'Trace storage bucket' {
+      #llm-capture
+      summary 'trace-deliveries/ envelopes awaiting handoff, and canonical encrypted Body Objects at bodies/{requestId}'
+      link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Proxy config'
+      metadata {
+        keyPrefixes ['trace-deliveries/{namespace}-{uuid}', 'bodies/{requestId}']
+      }
+    }
+
+    apiKeysKv = keyValue 'API_KEYS' {
+      summary 'Despite the name, holds only sub:{orgId} subscription snapshots written by Convex. API Keys are authorized in Convex'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/cloudflare.ts 'Writer'
+      metadata {
+        keyFormats ['sub:{orgId}']
+      }
+    }
+
+    modelPricing = keyValue 'MODEL_PRICING' {
+      summary 'pricing:{provider}:{model} rates published by Convex and cached by consumers on a miss'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/pricing/src/pricing.ts 'Reader'
+      metadata {
+        keyFormats ['pricing:{provider}:{model}']
+      }
+    }
+
+    workersAnalytics = database 'Workers Analytics Engine' {
+      summary 'Per-request latency, token and storage datapoints from the Proxy, and TraceBatcher health from the Proxy Consumer'
+      technology 'Cloudflare Workers Analytics Engine'
+      link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/analytics.ts 'Proxy datapoints'
+      metadata {
+        datasets ['trace-flow-proxy', 'trace-flow-consumer']
+      }
+    }
+  }
+
+  // Capture
+
+  clientApp -> traceflow.proxy.router 'sends LLM Requests with X-Trace-Flow-Api-Key' {
+    #llm-capture
+    technology 'HTTPS /{provider}/*'
+  }
+  clientApp -> traceflow.proxy.router 'exports OpenTelemetry traces' {
+    technology 'OTLP/HTTP POST /v1/traces'
+  }
+  traceflow.proxy.validateRequest -> traceflow.convex.apiKeys 'authorizes the API Key and its ingest permission' {
+    technology 'HTTPS POST /worker/authorize-api-key'
+  }
+  traceflow.proxy.recordingPolicy -> traceflow.apiKeysKv 'reads the sub:{orgId} subscription snapshot'
+  traceflow.proxy.usageTracker -> traceflow.convex.usage 'syncs usage snapshots from its outbox' {
+    technology 'HTTPS POST /usage/record'
+  }
+  traceflow.proxy.forwarder -> providers.openai 'forwards the request with the caller\'s Provider credentials' {
+    #llm-capture
+    technology 'HTTPS /openai/*'
+  }
+  traceflow.proxy.forwarder -> providers.anthropic 'forwards the request with the caller\'s Provider credentials' {
+    #llm-capture
+    technology 'HTTPS /anthropic/*'
+  }
+  traceflow.proxy.forwarder -> providers.google 'forwards the request with the caller\'s Provider credentials' {
+    #llm-capture
+    technology 'HTTPS /google/*'
+  }
+  traceflow.proxy.forwarder -> providers.openrouter 'forwards the request with the caller\'s Provider credentials' {
+    #llm-capture
+    technology 'HTTPS /openrouter/*'
+  }
+  traceflow.proxy.forwarder -> providers.groq 'forwards the request with the caller\'s Provider credentials' {
+    #llm-capture
+    technology 'HTTPS /groq/*'
+  }
+  traceflow.proxy.forwarder -> providers.typesafe 'forwards the request with the caller\'s Provider credentials' {
+    #llm-capture
+    technology 'HTTPS /typesafe/*'
+  }
+  traceflow.proxy.transaction -> traceflow.workersAnalytics 'writes one datapoint per request'
+  traceflow.proxy.delivery -> traceflow.storage 'persists the envelope before terminal EOF' {
+    #llm-capture
+    technology 'R2 put trace-deliveries/'
+  }
+  traceflow.proxy.delivery -[async]-> traceflow.requestQueue 'publishes a delivery reference in waitUntil'
+  traceflow.proxy.deliverySweep -> traceflow.storage 'lists envelopes older than five minutes'
+  traceflow.proxy.deliverySweep -[async]-> traceflow.requestQueue 'republishes stale delivery references'
+
+  // Handoff to Tinybird
+
+  traceflow.requestQueue -[async]-> traceflow.proxyConsumer.queueRouter 'delivers references'
+  traceflow.requestQueue -[async]-> traceflow.requestDlq 'dead-letters after five failed deliveries'
+  traceflow.requestDlq -[async]-> traceflow.proxyConsumer.queueRouter 'delivers dead letters for preservation'
+  traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads envelopes, writes bodies/{requestId}, deletes envelopes'
+  traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads and caches model prices'
+  traceflow.proxyConsumer.pricing -> providers.openrouter 'fetches the models catalog on a pricing miss' {
+    technology 'HTTPS'
+  }
+  traceflow.proxyConsumer.tinybirdWriter -> traceflow.tinybird.spans 'inserts span rows' {
+    #llm-capture
+    technology 'Tinybird Events API, NDJSON'
+  }
+  traceflow.proxyConsumer.healthMonitor -> traceflow.workersAnalytics 'writes trace_batcher_health datapoints'
+  operator -[rpc]-> traceflow.proxyConsumer.recoveryRpc 'reconciles and replays dead letters' {
+    technology 'scripts/ingest-recovery local Worker, remote service binding'
+  }
+
+  // Control plane publishes the KV records the Workers read
+
+  traceflow.convex.kvSync -> traceflow.apiKeysKv 'writes and deletes sub:{orgId} snapshots' {
+    technology 'Cloudflare KV REST API'
+  }
+  traceflow.convex.kvSync -> traceflow.modelPricing 'writes pricing:{provider}:{model}' {
+    technology 'Cloudflare KV REST API'
+  }
+
+  traceflow.proxy -> sentry 'reports sanitized errors and traces'
+  traceflow.proxy -> axiom 'ships structured logs'
+  traceflow.proxyConsumer -> sentry 'reports errors and traces'
+  traceflow.proxyConsumer -> axiom 'ships structured logs'
+}

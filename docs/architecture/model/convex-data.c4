@@ -1,0 +1,152 @@
+// Control-plane data: the Convex database defined by packages/convex/schema.ts.
+// Each table group lists its tables in metadata, and the coverage test checks every schema table
+// belongs to exactly one group. Edges name what each Convex component reads or writes.
+
+model {
+
+  extend traceflow {
+
+    convexDb = database 'Convex database' {
+      #control-plane
+      summary 'Transactional document tables behind the Convex backend: identity, billing, credentials, MCP authorization, the Analyst and alerts'
+      technology 'Convex document database'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Schema'
+
+      identityTables = tables 'Identity and membership' {
+        summary 'Users keyed by Auth0 token identifier, organizations, memberships with status, and email invitations'
+        technology 'Convex tables'
+        metadata {
+          tables ['users', 'organizations', 'organizationMembers', 'invites']
+        }
+      }
+
+      billingTables = tables 'Billing and usage' {
+        summary 'One subscription per organization with its Stripe IDs, Monthly Units per billing period, add-on purchases and processed Stripe events'
+        technology 'Convex tables'
+        metadata {
+          tables ['subscriptions', 'usage', 'addonPurchases', 'stripeEvents']
+        }
+      }
+
+      pricingTables = tables 'Model prices' {
+        summary 'Imported per-model token prices, indexed by Provider and model'
+        technology 'Convex table'
+        metadata {
+          tables ['modelPricing']
+        }
+      }
+
+      apiKeyTables = tables 'API keys' {
+        summary 'Proxy API Keys with their owner, organization and permissions'
+        technology 'Convex table'
+        metadata {
+          tables ['apiKeys']
+        }
+      }
+
+      collectorTables = tables 'Collector control' {
+        #agent-analytics
+        summary 'Collector Credentials by hashed secret, hashed browser sign-in codes, Agent Session owners and the compatibility policy'
+        technology 'Convex tables'
+        metadata {
+          tables ['collectorCredentials', 'collectorLoginCodes', 'agentSessionOwners', 'collectorCompatibilityPolicy']
+        }
+      }
+
+      mcpTables = tables 'MCP authorization' {
+        summary 'Dynamically registered OAuth clients, authorization codes and hashed refresh tokens'
+        technology 'Convex tables'
+        metadata {
+          tables ['mcpClients', 'mcpAuthCodes', 'mcpRefreshTokens']
+        }
+      }
+
+      analystTables = tables 'Analyst' {
+        summary 'Analyst thread metadata linked to Agent component threads, and token and cost totals per thread'
+        technology 'Convex tables'
+        metadata {
+          tables ['analystThreads', 'analystUsageLedger']
+        }
+      }
+
+      alertTables = tables 'Alerts' {
+        summary 'Per-user trace alert rules, and organization cost alerts with their channels, evaluation schedule, state and delivery attempts'
+        technology 'Convex tables'
+        metadata {
+          tables ['alerts', 'costAlerts', 'costAlertChannels', 'costAlertMonitors', 'costAlertStates', 'costAlertDeliveries']
+        }
+      }
+
+      engagementTables = tables 'Waitlist and feedback' {
+        summary 'Waitlist entries with confirmation tokens, and in-app feedback'
+        technology 'Convex tables'
+        metadata {
+          tables ['waitlist', 'feedback']
+        }
+      }
+
+      legacyTables = tables 'Retired tables' {
+        #legacy
+        summary 'Kept until an approved production cleanup. Nothing writes them; only organization deletion removes their rows'
+        technology 'Convex tables'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/analystSandboxSchema.ts 'Sandbox run fields'
+        metadata {
+          tables ['analystSandboxRuns', 'analystSandboxRunEvents', 'mcpSessions']
+        }
+      }
+
+      componentTables = tables 'Component tables' {
+        summary 'Tables each installed Convex component owns in isolation: Agent threads and messages, rate limiter buckets and Splitch flag state'
+        technology 'Convex components'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/convex.config.ts 'Installed components'
+        metadata {
+          components ['@convex-dev/agent', '@convex-dev/rate-limiter', '@splitch/convex']
+        }
+      }
+    }
+  }
+
+  // What each Convex component reads and writes
+
+  traceflow.convex.identity -> traceflow.convexDb.identityTables 'reads and writes users, organizations, memberships and invitations'
+  traceflow.convex.identity -> traceflow.convexDb.billingTables 'creates an organization\'s subscription and reads it for session context'
+  traceflow.convex.identity -> traceflow.convexDb.apiKeyTables 'deletes a removed member\'s API Keys'
+  traceflow.convex.identity -> traceflow.convexDb.collectorTables 'revokes a removed member\'s Collector Credentials'
+
+  traceflow.convex.apiKeys -> traceflow.convexDb.apiKeyTables 'creates, revokes and authorizes API Keys'
+  traceflow.convex.apiKeys -> traceflow.convexDb.identityTables 'checks the owner is an active member of the key\'s organization'
+
+  traceflow.convex.billing -> traceflow.convexDb.billingTables 'records subscriptions, add-on purchases and processed Stripe events'
+  traceflow.convex.usage -> traceflow.convexDb.billingTables 'records Monthly Units for the billing period'
+  traceflow.convex.pricingCatalog -> traceflow.convexDb.pricingTables 'upserts imported prices'
+
+  traceflow.convex.kvSync -> traceflow.convexDb.billingTables 'reads live organizations\' subscriptions to publish'
+  traceflow.convex.kvSync -> traceflow.convexDb.collectorTables 'reads Collector Credentials to publish'
+  traceflow.convex.kvSync -> traceflow.convexDb.pricingTables 'reads prices to publish'
+
+  traceflow.convex.collectorControl -> traceflow.convexDb.collectorTables 'reads and writes credentials, sign-in codes, session owners and the policy'
+  traceflow.convex.collectorControl -> traceflow.convexDb.componentTables 'rate-limits sign-in and credential minting'
+
+  traceflow.convex.mcpConnect -> traceflow.convexDb.mcpTables 'stores client registrations, authorization codes and refresh tokens'
+
+  traceflow.convex.analyst -> traceflow.convexDb.analystTables 'records thread metadata and usage totals'
+  traceflow.convex.analyst -> traceflow.convexDb.componentTables 'stores thread messages in the Agent component'
+
+  traceflow.convex.costAlerts -> traceflow.convexDb.alertTables 'reads due monitors and records alert state and deliveries'
+  traceflow.convex.costAlerts -> traceflow.convexDb.apiKeyTables 'resolves the API Keys an alert covers'
+  traceflow.convex.traceAlerts -> traceflow.convexDb.alertTables 'reads and writes the user\'s trace alert rules'
+
+  traceflow.convex.waitlist -> traceflow.convexDb.engagementTables 'records signups, confirmations and feedback'
+  traceflow.convex.waitlist -> traceflow.convexDb.identityTables 'creates invitations from the waitlist'
+  traceflow.convex.waitlist -> traceflow.convexDb.componentTables 'rate-limits signups and feedback'
+
+  traceflow.convex.bodyAccess -> traceflow.convexDb.identityTables 'checks active membership'
+  traceflow.convex.bodyAccess -> traceflow.convexDb.componentTables 'rate-limits token requests'
+
+  traceflow.convex.adminConsole -> traceflow.convexDb.identityTables 'reads users and organizations'
+  traceflow.convex.adminConsole -> traceflow.convexDb.billingTables 'reads subscription health and force-activates subscriptions'
+
+  traceflow.convex.snapshotCleanup -> traceflow.convexDb.identityTables 'lists organizations to clean'
+  traceflow.convex.erasure -> traceflow.convexDb 'deletes the organization\'s keys, credentials, billing, alert, Analyst usage, session owner and retired rows in batches and removes its members. Deletes Analyst threads after their conversations, sweeps again, then marks it deleted'
+  traceflow.convex.erasure -> traceflow.convexDb.componentTables 'erases each Analyst conversation 31 minutes after deletion starts, when no running answer can still write to it'
+}

@@ -12,6 +12,9 @@
       "entry": ["**/*.ts"],
       "project": ["**/*.ts"]
     },
+    "docs/architecture": {
+      "entry": ["test/**/*.test.ts", "test/fixtures/**/*.ts"]
+    },
     "packages/sdk-tests": {
       "entry": ["src/**/*.ts"]
     },

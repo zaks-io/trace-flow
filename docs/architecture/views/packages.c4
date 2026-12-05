@@ -1,0 +1,56 @@
+// Code structure: which deployable containers depend on which workspace packages.
+// These views show only `imports` edges, never runtime traffic.
+
+views 'Code' {
+
+  view typescriptPackages {
+    title 'TypeScript packages'
+    description 'Workspace dependencies from package.json between apps and shared TypeScript packages.'
+
+    include
+      traceflow.proxy,
+      traceflow.proxyConsumer,
+      traceflow.rawApi,
+      traceflow.pipesApi,
+      traceflow.mcp,
+      traceflow.agentIngest,
+      traceflow.agentConsumer,
+      traceflow.web,
+      traceflow.convex
+    include traceflow.packages.*
+    exclude
+      traceflow.packages.collectorContracts,
+      traceflow.packages.collectorParser,
+      traceflow.packages.collectorApiClient,
+      traceflow.packages.collectorSync,
+      traceflow.packages.collectorEmbedder,
+      traceflow.packages.collectorCommon
+    exclude traceflow.packages
+    exclude * -> * where kind is not imports
+  }
+
+  view collectorCrates {
+    #gated
+    title 'Collector crates'
+    description 'Cargo workspace dependencies between the Desktop app, the CLI and the shared Collector crates.'
+
+    include traceflow.desktop, traceflow.cli
+    include
+      traceflow.packages.collectorContracts,
+      traceflow.packages.collectorParser,
+      traceflow.packages.collectorApiClient,
+      traceflow.packages.collectorSync,
+      traceflow.packages.collectorEmbedder,
+      traceflow.packages.collectorCommon
+    exclude traceflow.packages
+    exclude * -> * where kind is not imports
+  }
+
+  view packageDependencies of traceflow.packages {
+    title 'Package dependencies'
+    description 'How the shared TypeScript packages and Collector crates depend on each other.'
+
+    include traceflow.packages, traceflow.packages.*
+    exclude * -> * where kind is not imports
+  }
+}

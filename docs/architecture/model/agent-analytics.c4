@@ -1,0 +1,419 @@
+// Agent Conversation Analytics: the Collector parses transcripts locally and uploads typed facts.
+// Trace Flow never stores source transcript JSONL. The path stays gated until its roadmap closes:
+// https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/ROADMAP.md
+
+model {
+
+  extend traceflow {
+
+    // Collector apps on the user's machine. Both embed the shared Rust Collector crates.
+
+    desktop = localApp 'Trace Flow Desktop' {
+      #agent-analytics #gated
+      summary 'Tray app for the Collector: browser sign-in, explicit first-egress consent, 7-day backfill then incremental sync'
+      technology 'Tauri 2, Rust, static HTML and JavaScript UI'
+      icon tech:tauri
+      link https://github.com/zaks-io/trace-flow/tree/main/apps/desktop 'Source'
+
+      ui = component 'Window UI' {
+        summary 'Connection, source, sync and diagnostics screens'
+        technology 'HTML, JavaScript WebView'
+        link https://github.com/zaks-io/trace-flow/tree/main/apps/desktop/ui 'Source'
+      }
+
+      tray = component 'Tray menu' {
+        summary 'Open, reconnect, sync now, pause, autostart, dashboard, logs, update and quit actions'
+        technology 'Tauri tray'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/tray.rs 'Source'
+      }
+
+      commands = component 'Tauri commands' {
+        summary 'IPC commands for connection, sources, sync, settings and diagnostics'
+        technology 'Tauri IPC'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/commands.rs 'Source'
+      }
+
+      connector = component 'Connector' {
+        summary 'Owns the single in-flight browser sign-in shared by the window and tray'
+        technology 'Rust, collector-embedder login'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/connector.rs 'Source'
+      }
+
+      engine = component 'Sync engine' {
+        summary 'Reads nothing and posts nothing until the user starts syncing; then backfills 7 days and watches incrementally'
+        technology 'Rust, Tokio, collector-embedder'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/engine.rs 'Source'
+      }
+
+      settings = component 'Settings' {
+        summary 'Persists sync authorization, backfill state and source homes in settings.json'
+        technology 'JSON file in the Tauri config dir'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/settings.rs 'Source'
+      }
+
+      autostart = component 'Autostart' {
+        summary 'macOS LaunchAgent with AssociatedBundleIdentifiers; Windows autostart plugin'
+        technology 'launchd, Tauri plugin'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/autostart.rs 'Source'
+      }
+
+      updater = component 'Updater' {
+        summary 'Checks the signed update channel, installs the update and restarts'
+        technology 'Tauri updater'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/updater.rs 'Source'
+      }
+
+      ui -> commands 'invokes'
+      tray -> commands 'dispatches menu actions'
+      commands -> connector 'starts sign-in'
+      commands -> engine 'starts, pauses and runs sync'
+      engine -> settings 'persists consent and backfill state'
+      commands -> autostart 'toggles launch at login'
+      tray -> updater 'checks for updates'
+    }
+
+    cli = localApp 'Trace Flow CLI' {
+      #agent-analytics #gated
+      summary 'Command-line Collector: login, sources list, sync, sync --watch, service install, status and disconnect'
+      technology 'Rust, Tokio, clap'
+      icon tech:rust
+      link https://github.com/zaks-io/trace-flow/tree/main/apps/cli 'Source'
+
+      commandRouter = component 'Command router' {
+        summary 'Parses commands and global --system and --config options'
+        technology 'clap'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/src/main.rs 'Source'
+      }
+
+      config = component 'Config and scope' {
+        summary 'Resolves user or system layout and environment overrides such as TRACE_FLOW_INGEST_URL'
+        technology 'Rust'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/src/config.rs 'Source'
+      }
+
+      watch = component 'Watch and service' {
+        summary 'Runs recurring sync and installs or removes the Linux systemd user service'
+        technology 'Rust, systemd'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/src/watch.rs 'Source'
+      }
+
+      report = component 'Reporter' {
+        summary 'Formats status and sync results for the terminal'
+        technology 'Rust'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/src/report.rs 'Source'
+      }
+
+      commandRouter -> config 'loads settings'
+      commandRouter -> watch 'runs sync and service commands'
+      commandRouter -> report 'prints results'
+    }
+
+    collectorState = database 'Collector local state' {
+      #agent-analytics
+      summary 'connection.json, per-organization cursors-<org>.sqlite3 checkpoints and the cursor gate lock'
+      technology 'SQLite and JSON files'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-embedder/src/connection.rs 'Source'
+      metadata {
+        files ['connection.json', 'cursors-{org}.sqlite3', 'cursor-gate-{org}.lock']
+      }
+    }
+
+    // Cloud ingest and processing
+
+    collectorCreds = keyValue 'COLLECTOR_CREDS' {
+      #agent-analytics
+      summary 'collector:<sha256> records with organization, user, collector, status and expiry. Never the plaintext secret'
+      metadata {
+        keyFormats ['collector:{sha256}']
+      }
+    }
+
+    agentDeliveries = bucket 'Agent deliveries bucket' {
+      #agent-analytics
+      summary 'trace-flow-agent-deliveries: encrypted delivery envelopes, retry manifests and priced row copies'
+      metadata {
+        keyPrefixes ['agent-deliveries/{orgId}/{deliveryId}', 'agent-deliveries/{orgId}/requests/{requestId}', 'agent-delivery-rows/{orgId}/{deliveryId}']
+      }
+    }
+
+    agentQueue = queue 'agent-ingest queue' {
+      #agent-analytics
+      summary 'AgentDeliveryReference messages (R2 key, org, SHA-256, revision). Five retries, then the dead-letter queue'
+    }
+
+    agentDlq = queue 'agent-ingest dead-letter queue' {
+      #agent-analytics
+      summary 'References that failed five deliveries. The Agent Consumer preserves each one in AgentDeadLetters before acknowledging it'
+      link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/wrangler.jsonc 'Consumer config'
+    }
+
+    snapshotQueue = queue 'agent-snapshot queue' {
+      #agent-analytics
+      summary 'One agent-snapshot message per organization after the coordinator debounce'
+    }
+
+    agentIngest = worker 'Agent Ingest' {
+      #agent-analytics #gated
+      summary 'Public Collector intake at collector.trace-flow.dev. Authenticates Collector Credentials, validates and re-redacts facts, claims Agent Session ownership and stages encrypted deliveries'
+      technology 'Cloudflare Workers, Hono, TypeScript'
+      link https://github.com/zaks-io/trace-flow/tree/main/apps/agent-ingest 'Source'
+
+      routes = component 'Routes' {
+        summary 'GET /healthz, POST /v1/ingest and POST /internal/organization-erasure'
+        technology 'Workers fetch handler'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/index.ts 'Source'
+      }
+
+      credentialGate = component 'Credential and rate gate' {
+        summary 'Hashes X-Trace-Flow-Collector-Secret, looks it up in COLLECTOR_CREDS and applies the per-org AGENT_INGEST_LIMITER'
+        technology 'Workers KV, rate limiting binding'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/auth.ts 'Source'
+      }
+
+      intake = component 'Envelope intake' {
+        summary 'Bounds declared, streamed and inflated sizes, parses JSON and validates the envelope and client versions'
+        technology 'TypeScript'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Source'
+      }
+
+      policy = component 'Compatibility policy client' {
+        summary 'Caches the Convex compatibility policy for 60 seconds and fails closed when cold and unreachable'
+        technology 'Cache API'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/policy.ts 'Source'
+      }
+
+      normalizer = component 'Fact normalizer' {
+        summary 'Enforces retention and timestamp bounds, re-redacts free text and assembles trusted identities and tenancy'
+        technology 'TypeScript'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Source'
+      }
+
+      ownership = component 'Session ownership client' {
+        summary 'Claims OrgId and session_pk first-writer ownership in Convex and drops conflicting sessions'
+        technology 'HTTPS, shared secret'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/ownership.ts 'Source'
+      }
+
+      stager = component 'Delivery stager' {
+        summary 'Checks admission, records the retry manifest before session claims, then stages encrypted envelopes, registers each delivery and sends queue references'
+        technology 'R2, Workers RPC, Queues'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/retry-request.ts 'Retry manifest'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/agent-delivery.ts 'Envelope encryption'
+      }
+
+      erasureRoute = component 'Organization erasure route' {
+        summary 'Validates the Convex erasure request and drives bounded cleanup in the Agent Consumer'
+        technology 'TypeScript'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/organization-erasure.ts 'Source'
+      }
+
+      routes -> credentialGate 'authenticates uploads'
+      credentialGate -> intake 'passes authenticated uploads'
+      intake -> policy 'checks client versions'
+      intake -> normalizer 'passes valid envelopes'
+      normalizer -> ownership 'claims sessions'
+      ownership -> stager 'passes owned sessions'
+      routes -> erasureRoute 'handles internal erasure'
+    }
+
+    agentConsumer = worker 'Agent Consumer' {
+      #agent-analytics #gated
+      summary 'Resolves encrypted delivery references, prices facts once, writes versioned canonical facts and publishes bounded snapshots'
+      technology 'Cloudflare Workers, Queues consumer, Durable Objects, TypeScript'
+      link https://github.com/zaks-io/trace-flow/tree/main/apps/agent-consumer 'Source'
+
+      queueRouter = component 'Queue router' {
+        summary 'Routes delivery references, snapshot requests, off-contract messages and dead letters'
+        technology 'Queues consumer'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/index.ts 'Source'
+      }
+
+      ingestionRpc = component 'AgentIngestion entrypoint' {
+        summary 'Service RPC for Agent Ingest: canAcceptDeliveries, getDeliveryReceipt, registerDelivery and eraseOrganization'
+        technology 'WorkerEntrypoint RPC'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/index.ts 'Source'
+      }
+
+      recoveryRpc = component 'TraceRecovery entrypoint' {
+        summary 'listRecovery and reconcileRecovery (retire-dead-letter) for the __dlq__ shard, plus inspectDeliveryStatus and resumeSnapshot per organization'
+        technology 'WorkerEntrypoint RPC'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/tinybird-client/src/recovery.ts 'Recovery contract'
+      }
+
+      delivery = durableObject 'AgentDelivery' {
+        summary 'Per-delivery receipt: reserves its revision, validates the reference, decrypts the envelope, prices and stages rows, writes facts, and requeues itself or the next pending delivery'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-delivery.ts 'Source'
+        metadata {
+          storageKeys ['receipt']
+        }
+      }
+
+      coordinator = durableObject 'AgentDeliveryCoordinator' {
+        summary 'One per Organization: reserves revisions, serializes canonical writes, tracks dirty days and schedules snapshots with a 60-second alarm'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-delivery-coordinator.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-delivery-coordinator-storage.ts 'SQLite schema'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-snapshot-progress.ts 'SQLite schema'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/snapshot-checks.ts 'SQLite schema'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/snapshot-failure.ts 'SQLite schema'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-ingestion-erasure.ts 'SQLite schema'
+        metadata {
+          sqliteTables ['coordinator_state', 'active_deliveries', 'active_delivery_days', 'dirty_days', 'dirty_day_links', 'incomplete_days', 'snapshot_days', 'snapshot_producer_traces', 'snapshot_progress', 'snapshot_timing', 'snapshot_checks', 'snapshot_failure', 'snapshot_copy_intents', 'agent_ingestion_erasure']
+          storageKeys ['snapshot_org_id', 'snapshot_dirty_since_ms', 'snapshot_wake_at_ms', 'snapshot_recovery_reason']
+        }
+      }
+
+      pricing = component 'Pricing' {
+        summary 'Resolves provider and model prices once per batch; leaves cost_usd null without coverage'
+        technology 'TypeScript'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/pricing.ts 'Source'
+      }
+
+      factWriter = component 'Fact writer' {
+        summary 'Partitions and inserts versioned rows into the six canonical fact datasources; reconciles uncertain writes through receipts'
+        technology 'Tinybird Events API'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/delivery-write.ts 'Source'
+      }
+
+      snapshotRunner = component 'Snapshot runner' {
+        summary 'Claims coordinator progress and capacity, runs and polls repair_* Copy jobs, then inserts the manifest'
+        technology 'Tinybird Copy and Jobs APIs'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/snapshot-runner.ts 'Source'
+      }
+
+      capacity = durableObject 'SnapshotCapacity' {
+        summary 'Global object that allows at most two snapshot runs at once'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/snapshot-capacity.ts 'Source'
+        metadata {
+          sqliteTables ['snapshot_capacity_slots']
+        }
+      }
+
+      deadLetters = durableObject 'AgentDeadLetters' {
+        summary 'Shared __dlq__ instance that preserves dead-lettered payloads before acknowledgement'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/dead-letters.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/tinybird-client/src/recovery.ts 'SQLite schema'
+        metadata {
+          sqliteTables ['recovery_records', 'recovery_items', 'recovery_payload_chunks', 'recovery_outcome_chunks']
+        }
+      }
+
+      queueRouter -[rpc]-> delivery 'processes a delivery reference'
+      queueRouter -> snapshotRunner 'runs a snapshot request'
+      queueRouter -[rpc]-> deadLetters 'preserves dead letters'
+      ingestionRpc -[rpc]-> coordinator 'checks admission'
+      ingestionRpc -[rpc]-> delivery 'registers deliveries and reads receipts'
+      delivery -> pricing 'prices message facts'
+      delivery -> factWriter 'writes fact categories'
+      delivery -[rpc]-> coordinator 'reserves a revision, begins writes and finishes the delivery'
+      snapshotRunner -[rpc]-> coordinator 'claims and finishes snapshot generations'
+      snapshotRunner -[rpc]-> capacity 'acquires and releases a slot'
+      recoveryRpc -[rpc]-> deadLetters 'lists and retires dead letters'
+      recoveryRpc -[rpc]-> coordinator 'inspects delivery status and resumes snapshots'
+    }
+  }
+
+  // Collector on the user's machine
+
+  user -> traceflow.desktop.ui 'connects and starts syncing'
+  user -> traceflow.desktop.tray 'controls sync'
+  user -> traceflow.cli.commandRouter 'runs trace-flow commands' {
+    technology 'terminal'
+  }
+
+  traceflow.desktop.engine -> codingAgents 'discovers and reads transcript stores read-only' {
+    technology 'local files, SQLite snapshot'
+  }
+  traceflow.cli.watch -> codingAgents 'discovers and reads transcript stores read-only' {
+    technology 'local files, SQLite snapshot'
+  }
+  traceflow.desktop.engine -> traceflow.collectorState 'reads and advances cursors after 2xx'
+  traceflow.cli.watch -> traceflow.collectorState 'reads and advances cursors after 2xx'
+  traceflow.desktop.connector -> osCredentialStore 'stores the Collector Credential'
+  traceflow.cli.commandRouter -> osCredentialStore 'stores the Collector Credential'
+  traceflow.desktop.connector -> traceflow.collectorState 'writes connection.json'
+  traceflow.cli.commandRouter -> traceflow.collectorState 'writes connection.json'
+
+  traceflow.desktop.engine -> traceflow.agentIngest.routes 'uploads redacted fact envelopes' {
+    #agent-analytics
+    technology 'HTTPS POST /v1/ingest, gzip JSON, X-Trace-Flow-Collector-Secret'
+  }
+  traceflow.cli.watch -> traceflow.agentIngest.routes 'uploads redacted fact envelopes' {
+    #agent-analytics
+    technology 'HTTPS POST /v1/ingest, gzip JSON, X-Trace-Flow-Collector-Secret'
+  }
+  traceflow.desktop.connector -> traceflow.convex.collectorControl 'signs in with PKCE and redeems a one-time code' {
+    technology 'Browser to /collector/authorize, HTTPS POST /collector/token'
+  }
+  traceflow.cli.commandRouter -> traceflow.convex.collectorControl 'signs in with PKCE and redeems a one-time code' {
+    technology 'Browser or out-of-band code, HTTPS POST /collector/token'
+  }
+  traceflow.desktop.updater -> downloads 'downloads signed updates from latest.json' {
+    technology 'HTTPS'
+  }
+
+  // Cloud path
+
+  traceflow.convex.kvSync -> traceflow.collectorCreds 'writes and revokes credential records' {
+    technology 'Cloudflare KV REST API'
+  }
+  traceflow.convex.collectorControl -> auth0 'authenticates the user through /mcp/callback' {
+    technology 'OIDC'
+  }
+  traceflow.agentIngest.credentialGate -> traceflow.collectorCreds 'looks up the credential hash'
+  traceflow.agentIngest.policy -> traceflow.convex.collectorControl 'fetches the compatibility policy' {
+    technology 'HTTPS GET /agent-ingest/compatibility-policy, shared secret'
+  }
+  traceflow.agentIngest.ownership -> traceflow.convex.collectorControl 'claims Agent Session ownership' {
+    technology 'HTTPS POST /agent-ingest/claim-sessions, shared secret'
+  }
+  traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes retry manifests and encrypted envelopes'
+  traceflow.agentIngest.stager -[rpc]-> traceflow.agentConsumer.ingestionRpc 'checks admission and registers deliveries' {
+    technology 'Service binding AGENT_CONSUMER'
+  }
+  traceflow.agentIngest.stager -[async]-> traceflow.agentQueue 'sends delivery references'
+  traceflow.agentIngest.erasureRoute -[rpc]-> traceflow.agentConsumer.ingestionRpc 'erases an organization' {
+    technology 'Service binding AGENT_CONSUMER'
+  }
+  traceflow.convex.erasure -> traceflow.agentIngest.erasureRoute 'requests organization erasure' {
+    technology 'HTTPS POST /internal/organization-erasure, shared secret'
+  }
+
+  traceflow.agentQueue -[async]-> traceflow.agentConsumer.queueRouter 'delivers batches'
+  traceflow.agentQueue -[async]-> traceflow.agentDlq 'dead-letters after five failed deliveries'
+  traceflow.agentDlq -[async]-> traceflow.agentConsumer.queueRouter 'delivers dead letters for preservation'
+  traceflow.agentConsumer.delivery -[async]-> traceflow.agentQueue 'requeues itself on recovery and wakes the next pending delivery'
+  traceflow.agentConsumer.coordinator -[async]-> traceflow.snapshotQueue 'publishes a snapshot request after the debounce'
+  traceflow.snapshotQueue -[async]-> traceflow.agentConsumer.queueRouter 'delivers one snapshot request at a time'
+  traceflow.agentConsumer.delivery -> traceflow.agentDeliveries 'reads envelopes and stores priced rows'
+  traceflow.agentConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
+  traceflow.agentConsumer.factWriter -> traceflow.tinybird.agentFacts 'inserts versioned facts' {
+    #agent-analytics
+    technology 'Tinybird Events API'
+  }
+  traceflow.agentConsumer.factWriter -> traceflow.tinybird.deliveryPipes 'reads receipts and identity days'
+  traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird.copies 'starts and polls Copy jobs' {
+    #agent-analytics
+    technology 'Tinybird Copy and Jobs APIs'
+  }
+  traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird.agentSnapshots 'inserts the snapshot manifest' {
+    technology 'Tinybird Events API'
+  }
+  traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird.deliveryPipes 'discovers uncertain Copy starts'
+  operator -[rpc]-> traceflow.agentConsumer.recoveryRpc 'reviews dead letters and resumes snapshots' {
+    technology 'scripts/ingest-recovery local Worker, remote service binding'
+  }
+  traceflow.agentIngest -> sentry 'reports errors and traces'
+  traceflow.agentIngest -> axiom 'ships structured logs'
+  traceflow.agentConsumer -> sentry 'reports errors and traces'
+  traceflow.agentConsumer -> axiom 'ships structured logs'
+
+  // Externals used only by the Collector
+
+  osCredentialStore = external 'OS credential store' {
+    summary 'macOS Keychain or Windows Credential Manager; an owner-only file on headless Linux'
+  }
+
+  downloads = external 'downloads.zaks.sh' {
+    summary 'Static R2-backed site that serves Desktop installers and the signed latest.json update manifest'
+  }
+}

@@ -1,0 +1,87 @@
+// One component view per container. Each becomes the element's default view, so clicking a
+// container in any diagram drills down here.
+
+views 'Components' {
+
+  view proxyComponents of traceflow.proxy {
+    title 'Proxy'
+    description 'Pipeline Stages, the Recording Policy and the durability gate before terminal EOF.'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view proxyConsumerComponents of traceflow.proxyConsumer {
+    title 'Proxy Consumer'
+    description 'Envelope handoff, span building and the sharded TraceBatchers that write to Tinybird.'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view rawApiComponents of traceflow.rawApi {
+    title 'Raw API'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view pipesApiComponents of traceflow.pipesApi {
+    title 'Pipes API'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view mcpComponents of traceflow.mcp {
+    title 'MCP server'
+    description 'Runs the shared Trace Flow Tools from mcp-core with tokens minted by the MCP backend in Convex.'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view webComponents of traceflow.web {
+    title 'Web'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view convexComponents of traceflow.convex {
+    title 'Convex backend'
+    description 'Identity, billing, credentials, grants, the Analyst and the KV records Workers read.'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view agentIngestComponents of traceflow.agentIngest {
+    #gated
+    title 'Agent Ingest'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view agentConsumerComponents of traceflow.agentConsumer {
+    #gated
+    title 'Agent Consumer'
+    description 'Per-delivery and per-organization Durable Objects, fact writes and snapshot publication.'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view desktopComponents of traceflow.desktop {
+    #gated
+    title 'Trace Flow Desktop'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view cliComponents of traceflow.cli {
+    #gated
+    title 'Trace Flow CLI'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view tinybirdComponents of traceflow.tinybird {
+    title 'Tinybird workspace'
+    description 'Datasource groups and pipes, with every container that writes or reads them. Open a group for its datasources.'
+    include *
+    global predicate runtimeOnly
+  }
+}

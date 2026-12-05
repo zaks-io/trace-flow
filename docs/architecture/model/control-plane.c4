@@ -1,0 +1,223 @@
+// Control plane: the Convex backend that owns identity, billing, credentials and access grants.
+// Workers never hold the Tinybird admin token; they ask Convex to authorize each read or write.
+
+model {
+
+  extend traceflow {
+
+    convex = backend 'Convex backend' {
+      #control-plane
+      summary 'Identity, organizations, API keys, billing, Collector Credentials, read grants, MCP Connect and the Analyst Runtime'
+      technology 'Convex, TypeScript, Hono HTTP actions'
+      link https://github.com/zaks-io/trace-flow/tree/main/packages/convex 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/http.ts 'HTTP routes'
+
+      identity = component 'Auth and membership' {
+        summary 'Maps Auth0 identities to users, organizations, memberships and invitations'
+        technology 'Convex queries and mutations'
+        link https://github.com/zaks-io/trace-flow/tree/main/packages/convex/auth 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/app.ts 'Session context'
+      }
+
+      apiKeys = component 'API keys' {
+        summary 'API Key inventory and permissions; authorizes Proxy keys over /worker/authorize-api-key'
+        technology 'Convex HTTP action'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/apiKeys.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/workerAuthorization.ts 'Worker routes'
+      }
+
+      billing = component 'Billing and subscriptions' {
+        summary 'Stripe checkout, billing portal and webhook state; decides Subscription Tier and Billing Status'
+        technology 'Convex actions, Stripe SDK'
+        link https://github.com/zaks-io/trace-flow/tree/main/packages/convex/billing 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/stripeWebhook.ts 'Webhook route'
+      }
+
+      usage = component 'Usage metering' {
+        summary 'Records Proxy usage snapshots from /usage/record and triggers auto top-up'
+        technology 'Convex HTTP action'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/usage.ts 'Source'
+      }
+
+      pricingCatalog = component 'Model pricing catalog' {
+        #scheduled
+        summary 'Daily import of OpenRouter and models.dev prices into the modelPricing table'
+        technology 'Convex cron and action'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/modelPricing.ts 'Source'
+      }
+
+      readGrants = component 'Tinybird grants' {
+        summary 'Signs short-lived Pipe Tokens with fixed_params row filters; authorizes Pipes API queries; runs admin SQL and org data deletion'
+        technology 'Convex actions, HS256 JWT'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/tinybird.ts 'Source'
+      }
+
+      bodyAccess = component 'Body access' {
+        summary 'Issues request-scoped Body Access Tokens and rechecks their subject for the Raw API'
+        technology 'Convex actions, JWT'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/bodyAccess.ts 'Source'
+      }
+
+      kvSync = component 'Cloudflare KV sync' {
+        summary 'Publishes sub:<orgId> subscription snapshots, collector:<hash> credential records and pricing:<provider>:<model> prices to Workers KV'
+        technology 'Cloudflare KV REST API'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/cloudflare.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/pricingSync.ts 'Pricing sync'
+      }
+
+      collectorControl = component 'Collector control' {
+        #agent-analytics
+        summary 'Collector browser sign-in and token exchange, Collector Credential minting, compatibility policy and Agent Session ownership claims'
+        technology 'Convex HTTP actions'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorCredentials.ts 'Credentials'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorLogin.ts 'Login'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/agentIngest.ts 'Agent Ingest routes'
+      }
+
+      mcpConnect = component 'MCP Connect' {
+        summary 'OAuth authorization server for MCP: discovery, dynamic client registration, PKCE, consent, RS256 tokens and JWKS'
+        technology 'Convex HTTP actions, OAuth 2.1'
+        link https://github.com/zaks-io/trace-flow/tree/main/packages/convex/mcp 'Source'
+      }
+
+      mcpBackend = component 'MCP backend' {
+        summary 'Shared-secret routes that return user and key context and mint scoped Tinybird tokens for the MCP Worker'
+        technology 'Convex HTTP actions'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/mcpBackend.ts 'Source'
+      }
+
+      analyst = component 'Analyst Runtime' {
+        summary 'Pro-only Trace Flow Analyst: streams answers from an OpenRouter model and calls the shared Analyst Tools'
+        technology '@convex-dev/agent, AI SDK'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/analyst.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/analystTools.ts 'Tools'
+      }
+
+      costAlerts = component 'Cost alerts' {
+        #scheduled
+        summary 'Evaluates cost alert monitors against Tinybird and delivers email or signed webhook notifications'
+        technology 'Convex actions'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/costAlerts.ts 'Source'
+      }
+
+      traceAlerts = component 'Trace alert rules' {
+        summary 'Per-user threshold rules on trace fields that the Web app evaluates to flag matching traces'
+        technology 'Convex queries and mutations'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/alerts.ts 'Source'
+      }
+
+      waitlist = component 'Waitlist and feedback' {
+        summary 'Waitlist signup and email confirmation, bulk invitations from the waitlist, and in-app feedback'
+        technology 'Convex mutations, rate limiter'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/waitlist.ts 'Waitlist'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/feedback.ts 'Feedback'
+      }
+
+      adminConsole = component 'Admin console backend' {
+        summary 'Administrator-only platform stats, organization and subscription health, forced subscription activation, and platform analytics queried from Workers Analytics Engine'
+        technology 'Convex queries, mutations and actions'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/admin.ts 'Admin functions'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/adminAnalytics.ts 'Platform analytics'
+      }
+
+      notifications = component 'Email notifications' {
+        summary 'Waitlist, invitation, admin signup and cost alert emails rendered from packages/emails'
+        technology 'Resend SDK'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/emails.ts 'Source'
+      }
+
+      erasure = component 'Organization deletion' {
+        summary 'Admin action, also run 30 days after a subscription is canceled. Asks Agent Ingest to erase agent data, deletes the organization\'s trace rows in Tinybird and its Convex records, cancels the Stripe subscription, erases Analyst conversations once no running answer can write to them, then marks the organization deleted'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/admin.ts 'Admin action'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentIngestionErasure.ts 'Agent Ingest call'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/analystErasure.ts 'Analyst erasure'
+      }
+
+      snapshotCleanup = component 'Agent snapshot cleanup' {
+        #scheduled #agent-analytics
+        summary 'Hourly cleanup of superseded agent snapshot generations'
+        technology 'Convex cron'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentSnapshotCleanup.ts 'Source'
+      }
+
+      // Internal flows
+      billing -> kvSync 'schedules subscription snapshot sync'
+      identity -> kvSync 'syncs a new organization\'s subscription snapshot'
+      pricingCatalog -> kvSync 'syncs model prices'
+      collectorControl -> kvSync 'publishes and revokes Collector Credential records'
+      usage -> billing 'records usage against Monthly Units and add-ons'
+      analyst -> identity 'checks membership and Pro entitlement'
+      analyst -> readGrants 'mints row-filtered tokens for Analyst Tools'
+      mcpBackend -> readGrants 'mints scoped Tinybird tokens'
+      mcpBackend -> apiKeys 'authorizes API-key bearer tokens'
+      apiKeys -> readGrants 'erases a removed key\'s trace rows now and again an hour later'
+      identity -> notifications 'sends invitation and signup emails'
+      costAlerts -> notifications 'sends alert emails'
+      erasure -> readGrants 'deletes the organization\'s trace rows from Tinybird'
+      waitlist -> notifications 'sends confirmation, admin and invitation emails'
+    }
+  }
+
+  // Control plane to the outside world
+
+  traceflow.convex.identity -> auth0 'verifies Auth0 ID tokens' {
+    technology 'OIDC JWT'
+  }
+  traceflow.convex.mcpConnect -> auth0 'redirects users to sign in and exchanges authorization codes' {
+    technology 'OAuth 2.0 over HTTPS'
+  }
+  traceflow.convex.erasure -> stripe 'cancels the organization\'s subscription' {
+    technology 'Stripe SDK over HTTPS'
+  }
+  traceflow.convex.billing -> stripe 'creates checkout and billing portal sessions' {
+    technology 'Stripe SDK over HTTPS'
+  }
+  stripe -> traceflow.convex.billing 'posts signed subscription and add-on events' {
+    technology 'Webhook POST /stripe/webhook'
+  }
+  traceflow.convex.pricingCatalog -> providers.openrouter 'imports the models catalog' {
+    technology 'HTTPS'
+  }
+  traceflow.convex.pricingCatalog -> modelsDev 'imports OpenAI and Anthropic prices' {
+    technology 'HTTPS'
+  }
+  traceflow.convex.analyst -> providers.openrouter 'streams Analyst model completions' {
+    technology 'AI SDK OpenRouter provider'
+  }
+  traceflow.convex.notifications -> resend 'sends transactional email' {
+    technology 'Resend SDK'
+  }
+  traceflow.convex.costAlerts -> alertReceiver 'posts signed cost alert events' {
+    technology 'HTTPS webhook, HMAC signature'
+  }
+  traceflow.convex.billing -> splitch 'resolves the Pro feature flag' {
+    technology 'Convex component'
+  }
+  traceflow.convex -> sentry 'reports errors and traces' {
+    technology 'Sentry envelopes'
+  }
+  traceflow.convex -> axiom 'ships structured logs' {
+    technology 'HTTPS'
+  }
+  traceflow.convex.adminConsole -> traceflow.workersAnalytics 'queries platform request analytics' {
+    technology 'Analytics Engine SQL API over HTTPS'
+  }
+
+  // Externals used only by the control plane
+
+  modelsDev = external 'models.dev' {
+    summary 'Public model pricing catalog'
+  }
+
+  resend = external 'Resend' {
+    summary 'Transactional email delivery from updates.trace-flow.dev'
+  }
+
+  splitch = external 'Splitch' {
+    summary 'Feature flag service, installed as a Convex component'
+  }
+
+  alertReceiver = external 'Customer alert webhook' {
+    summary 'HTTPS endpoint a customer configures to receive cost alert events'
+  }
+}

@@ -1,0 +1,238 @@
+// Notation for the Trace Flow architecture model.
+// Element kinds follow the C4 levels: people and systems, then containers, then components.
+// Every kind carries a notation so each view's legend explains its shapes and colors.
+
+specification {
+
+  // Level 1: people and software systems
+
+  element person {
+    notation 'Person'
+    style {
+      shape person
+      color green
+    }
+  }
+
+  element system {
+    notation 'Software system'
+    style {
+      color primary
+    }
+  }
+
+  element external {
+    notation 'External system'
+    style {
+      color gray
+    }
+  }
+
+  // Level 2: containers. Data stores get their own kinds so views can filter them.
+
+  element worker {
+    notation 'Cloudflare Worker'
+    technology 'Cloudflare Workers, TypeScript'
+    style {
+      icon tech:cloudflare-workers
+      color blue
+    }
+  }
+
+  element webapp {
+    notation 'Web application'
+    style {
+      shape browser
+      color blue
+    }
+  }
+
+  element backend {
+    notation 'Serverless backend'
+    style {
+      color indigo
+    }
+  }
+
+  element localApp {
+    notation 'App on the user\'s machine'
+    style {
+      color secondary
+    }
+  }
+
+  element queue {
+    notation 'Message queue'
+    technology 'Cloudflare Queues'
+    style {
+      shape queue
+      color amber
+    }
+  }
+
+  element bucket {
+    notation 'Object storage'
+    technology 'Cloudflare R2'
+    style {
+      shape bucket
+      color amber
+    }
+  }
+
+  element keyValue {
+    notation 'Key-value store'
+    technology 'Cloudflare Workers KV'
+    style {
+      shape storage
+      color amber
+    }
+  }
+
+  element database {
+    notation 'Database'
+    style {
+      shape cylinder
+      color amber
+    }
+  }
+
+  element codebase {
+    notation 'Group of workspace packages'
+    style {
+      color slate
+      border dotted
+    }
+  }
+
+  element library {
+    notation 'Workspace package'
+    style {
+      shape component
+      color slate
+    }
+  }
+
+  // Level 3: components inside a container
+
+  element component {
+    notation 'Component'
+    style {
+      color sky
+    }
+  }
+
+  // Metadata sqliteTables lists the SQLite tables each object creates; storageKeys lists its
+  // key-value entries. The coverage test checks sqliteTables against the source.
+  element durableObject {
+    notation 'Durable Object'
+    technology 'Cloudflare Durable Object, SQLite storage'
+    style {
+      shape storage
+      color indigo
+    }
+  }
+
+  // A domain's tables inside a database. Metadata tables lists every table or datasource in the
+  // group, and the coverage test checks it against the schema. No default technology, so each
+  // group names its store.
+  element tables {
+    notation 'Group of tables'
+    style {
+      shape cylinder
+      color amber
+    }
+  }
+
+  element pipeSet {
+    notation 'Tinybird pipes'
+    technology 'Tinybird pipe'
+    style {
+      shape document
+      color amber
+    }
+  }
+
+  // Relationship kinds
+
+  relationship rpc {
+    technology 'Workers RPC'
+    color indigo
+  }
+
+  relationship async {
+    technology 'Cloudflare Queues'
+    line dashed
+    color amber
+  }
+
+  relationship imports {
+    title 'imports'
+    technology 'workspace dependency'
+    line dotted
+    color slate
+  }
+
+  // Tags mark the product path an element or relationship serves.
+
+  tag llm-capture {
+    color sky
+  }
+
+  tag agent-analytics {
+    color green
+  }
+
+  tag read-path {
+    color blue
+  }
+
+  tag control-plane {
+    color indigo
+  }
+
+  // Agent Conversation Analytics is not production-ready until its roadmap gates close.
+  tag gated {
+    color amber
+  }
+
+  tag scheduled {
+    color gray
+  }
+
+  // Tables kept in the schema that nothing writes any more.
+  tag legacy {
+    color gray
+  }
+
+  // Deployment nodes
+
+  deploymentNode environment {
+    notation 'Environment'
+    style {
+      color gray
+      border dashed
+    }
+  }
+
+  deploymentNode cloud {
+    notation 'Cloud provider account'
+    style {
+      color slate
+    }
+  }
+
+  deploymentNode device {
+    notation 'User or developer machine'
+    style {
+      color secondary
+    }
+  }
+
+  deploymentNode runtime {
+    notation 'Local runtime'
+    style {
+      color slate
+      border dotted
+    }
+  }
+}

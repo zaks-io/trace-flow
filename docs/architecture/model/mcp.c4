@@ -1,0 +1,68 @@
+// MCP server: exposes Trace Flow Tools to AI assistants over the Model Context Protocol.
+
+model {
+
+  extend traceflow {
+
+    mcp = worker 'MCP server' {
+      #read-path
+      summary 'Streamable HTTP MCP endpoint. Delegates OAuth to MCP Connect in Convex and runs the shared Trace Flow Tools against Tinybird'
+      technology 'Cloudflare Workers, Hono, TypeScript'
+      link https://github.com/zaks-io/trace-flow/tree/main/apps/mcp 'Source'
+
+      routes = component 'HTTP routes' {
+        summary 'Health, protected-resource metadata, server card, OAuth routes and GET|POST|DELETE /mcp; per-IP and registration rate limits'
+        technology 'Hono'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/src/index.ts 'Source'
+      }
+
+      oauthFacade = component 'Connect OAuth facade' {
+        summary 'Proxies authorization-server metadata, client registration and token exchange to MCP Connect; redirects authorization'
+        technology 'HTTPS proxy'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/src/index.ts 'Source'
+      }
+
+      authenticator = component 'Authenticator' {
+        summary 'Verifies RS256 access tokens against the Connect JWKS, or authorizes API-key bearer tokens through Convex'
+        technology 'JOSE'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/src/authenticate.ts 'Source'
+      }
+
+      rpcDispatcher = component 'JSON-RPC dispatcher' {
+        summary 'Handles initialize, tools/list and tools/call, and signs the stateless protocol session marker'
+        technology 'MCP JSON-RPC'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/src/rpc.ts 'Source'
+      }
+
+      backendAdapter = component 'Backend adapter' {
+        summary 'Fetches user and key context and scoped Tinybird tokens from the MCP backend in Convex'
+        technology 'HTTPS, shared secret'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/src/backend.ts 'Source'
+      }
+
+      routes -> oauthFacade 'serves OAuth routes'
+      routes -> authenticator 'authenticates /mcp requests'
+      routes -> rpcDispatcher 'dispatches JSON-RPC'
+      rpcDispatcher -> backendAdapter 'gets user context and a scoped token'
+      rpcDispatcher .imports traceflow.packages.mcpCore 'runs shared Trace Flow Tools'
+    }
+  }
+
+  mcpClient -> traceflow.mcp.routes 'connects and calls tools' {
+    technology 'MCP Streamable HTTP, OAuth 2.1 with PKCE'
+  }
+  traceflow.mcp.oauthFacade -> traceflow.convex.mcpConnect 'forwards discovery, registration and token exchange' {
+    technology 'HTTPS to connect.trace-flow.dev'
+  }
+  traceflow.mcp.authenticator -> traceflow.convex.mcpConnect 'fetches JWKS'
+  traceflow.mcp.authenticator -> traceflow.convex.mcpBackend 'authorizes API-key bearer tokens'
+  traceflow.mcp.backendAdapter -> traceflow.convex.mcpBackend 'requests context and Tinybird tokens' {
+    technology 'HTTPS POST /mcp-backend/*'
+  }
+  traceflow.mcp.rpcDispatcher -> traceflow.tinybird.endpoints 'runs tool queries with the scoped token' {
+    #read-path
+    technology 'Tinybird Pipes API over HTTPS'
+  }
+  traceflow.mcp -> sentry 'reports errors'
+  traceflow.mcp -> axiom 'ships logs and traces'
+}

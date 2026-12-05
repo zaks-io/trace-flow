@@ -1,0 +1,89 @@
+// Sequence diagrams for the MCP server, the Analyst and billing.
+
+views 'Scenarios' {
+
+  dynamic view mcpToolCall {
+    title 'Reading data / Call a Trace Flow Tool over MCP'
+    description '''
+      The MCP server names MCP Connect in Convex as its authorization server, so clients register,
+      authorize and get tokens there. It then queries Tinybird directly with a scoped token minted
+      by the MCP backend, not through the Pipes API.
+    '''
+    variant sequence
+    order 10
+
+    mcpClient -> traceflow.mcp.routes 'reads protected-resource metadata'
+    mcpClient <- traceflow.mcp.routes 'names MCP Connect as the authorization server'
+    mcpClient -> traceflow.convex.mcpConnect 'reads authorization-server metadata and registers a client'
+    mcpClient -> traceflow.convex.mcpConnect 'authorizes with PKCE S256 and consent'
+    traceflow.convex.mcpConnect -> auth0 'signs the user in'
+    traceflow.convex.mcpConnect <- auth0 'returns to /mcp/callback'
+    mcpClient <- traceflow.convex.mcpConnect 'redirects to the client with an authorization code'
+    mcpClient -> traceflow.convex.mcpConnect 'POST /mcp/token with the authorization code'
+    mcpClient <- traceflow.convex.mcpConnect 'RS256 access token' {
+      notes 'Clients that skip the metadata and call /mcp/register or /mcp/token on the MCP server reach the same endpoints through its OAuth facade.'
+    }
+
+    mcpClient -> traceflow.mcp.routes 'POST /mcp tools/call get_trace'
+    traceflow.mcp.routes -> traceflow.mcp.authenticator 'authenticates the bearer token'
+    traceflow.mcp.authenticator -> traceflow.convex.mcpConnect 'verifies against the Connect JWKS'
+    traceflow.mcp.routes -> traceflow.mcp.rpcDispatcher 'dispatches the JSON-RPC call'
+    traceflow.mcp.rpcDispatcher -> traceflow.mcp.backendAdapter 'needs user context and a token'
+    traceflow.mcp.backendAdapter -> traceflow.convex.mcpBackend 'POST /mcp-backend/context and /mcp-backend/mint'
+    traceflow.convex.mcpBackend -> traceflow.convex.readGrants 'mints a scoped Tinybird token'
+    traceflow.mcp.rpcDispatcher -> traceflow.tinybird.endpoints 'queries mcp_trace_* pipes'
+    mcpClient <- traceflow.mcp.routes 'JSON-RPC result'
+  }
+
+  dynamic view analystQuestion {
+    title 'Reading data / Ask the Analyst'
+    description 'A Pro feature. The Analyst runs in Convex and uses the same Trace Flow Tools as the MCP server.'
+    variant sequence
+    order 11
+
+    user -> traceflow.web.analystSidebar 'asks a question'
+    traceflow.web.analystSidebar -> traceflow.convex.analyst 'sendMessage'
+    traceflow.convex.analyst -> traceflow.convex.identity 'checks membership and the Pro entitlement'
+    traceflow.convex.analyst -> providers.openrouter 'streams the prompt'
+    loop 'while the model calls Analyst Tools' {
+      traceflow.convex.analyst -> traceflow.convex.readGrants 'mints a row-filtered token'
+      traceflow.convex.analyst -> traceflow.tinybird.endpoints 'runs the tool query'
+      traceflow.convex.analyst -> providers.openrouter 'returns tool results and continues'
+    }
+    traceflow.web.analystSidebar <- traceflow.convex.analyst 'streams saved deltas over the Convex client'
+  }
+
+  dynamic view subscriptionChange {
+    title 'Control plane / Subscription change reaches the Proxy'
+    description '''
+      Stripe events update Convex and Convex publishes the subscription snapshot to Workers KV. The
+      Proxy\'s Recording Policy sees it once its isolate and Cache API copies expire, so a change
+      can take a few minutes to apply. Usage flows back through the UsageTracker.
+    '''
+    variant sequence
+    order 12
+
+    stripe -> traceflow.convex.billing 'POST /stripe/webhook customer.subscription.updated'
+    traceflow.convex.billing -> traceflow.convex.billing 'verifies the signature, records the event, maps status and tier'
+    traceflow.convex.billing -> traceflow.convex.kvSync 'schedules the subscription sync'
+    traceflow.convex.kvSync -> traceflow.apiKeysKv 'PUT sub:{orgId}'
+    clientApp -> traceflow.proxy.router 'a later LLM Request' {
+      navigateTo llmRequestCapture
+    }
+    traceflow.proxy.router -> traceflow.proxy.validateRequest 'runs the Pipeline Stages'
+    traceflow.proxy.validateRequest -> traceflow.proxy.recordingPolicy 'starts the recording decision'
+    opt 'cached snapshot expired' {
+      traceflow.proxy.recordingPolicy -> traceflow.apiKeysKv 'reads the new snapshot'
+    }
+    alt {
+      when 'suspended, canceled or no subscription' {
+        traceflow.proxy.recordingPolicy -> traceflow.proxy.recordingPolicy 'skips recording'
+      }
+      else 'active or in grace' {
+        traceflow.proxy.recordingPolicy -> traceflow.proxy.usageTracker 'checks and charges Monthly Units'
+      }
+    }
+    traceflow.proxy.usageTracker -> traceflow.convex.usage 'alarm posts the outbox to /usage/record'
+    traceflow.convex.usage -> traceflow.convex.billing 'records usage against Monthly Units and add-ons'
+  }
+}

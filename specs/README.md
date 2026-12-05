@@ -47,6 +47,7 @@ MCP → Convex OAuth → Pipes API → Tinybird
 
 High-level system design and data models.
 
+- [Architecture map](../docs/architecture/README.md) - LikeC4 diagrams of containers, data stores, calls, scenarios and environments; CI checks app, package and table coverage and source links
 - [Overview](architecture/overview.md) - System architecture and data flow
 - [Workers](architecture/workers.md) - Worker responsibilities and boundaries
 - [Data Model](architecture/data-model.md) - Tinybird + Convex schema decisions

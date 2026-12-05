@@ -1,0 +1,101 @@
+// Read APIs that Web calls from the browser. Both recheck access with Convex on every request.
+// The Pipes API must never bind body credentials or the Tinybird admin token (see AGENTS.md).
+
+model {
+
+  extend traceflow {
+
+    rawApi = worker 'Raw API' {
+      #read-path
+      summary 'Serves decrypted request and response bodies to Web under short-lived Body Access Tokens'
+      technology 'Cloudflare Workers, Hono, TypeScript'
+      link https://github.com/zaks-io/trace-flow/tree/main/apps/api 'Source'
+
+      router = component 'HTTP router' {
+        summary 'GET /healthz and GET /bodies/:requestId with a GET-only browser CORS policy; everything else is a JSON 404'
+        technology 'Hono'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/api/src/index.ts 'Source'
+      }
+
+      tokenVerifier = component 'Body Access Token verifier' {
+        summary 'Verifies the HS256 signature, issuer, audience, scope and that the token\'s requestId matches the path'
+        technology 'JOSE'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/api/src/body-access-token.ts 'Source'
+      }
+
+      authorizationClient = component 'Convex authorization client' {
+        summary 'Rechecks that the user is still enabled, still a member and still bound to the token subject'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/api/src/body-authorization.ts 'Source'
+      }
+
+      bodyLoader = component 'Body loader' {
+        summary 'Rate-limits by subject, reads and decrypts the Body Object, checks its org against the token and enforces the tier retention window (410 when expired)'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/api/src/bodies.ts 'Source'
+      }
+
+      router -> tokenVerifier 'verifies the bearer token'
+      router -> authorizationClient 'rechecks access'
+      router -> bodyLoader 'loads the Body Object'
+    }
+
+    pipesApi = worker 'Pipes API' {
+      #read-path
+      summary 'Browser-facing Tinybird Pipes gateway. Exchanges a Pipe Access Grant for a 60-second Tinybird JWT and caches results per token'
+      technology 'Cloudflare Workers, Hono, TypeScript'
+      link https://github.com/zaks-io/trace-flow/tree/main/apps/pipes-api 'Source'
+
+      router = component 'Pipe router' {
+        summary 'GET /healthz and GET /v0/pipes/{pipe}[.json] with pipe-name validation, Web-origin CORS and a per-token rate limit'
+        technology 'Hono'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/pipes-api/src/index.ts 'Source'
+      }
+
+      grantAuthorizer = component 'Grant authorizer' {
+        summary 'Sends the grant and pipe name to Convex and receives a Tinybird JWT fixed to the org, its API Key analytics IDs and retention days'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/pipes-api/src/authorization.ts 'Source'
+      }
+
+      cache = component 'Response cache' {
+        summary 'Keys on pipe, token hash and filtered query. 120 seconds for filter options, 30 for recent windows, 300 otherwise, capped by the earlier of grant and Tinybird JWT expiry. Live polls bypass it'
+        technology 'Workers Cache API'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/pipes-api/src/cache.ts 'Source'
+      }
+
+      tinybirdAdapter = component 'Tinybird Pipes adapter' {
+        summary 'Forwards the GET with the minted JWT and redacts upstream error bodies'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/pipes-api/src/tinybird.ts 'Source'
+      }
+
+      router -> grantAuthorizer 'exchanges the grant for a Tinybird JWT'
+      router -> cache 'serves cached results'
+      router -> tinybirdAdapter 'forwards cache misses'
+    }
+  }
+
+  traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'rechecks user, membership and subject' {
+    technology 'HTTPS POST /worker/authorize-body-access'
+  }
+  traceflow.rawApi.bodyLoader -> traceflow.storage 'reads bodies/{requestId}' {
+    #read-path
+    technology 'R2 get'
+  }
+  traceflow.rawApi.bodyLoader -> traceflow.apiKeysKv 'reads the sub:{orgId} tier for retention'
+
+  traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants 'verifies the grant and mints a Tinybird JWT' {
+    technology 'HTTPS POST /worker/authorize-pipes-query'
+  }
+  traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints 'queries the endpoint pipe' {
+    #read-path
+    technology 'Tinybird Pipes API, scoped JWT'
+  }
+
+  // Body Access Tokens are only issued for requests the user can already see in Tinybird.
+  traceflow.convex.bodyAccess -> traceflow.tinybird.spans 'checks the request belongs to one of the user\'s API Keys' {
+    technology 'Tinybird admin SQL'
+  }
+
+  traceflow.rawApi -> sentry 'reports errors and traces'
+  traceflow.rawApi -> axiom 'ships structured logs'
+  traceflow.pipesApi -> sentry 'reports errors and traces'
+  traceflow.pipesApi -> axiom 'ships structured logs'
+}

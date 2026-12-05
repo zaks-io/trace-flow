@@ -1,0 +1,252 @@
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { LikeC4 } from 'likec4';
+import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  exportedValues,
+  filesCreatingTables,
+  importedDeclarations,
+  isSource,
+  repoRoot,
+  sqliteTablesIn,
+  workspaceDirectories,
+} from './source-scan';
+import { durableObjectClasses } from './wrangler-config';
+
+// These rules keep the architecture map honest as the repository changes: a new app, package or
+// table needs an element, a moved file breaks its link, and nothing deployable goes undocumented.
+
+const projectDir = fileURLToPath(new URL('..', import.meta.url));
+const sourcePrefix = 'https://github.com/zaks-io/trace-flow/';
+const sourceLink = /^https:\/\/github\.com\/zaks-io\/trace-flow\/(?:tree|blob)\/main\/([^?#]+)/;
+
+const containerKinds = new Set(['worker', 'webapp', 'backend', 'localApp']);
+// packages/convex is the Convex backend; every other package is a library.
+const ownerKinds: Record<string, Set<string>> = {
+  apps: containerKinds,
+  packages: new Set(['library', 'backend']),
+};
+const storeKinds = new Set(['queue', 'bucket', 'keyValue', 'database']);
+const describedKinds = new Set([
+  ...containerKinds,
+  ...storeKinds,
+  'library',
+  'tables',
+  'durableObject',
+]);
+
+type ComputedModel = Awaited<ReturnType<LikeC4['computedModel']>>;
+let model: ComputedModel;
+
+beforeAll(async () => {
+  const likec4 = await LikeC4.fromWorkspace(projectDir, { throwIfInvalid: true, logger: false });
+  model = await likec4.computedModel();
+}, 60_000);
+
+interface Linked {
+  id: string;
+  kind: string;
+  links: ReadonlyArray<{ url: string }>;
+}
+
+function logicalElements(): Linked[] {
+  return [...model.elements()].map(({ id, kind, links }) => ({ id, kind, links }));
+}
+
+// Deployment instances inherit their element's links, so they only add links to check.
+function allLinkedElements(): Linked[] {
+  return [
+    ...logicalElements(),
+    ...[...model.deployment.elements()].map(({ id, links }) => ({ id, kind: 'deployment', links })),
+  ];
+}
+
+function linkedPaths(elements: Linked[]): Array<{ element: string; kind: string; path: string }> {
+  return elements.flatMap((element) =>
+    element.links.flatMap((link) => {
+      const path = sourceLink.exec(link.url)?.[1];
+      return path
+        ? [{ element: element.id, kind: element.kind, path: decodeURIComponent(path) }]
+        : [];
+    }),
+  );
+}
+
+function metadataList(
+  element: { getMetadata(key: string): string | string[] | undefined },
+  key: string,
+): string[] {
+  return [element.getMetadata(key) ?? []].flat();
+}
+
+async function convexTables(): Promise<string[]> {
+  // A computed specifier keeps tsc from type-checking the Convex package as part of this one.
+  const schemaUrl = pathToFileURL(join(repoRoot, 'packages/convex/schema.ts')).href;
+  const schema = (await import(schemaUrl)) as { default: { tables: Record<string, unknown> } };
+  return Object.keys(schema.default.tables);
+}
+
+function tinybirdDatasources(): string[] {
+  return readdirSync(join(repoRoot, 'datasources'))
+    .filter((file) => file.endsWith('.datasource'))
+    .map((file) => file.replace(/\.datasource$/, ''));
+}
+
+function tableGroupListing(store: string): string[] {
+  return [...model.elements()]
+    .filter((element) => element.kind === 'tables' && element.id.startsWith(`${store}.`))
+    .flatMap((element) => metadataList(element, 'tables'));
+}
+
+describe('architecture model', () => {
+  it('maps every app and package directory to exactly one element of the expected kind', () => {
+    const owners = new Map<string, Map<string, string>>();
+    for (const { element, kind, path } of linkedPaths(logicalElements())) {
+      owners.set(path, (owners.get(path) ?? new Map()).set(element, kind));
+    }
+
+    const directories = workspaceDirectories();
+    const unmapped = directories.filter((dir) => !owners.has(dir));
+    const shared = directories.filter((dir) => (owners.get(dir)?.size ?? 0) > 1);
+    const wrongKind = directories.flatMap((dir) => {
+      const allowed = ownerKinds[dir.split('/')[0]!]!;
+      return [...(owners.get(dir) ?? [])]
+        .filter(([, kind]) => !allowed.has(kind))
+        .map(([element, kind]) => `${dir}: ${element} is a ${kind}`);
+    });
+
+    expect(unmapped, 'Add an element that links to each new directory').toEqual([]);
+    expect(shared, 'Each directory belongs to one element').toEqual([]);
+    expect(wrongKind, 'Apps map to containers, packages to libraries or the backend').toEqual([]);
+  });
+
+  it.each([
+    ['traceflow.convexDb', convexTables],
+    ['traceflow.tinybird', tinybirdDatasources],
+  ])('lists every %s table in exactly one table group', async (store, schemaTables) => {
+    const actual = await schemaTables();
+    const listed = tableGroupListing(store);
+    const duplicated = listed.filter((table, index) => listed.indexOf(table) !== index);
+
+    expect(actual.length, 'The schema parser found no tables').toBeGreaterThan(0);
+    expect(
+      actual.filter((table) => !listed.includes(table)),
+      'Add each new table to a group',
+    ).toEqual([]);
+    expect(
+      listed.filter((table) => !actual.includes(table)),
+      'Remove tables that no longer exist',
+    ).toEqual([]);
+    expect(duplicated, 'Each table belongs to one group').toEqual([]);
+  });
+
+  it('maps each Durable Object class to one element that lists its SQLite tables', () => {
+    const durableObjects = [...model.elements()].filter(
+      (element) => element.kind === 'durableObject',
+    );
+    const linkedSources = new Map(
+      durableObjects.map((element) => [
+        element.id,
+        linkedPaths([element])
+          .map(({ path }) => path)
+          .filter((path) => isSource(path) && existsSync(join(repoRoot, path))),
+      ]),
+    );
+    const classFiles = new Map(
+      durableObjects.map((element) => [
+        element.id,
+        linkedSources.get(element.id)!.find((path) => exportedValues(path).has(element.title)),
+      ]),
+    );
+    const creating = filesCreatingTables();
+    // A Durable Object's class file creates only that object's tables, so importing a value from
+    // it, such as an instance name, adds none.
+    const schemaHelpers = new Set(
+      creating.filter((path) => ![...classFiles.values()].includes(path)),
+    );
+    const imports = importedDeclarations([...new Set([...linkedSources.values()].flat())]);
+    const unlinkedHelpers = durableObjects.flatMap((element) => {
+      const sources = linkedSources.get(element.id)!;
+      return [...new Set(sources.flatMap((path) => imports.get(path)!))]
+        .filter((path) => schemaHelpers.has(path) && !sources.includes(path))
+        .map((path) => `${element.id}: ${path}`);
+    });
+    const mismatched = durableObjects.flatMap((element) => {
+      const created = [...new Set(linkedSources.get(element.id)!.flatMap(sqliteTablesIn))].sort();
+      const listed = metadataList(element, 'sqliteTables').sort();
+      return created.join() === listed.join() ? [] : [{ element: element.id, created, listed }];
+    });
+    const linked = new Set([...linkedSources.values()].flat());
+
+    expect(
+      durableObjects.map((element) => element.title).sort(),
+      'Title one Durable Object element with each class a Wrangler config binds',
+    ).toEqual(durableObjectClasses());
+    expect(
+      durableObjects.filter((element) => !classFiles.get(element.id)).map((element) => element.id),
+      'Link each Durable Object to the file that exports its class',
+    ).toEqual([]);
+    expect(creating.length, 'The source scan found no CREATE TABLE statements').toBeGreaterThan(0);
+    expect(
+      creating.filter((path) => !linked.has(path)),
+      'Link each file that creates SQLite tables from its Durable Object',
+    ).toEqual([]);
+    expect(unlinkedHelpers, 'Link each schema helper a Durable Object imports').toEqual([]);
+    expect(mismatched, 'Match sqliteTables to the tables its linked sources create').toEqual([]);
+  });
+
+  it('links only to repository paths that exist on disk', () => {
+    const repoLinks = allLinkedElements().flatMap((element) =>
+      element.links
+        .filter((link) => link.url.startsWith(sourcePrefix))
+        .map((link) => ({ element: element.id, url: link.url })),
+    );
+    const malformed = repoLinks.filter(({ url }) => !sourceLink.test(url));
+    const missing = linkedPaths(allLinkedElements()).filter(
+      ({ path }) => !existsSync(join(repoRoot, path)),
+    );
+
+    expect(malformed, 'Link with /tree/main/ or /blob/main/').toEqual([]);
+    expect(missing, 'Update links after moving or deleting files').toEqual([]);
+  });
+
+  it('describes every container, store and package', () => {
+    // LikeC4 fills technology from the kind's default or tech icon, so that half only catches
+    // kinds with neither. The summary is always the element's own.
+    const undescribed = [...model.elements()]
+      .filter((element) => describedKinds.has(element.kind))
+      .filter((element) => element.summary.isEmpty || !element.technology)
+      .map((element) => element.id);
+
+    expect(undescribed, 'Give each one a summary and a technology').toEqual([]);
+  });
+
+  it('deploys every container and store to production', () => {
+    const undeployed = [...model.elements()]
+      .filter((element) => containerKinds.has(element.kind) || storeKinds.has(element.kind))
+      .filter(
+        (element) =>
+          ![...element.deployments()].some((instance) => instance.id.startsWith('production.')),
+      )
+      .map((element) => element.id);
+
+    expect(undeployed, 'Add an instanceOf to deployment/environments.c4').toEqual([]);
+  });
+
+  it('shows every element in at least one view', () => {
+    const orphans = [...model.elements()]
+      .filter((element) => [...element.views()].length === 0)
+      .map((element) => element.id);
+
+    expect(orphans, 'Include each element in a view').toEqual([]);
+  });
+
+  it('renders every view with at least one element', () => {
+    const empty = [...model.views()]
+      .filter((view) => [...view.nodes()].length === 0)
+      .map((view) => view.id);
+
+    expect(empty).toEqual([]);
+  });
+});

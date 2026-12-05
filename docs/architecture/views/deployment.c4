@@ -1,0 +1,53 @@
+// Deployment views. Global predicate groups do not apply here, so each view drops package
+// imports itself.
+
+views 'Deployment' {
+
+  deployment view production {
+    title 'Production'
+    description 'Deployed only by GitHub Actions, on merge to main or a manual workflow dispatch.'
+    order 1
+
+    include production.**
+    exclude * -> * where kind is imports
+  }
+
+  deployment view preview {
+    title 'Preview'
+    description '''
+      Preview Workers share the development data resources, Analytics Engine datasets and Agent
+      Consumer. MCP Preview authorizes through production Connect and reads production Tinybird.
+    '''
+    order 2
+
+    include preview.**
+    include preview.cloudflare.mcp -> production.convexCloud.convex
+    include preview.cloudflare.mcp -> production.tinybirdCloud.tinybird
+    exclude * -> * where kind is imports
+    // Derived from the logical model, but MCP Preview never calls the branch deployment.
+    exclude preview.cloudflare.mcp -> preview.convexCloud.convex
+    exclude preview.cloudflare.mcp -> preview.tinybirdCloud.tinybird
+  }
+
+  deployment view development {
+    title 'Development'
+    description 'Everyday development: cloud *-dev Workers, Convex dev and Tinybird dev, with only Web running locally.'
+    order 3
+
+    include development.**
+    exclude * -> * where kind is imports
+  }
+
+  deployment view local {
+    title 'Self-contained local stack'
+    description 'Disposable stack with mock sign-in. Starting it requires approval.'
+    order 4
+
+    include local.**
+    exclude * -> * where kind is imports
+    // Convex reaches the local KV namespaces only through the bridge, and organization erasure is
+    // unsupported locally because Convex requires an HTTPS Agent Ingest URL.
+    exclude local.developerMachine.docker.convex -> local.developerMachine.workerState.*
+    exclude local.developerMachine.docker.convex -> local.developerMachine.agentWorkers.agentIngest
+  }
+}

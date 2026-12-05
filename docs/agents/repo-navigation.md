@@ -72,6 +72,10 @@ sync with `packages/otel-conventions`.
 
 - `specs/README.md` is the index for architecture, components, features,
   integrations, security, and cost docs.
+- `docs/architecture/` is the LikeC4 architecture map: containers, components,
+  cross-service calls, scenarios and environments. CI checks that every app and package has an
+  element and that source links resolve; calls and bindings are maintained by hand. Run
+  `bun run dev:architecture` to browse it, and update it when bindings or calls change.
 - `docs/adr/` records accepted architecture decisions. Surface contradictions
   explicitly before changing behavior.
 - `docs/guides/agent-conversation-analytics/` is the execution guide for the

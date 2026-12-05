@@ -9,7 +9,8 @@
   },
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "docs/architecture"
   ],
   "scripts": {
     "build": "turbo run build --concurrency=2",
@@ -21,6 +22,7 @@
     "dev:smoke": "bash scripts/dev/local-stack.sh smoke",
     "dev:all": "bash scripts/dev/workers.sh",
     "dev:web": "bun run --filter @trace-flow/web dev",
+    "dev:architecture": "bun run --filter @trace-flow/architecture serve",
     "dev:verify": "bash scripts/dev/local-stack.sh verify",
     "deploy:dev": "turbo run deploy:dev --filter='./apps/*'",
     "lint": "turbo run lint --concurrency=2",
