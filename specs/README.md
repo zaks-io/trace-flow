@@ -4,7 +4,7 @@ Architectural decisions, technology choices, and contextual information for Trac
 and coding-agent observability tooling.
 
 The [architecture map](https://specs.trace-flow.dev/view/specIndex/) maps every spec here to the
-components it describes and the flows that walk it; its
+components it describes and, where available, the diagrams that show them. Its
 [decision records view](https://specs.trace-flow.dev/view/decisionRecords/) does the same for ADRs.
 
 ## Quick Reference
