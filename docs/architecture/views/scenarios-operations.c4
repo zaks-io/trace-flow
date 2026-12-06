@@ -1,0 +1,127 @@
+// Operational flows: work that runs without a user request, and organization erasure.
+
+views 'Scenarios' {
+
+  dynamic view organizationDeletion {
+    title 'Operations / Delete an organization'
+    description '''
+      One resumable workflow erases an organization across every store, in a fixed order. Each
+      attempt claims a lease, works within a time budget and records each confirmed step, so a
+      retry resumes at the first unconfirmed one. Failed steps retry after 1, 2, 4 and 8 minutes,
+      then wait for an administrator in the admin console.
+
+      **Not deleted:** Proxy R2 `bodies/` objects, which expire only under the bucket\'s 30-day
+      lifecycle rule (the setup script ensures it only for preview); `trace-deliveries/` envelopes,
+      which no lifecycle rule may delete and which stay until the Proxy Consumer completes their
+      handoff; the `sub:{orgId}` record in API_KEYS; Workers Analytics Engine datapoints; and user
+      accounts, which lose their organization but keep their feedback.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/orgDeletion.ts 'Deletion workflow'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/orgDeletionRecords.ts 'Convex record sweep'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentIngestionErasure.ts 'Agent Ingest call'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/organization-erasure.ts 'Agent Ingest erasure route'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/tinybird.ts 'Tinybird erasure datasources'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/analystErasure.ts 'Analyst erasure'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/__tests__/admin.deleteOrgData.test.ts 'Deletion and retry contracts'
+    variant sequence
+
+    alt {
+      when 'an operator deletes the organization' {
+        operator -> traceflow.web.adminViews 'confirms deletion in the admin console'
+        traceflow.web.adminViews -> traceflow.convex.erasure 'starts deletion and polls progress'
+      }
+      when 'Stripe deleted the subscription 30 days ago' {
+        stripe -> traceflow.convex.billing 'customer.subscription.deleted' {
+          navigateTo subscriptionChange
+        }
+        traceflow.convex.billing -> traceflow.convex.erasure 'schedules deletion 30 days later'
+      }
+    }
+    traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'claims the lease and fences new writes'
+
+    traceflow.convex.erasure -> traceflow.agentIngest.erasureRoute 'POST /internal/organization-erasure'
+    traceflow.agentIngest.erasureRoute -> traceflow.agentConsumer.ingestionRpc 'eraseOrganization over the service binding'
+    traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.coordinator 'fences new deliveries and waits for writes and snapshot copies to settle'
+    traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.deadLetters 'discards the organization\'s dead letters'
+    traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'deletes agent-deliveries/{orgId}/ and agent-delivery-rows/{orgId}/'
+    traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'confirms the agentIngestion step'
+
+    traceflow.convex.erasure -> traceflow.convex.readGrants 'deleteOrgTraces'
+    traceflow.convex.readGrants -> traceflow.tinybird.spans 'deletes span, filter and request rows for the organization\'s analytics key IDs'
+    traceflow.convex.readGrants -> traceflow.tinybird.llmUsage 'deletes hourly, daily and monthly usage rows'
+    traceflow.convex.readGrants -> traceflow.tinybird.agentFacts 'deletes agent fact versions, receipts and snapshots by organization'
+    traceflow.convex.readGrants -> traceflow.tinybird.legacySignals 'deletes retired signal rows'
+    traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'confirms the tinybird step with the datasources it erased'
+
+    loop 'until no organization records remain' {
+      traceflow.convex.erasure -> traceflow.convexDb.alertTables 'deletes cost alert monitors and alerts'
+      traceflow.convex.erasure -> traceflow.convexDb.apiKeyTables 'deletes API keys'
+      traceflow.convex.erasure -> traceflow.convexDb.collectorTables 'deletes Collector Credentials'
+      traceflow.convex.erasure -> traceflow.convex.kvSync 'schedules each credential record\'s removal'
+      traceflow.convex.kvSync -> traceflow.collectorCreds 'deletes collector:{sha256}'
+      traceflow.convex.erasure -> traceflow.convexDb.billingTables 'deletes usage, add-on purchases and the Analyst usage ledger'
+      traceflow.convex.erasure -> traceflow.convexDb.mcpTables 'deletes members\' MCP sessions and refresh tokens'
+      traceflow.convex.erasure -> traceflow.convexDb.identityTables 'clears users\' organization, removes members and deletes invitations'
+    }
+    opt 'a Stripe subscription ID is recorded' {
+      traceflow.convex.erasure -> stripe 'cancels the subscription'
+    }
+    traceflow.convex.erasure -> traceflow.convexDb.componentTables 'erases each Analyst conversation once 31 minutes have passed' {
+      notes 'By then no running Analyst answer can still write to the conversation.'
+    }
+    traceflow.convex.erasure -> traceflow.convexDb.identityTables 'final sweep: deletes the subscription and marks the organization deleted in one transaction'
+    traceflow.web.adminViews <- traceflow.convex.erasure 'reports complete, or the failed step awaiting a retry'
+  }
+
+  view scheduledWork {
+    title 'Operations / Scheduled work'
+    description '''
+      Work that runs on a timer instead of a request. Cron triggers and Convex crons start the
+      first group; Durable Object alarms drive the second.
+
+      | Element | Trigger | Schedule |
+      | --- | --- | --- |
+      | [[traceflow.proxy.deliverySweep]] | Proxy cron | Every 5 minutes in every environment. See [[view:staleDeliveryRecovery]] |
+      | [[traceflow.proxyConsumer.healthMonitor]] | Proxy Consumer cron | Every 5 minutes in production, hourly in development and preview |
+      | [[traceflow.convex.kvSync]] | Convex cron and scheduler | Every 5 minutes, one attempt to publish the OpenRouter fallback catalog. Separately, a failed credential or subscription sync retries every 30 seconds, up to three times |
+      | [[traceflow.convex.costAlerts]] | Convex scheduler and cron | Hourly per enabled monitor; at :05 each hour, reschedules up to 50 overdue monitors |
+      | [[traceflow.convex.snapshotCleanup]] | Convex cron | Hourly at :20 |
+      | [[traceflow.convex.pricingCatalog]] | Convex cron | Daily at 06:30 UTC from models.dev and 06:45 UTC from OpenRouter |
+      | [[traceflow.convex.billing]] | Convex cron | Sundays at 04:00 UTC, prunes processed Stripe events older than 90 days |
+      | [[traceflow.convex.erasure]] | Convex scheduler | 30 days after Stripe deletes a subscription. See [[view:organizationDeletion]] |
+      | [[traceflow.proxy.usageTracker]] | Durable Object alarm | 60 seconds after a charge, posts the usage outbox to Convex. See [[view:subscriptionChange]] |
+      | [[traceflow.proxyConsumer.batcher]] | Durable Object alarm | About 60 seconds after staging, flushes spans to Tinybird. See [[view:spanHandoff]] |
+      | [[traceflow.agentConsumer.delivery]] | Durable Object alarm | Within 60 seconds, retries its delivery until the reference expires |
+      | [[traceflow.agentConsumer.coordinator]] | Durable Object alarm | 60 seconds after facts change, schedules snapshot publication. See [[view:agentSnapshotPublish]] |
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Convex crons'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Proxy cron trigger'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/wrangler.toml 'Proxy Consumer cron trigger'
+
+    include
+      traceflow.proxy.deliverySweep,
+      traceflow.proxyConsumer.healthMonitor,
+      traceflow.convex.kvSync,
+      traceflow.convex.costAlerts,
+      traceflow.convex.snapshotCleanup,
+      traceflow.convex.pricingCatalog,
+      traceflow.convex.billing,
+      traceflow.convex.erasure,
+      traceflow.proxy.usageTracker,
+      traceflow.proxyConsumer.batcher,
+      traceflow.agentConsumer.delivery,
+      traceflow.agentConsumer.coordinator
+    include
+      traceflow.proxy.deliverySweep -> *,
+      traceflow.proxyConsumer.healthMonitor -> *,
+      traceflow.convex.kvSync -> *,
+      traceflow.convex.costAlerts -> *,
+      traceflow.convex.snapshotCleanup -> *,
+      traceflow.convex.pricingCatalog -> *,
+      traceflow.convex.erasure -> *,
+      traceflow.proxy.usageTracker -> *,
+      traceflow.proxyConsumer.batcher -> *,
+      traceflow.agentConsumer.coordinator -> *
+    global predicate runtimeOnly
+  }
+}

@@ -15,7 +15,9 @@ model {
       technology 'Tauri 2, Rust, static HTML and JavaScript UI'
       icon tech:tauri
       link https://github.com/zaks-io/trace-flow/tree/main/apps/desktop 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/README.md 'Desktop guide'
       link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0015-trace-flow-desktop-collector.md 'ADR 0015 · Desktop Collector'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0012-agent-conversation-analytics.md 'ADR 0012 · Agent conversation analytics'
       link https://github.com/zaks-io/trace-flow/blob/main/specs/features/local-agent-monitoring.md 'Local monitoring (proposal)'
       link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md 'ADR 0016 · Provider usage tracking (proposal)'
 
@@ -44,7 +46,7 @@ model {
       }
 
       engine = component 'Sync engine' {
-        summary 'Reads nothing and posts nothing until the user starts syncing; then backfills 7 days and watches incrementally'
+        summary 'Detects and counts source files at launch but reads and uploads no transcripts until the user starts syncing; then backfills 7 days and watches incrementally. Load-shed responses pause periodic sync for the backoff'
         technology 'Rust, Tokio, collector-embedder'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/engine.rs 'Source'
       }
@@ -68,12 +70,31 @@ model {
       }
 
       ui -> commands 'invokes'
-      tray -> commands 'dispatches menu actions'
-      commands -> connector 'starts sign-in'
-      commands -> engine 'starts, pauses and runs sync'
-      engine -> settings 'persists consent and backfill state'
+      tray -> ui 'opens and focuses the window' {
+        navigateTo desktopTray
+      }
+      tray -> connector 'reconnects, or signs in before syncing' {
+        navigateTo desktopTray
+      }
+      tray -> engine 'syncs now, pauses or starts syncing' {
+        navigateTo desktopTray
+      }
+      tray -> autostart 'toggles start at login' {
+        navigateTo desktopTray
+      }
+      commands -> connector 'starts sign-in' {
+        navigateTo collectorSignIn
+      }
+      commands -> engine 'starts, pauses and runs sync' {
+        navigateTo collectorSignIn
+      }
+      engine -> settings 'persists syncing, backfilled and source homes' {
+        navigateTo desktopTray
+      }
       commands -> autostart 'toggles launch at login'
-      tray -> updater 'checks for updates'
+      tray -> updater 'checks for updates' {
+        navigateTo desktopTray
+      }
     }
 
     cli = localApp 'Trace Flow CLI' {
@@ -83,6 +104,7 @@ model {
       technology 'Rust, Tokio, clap'
       icon tech:rust
       link https://github.com/zaks-io/trace-flow/tree/main/apps/cli 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/README.md 'CLI guide'
 
       commandRouter = component 'Command router' {
         summary 'Parses commands and global --system and --config options'
@@ -104,7 +126,7 @@ model {
       }
 
       report = component 'Reporter' {
-        summary 'Formats status and sync results for the terminal'
+        summary 'Formats sync results: per-source scanned, uploaded and failed counts, rejection causes, quarantines and throttling. The command router prints status itself'
         technology 'Rust'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/src/report.rs 'Source'
       }
@@ -175,6 +197,7 @@ model {
       link https://github.com/zaks-io/trace-flow/tree/main/apps/agent-ingest 'Source'
       link https://github.com/zaks-io/trace-flow/blob/main/specs/components/agent-ingest.md 'Ingest Worker spec'
       link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0012-agent-conversation-analytics.md 'ADR 0012 · Agent conversation analytics'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
       link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0025-remove-conversation-archive.md 'ADR 0025 · Removal of transcript archives'
       link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/ROADMAP.md 'Production readiness gates'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/agent-ingest-schema.ts 'Upload schema'
@@ -218,6 +241,8 @@ model {
         summary 'Enforces retention and timestamp bounds, re-redacts free text and assembles trusted identities and tenancy'
         technology 'TypeScript'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/fact-retention.ts 'Retention and timestamp bounds'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/fact-identity-conflicts.ts 'Identity conflicts'
       }
 
       ownership = component 'Session ownership client' {
@@ -227,8 +252,9 @@ model {
       }
 
       stager = component 'Delivery submission' {
-        summary 'Checks admission, records the retry manifest before session claims, then submits bounded delivery groups to Agent Consumer'
+        summary 'Splits facts into queue-sized messages, checks admission, records the retry manifest before session claims, then submits bounded delivery groups to Agent Consumer'
         technology 'R2, Workers RPC'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/chunker.ts 'Queue message chunking'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/retry-request.ts 'Retry manifest'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/__tests__/handler-retries.test.ts 'Upload retry contract'
       }
@@ -239,14 +265,30 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/organization-erasure.ts 'Source'
       }
 
-      routes -> credentialGate 'authenticates uploads'
-      credentialGate -> agentIngestLimiter 'checks the organization once per upload'
-      credentialGate -> intake 'passes authenticated uploads'
-      intake -> policy 'checks client versions'
-      intake -> normalizer 'passes valid envelopes'
-      normalizer -> ownership 'claims sessions'
-      ownership -> stager 'passes owned sessions'
-      routes -> erasureRoute 'handles internal erasure'
+      routes -> credentialGate 'authenticates uploads' {
+        navigateTo agentUpload
+      }
+      credentialGate -> agentIngestLimiter 'checks the organization once per upload' {
+        navigateTo agentUpload
+      }
+      credentialGate -> intake 'passes authenticated uploads' {
+        navigateTo agentUpload
+      }
+      intake -> policy 'checks client versions' {
+        navigateTo agentUpload
+      }
+      intake -> normalizer 'passes valid envelopes' {
+        navigateTo agentUpload
+      }
+      normalizer -> ownership 'claims sessions' {
+        navigateTo agentUpload
+      }
+      ownership -> stager 'passes owned sessions' {
+        navigateTo agentUpload
+      }
+      routes -> erasureRoute 'handles internal erasure' {
+        navigateTo organizationDeletion
+      }
     }
 
     agentConsumer = worker 'Agent Consumer' {
@@ -337,111 +379,208 @@ model {
         }
       }
 
-      queueRouter -[rpc]-> delivery 'processes a delivery reference'
-      queueRouter -> snapshotRunner 'runs a snapshot request'
-      queueRouter -[rpc]-> deadLetters 'preserves dead letters'
-      ingestionRpc -[rpc]-> coordinator 'checks admission'
-      ingestionRpc -[rpc]-> delivery 'registers deliveries and reads receipts'
-      delivery -> pricing 'prices message facts'
-      delivery -> factWriter 'writes fact categories'
-      delivery -[rpc]-> coordinator 'reserves a revision, begins writes and finishes the delivery'
-      snapshotRunner -[rpc]-> coordinator 'claims and finishes snapshot generations'
-      snapshotRunner -[rpc]-> capacity 'acquires and releases a slot'
-      recoveryRpc -[rpc]-> deadLetters 'lists and retires dead letters'
+      queueRouter -[rpc]-> delivery 'processes a delivery reference' {
+        navigateTo agentSnapshotPublish
+      }
+      queueRouter -> snapshotRunner 'runs a snapshot request' {
+        navigateTo agentSnapshotPublish
+      }
+      queueRouter -[rpc]-> deadLetters 'preserves dead letters' {
+        navigateTo deadLetterRecovery
+      }
+      ingestionRpc -[rpc]-> coordinator 'checks admission' {
+        navigateTo agentUpload
+      }
+      ingestionRpc -[rpc]-> delivery 'registers deliveries and reads receipts' {
+        navigateTo agentUpload
+      }
+      delivery -> pricing 'prices message facts' {
+        navigateTo agentSnapshotPublish
+      }
+      delivery -> factWriter 'writes fact categories' {
+        navigateTo agentSnapshotPublish
+      }
+      delivery -[rpc]-> coordinator 'reserves a revision, begins writes and finishes the delivery' {
+        navigateTo agentSnapshotPublish
+      }
+      snapshotRunner -[rpc]-> coordinator 'claims and finishes snapshot generations' {
+        navigateTo agentSnapshotPublish
+      }
+      snapshotRunner -[rpc]-> capacity 'acquires and releases a slot' {
+        navigateTo agentSnapshotPublish
+      }
+      recoveryRpc -[rpc]-> deadLetters 'lists and retires dead letters' {
+        navigateTo deadLetterRecovery
+      }
       recoveryRpc -[rpc]-> coordinator 'inspects delivery status and resumes snapshots'
+      ingestionRpc -[rpc]-> coordinator 'fences new deliveries and waits for writes and snapshot copies to settle during erasure' {
+        navigateTo organizationDeletion
+      }
+      ingestionRpc -[rpc]-> deadLetters 'discards the organization\'s dead letters during erasure' {
+        navigateTo organizationDeletion
+      }
     }
   }
 
   // Collector on the user's machine
 
-  user -> traceflow.desktop.ui 'connects and starts syncing'
+  user -> traceflow.desktop.ui 'connects and starts syncing' {
+    navigateTo collectorSignIn
+  }
   user -> traceflow.desktop.tray 'controls sync'
   user -> traceflow.cli.commandRouter 'runs trace-flow commands' {
     technology 'terminal'
+    navigateTo cliSync
   }
 
-  traceflow.desktop.engine -> codingAgents.claudeCode 'reads local JSONL sessions'
+  traceflow.desktop.engine -> codingAgents.claudeCode 'reads local JSONL sessions' {
+    navigateTo collectorSignIn
+  }
   traceflow.desktop.engine -> codingAgents.codex 'reads local JSONL rollouts'
   traceflow.desktop.engine -> codingAgents.cursor 'reads a SQLite snapshot on macOS'
   traceflow.cli.watch -> codingAgents.claudeCode 'scans configured Claude Code inputs'
-  traceflow.cli.watch -> codingAgents.codex 'scans configured Codex inputs'
+  traceflow.cli.watch -> codingAgents.codex 'scans configured Codex inputs' {
+    navigateTo cliSync
+  }
   traceflow.cli.watch -> codingAgents.cursor 'reads supported Cursor inputs on macOS'
-  traceflow.desktop.engine -> traceflow.collectorState 'reads and advances cursors after 2xx'
-  traceflow.cli.watch -> traceflow.collectorState 'reads and advances cursors after 2xx'
-  traceflow.desktop.connector -> osCredentialStore 'stores the Collector Credential'
-  traceflow.cli.commandRouter -> osCredentialStore 'stores the Collector Credential'
-  traceflow.desktop.connector -> traceflow.collectorState 'writes connection.json'
-  traceflow.cli.commandRouter -> traceflow.collectorState 'writes connection.json'
+  traceflow.desktop.engine -> traceflow.collectorState 'reads and advances cursors after 2xx' {
+    navigateTo collectorSignIn
+  }
+  traceflow.cli.watch -> traceflow.collectorState 'reads and advances cursors after 2xx' {
+    navigateTo cliSync
+  }
+  traceflow.desktop.connector -> osCredentialStore 'stores the Collector Credential' {
+    navigateTo collectorSignIn
+  }
+  traceflow.cli.commandRouter -> osCredentialStore 'stores the Collector Credential, and deletes it on disconnect' {
+    navigateTo cliSync
+  }
+  traceflow.desktop.connector -> traceflow.collectorState 'writes connection.json' {
+    navigateTo collectorSignIn
+  }
+  traceflow.cli.commandRouter -> traceflow.collectorState 'writes connection.json, and removes it and the cursors on disconnect' {
+    navigateTo cliSync
+  }
 
   traceflow.desktop.engine -> traceflow.agentIngest.routes 'uploads redacted fact envelopes' {
     #agent-analytics
     technology 'HTTPS POST /v1/ingest, gzip JSON, X-Trace-Flow-Collector-Secret'
+    navigateTo agentUpload
   }
   traceflow.cli.watch -> traceflow.agentIngest.routes 'uploads redacted fact envelopes' {
     #agent-analytics
     technology 'HTTPS POST /v1/ingest, gzip JSON, X-Trace-Flow-Collector-Secret'
+    navigateTo agentUpload
   }
   traceflow.desktop.connector -> traceflow.convex.collectorControl 'signs in with PKCE and redeems a one-time code' {
     technology 'Browser to /collector/authorize, HTTPS POST /collector/token'
+    navigateTo collectorSignIn
   }
   traceflow.cli.commandRouter -> traceflow.convex.collectorControl 'signs in with PKCE and redeems a one-time code' {
     technology 'Browser or out-of-band code, HTTPS POST /collector/token'
+    navigateTo cliSync
   }
   traceflow.desktop.updater -> downloads 'downloads signed updates from latest.json' {
     technology 'HTTPS'
+    navigateTo desktopTray
+  }
+  traceflow.desktop.commands -> osCredentialStore 'deletes the Collector Credential on disconnect' {
+    navigateTo desktopTray
+  }
+  traceflow.desktop.commands -> traceflow.collectorState 'deletes connection.json on disconnect' {
+    navigateTo desktopTray
+  }
+  traceflow.desktop.tray -> traceflow.web.workerEntry 'opens /app/agents in the browser' {
+    technology 'OS URL handler'
+    navigateTo desktopTray
   }
 
   // Cloud path
 
   traceflow.convex.kvSync -> traceflow.collectorCreds 'writes and revokes credential records' {
     technology 'Cloudflare KV REST API'
+    navigateTo collectorSignIn
   }
   traceflow.convex.collectorControl -> auth0 'authenticates the user through /mcp/callback' {
     technology 'OIDC'
+    navigateTo collectorSignIn
   }
-  traceflow.agentIngest.credentialGate -> traceflow.collectorCreds 'looks up the credential hash'
+  traceflow.agentIngest.credentialGate -> traceflow.collectorCreds 'looks up the credential hash' {
+    navigateTo agentUpload
+  }
   traceflow.agentIngest.policy -> traceflow.convex.collectorControl 'fetches the compatibility policy' {
     technology 'HTTPS GET /agent-ingest/compatibility-policy, shared secret'
+    navigateTo agentUpload
   }
   traceflow.agentIngest.ownership -> traceflow.convex.collectorControl 'claims Agent Session ownership' {
     technology 'HTTPS POST /agent-ingest/claim-sessions, shared secret'
+    navigateTo agentUpload
   }
-  traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes retry manifests'
+  traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes retry manifests' {
+    navigateTo agentUpload
+  }
   traceflow.agentIngest.stager -[rpc]-> traceflow.agentConsumer.ingestionRpc 'checks admission and submits validated groups' {
     technology 'Service binding AGENT_CONSUMER'
+    navigateTo agentUpload
   }
-  traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'stages encrypted envelopes'
-  traceflow.agentConsumer.ingestionRpc -[async]-> traceflow.agentQueue 'sends registered delivery references'
+  traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'stages encrypted envelopes' {
+    navigateTo agentUpload
+  }
+  traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'deletes agent-deliveries/{orgId}/ and agent-delivery-rows/{orgId}/ during erasure' {
+    navigateTo organizationDeletion
+  }
+
+  traceflow.agentConsumer.ingestionRpc -[async]-> traceflow.agentQueue 'sends registered delivery references' {
+    navigateTo agentUpload
+  }
   traceflow.agentIngest.erasureRoute -[rpc]-> traceflow.agentConsumer.ingestionRpc 'erases an organization' {
     technology 'Service binding AGENT_CONSUMER'
+    navigateTo organizationDeletion
   }
   traceflow.convex.erasure -> traceflow.agentIngest.erasureRoute 'requests organization erasure' {
     technology 'HTTPS POST /internal/organization-erasure, shared secret'
+    navigateTo organizationDeletion
   }
 
-  traceflow.agentQueue -[async]-> traceflow.agentConsumer.queueRouter 'delivers batches'
-  traceflow.agentQueue -[async]-> traceflow.agentDlq 'dead-letters after five retries'
-  traceflow.agentDlq -[async]-> traceflow.agentConsumer.queueRouter 'delivers dead letters for preservation'
+  traceflow.agentQueue -[async]-> traceflow.agentConsumer.queueRouter 'delivers batches' {
+    navigateTo agentSnapshotPublish
+  }
+  traceflow.agentQueue -[async]-> traceflow.agentDlq 'dead-letters after five retries' {
+    navigateTo deadLetterRecovery
+  }
+  traceflow.agentDlq -[async]-> traceflow.agentConsumer.queueRouter 'delivers dead letters for preservation' {
+    navigateTo deadLetterRecovery
+  }
   traceflow.agentConsumer.delivery -[async]-> traceflow.agentQueue 'requeues itself on recovery and wakes the next pending delivery'
-  traceflow.agentConsumer.coordinator -[async]-> traceflow.snapshotQueue 'publishes a snapshot request after the debounce'
-  traceflow.snapshotQueue -[async]-> traceflow.agentConsumer.queueRouter 'delivers one snapshot request at a time'
-  traceflow.agentConsumer.delivery -> traceflow.agentDeliveries 'reads envelopes and stores priced rows'
+  traceflow.agentConsumer.coordinator -[async]-> traceflow.snapshotQueue 'publishes a snapshot request after the debounce' {
+    navigateTo agentSnapshotPublish
+  }
+  traceflow.snapshotQueue -[async]-> traceflow.agentConsumer.queueRouter 'delivers one snapshot request at a time' {
+    navigateTo agentSnapshotPublish
+  }
+  traceflow.agentConsumer.delivery -> traceflow.agentDeliveries 'reads envelopes and stores priced rows' {
+    navigateTo agentSnapshotPublish
+  }
   traceflow.agentConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
   traceflow.agentConsumer.factWriter -> traceflow.tinybird.agentFacts 'inserts versioned facts' {
     #agent-analytics
     technology 'Tinybird Events API'
+    navigateTo agentSnapshotPublish
   }
   traceflow.agentConsumer.factWriter -> traceflow.tinybird.deliveryPipes 'reads receipts and identity days'
   traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird.copies 'starts and polls Copy jobs' {
     #agent-analytics
     technology 'Tinybird Copy and Jobs APIs'
+    navigateTo agentSnapshotPublish
   }
   traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird.agentSnapshots 'inserts the snapshot manifest' {
     technology 'Tinybird Events API'
+    navigateTo agentSnapshotPublish
   }
   traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird.deliveryPipes 'discovers uncertain Copy starts'
   operator -[rpc]-> traceflow.agentConsumer.recoveryRpc 'reviews dead letters and resumes snapshots' {
     technology 'scripts/ingest-recovery local Worker, remote service binding'
+    navigateTo deadLetterRecovery
   }
   traceflow.agentIngest -> sentry 'reports errors and traces'
   traceflow.agentIngest -> axiom 'ships structured logs'

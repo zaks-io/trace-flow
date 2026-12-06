@@ -31,12 +31,17 @@ model {
       }
 
       billing = component 'Billing and subscriptions' {
+        #scheduled
         summary 'Stripe checkout, billing portal and webhook state; decides Subscription Tier and Billing Status'
         technology 'Convex actions, Stripe SDK'
         link https://github.com/zaks-io/trace-flow/tree/main/packages/convex/billing 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/stripeWebhook.ts 'Webhook route'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/stripe-billing.md 'Organization billing spec'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/refactoring/subscriptions-test-plan.md 'Subscription test plan'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
+        metadata {
+          schedule ['Sundays 04:00 UTC: deletes up to 500 processed and 500 failed Stripe events older than 90 days']
+        }
       }
 
       usage = component 'Usage metering' {
@@ -50,6 +55,10 @@ model {
         summary 'Imports OpenRouter and models.dev rates daily, accepts admin edits and imports, and publishes modelPricing changes to KV'
         technology 'Convex cron and action'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/modelPricing.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
+        metadata {
+          schedule ['Daily 06:30 UTC: imports first-party prices from models.dev', 'Daily 06:45 UTC: imports OpenRouter prices', 'Each changed model schedules a KV sync']
+        }
       }
 
       readGrants = component 'Tinybird grants' {
@@ -58,19 +67,26 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/tinybird.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0002-jwt-tinybird-auth.md 'ADR 0002 · Original direct-query design'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/security/api-key-sanitization.md 'Earlier API key sanitization design'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
       }
 
       bodyAccess = component 'Body access' {
         summary 'Issues request-scoped Body Access Tokens. Each Raw API read rechecks the subject and reads its current plan in one query'
         technology 'Convex actions, JWT'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/bodyAccess.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
       }
 
       kvSync = component 'Cloudflare KV sync' {
+        #scheduled
         summary 'Publishes sub:<orgId> subscription snapshots, collector:<hash> credential records and model prices to Workers KV. Publishes an OpenRouter fallback catalog every five minutes'
         technology 'Cloudflare KV REST API'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/cloudflare.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/pricingSync.ts 'Pricing sync'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
+        metadata {
+          schedule ['Every 5 minutes: publishes the OpenRouter fallback catalog', 'Failed credential and subscription syncs retry every 30 seconds, up to three times']
+        }
       }
 
       collectorControl = component 'Collector control' {
@@ -108,6 +124,10 @@ model {
         technology 'Convex actions'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/costAlerts.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/cost-alert-webhooks.md 'Webhook payload and delivery'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
+        metadata {
+          schedule ['Hourly per enabled monitor: evaluates and schedules the next run', 'Hourly at :05: reschedules up to 50 overdue monitors']
+        }
       }
 
       traceAlerts = component 'Trace alert rules' {
@@ -137,12 +157,16 @@ model {
       }
 
       erasure = component 'Organization deletion' {
+        #scheduled
         summary 'Runs on admin request or 30 days after a subscription is canceled. Convex records progress after Agent Ingest drains, Tinybird erases trace rows, Convex sweeps records, Stripe confirms cancellation when a subscription ID is recorded, and the Analyst write window closes and conversations are erased. An interrupted attempt resumes from the pending step'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/orgDeletion.ts 'Deletion workflow'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/__tests__/admin.deleteOrgData.test.ts 'Deletion and retry contracts'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/admin.ts 'Admin action'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentIngestionErasure.ts 'Agent Ingest call'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/analystErasure.ts 'Analyst erasure'
+        metadata {
+          schedule ['30 days after Stripe deletes a subscription', 'Failed steps retry after 1, 2, 4 and 8 minutes, then wait for an administrator', 'Analyst conversations are erased 31 minutes after deletion starts']
+        }
       }
 
       snapshotCleanup = component 'Agent snapshot cleanup' {
@@ -150,22 +174,52 @@ model {
         summary 'Hourly cleanup of superseded agent snapshot generations'
         technology 'Convex cron'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentSnapshotCleanup.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
+        metadata {
+          schedule ['Hourly at :20: pages organizations 20 at a time, staggering each cleanup by 10 seconds']
+        }
       }
 
       // Internal flows
-      billing -> kvSync 'schedules subscription snapshot sync'
+      billing -> kvSync 'schedules subscription snapshot sync' {
+        navigateTo subscriptionChange
+      }
       identity -> kvSync 'syncs a new organization\'s subscription snapshot'
-      pricingCatalog -> kvSync 'syncs model prices'
-      collectorControl -> kvSync 'publishes and revokes Collector Credential records'
-      usage -> billing 'records usage against Monthly Units and add-ons'
-      analyst -> identity 'checks membership and Pro entitlement'
-      analyst -> readGrants 'mints row-filtered tokens for Analyst Tools'
-      mcpBackend -> readGrants 'mints scoped Tinybird tokens'
+      pricingCatalog -> kvSync 'syncs model prices' {
+        navigateTo adminOperations
+      }
+      collectorControl -> kvSync 'publishes and revokes Collector Credential records' {
+        navigateTo collectorSignIn
+      }
+      usage -> billing 'records usage against Monthly Units and add-ons' {
+        navigateTo subscriptionChange
+      }
+      analyst -> identity 'checks membership and Pro entitlement' {
+        navigateTo analystQuestion
+      }
+      analyst -> readGrants 'mints row-filtered tokens for Analyst Tools' {
+        navigateTo analystQuestion
+      }
+      mcpBackend -> readGrants 'mints scoped Tinybird tokens' {
+        navigateTo mcpToolCall
+      }
       mcpBackend -> apiKeys 'authorizes API-key bearer tokens'
-      apiKeys -> readGrants 'erases a removed key\'s trace rows now and again an hour later'
+      apiKeys -> readGrants 'erases a removed key\'s trace rows now and again an hour later' {
+        navigateTo manageKeys
+      }
       identity -> notifications 'sends invitation and signup emails'
-      erasure -> readGrants 'deletes the organization\'s trace rows from Tinybird before removing API keys'
-      waitlist -> notifications 'sends confirmation, admin and invitation emails'
+      erasure -> readGrants 'deletes the organization\'s trace rows from Tinybird before removing API keys' {
+        navigateTo organizationDeletion
+      }
+      erasure -> kvSync 'deletes each Collector Credential record it removes' {
+        navigateTo organizationDeletion
+      }
+      billing -> erasure 'schedules organization deletion 30 days after Stripe deletes the subscription' {
+        navigateTo organizationDeletion
+      }
+      waitlist -> notifications 'sends confirmation, admin and invitation emails' {
+        navigateTo inviteJourney
+      }
     }
   }
 
@@ -176,15 +230,19 @@ model {
   }
   traceflow.convex.mcpConnect -> auth0 'redirects users to sign in and exchanges authorization codes' {
     technology 'OAuth 2.0 over HTTPS'
+    navigateTo mcpToolCall
   }
   traceflow.convex.erasure -> stripe 'cancels the organization\'s subscription' {
     technology 'Stripe SDK over HTTPS'
+    navigateTo organizationDeletion
   }
   traceflow.convex.billing -> stripe 'creates checkout and billing portal sessions' {
     technology 'Stripe SDK over HTTPS'
+    navigateTo billingCheckout
   }
   stripe -> traceflow.convex.billing 'posts signed subscription and add-on events' {
     technology 'Webhook POST /stripe/webhook'
+    navigateTo subscriptionChange
   }
   traceflow.convex.pricingCatalog -> providers.openrouter 'imports the models catalog' {
     technology 'HTTPS'
@@ -194,13 +252,18 @@ model {
   }
   traceflow.convex.analyst -> providers.openrouter 'streams Analyst model completions' {
     technology 'AI SDK OpenRouter provider'
+    navigateTo analystQuestion
   }
   traceflow.convex.notifications -> resend 'sends transactional email' {
     technology 'Resend SDK'
+    navigateTo inviteJourney
   }
-  traceflow.convex.costAlerts -> resend 'delivers cost alert emails'
+  traceflow.convex.costAlerts -> resend 'delivers cost alert emails' {
+    navigateTo configureAlerts
+  }
   traceflow.convex.costAlerts -> alertReceiver 'posts signed cost alert events' {
     technology 'HTTPS webhook, HMAC signature'
+    navigateTo configureAlerts
   }
   traceflow.convex.billing -> splitch 'resolves the Pro feature flag' {
     technology 'Convex component'
@@ -213,6 +276,7 @@ model {
   }
   traceflow.convex.adminConsole -> traceflow.workersAnalytics 'queries platform request analytics' {
     technology 'Analytics Engine SQL API over HTTPS'
+    navigateTo adminOperations
   }
 
   // Externals used only by the control plane

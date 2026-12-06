@@ -8,6 +8,8 @@ views 'Containers' {
       Every deployable unit and data store in Trace Flow. Sentry and Axiom are left out here;
       every Worker, Web and Convex report to them.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md 'System architecture spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/workers.md 'Worker architecture spec'
     order 1
 
     group 'User machine' {
@@ -37,6 +39,11 @@ views 'Containers' {
       reference. The [[traceflow.proxyConsumer|Proxy Consumer]] copies the Body Object, batches
       spans in Trace Shards and writes them to Tinybird.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/proxy.md 'Proxy spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/consumer.md 'Proxy Consumer spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0011-proxy-transaction-module.md 'ADR 0011 · Proxy transaction and pipeline'
     order 2
 
     include clientApp, providers, proxy, proxyConsumer, requestQueue, storage, apiKeysKv, modelPricing, workersAnalytics, tinybird, convex
@@ -52,6 +59,11 @@ views 'Containers' {
       [[traceflow.agentConsumer|Agent Consumer]] writes versioned facts and publishes snapshots.
       Not production-ready until the Agent Conversation Analytics roadmap gates close.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/README.md 'Agent Conversation Analytics guide'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/ROADMAP.md 'Production readiness gates'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0012-agent-conversation-analytics.md 'ADR 0012 · Agent conversation analytics'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/CHANGELOG.md 'Agent analytics progress log'
     order 3
 
     group 'User machine' {
@@ -68,6 +80,9 @@ views 'Containers' {
       and bodies through the [[traceflow.rawApi|Raw API]]. Convex issues every short-lived grant.
       The [[traceflow.mcp|MCP server]] and the Analyst query Tinybird with Convex-minted tokens.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0009-tinybird-analytics.md 'ADR 0009 · Tinybird analytics'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0002-jwt-tinybird-auth.md 'ADR 0002 · Original direct-query design'
     order 4
 
     include user, mcpClient, web, pipesApi, rawApi, mcp, convex, tinybird, storage, apiKeysKv, auth0, providers.openrouter
@@ -81,6 +96,10 @@ views 'Containers' {
       Collector Credential and pricing records to Workers KV, and is the only holder of the
       Tinybird admin token.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/convex.md 'Convex backend spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/auth0.md 'Identity integration spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/stripe-billing.md 'Organization billing spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0006-proxy-kv-caching.md 'ADR 0006 · KV caching rationale'
     order 5
 
     include convex, convexDb, proxy, rawApi, pipesApi, mcp, web, agentIngest, apiKeysKv, collectorCreds, modelPricing, tinybird
@@ -91,6 +110,10 @@ views 'Containers' {
   view observability of traceflow {
     title 'Observability'
     description 'Where errors, logs, traces and operational metrics go.'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-correlation-audit.md 'Trace correlation audit'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-correlation-review-plan.md 'Trace correlation review plan (historical)'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-correlation-research.md 'Trace correlation research (historical)'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/production-performance-2026-10-06.md 'Production performance investigation, October 2026'
     order 6
 
     include proxy, proxyConsumer, agentIngest, agentConsumer, rawApi, pipesApi, mcp, web, convex, workersAnalytics, sentry, axiom

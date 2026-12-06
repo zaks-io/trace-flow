@@ -12,6 +12,7 @@ model {
       link https://github.com/zaks-io/trace-flow/tree/main/apps/api 'Source'
       link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
       link https://github.com/zaks-io/trace-flow/blob/main/specs/components/api.md 'Earlier body-read design'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
 
       router = component 'HTTP router' {
         summary 'GET /healthz and GET /bodies/:requestId with a GET-only browser CORS policy; everything else is a JSON 404. Rate-limits body reads by token subject after the access recheck'
@@ -46,10 +47,16 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/api/src/bodies.ts 'Source'
       }
 
-      router -> tokenVerifier 'verifies the bearer token'
-      router -> authorizationClient 'rechecks access'
+      router -> tokenVerifier 'verifies the bearer token' {
+        navigateTo bodyRetrieval
+      }
+      router -> authorizationClient 'rechecks access' {
+        navigateTo bodyRetrieval
+      }
       router -> bodiesLimiter 'checks the token subject'
-      router -> bodyLoader 'loads the Body Object'
+      router -> bodyLoader 'loads the Body Object' {
+        navigateTo bodyRetrieval
+      }
     }
 
     pipesApi = worker 'Pipes API' {
@@ -92,31 +99,42 @@ model {
       }
 
       router -> pipesLimiter 'checks the grant'
-      router -> grantAuthorizer 'exchanges the grant for a Tinybird JWT'
-      router -> cache 'serves cached results'
-      router -> tinybirdAdapter 'forwards cache misses'
+      router -> grantAuthorizer 'exchanges the grant for a Tinybird JWT' {
+        navigateTo dashboardQuery
+      }
+      router -> cache 'serves cached results' {
+        navigateTo dashboardQuery
+      }
+      router -> tinybirdAdapter 'forwards cache misses' {
+        navigateTo dashboardQuery
+      }
     }
   }
 
   traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'rechecks user, membership and subject and returns current retention days' {
     technology 'HTTPS POST /worker/authorize-body-access'
+    navigateTo bodyRetrieval
   }
   traceflow.rawApi.bodyLoader -> traceflow.storage 'reads bodies/{requestId}' {
     #read-path
     technology 'R2 get'
+    navigateTo bodyRetrieval
   }
 
   traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants 'verifies the grant and mints a Tinybird JWT' {
     technology 'HTTPS POST /worker/authorize-pipes-query'
+    navigateTo dashboardQuery
   }
   traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints 'queries the endpoint pipe' {
     #read-path
     technology 'Tinybird Pipes API, scoped JWT'
+    navigateTo dashboardQuery
   }
 
   // Body Access Tokens are only issued for requests the user can already see in Tinybird.
   traceflow.convex.bodyAccess -> traceflow.tinybird.spans 'checks the request belongs to one of the user\'s API Keys' {
     technology 'Tinybird admin SQL'
+    navigateTo bodyRetrieval
   }
 
   traceflow.rawApi -> sentry 'reports errors and traces'

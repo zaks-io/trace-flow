@@ -163,14 +163,17 @@ specification {
     }
   }
 
-  // Relationship kinds
+  // Relationship kinds. Plain arrows are HTTPS calls, reads and writes. A relationship that a
+  // sequence view walks sets navigateTo, so selecting its edge opens that scenario.
 
   relationship rpc {
+    notation 'Workers RPC, service binding or Durable Object call'
     technology 'Workers RPC'
     color indigo
   }
 
   relationship async {
+    notation 'Cloudflare Queues message'
     technology 'Cloudflare Queues'
     line dashed
     color amber
@@ -183,6 +186,7 @@ specification {
   }
 
   relationship imports {
+    notation 'Workspace package dependency'
     title 'imports'
     technology 'workspace dependency'
     line dotted

@@ -14,19 +14,38 @@ views {
     title 'System context'
     description '''
       Trace Flow captures LLM calls at the edge and collects coding-agent analytics from the
-      user\'s machine. Start with the [[view:clientLayer|client layer]], [[view:applicationLayer|application layer]] or
-      [[view:dataStores|data layer]]. Open [[view:webComponents|Web]] for screen-by-screen walkthroughs.
-      Follow a request through
-      [[view:llmCapturePath]], [[view:agentAnalyticsPath]], [[view:readPath]] and
-      [[view:controlPlane]].
+      user\'s machine. Select an element to open its containers, or an edge to open the flow that
+      uses it. Every view is reachable from this table.
+
+      | Area | Views |
+      | --- | --- |
+      | Layers | [[view:systemLayers]], [[view:clientLayer]], [[view:applicationLayer]], [[view:dataLayer]] |
+      | Product paths | [[view:containers]], [[view:llmCapturePath]], [[view:agentAnalyticsPath]], [[view:readPath]], [[view:controlPlane]], [[view:observability]] |
+      | Data and schemas | [[view:dataStores]], [[view:convexData]], [[view:convexReferences]], [[view:tinybirdComponents]], [[view:messageSchemas]], [[view:llmDataLineage]], [[view:agentDataLineage]] |
+      | User journeys | [[view:firstTrace]], [[view:inviteJourney]], [[view:manageKeys]], [[view:configureAlerts]], [[view:billingCheckout]], [[view:exploreUsage]], [[view:exploreAgentSessions]], [[view:sendFeedback]], [[view:adminOperations]], [[view:publicMarkdown]] |
+      | LLM capture | [[view:llmRequestCapture]], [[view:captureRejections]], [[view:importExecution]], [[view:spanHandoff]], [[view:staleDeliveryRecovery]] |
+      | Reading data | [[view:dashboardQuery]], [[view:bodyRetrieval]], [[view:mcpToolCall]], [[view:analystQuestion]] |
+      | Agent analytics | [[view:collectorSignIn]], [[view:desktopTray]], [[view:cliSync]], [[view:agentUpload]], [[view:agentUploadRejections]], [[view:agentSnapshotPublish]] |
+      | Control plane | [[view:subscriptionChange]], [[view:webSession]] |
+      | Operations | [[view:organizationDeletion]], [[view:scheduledWork]], [[view:deadLetterRecovery]] |
+      | Components | [[view:webComponents]], [[view:proxyComponents]], [[view:proxyConsumerComponents]], [[view:rawApiComponents]], [[view:pipesApiComponents]], [[view:mcpComponents]], [[view:convexComponents]], [[view:agentIngestComponents]], [[view:agentConsumerComponents]], [[view:desktopComponents]], [[view:cliComponents]] |
+      | External systems | [[view:providerDetail]], [[view:codingAgentDetail]] |
+      | Limits | [[view:cloudflareLimits]], [[view:llmCaptureLimits]], [[view:agentAnalyticsLimits]], [[view:readPathLimits]] |
+      | Code | [[view:typescriptPackages]], [[view:collectorCrates]], [[view:packageDependencies]] |
+      | Deployments | [[view:production]], [[view:preview]], [[view:development]], [[view:local]] |
+      | Decisions and specs | [[view:decisionRecords]], [[view:specIndex]] |
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md 'System architecture spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/workers.md 'Worker architecture spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0001-cloudflare-workers.md 'ADR 0001 · Cloudflare Workers'
+    link https://github.com/zaks-io/trace-flow/blob/main/CONTEXT.md 'Domain language and endpoints'
 
     include traceflow
     group 'People' {
       include user, operator
     }
     group 'Callers and data sources' {
-      include clientApp, mcpClient, codingAgents
+      include clientApp, mcpClient, codingAgents, webAgent
     }
     group 'Model APIs' {
       include providers

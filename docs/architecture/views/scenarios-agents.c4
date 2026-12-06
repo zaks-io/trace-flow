@@ -11,6 +11,8 @@ views 'Scenarios' {
       to upload. Sign-in is PKCE through Convex and Auth0. Convex keeps only the credential hash and
       publishes it to COLLECTOR_CREDS; the plaintext credential lives in the OS credential store.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0015-trace-flow-desktop-collector.md 'ADR 0015 · Desktop Collector'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/README.md 'Desktop guide'
     variant sequence
     order 6
 
@@ -44,6 +46,8 @@ views 'Scenarios' {
     #gated
     title 'Agent analytics / Connect and run the CLI service'
     description 'The Linux service runs sync --watch. Status reads the local record for the last cycle, including failures.'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0015-trace-flow-desktop-collector.md 'ADR 0015 · Desktop Collector'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/README.md 'CLI guide'
     variant sequence
     user -> traceflow.cli.commandRouter 'runs trace-flow login'
     traceflow.cli.commandRouter -> traceflow.convex.collectorControl 'exchanges the browser sign-in code and verifier'
@@ -62,6 +66,13 @@ views 'Scenarios' {
     user -> traceflow.cli.commandRouter 'runs status'
     traceflow.cli.commandRouter -> traceflow.collectorState 'reads the connection and the last cycle for this organization'
     user <- traceflow.cli.commandRouter 'prints credential presence, service status and cycle result'
+    opt 'the user disconnects' {
+      user -> traceflow.cli.commandRouter 'runs disconnect'
+      traceflow.cli.commandRouter -> osCredentialStore 'deletes the Collector Credential'
+      traceflow.cli.commandRouter -> traceflow.collectorState 'removes connection.json, the cursors and the service state' {
+        notes 'Nothing reaches Trace Flow. The credential has no expiry, so it stays valid in Convex and COLLECTOR_CREDS until it is revoked, the user leaves the organization or the organization is deleted. The collectorCredentials.revoke mutation, open to the credential owner and the organization owner, marks it revoked and removes it from COLLECTOR_CREDS, but no app calls it yet. The systemd service stays installed until service uninstall removes it.'
+      }
+    }
   }
 
   dynamic view agentUpload {
@@ -71,6 +82,11 @@ views 'Scenarios' {
       Agent Ingest authenticates and re-redacts one Collector upload. Agent Consumer durably stages
       each group and queues registered references for [[view:agentSnapshotPublish|fact writing]].
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/agent-ingest.md 'Agent Ingest spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0012-agent-conversation-analytics.md 'ADR 0012 · Agent conversation analytics'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0018-project-claim-attribution.md 'ADR 0018 · Project claim attribution design'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/runbook.md 'Ingestion and snapshot runbook'
     variant sequence
     order 7
 
@@ -107,6 +123,11 @@ views 'Scenarios' {
       The Agent Consumer writes versioned facts for one delivery, then publishes a snapshot
       generation after a per-organization debounce. Snapshot-backed dashboard queries read the published generation for each day.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/agent-consumer.md 'Agent Consumer spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/runbook.md 'Ingestion and snapshot runbook'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-snapshot-retirement-benchmark.md 'Snapshot retirement benchmark'
     variant sequence
     order 8
 
@@ -138,6 +159,8 @@ views 'Scenarios' {
       Both consumers preserve dead letters in Durable Object storage before acknowledging them.
       The LLM capture pipeline can replay a dead letter; the agent pipeline can only retire one.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/runbook.md 'Ingestion and snapshot runbook'
     variant sequence
     order 9
 
@@ -155,5 +178,193 @@ views 'Scenarios' {
         traceflow.agentConsumer.recoveryRpc -> traceflow.agentConsumer.deadLetters 'marks the record resolved and keeps the payload'
       }
     }
+  }
+
+  dynamic view desktopTray {
+    #gated
+    title 'Agent analytics / Use the Desktop tray and disconnect'
+    description '''
+      The tray drives the same Connector and sync engine as the window, so a tray action never
+      skips sign-in or the first-egress consent in [[view:collectorSignIn]]. Open logs reveals the
+      log folder and Quit exits the app; neither reaches another component.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/tray.rs 'Tray actions'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/commands.rs 'Disconnect command'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/updater.rs 'Updater'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/README.md 'Desktop guide'
+    variant sequence
+
+    alt {
+      when 'Open' {
+        user -> traceflow.desktop.tray 'Open'
+        traceflow.desktop.tray -> traceflow.desktop.ui 'shows and focuses the window'
+      }
+      when 'Sync now, or Start syncing while paused' {
+        user -> traceflow.desktop.tray 'Sync now or Start syncing'
+        traceflow.desktop.tray -> traceflow.desktop.connector 'signs in first when not connected' {
+          navigateTo collectorSignIn
+        }
+        traceflow.desktop.tray -> traceflow.desktop.engine 'SyncNow or StartSyncing'
+        traceflow.desktop.engine -> traceflow.desktop.settings 'persists the sync authorization'
+        traceflow.desktop.engine -> traceflow.agentIngest.routes 'uploads redacted facts' {
+          navigateTo agentUpload
+        }
+      }
+      when 'Pause syncing' {
+        user -> traceflow.desktop.tray 'Pause syncing'
+        traceflow.desktop.tray -> traceflow.desktop.engine 'Pause'
+        traceflow.desktop.engine -> traceflow.desktop.settings 'persists the paused state'
+      }
+      when 'Reconnect' {
+        user -> traceflow.desktop.tray 'Reconnect'
+        traceflow.desktop.tray -> traceflow.desktop.connector 'runs a new browser sign-in' {
+          navigateTo collectorSignIn
+        }
+      }
+      when 'Start at login' {
+        user -> traceflow.desktop.tray 'Start at login'
+        traceflow.desktop.tray -> traceflow.desktop.autostart 'toggles the LaunchAgent or autostart entry, then reads back the OS state'
+      }
+      when 'Open dashboard' {
+        user -> traceflow.desktop.tray 'Open dashboard'
+        traceflow.desktop.tray -> traceflow.web.workerEntry 'opens /app/agents in the browser' {
+          navigateTo exploreAgentSessions
+        }
+      }
+      when 'Update' {
+        user -> traceflow.desktop.tray 'Update'
+        traceflow.desktop.tray -> traceflow.desktop.updater 'installs the latest version'
+        traceflow.desktop.updater -> downloads 'downloads and verifies the signed update from latest.json'
+        traceflow.desktop.updater -> traceflow.desktop.updater 'installs and restarts the app'
+      }
+    }
+    opt 'the user clicks Disconnect in the window' {
+      user -> traceflow.desktop.ui 'Disconnect'
+      traceflow.desktop.ui -> traceflow.desktop.commands 'invokes disconnect'
+      traceflow.desktop.commands -> osCredentialStore 'deletes the Collector Credential'
+      traceflow.desktop.commands -> traceflow.collectorState 'deletes connection.json and keeps the cursors'
+      traceflow.desktop.commands -> traceflow.desktop.engine 'Pause, so a relaunch does not resume syncing' {
+        notes 'Nothing reaches Trace Flow. The credential has no expiry, so it stays valid in Convex and COLLECTOR_CREDS until it is revoked, the user leaves the organization or the organization is deleted. The collectorCredentials.revoke mutation, open to the credential owner and the organization owner, marks it revoked and removes it from COLLECTOR_CREDS, but no app calls it yet.'
+      }
+    }
+  }
+
+  dynamic view agentUploadRejections {
+    #gated
+    title 'Agent analytics / Reject or throttle a Collector upload'
+    description '''
+      Every non-202 answer from Agent Ingest, in the order it checks, and how the Collector reacts.
+      A credential, version or load-shed rejection stops the whole sync cycle; unfinished batches
+      keep their cursors and are sent again next cycle. Compare with the accepted path in
+      [[view:agentUpload]].
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Ingest handler'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-api-client/src/client.rs 'Response classification'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-sync/src/sync_cycle.rs 'Cycle-fatal errors and 400 splitting'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-embedder/src/backoff.rs 'Load-shed backoff'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/runbook.md 'Ingestion and snapshot runbook'
+    variant sequence
+
+    traceflow.desktop.engine -> traceflow.agentIngest.routes 'POST /v1/ingest, gzip fact envelope'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.credentialGate 'authenticates the Collector Credential'
+    traceflow.agentIngest.credentialGate -> traceflow.collectorCreds 'looks up the credential hash'
+    opt 'missing, unknown, revoked or expired credential' {
+      traceflow.desktop.engine <- traceflow.agentIngest.routes '401 unauthorized with a reason' {
+        notes 'Cycle-fatal. The user must sign in again. Expired applies only to a record that carries expiresAt.'
+      }
+    }
+    traceflow.agentIngest.credentialGate -> traceflow.agentIngest.agentIngestLimiter 'checks the organization'
+    opt 'the organization exhausted AGENT_INGEST_LIMITER' {
+      traceflow.desktop.engine <- traceflow.agentIngest.routes '429 rate_limited' {
+        notes 'Load shed: the cycle stops and periodic sync pauses for Retry-After, 60 seconds by default and at most an hour, plus up to 50% jitter.'
+      }
+    }
+    traceflow.agentIngest.routes -> traceflow.agentIngest.intake 'bounds the size and validates the envelope'
+    alt {
+      when 'over 10 MB declared, streamed or inflated' {
+        traceflow.desktop.engine <- traceflow.agentIngest.routes '413 payload_too_large' {
+          notes 'Not cycle-fatal: the batch counts as failed and is sent again next cycle.'
+        }
+      }
+      when 'bad gzip, bad JSON or the wrong envelope shape' {
+        traceflow.desktop.engine <- traceflow.agentIngest.routes '400 invalid_envelope with no reason' {
+          notes 'The Collector splits a multi-session batch and re-sends it in the same cycle, every session alone when the body names none. A session rejected on its own is quarantined until its transcript changes only when the body names it or another envelope was accepted this cycle; otherwise it counts as failed and is sent again next cycle.'
+        }
+      }
+    }
+    traceflow.agentIngest.routes -> traceflow.agentIngest.policy 'checks Collector compatibility'
+    traceflow.agentIngest.policy -> traceflow.convex.collectorControl 'GET /agent-ingest/compatibility-policy'
+    alt {
+      when 'Convex cannot return the policy' {
+        traceflow.desktop.engine <- traceflow.agentIngest.routes '503 policy_unavailable' {
+          notes 'Retried in the same request with exponential backoff, up to three times.'
+        }
+      }
+      when 'the Desktop or parser version is below the minimum' {
+        traceflow.desktop.engine <- traceflow.agentIngest.routes '426 upgrade_required with the minimum versions' {
+          notes 'Cycle-fatal until the app updates. Checked before timestamps and identities, so an outdated Collector gets 426 first.'
+        }
+      }
+    }
+    traceflow.agentIngest.routes -> traceflow.agentIngest.normalizer 'applies retention and timestamp bounds'
+    opt 'a fact timestamp is in the future' {
+      traceflow.desktop.engine <- traceflow.agentIngest.routes '400 invalid_envelope with no reason'
+    }
+    opt 'every fact is older than the retention window' {
+      traceflow.desktop.engine <- traceflow.agentIngest.routes '202 with zero sessions and the excluded count'
+    }
+    traceflow.agentIngest.routes -> traceflow.agentIngest.normalizer 're-redacts and normalizes identities'
+    opt 'two facts share an identity with different content' {
+      traceflow.desktop.engine <- traceflow.agentIngest.routes '400 invalid_envelope, reason fact_identity_conflict, with the category and session IDs' {
+        notes 'The Collector re-sends the named sessions on their own and the rest together; a named session rejected alone is quarantined until its transcript changes.'
+      }
+    }
+    traceflow.agentIngest.routes -> traceflow.agentIngest.stager 'splits the facts into queue messages'
+    alt {
+      when 'one fact cannot fit in a queue message' {
+        traceflow.desktop.engine <- traceflow.agentIngest.routes '413 payload_too_large' {
+          notes 'Possible even when the request is under 10 MB. The batch counts as failed and is sent again next cycle.'
+        }
+      }
+      when 'a message breaks the generated queue contract' {
+        traceflow.desktop.engine <- traceflow.agentIngest.routes '500 internal_error' {
+          notes 'A server defect. The batch counts as failed and is sent again next cycle.'
+        }
+      }
+    }
+    traceflow.agentIngest.routes -> traceflow.agentIngest.stager 'checks admission'
+    traceflow.agentIngest.stager -> traceflow.agentConsumer.ingestionRpc 'canAcceptDeliveries(orgId)'
+    opt 'admission is closed by erasure or backlog' {
+      traceflow.desktop.engine <- traceflow.agentIngest.routes '503 enqueue_failed, Retry-After 60' {
+        notes 'Retried in the same request while Retry-After is at most five minutes; otherwise a load shed like 429.'
+      }
+    }
+    traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes the retry manifest'
+    opt 'a retry reuses the batch ID with a different body' {
+      traceflow.desktop.engine <- traceflow.agentIngest.routes '409 batch_identity_conflict'
+    }
+    traceflow.agentIngest.ownership -> traceflow.convex.collectorControl 'POST /agent-ingest/claim-sessions'
+    alt {
+      when 'Convex cannot be reached' {
+        traceflow.desktop.engine <- traceflow.agentIngest.routes '503 session_claim_unavailable' {
+          notes 'The batch counts as failed and is sent again next cycle.'
+        }
+      }
+      when 'the claim fails unexpectedly' {
+        traceflow.desktop.engine <- traceflow.agentIngest.routes '500 internal_error' {
+          notes 'The batch counts as failed and is sent again next cycle.'
+        }
+      }
+    }
+    traceflow.agentIngest.stager -> traceflow.agentConsumer.ingestionRpc 'acceptDeliveries'
+    opt 'staging or the queue send fails' {
+      traceflow.desktop.engine <- traceflow.agentIngest.routes '503 enqueue_failed' {
+        notes 'Load shed: the cycle stops and backs off.'
+      }
+    }
+    traceflow.desktop.engine <- traceflow.agentIngest.routes '202 with acceptance and session counts' {
+      navigateTo agentSnapshotPublish
+    }
+    traceflow.desktop.engine -> traceflow.collectorState 'advances cursors only for accepted batches'
   }
 }

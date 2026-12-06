@@ -1,4 +1,78 @@
 views 'Layers' {
+  view systemLayers of traceflow {
+    title 'All layers'
+    description '''
+      Trace Flow from the people and programs that use it to the stores that keep its data, one
+      band per layer. Open [[view:clientLayer]], [[view:applicationLayer]] or [[view:dataLayer]]
+      for one band, or [[view:containers]] for the same containers grouped by product path.
+      Select an element to open its components; select an edge to open the flow that uses it.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md 'System architecture spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/workers.md 'Worker architecture spec'
+    order 1
+
+    group 'Users and callers' {
+      include user, operator, clientApp, mcpClient, webAgent, codingAgents
+    }
+    group 'Client layer' {
+      include traceflow.web, traceflow.desktop, traceflow.cli
+    }
+    group 'Application layer' {
+      group 'Edge Workers' {
+        include traceflow.proxy, traceflow.agentIngest, traceflow.pipesApi, traceflow.rawApi, traceflow.mcp
+      }
+      group 'Queues and consumers' {
+        include traceflow.requestQueue, traceflow.requestDlq, traceflow.proxyConsumer
+        include traceflow.agentQueue, traceflow.agentDlq, traceflow.snapshotQueue, traceflow.agentConsumer
+      }
+      group 'Control plane' {
+        include traceflow.convex
+      }
+    }
+    group 'Data layer' {
+      include traceflow.convexDb, traceflow.tinybird, traceflow.storage, traceflow.agentDeliveries
+      include traceflow.apiKeysKv, traceflow.modelPricing, traceflow.collectorCreds, traceflow.workersAnalytics
+      include traceflow.collectorState, osCredentialStore
+    }
+    group 'External services' {
+      include providers, auth0, stripe, resend, alertReceiver, modelsDev, workersAi, downloads
+    }
+    global predicate runtimeOnly
+  }
+
+  view dataLayer of traceflow {
+    title 'Data layer'
+    description '''
+      Every store opened to its table groups, grouped by where the data lives, with the containers
+      that read or write each one. [[view:dataStores]] shows the same stores closed;
+      [[view:messageSchemas]] lists keys and message shapes; [[view:convexReferences]] follows
+      document IDs; [[view:llmDataLineage]] and [[view:agentDataLineage]] trace one record end to end.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
+    order 4
+
+    group 'Convex' {
+      include traceflow.convexDb, traceflow.convexDb.*
+    }
+    group 'Tinybird' {
+      include traceflow.tinybird, traceflow.tinybird.*
+    }
+    group 'Cloudflare storage' {
+      include traceflow.storage, traceflow.agentDeliveries, traceflow.apiKeysKv, traceflow.modelPricing
+      include traceflow.collectorCreds, traceflow.workersAnalytics
+    }
+    group 'User machine' {
+      include traceflow.collectorState, osCredentialStore
+    }
+    include traceflow.proxy, traceflow.proxyConsumer, traceflow.rawApi, traceflow.pipesApi, traceflow.mcp
+    include traceflow.convex, traceflow.agentIngest, traceflow.agentConsumer, traceflow.desktop, traceflow.cli
+    exclude * -> * where kind is references
+    exclude * -> * where target.kind is not database and target.kind is not bucket and target.kind is not keyValue and target.kind is not tables and target.kind is not pipeSet and target.kind is not external
+    exclude traceflow.desktop -> traceflow.cli, traceflow.cli -> traceflow.desktop
+    global predicate runtimeOnly
+    autoLayout TopBottom
+  }
   view clientLayer {
     title 'Client layer'
     description '''
@@ -8,6 +82,14 @@ views 'Layers' {
       Choose [[view:firstTrace|first trace]], [[view:importExecution|OTLP import]], [[view:collectorSignIn|Desktop sync]],
       [[view:cliSync|CLI sync]] or [[view:mcpToolCall|MCP authorization and tools]]. Open [[view:webComponents]] for dashboard flows.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/web.md 'Web spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0004-nextjs-opennext-frontend.md 'ADR 0004 · Next.js and OpenNext'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0015-trace-flow-desktop-collector.md 'ADR 0015 · Desktop Collector'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/README.md 'Desktop guide'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/README.md 'CLI guide'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/README.md 'MCP server guide'
+    order 2
+
     include user, operator, clientApp, mcpClient, codingAgents
     include traceflow.web, traceflow.desktop, traceflow.cli, traceflow.proxy, traceflow.mcp
     include traceflow.agentIngest, traceflow.convex, traceflow.pipesApi, traceflow.rawApi
@@ -21,6 +103,12 @@ views 'Layers' {
       for its component view. Follow persistence in [[view:dataStores]], and match a service to its
       Worker and environment in [[view:production]].
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/workers.md 'Worker architecture spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/convex.md 'Convex backend spec'
+    order 3
+
     include traceflow.web, traceflow.proxy, traceflow.proxyConsumer, traceflow.agentIngest, traceflow.agentConsumer
     include traceflow.requestQueue, traceflow.agentQueue, traceflow.snapshotQueue
     include traceflow.convex, traceflow.pipesApi, traceflow.rawApi, traceflow.mcp

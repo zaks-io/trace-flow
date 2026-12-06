@@ -35,6 +35,7 @@ views 'Cloudflare limits' {
       location, not a global cap. Convex and Tinybird sit outside Cloudflare; their plan limits are
       not modeled here.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/production-performance-2026-10-06.md 'Production performance investigation, October 2026'
     link https://developers.cloudflare.com/workers/platform/limits/ 'Workers limits'
     link https://developers.cloudflare.com/durable-objects/platform/limits/ 'Durable Objects limits'
     link https://developers.cloudflare.com/queues/platform/limits/ 'Queues limits'

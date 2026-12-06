@@ -103,28 +103,59 @@ model {
         summary 'Singleton that pages through envelopes with a stored cursor and republishes those older than five minutes'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/trace-delivery-sweep.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Schedule'
         metadata {
           storageKeys ['position']
+          schedule ['Every 5 minutes in every environment, from the Proxy cron trigger']
         }
       }
 
-      router -> validateRequest 'runs Provider requests through the Pipeline Stages'
-      router -> otlpIngest 'routes POST /v1/traces'
-      router -[rpc]-> deliverySweep 'runs the sweep on each cron tick'
-      validateRequest -> ipLimiter 'checks the client IP before authorization'
-      validateRequest -> orgLimiter 'checks the organization after authorization'
-      otlpIngest -> ipLimiter 'checks the client IP'
-      otlpIngest -> orgLimiter 'checks the organization'
-      validateRequest -> recordingPolicy 'starts the recording decision'
-      validateRequest -> forwarder 'hands off the buffered request'
+      router -> validateRequest 'runs Provider requests through the Pipeline Stages' {
+        navigateTo llmRequestCapture
+      }
+      router -> otlpIngest 'routes POST /v1/traces' {
+        navigateTo importExecution
+      }
+      router -[rpc]-> deliverySweep 'runs the sweep on each cron tick' {
+        navigateTo staleDeliveryRecovery
+      }
+      validateRequest -> ipLimiter 'checks the client IP before authorization' {
+        navigateTo captureRejections
+      }
+      validateRequest -> orgLimiter 'checks the organization after authorization' {
+        navigateTo captureRejections
+      }
+      otlpIngest -> ipLimiter 'checks the client IP' {
+        navigateTo importExecution
+      }
+      otlpIngest -> orgLimiter 'checks the organization' {
+        navigateTo importExecution
+      }
+      validateRequest -> recordingPolicy 'starts the recording decision' {
+        navigateTo llmRequestCapture
+      }
+      validateRequest -> forwarder 'hands off the buffered request' {
+        navigateTo llmRequestCapture
+      }
       recordingPolicy -> usageTracker 'checks and charges one unit' {
         technology 'Durable Object fetch'
+        navigateTo subscriptionChange
       }
-      forwarder -> capture 'streams the upstream response'
-      capture -> transaction 'drains the captured Transaction'
-      transaction -> delivery 'hands off the redacted Transaction'
-      otlpIngest -> recordingPolicy 'applies the recording decision'
-      otlpIngest -> delivery 'persists prebuilt spans'
+      forwarder -> capture 'streams the upstream response' {
+        navigateTo llmRequestCapture
+      }
+      capture -> transaction 'drains the captured Transaction' {
+        navigateTo llmRequestCapture
+      }
+      transaction -> delivery 'hands off the redacted Transaction' {
+        navigateTo llmRequestCapture
+      }
+      otlpIngest -> recordingPolicy 'applies the recording decision' {
+        navigateTo importExecution
+      }
+      otlpIngest -> delivery 'persists prebuilt spans' {
+        navigateTo importExecution
+      }
     }
 
     proxyConsumer = worker 'Proxy Consumer' {
@@ -133,6 +164,7 @@ model {
       technology 'Cloudflare Workers, Queues consumer, Durable Objects, TypeScript'
       link https://github.com/zaks-io/trace-flow/tree/main/apps/proxy-consumer 'Source'
       link https://github.com/zaks-io/trace-flow/blob/main/specs/components/consumer.md 'Proxy Consumer spec'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
 
       queueRouter = component 'Queue dispatcher' {
         summary 'Validates delivery, legacy LLM and OTLP messages, routes the main queue and its dead-letter queue, and acknowledges only after durable handoff'
@@ -181,14 +213,30 @@ model {
         #scheduled
         summary 'Cron check of every shard; records health and forces a flush on unhealthy shards with queued spans'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/index.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/wrangler.toml 'Schedule'
+        metadata {
+          schedule ['Every 5 minutes in production, hourly in development and preview']
+        }
       }
 
-      queueRouter -> envelopeResolver 'resolves delivery references'
-      queueRouter -> spanBuilder 'builds spans for each Transaction'
-      spanBuilder -> pricing 'prices the Root Span'
-      queueRouter -[rpc]-> batcher 'stages spans on the shard and preserves dead letters'
-      batcher -> tinybirdWriter 'flushes batches'
-      recoveryRpc -[rpc]-> batcher 'lists, reconciles and replays recovery records'
+      queueRouter -> envelopeResolver 'resolves delivery references' {
+        navigateTo spanHandoff
+      }
+      queueRouter -> spanBuilder 'builds spans for each Transaction' {
+        navigateTo spanHandoff
+      }
+      spanBuilder -> pricing 'prices the Root Span' {
+        navigateTo spanHandoff
+      }
+      queueRouter -[rpc]-> batcher 'stages spans on the shard and preserves dead letters' {
+        navigateTo spanHandoff
+      }
+      batcher -> tinybirdWriter 'flushes batches' {
+        navigateTo spanHandoff
+      }
+      recoveryRpc -[rpc]-> batcher 'lists, reconciles and replays recovery records' {
+        navigateTo deadLetterRecovery
+      }
       healthMonitor -[rpc]-> batcher 'reads stats and forces flushes'
     }
 
@@ -213,6 +261,7 @@ model {
       link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Proxy config'
       link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
       link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0013-r2-storage-caps.md 'ADR 0013 · R2 storage caps'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/storage.ts 'Body Object schema'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/queue.ts 'Trace Delivery Envelope schema'
       metadata {
@@ -242,6 +291,7 @@ model {
       summary 'Per-request latency, token and storage datapoints from the Proxy, and TraceBatcher health from the Proxy Consumer'
       technology 'Cloudflare Workers Analytics Engine'
       link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/analytics.ts 'Proxy datapoints'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/analytics-credentials.md 'Analytics identifiers for API keys'
       metadata {
         datasets ['trace-flow-proxy', 'trace-flow-consumer']
       }
@@ -253,76 +303,111 @@ model {
   clientApp -> traceflow.proxy.router 'sends LLM Requests with X-Trace-Flow-Api-Key' {
     #llm-capture
     technology 'HTTPS /{provider}/*'
+    navigateTo llmRequestCapture
   }
   clientApp -> traceflow.proxy.router 'exports OpenTelemetry traces' {
     technology 'OTLP/HTTP POST /v1/traces'
+    navigateTo importExecution
   }
   traceflow.proxy.validateRequest -> traceflow.convex.apiKeys 'authorizes the API Key and its ingest permission' {
     technology 'HTTPS POST /worker/authorize-api-key'
+    navigateTo llmRequestCapture
   }
-  traceflow.proxy.recordingPolicy -> traceflow.apiKeysKv 'reads the sub:{orgId} subscription snapshot'
+  traceflow.proxy.recordingPolicy -> traceflow.apiKeysKv 'reads the sub:{orgId} subscription snapshot' {
+    navigateTo subscriptionChange
+  }
   traceflow.proxy.usageTracker -> traceflow.convex.usage 'syncs usage snapshots from its outbox' {
     technology 'HTTPS POST /usage/record'
+    navigateTo subscriptionChange
   }
   traceflow.proxy.forwarder -> providers.openai 'forwards the request with the caller\'s Provider credentials' {
     #llm-capture
     technology 'HTTPS /openai/*'
+    navigateTo llmRequestCapture
   }
   traceflow.proxy.forwarder -> providers.anthropic 'forwards the request with the caller\'s Provider credentials' {
     #llm-capture
     technology 'HTTPS /anthropic/*'
+    navigateTo llmRequestCapture
   }
   traceflow.proxy.forwarder -> providers.google 'forwards the request with the caller\'s Provider credentials' {
     #llm-capture
     technology 'HTTPS /google/*'
+    navigateTo llmRequestCapture
   }
   traceflow.proxy.forwarder -> providers.openrouter 'forwards the request with the caller\'s Provider credentials' {
     #llm-capture
     technology 'HTTPS /openrouter/*'
+    navigateTo llmRequestCapture
   }
   traceflow.proxy.forwarder -> providers.groq 'forwards the request with the caller\'s Provider credentials' {
     #llm-capture
     technology 'HTTPS /groq/*'
+    navigateTo llmRequestCapture
   }
   traceflow.proxy.forwarder -> providers.typesafe 'forwards the request with the caller\'s Provider credentials' {
     #llm-capture
     technology 'HTTPS /typesafe/*'
+    navigateTo llmRequestCapture
   }
-  traceflow.proxy.transaction -> traceflow.workersAnalytics 'writes one datapoint per request'
+  traceflow.proxy.transaction -> traceflow.workersAnalytics 'writes one datapoint per request' {
+    navigateTo llmRequestCapture
+  }
   traceflow.proxy.delivery -> traceflow.storage 'persists the envelope before terminal EOF' {
     #llm-capture
     technology 'R2 put trace-deliveries/'
+    navigateTo llmRequestCapture
   }
-  traceflow.proxy.delivery -[async]-> traceflow.requestQueue 'publishes a delivery reference in waitUntil'
-  traceflow.proxy.deliverySweep -> traceflow.storage 'lists envelopes older than five minutes'
-  traceflow.proxy.deliverySweep -[async]-> traceflow.requestQueue 'republishes stale delivery references'
+  traceflow.proxy.delivery -[async]-> traceflow.requestQueue 'publishes a delivery reference in waitUntil' {
+    navigateTo spanHandoff
+  }
+  traceflow.proxy.deliverySweep -> traceflow.storage 'lists envelopes older than five minutes' {
+    navigateTo staleDeliveryRecovery
+  }
+  traceflow.proxy.deliverySweep -[async]-> traceflow.requestQueue 'republishes stale delivery references' {
+    navigateTo staleDeliveryRecovery
+  }
 
   // Handoff to Tinybird
 
-  traceflow.requestQueue -[async]-> traceflow.proxyConsumer.queueRouter 'delivers references'
-  traceflow.requestQueue -[async]-> traceflow.requestDlq 'dead-letters after five retries'
-  traceflow.requestDlq -[async]-> traceflow.proxyConsumer.queueRouter 'delivers dead letters for preservation'
-  traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads envelopes, writes bodies/{requestId}, deletes envelopes'
-  traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads published model prices'
+  traceflow.requestQueue -[async]-> traceflow.proxyConsumer.queueRouter 'delivers references' {
+    navigateTo spanHandoff
+  }
+  traceflow.requestQueue -[async]-> traceflow.requestDlq 'dead-letters after five retries' {
+    navigateTo deadLetterRecovery
+  }
+  traceflow.requestDlq -[async]-> traceflow.proxyConsumer.queueRouter 'delivers dead letters for preservation' {
+    navigateTo deadLetterRecovery
+  }
+  traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads envelopes, writes bodies/{requestId}, deletes envelopes' {
+    navigateTo spanHandoff
+  }
+  traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads published model prices' {
+    navigateTo spanHandoff
+  }
   traceflow.convex.kvSync -> providers.openrouter 'refreshes the fallback catalog every five minutes' {
     technology 'HTTPS'
   }
   traceflow.proxyConsumer.tinybirdWriter -> traceflow.tinybird.spans 'inserts span rows' {
     #llm-capture
     technology 'Tinybird Events API, NDJSON'
+    navigateTo spanHandoff
   }
   traceflow.proxyConsumer.healthMonitor -> traceflow.workersAnalytics 'writes trace_batcher_health datapoints'
   operator -[rpc]-> traceflow.proxyConsumer.recoveryRpc 'reconciles and replays dead letters' {
     technology 'scripts/ingest-recovery local Worker, remote service binding'
+    navigateTo deadLetterRecovery
   }
 
   // Control plane publishes the KV records the Workers read
 
   traceflow.convex.kvSync -> traceflow.apiKeysKv 'writes and deletes sub:{orgId} snapshots' {
     technology 'Cloudflare KV REST API'
+    navigateTo subscriptionChange
   }
   traceflow.convex.kvSync -> traceflow.modelPricing 'publishes model rates and the OpenRouter catalog' {
     technology 'Cloudflare KV REST API'
+    navigateTo adminOperations
   }
 
   traceflow.proxy -> sentry 'reports sanitized errors and traces'

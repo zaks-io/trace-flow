@@ -14,9 +14,10 @@ model {
   traceflow = system 'Trace Flow' {
     summary 'Model API and coding-agent observability on Cloudflare Workers'
     description '''
-      Explore the [[view:clientLayer]], [[view:applicationLayer]] and [[view:dataStores|data layer]].
-      Start a user journey at [[view:webComponents|Web]], inspect [[view:convexReferences|schema references]],
-      or find a Worker in [[view:production|production]].
+      Explore [[view:systemLayers|all layers]] or one: the [[view:clientLayer]], [[view:applicationLayer]]
+      and [[view:dataLayer]]. Start a user journey at [[view:webComponents|Web]], inspect
+      [[view:messageSchemas|message schemas]] and [[view:convexReferences|schema references]], check
+      [[view:scheduledWork|scheduled work]], or find a Worker in [[view:production|production]].
     '''
     link https://github.com/zaks-io/trace-flow 'Repository'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md 'System architecture spec'
@@ -72,6 +73,7 @@ model {
     groq = external 'Groq'
     typesafe = external 'TypeSafe' {
       summary 'JSON responses only; the Proxy does not infer a streaming protocol'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/jev-proxy-plan.md 'Jev decision-protocol support plan'
     }
   }
 

@@ -66,10 +66,43 @@ function logicalElements(): Linked[] {
   return [...model.elements()].map(({ id, kind, links }) => ({ id, kind, links }));
 }
 
+const markdownRepoLink = /\]\((https:\/\/github\.com\/zaks-io\/trace-flow\/[^)\s]+)\)/g;
+
+// Views carry their own links, and the decision and spec indexes link documents from Markdown tables.
+function linkedViews(): Linked[] {
+  return [...model.views()].map((view) => ({
+    id: `view:${view.id}`,
+    kind: 'view',
+    links: [
+      ...view.links,
+      ...[...(view.description.md ?? '').matchAll(markdownRepoLink)].map(([, url]) => ({
+        url: url!,
+      })),
+    ],
+  }));
+}
+
+const indexRow =
+  /^\|\s*\[[^\]]+\]\((https:\/\/github\.com\/zaks-io\/trace-flow\/[^)\s]+)\)\s*\|([^|]*)\|([^|]*)\|$/;
+const reference = /\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g;
+
+// The decision and spec indexes are three-column tables: document link, governed elements, views.
+function indexRows(viewId: string): Array<{ path: string; governs: string[]; views: string[] }> {
+  const refs = (cell: string) => [...cell.matchAll(reference)].map(([, ref]) => ref!.trim());
+  return (model.view(viewId).description.md ?? '').split('\n').flatMap((line) => {
+    const [, url, governs, views] = indexRow.exec(line.trim()) ?? [];
+    const path = url && sourceLink.exec(url)?.[1];
+    return path
+      ? [{ path: decodeURIComponent(path), governs: refs(governs!), views: refs(views!) }]
+      : [];
+  });
+}
+
 // Deployment instances inherit their element's links, so they only add links to check.
 function allLinkedElements(): Linked[] {
   return [
     ...logicalElements(),
+    ...linkedViews(),
     ...[...model.deployment.elements()].map(({ id, links }) => ({ id, kind: 'deployment', links })),
   ];
 }
@@ -208,6 +241,35 @@ describe('architecture model', () => {
     expect(
       files.filter((file) => !linked.has(file)),
       'Link new files from their owning element',
+    ).toEqual([]);
+  });
+
+  it.each([
+    ['docs/adr', 'decisionRecords'],
+    ['specs', 'specIndex'],
+  ] as const)('indexes every %s file in the %s view', (directory, viewId) => {
+    const rows = indexRows(viewId);
+    const files = readdirSync(join(repoRoot, directory), { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.md'))
+      .map((file) => `${directory}/${file}`);
+    expect(
+      files.filter((file) => !rows.some(({ path }) => path === file)),
+      `Add a row to ${viewId} in views/decisions.c4`,
+    ).toEqual([]);
+
+    const elementIds = new Set<string>([...model.elements()].map(({ id }) => id));
+    const viewIds = new Set<string>([...model.views()].map(({ id }) => id));
+    expect(
+      rows.flatMap(({ path, governs, views }) => [
+        ...(governs.length === 0 ? [`${path}: names no element`] : []),
+        ...governs
+          .filter((ref) => !elementIds.has(ref))
+          .map((ref) => `${path}: ${ref} is not an element`),
+        ...views
+          .filter((ref) => !ref.startsWith('view:') || !viewIds.has(ref.slice('view:'.length)))
+          .map((ref) => `${path}: ${ref} is not a view`),
+      ]),
+      'Each row links a document, names the elements it governs, then lists only views',
     ).toEqual([]);
   });
 
@@ -433,6 +495,46 @@ describe('architecture model', () => {
       .map((element) => element.id);
 
     expect(orphans, 'Include each element in a view').toEqual([]);
+  });
+
+  it('reaches every view from the system context through diagram navigation', () => {
+    const viewRef = /\[\[view:([\w-]+)/g;
+    // View links resolve only in Markdown, so plain-text sources are skipped.
+    const referenced = (...texts: Array<{ md?: string | null } | null | undefined>) =>
+      texts.flatMap((text) => [...(text?.md ?? '').matchAll(viewRef)].map(([, id]) => id!));
+    // Clicking a node, an edge, a step or a [[view:...]] link in a description, summary or
+    // note opens these views.
+    const opens = (id: string): string[] => {
+      const view = model.view(id);
+      const nodes = [...view.nodes()].flatMap((node) => [
+        node.navigateTo?.id,
+        ...referenced(node.description, node.element?.summary, node.element?.description),
+      ]);
+      const edges = [...view.edges()].flatMap((edge) => [
+        edge.navigateTo?.id,
+        ...[...edge.relationships('model')].map((relationship) => relationship.navigateTo?.id),
+        ...referenced(edge.description, edge.$edge.notes),
+      ]);
+      return [...referenced(view.description), ...nodes, ...edges].filter(
+        (target): target is string => target !== undefined,
+      );
+    };
+
+    const reached = new Set(['index']);
+    const pending = ['index'];
+    while (pending.length > 0) {
+      for (const target of opens(pending.pop()!)) {
+        if (reached.has(target)) continue;
+        reached.add(target);
+        pending.push(target);
+      }
+    }
+    const unreachable = [...model.views()].map((view) => view.id).filter((id) => !reached.has(id));
+
+    expect(
+      unreachable,
+      'Link each view from a description, a navigateTo or an element it details',
+    ).toEqual([]);
   });
 
   it('renders every view with at least one element', () => {

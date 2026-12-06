@@ -146,31 +146,51 @@ model {
   traceflow.convex.identity -> traceflow.convexDb.apiKeyTables 'deletes a removed member\'s API Keys'
   traceflow.convex.identity -> traceflow.convexDb.collectorTables 'revokes a removed member\'s Collector Credentials'
 
-  traceflow.convex.apiKeys -> traceflow.convexDb.apiKeyTables 'creates, revokes and authorizes API Keys'
+  traceflow.convex.apiKeys -> traceflow.convexDb.apiKeyTables 'creates, revokes and authorizes API Keys' {
+    navigateTo manageKeys
+  }
   traceflow.convex.apiKeys -> traceflow.convexDb.identityTables 'checks the owner is an active member of the key\'s organization'
 
-  traceflow.convex.billing -> traceflow.convexDb.billingTables 'records subscriptions, add-on purchases and processed Stripe events'
+  traceflow.convex.billing -> traceflow.convexDb.billingTables 'records subscriptions, add-on purchases and processed Stripe events' {
+    navigateTo subscriptionChange
+  }
   traceflow.convex.usage -> traceflow.convexDb.billingTables 'records Monthly Units for the billing period'
-  traceflow.convex.pricingCatalog -> traceflow.convexDb.pricingTables 'upserts imported prices'
+  traceflow.convex.pricingCatalog -> traceflow.convexDb.pricingTables 'upserts imported prices' {
+    navigateTo adminOperations
+  }
 
   traceflow.convex.kvSync -> traceflow.convexDb.billingTables 'reads live organizations\' subscriptions to publish'
   traceflow.convex.kvSync -> traceflow.convexDb.collectorTables 'reads Collector Credentials to publish'
   traceflow.convex.kvSync -> traceflow.convexDb.pricingTables 'reads prices to publish'
 
-  traceflow.convex.collectorControl -> traceflow.convexDb.collectorTables 'reads and writes credentials, sign-in codes, session owners and the policy'
+  traceflow.convex.collectorControl -> traceflow.convexDb.collectorTables 'reads and writes credentials, sign-in codes, session owners and the policy' {
+    navigateTo collectorSignIn
+  }
   traceflow.convex.collectorControl -> traceflow.convexDb.componentTables 'rate-limits sign-in and credential minting'
 
   traceflow.convex.mcpConnect -> traceflow.convexDb.mcpTables 'stores client registrations, authorization codes and refresh tokens'
 
-  traceflow.convex.analyst -> traceflow.convexDb.analystTables 'records thread metadata and usage totals'
-  traceflow.convex.analyst -> traceflow.convexDb.componentTables 'stores thread messages in the Agent component'
+  traceflow.convex.analyst -> traceflow.convexDb.analystTables 'records thread metadata and usage totals' {
+    navigateTo analystQuestion
+  }
+  traceflow.convex.analyst -> traceflow.convexDb.componentTables 'stores thread messages in the Agent component' {
+    navigateTo analystQuestion
+  }
 
-  traceflow.convex.costAlerts -> traceflow.convexDb.alertTables 'reads due monitors and records alert state and deliveries'
+  traceflow.convex.costAlerts -> traceflow.convexDb.alertTables 'reads due monitors and records alert state and deliveries' {
+    navigateTo configureAlerts
+  }
   traceflow.convex.costAlerts -> traceflow.convexDb.apiKeyTables 'resolves the API Keys an alert covers'
-  traceflow.convex.traceAlerts -> traceflow.convexDb.alertTables 'reads and writes the user\'s trace alert rules'
+  traceflow.convex.traceAlerts -> traceflow.convexDb.alertTables 'reads and writes the user\'s trace alert rules' {
+    navigateTo configureAlerts
+  }
 
-  traceflow.convex.waitlist -> traceflow.convexDb.engagementTables 'records signups, confirmations and feedback'
-  traceflow.convex.waitlist -> traceflow.convexDb.identityTables 'creates invitations from the waitlist'
+  traceflow.convex.waitlist -> traceflow.convexDb.engagementTables 'records signups, confirmations and feedback' {
+    navigateTo inviteJourney
+  }
+  traceflow.convex.waitlist -> traceflow.convexDb.identityTables 'creates invitations from the waitlist' {
+    navigateTo inviteJourney
+  }
   traceflow.convex.waitlist -> traceflow.convexDb.componentTables 'rate-limits signups and feedback'
 
   traceflow.convex.bodyAccess -> traceflow.convexDb.identityTables 'checks active membership'
@@ -180,7 +200,13 @@ model {
   traceflow.convex.adminConsole -> traceflow.convexDb.billingTables 'reads subscription health and force-activates subscriptions'
 
   traceflow.convex.snapshotCleanup -> traceflow.convexDb.identityTables 'lists organizations to clean'
-  traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'claims work and records completed steps so subsequent attempts resume safely'
-  traceflow.convex.erasure -> traceflow.convexDb 'deletes keys, credentials, billing, alert, Analyst usage, session owner and retired rows in batches and removes members. Deletes Analyst pointers after their conversations. The final sweep removes the subscription and marks the organization deleted in the same transaction'
-  traceflow.convex.erasure -> traceflow.convexDb.componentTables 'erases each Analyst conversation 31 minutes after deletion starts, when no running answer can still write to it'
+  traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'claims work and records completed steps so subsequent attempts resume safely' {
+    navigateTo organizationDeletion
+  }
+  traceflow.convex.erasure -> traceflow.convexDb 'deletes keys, credentials, billing, alert, Analyst usage, session owner and retired rows in batches and removes members. Deletes Analyst pointers after their conversations. The final sweep removes the subscription and marks the organization deleted in the same transaction' {
+    navigateTo organizationDeletion
+  }
+  traceflow.convex.erasure -> traceflow.convexDb.componentTables 'erases each Analyst conversation 31 minutes after deletion starts, when no running answer can still write to it' {
+    navigateTo organizationDeletion
+  }
 }
