@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, internal } from '../_generated/api';
 import { ensureOrgHasSubscription } from '../auth/organizations';
 import { initConvexTest } from './convexTest.setup';
+import { beginDeletionSweep } from './orgDeletion.setup';
 
 describe('deleted organization authorization', () => {
   afterEach(() => {
@@ -48,7 +49,21 @@ describe('deleted organization authorization', () => {
         orgId,
         sub: 'auth0|lifecycle-user',
       }),
-    ).resolves.toBe(true);
+    ).resolves.toBe(7);
+
+    const subscriptionId = await t.run(async (ctx) => {
+      await ensureOrgHasSubscription(ctx, orgId);
+      const subscription = await ctx.db
+        .query('subscriptions')
+        .withIndex('by_org_id', (q) => q.eq('orgId', orgId))
+        .unique();
+      await ctx.db.patch(subscription!._id, { tier: 'pro' });
+      return subscription!._id;
+    });
+    const subject = { userId, orgId, sub: 'auth0|lifecycle-user' };
+    await expect(t.query(internal.bodyAccess.authorizeSubject, subject)).resolves.toBe(30);
+    await t.run((ctx) => ctx.db.patch(subscriptionId, { tier: 'hobby' }));
+    await expect(t.query(internal.bodyAccess.authorizeSubject, subject)).resolves.toBe(7);
 
     await t.run((ctx) => ctx.db.patch(orgId, { deletionStartedAt: Date.now() }));
 
@@ -70,7 +85,7 @@ describe('deleted organization authorization', () => {
         orgId,
         sub: 'auth0|lifecycle-user',
       }),
-    ).resolves.toBe(false);
+    ).resolves.toBeNull();
     await expect(asUser.action(api.integrations.tinybird.generateWebReadToken, {})).rejects.toThrow(
       'Active organization membership required',
     );
@@ -163,7 +178,7 @@ describe('deleted organization authorization', () => {
         orgId,
         sub: 'auth0|key-member',
       }),
-    ).resolves.toBe(true);
+    ).resolves.toBe(7);
     const alertSettings = await member.query(api.costAlerts.listForCurrentOrg, {});
     expect(alertSettings.apiKeys).toHaveLength(2);
     expect(alertSettings.apiKeys).toEqual(
@@ -200,7 +215,7 @@ describe('deleted organization authorization', () => {
         orgId,
         sub: 'auth0|key-member',
       }),
-    ).resolves.toBe(false);
+    ).resolves.toBeNull();
     await expect(
       t.action(internal.integrations.tinybird.authorizePipesQuery, {
         userId: memberId,
@@ -257,7 +272,8 @@ describe('deleted organization authorization', () => {
       return { userId, orgId, membershipId };
     });
 
-    const result = await t.mutation(internal.admin.admin.deleteOrgRecordsBatch, { orgId });
+    const run = await beginDeletionSweep(t, orgId);
+    const result = await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
 
     expect(result.counts.membersRemoved).toBe(1);
     const [user, membership] = await t.run((ctx) =>
@@ -338,9 +354,10 @@ describe('deleted organization authorization', () => {
       return { orgId, alertId, channelId, schedulerId };
     });
 
-    let batch = await t.mutation(internal.admin.admin.deleteOrgRecordsBatch, { orgId });
+    const run = await beginDeletionSweep(t, orgId);
+    let batch = await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
     while (batch.hasMore) {
-      batch = await t.mutation(internal.admin.admin.deleteOrgRecordsBatch, { orgId });
+      batch = await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
     }
 
     const deletedRows = await t.run(async (ctx) => ({

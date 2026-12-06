@@ -30,12 +30,18 @@ async function requireAdminAction(ctx: ActionCtx) {
 
 type ModelPricingWrite = Omit<Infer<typeof modelPricingDoc>, '_id' | '_creationTime' | 'updatedAt'>;
 
-async function writeModelPricing(ctx: MutationCtx, args: ModelPricingWrite) {
+async function writeModelPricing(
+  ctx: MutationCtx,
+  args: ModelPricingWrite,
+  preserveManual = false,
+) {
   const existing = await ctx.db
     .query('modelPricing')
     .withIndex('by_provider_model', (q) => q.eq('provider', args.provider).eq('model', args.model))
     .first();
 
+  if (preserveManual && existing?.source === 'manual' && args.source !== 'manual')
+    return { id: existing._id, written: false };
   const { provider, model, ...rates } = args;
   const data = {
     provider,
@@ -49,10 +55,10 @@ async function writeModelPricing(ctx: MutationCtx, args: ModelPricingWrite) {
 
   if (existing) {
     await ctx.db.replace(existing._id, data);
-    return existing._id;
+    return { id: existing._id, written: true };
   }
 
-  return ctx.db.insert('modelPricing', data);
+  return { id: await ctx.db.insert('modelPricing', data), written: true };
 }
 
 export const list = query({
@@ -97,7 +103,7 @@ export const upsert = mutation({
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
 
-    const id = await writeModelPricing(ctx, args);
+    const { id } = await writeModelPricing(ctx, args);
     await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncToKV, {
       provider: args.provider,
       model: args.model,
@@ -108,9 +114,10 @@ export const upsert = mutation({
 
 export const upsertInternal = internalMutation({
   args: pricingUpsertArgs,
-  returns: v.id('modelPricing'),
+  returns: v.union(v.id('modelPricing'), v.null()),
   handler: async (ctx, args) => {
-    return writeModelPricing(ctx, args);
+    const { id, written } = await writeModelPricing(ctx, args, true);
+    return written ? id : null;
   },
 });
 
@@ -167,8 +174,8 @@ interface OpenRouterModelsResponse {
   data: OpenRouterModel[];
 }
 
-async function fetchOpenRouterModels() {
-  const response = await fetch(OPENROUTER_MODELS_URL);
+export async function fetchOpenRouterModels() {
+  const response = await fetch(OPENROUTER_MODELS_URL, { signal: AbortSignal.timeout(15_000) });
   if (!response.ok) {
     throw new Error(`OpenRouter API error: ${response.status}`);
   }
@@ -177,7 +184,7 @@ async function fetchOpenRouterModels() {
 }
 
 async function importOpenRouterModel(ctx: ActionCtx, model: string, orModel: OpenRouterModel) {
-  await ctx.runMutation(internal.billing.modelPricing.upsertInternal, {
+  return ctx.runMutation(internal.billing.modelPricing.upsertInternal, {
     provider: 'openrouter',
     model,
     ...convertOpenRouterModelRates(orModel),
@@ -191,17 +198,10 @@ export const importFromOpenRouterInternal = internalAction({
   handler: async (ctx) => {
     const catalog = await fetchOpenRouterModels();
     const index = indexOpenRouterModels(catalog);
-    const existing = await ctx.runQuery(internal.billing.modelPricing.listAll);
-    const manualModels = new Set(
-      existing
-        .filter((pricing) => pricing.provider === 'openrouter' && pricing.source === 'manual')
-        .map((pricing) => pricing.model),
-    );
     let imported = 0;
 
     for (const [model, resolved] of index) {
-      if (manualModels.has(model)) continue;
-      await importOpenRouterModel(ctx, model, resolved);
+      if (!(await importOpenRouterModel(ctx, model, resolved))) continue;
       await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncToKV, {
         provider: 'openrouter',
         model,
@@ -229,7 +229,7 @@ export const syncDefaults = action({
 
     let synced = 0;
     for (const pricing of DEFAULT_PRICING) {
-      await ctx.runMutation(internal.billing.modelPricing.upsertInternal, {
+      const written = await ctx.runMutation(internal.billing.modelPricing.upsertInternal, {
         provider: pricing.provider,
         model: pricing.model,
         promptCostPerMillion: pricing.promptCostPerMillion,
@@ -239,7 +239,7 @@ export const syncDefaults = action({
         cacheWrite1hCostPerMillion: pricing.cacheWrite1hCostPerMillion,
         source: 'default',
       });
-      synced++;
+      if (written) synced++;
     }
 
     // Sync all pricing to KV (including any existing entries)
@@ -401,7 +401,7 @@ export const importFromModelsDevInternal = internalAction({
           continue;
         }
 
-        await ctx.runMutation(internal.billing.modelPricing.upsertInternal, {
+        const written = await ctx.runMutation(internal.billing.modelPricing.upsertInternal, {
           provider,
           model,
           promptCostPerMillion: converted.promptCostPerMillion,
@@ -411,6 +411,10 @@ export const importFromModelsDevInternal = internalAction({
           contextTier: converted.contextTier,
           source: 'models.dev',
         });
+        if (!written) {
+          skipped++;
+          continue;
+        }
         await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncToKV, { provider, model });
         imported++;
       }

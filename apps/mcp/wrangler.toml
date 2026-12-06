@@ -80,7 +80,8 @@ simple = { limit = 10, period = 60 }
 
 [env.preview]
 name = "trace-flow-mcp-preview"
-workers_dev = true
+workers_dev = false
+preview_urls = false
 
 [[env.preview.routes]]
 pattern = "mcp.preview.trace-flow.dev"
@@ -90,10 +91,7 @@ custom_domain = true
 binding = "CF_VERSION_METADATA"
 
 [env.preview.vars]
-# Preview intentionally uses the production Connect backend until Connect has
-# preview deploys. The MCP worker only receives user-scoped tokens after Connect
-# revalidates user, org, API-key ownership, and retention.
-CONNECT_BASE_URL = "https://connect.trace-flow.dev"
+# CONNECT_BASE_URL comes from the verified Preview Convex deployment.
 TINYBIRD_API_URL = "https://api.us-west-2.aws.tinybird.co"
 SENTRY_ENVIRONMENT = "preview"
 AXIOM_DATASET = "cloudflare"

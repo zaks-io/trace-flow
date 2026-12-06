@@ -1,6 +1,94 @@
 # Agent snapshot retirement benchmark
 
-Status: measured proposal. Isaac has not accepted a snapshot retirement decision.
+Status. Benchmark shadows and a Local migration check are available. A runtime
+cutover requires comparable cloud measurements and a decision about correction
+visibility.
+
+## Shadow endpoints and migration
+
+Usage summary is the first cutover candidate. The runner generates that query and
+eight other shadows using the existing endpoint SQL and Copy aggregates. Each
+shadow reads canonical versions with `FINAL` under an organization and calendar
+day bound. Mutable field filters still run after version selection. Repo directory
+looks through the current day because activity after a historical end excludes
+the repo from the current endpoint.
+
+`--migration-proof` switches the candidate queries at their existing endpoint
+names in the owned Tinybird Local workspace. It checks reader dependencies before
+dropping any targets and compares ordered results and output types after rebuilding.
+The session browser, session cost distribution, runaway, review-unit costs and
+both file attention views keep their original SQL and lifetime snapshot readers.
+See the [runner README](../../scripts/bench/README.md) for local and cloud commands.
+
+| Snapshot target                               | Current readers that must switch before retirement                |
+| --------------------------------------------- | ----------------------------------------------------------------- |
+| `agent_usage_hourly_snapshots`                | Usage summary, usage breakdown, usage timeseries, priced coverage |
+| `agent_usage_daily_snapshots`                 | Usage timeseries, notable changes                                 |
+| `agent_tool_usage_hourly_snapshots`           | Usage timeseries, failure leaderboard, tool period delta          |
+| `agent_tool_usage_daily_snapshots`            | Usage timeseries                                                  |
+| `agent_repositories_snapshots`                | Repo directory                                                    |
+| `agent_context_call_buckets_hourly_snapshots` | Context health                                                    |
+
+The three lifetime targets, `agent_session_summaries_snapshots`,
+`agent_session_signals_snapshots` and `agent_session_file_signals_snapshots`,
+continue to require their Copy jobs and manifest publications.
+
+### Local performance at 2M
+
+The December run loaded 2,000,000 base messages across four synthetic orgs and
+verified 1,980,000 live messages after corrections and tombstones. All 432 Copy jobs
+completed before measurement. The runner used the Worker's 31-day Copy chunks,
+which avoided the per-query memory error from the year-wide session-summary Copy.
+It placed the disposable database on ext4 after earlier tmpfs runs exhausted
+container memory. The container limit was 10 GiB, with 7 GiB for ClickHouse.
+
+All 27 candidate comparisons matched exactly and met the proposed latency and
+scan budgets. The largest direct p95 across the three window and plan-retention
+sets was 273.7 ms. The other 27 comparisons ran without endpoint errors. The raw
+controls passed and the six lifetime direct variants differed in all three sets.
+
+| Endpoint                    | Published p95 at 7/30, ms | Direct p95 at 7/30, ms | Direct / published bytes at 7/30 | Largest byte ratio across all sets |
+| --------------------------- | ------------------------: | ---------------------: | -------------------------------: | ---------------------------------: |
+| `agent_usage_summary`       |                      41.1 |                   90.0 |                            0.42x |                              0.91x |
+| `agent_usage_breakdown`     |                      65.3 |                   55.1 |                            0.26x |                              0.70x |
+| `agent_usage_timeseries`    |                      80.8 |                  109.8 |                            0.15x |                              0.46x |
+| `agent_priced_coverage`     |                      19.8 |                   38.1 |                            0.98x |                              2.59x |
+| `agent_repo_directory`      |                      21.7 |                   77.4 |                            0.78x |                              2.07x |
+| `agent_context_health`      |                     134.5 |                  270.7 |                            1.81x |                              2.53x |
+| `agent_failure_leaderboard` |                      89.6 |                   45.6 |                            0.08x |                              0.34x |
+| `agent_tool_period_delta`   |                      39.2 |                   51.8 |                            0.20x |                              0.40x |
+| `agent_notable_changes`     |                      40.7 |                  110.5 |                            1.18x |                              1.18x |
+
+### Migration and cloud checks
+
+The 2M migration rebuilt the nine candidates at their original endpoint names.
+Tinybird confirmed removal of the six unreferenced datasources, their published
+pipes and their Copy pipes. All 36 probes matched the original ordered output and
+column types. All six lifetime endpoints returned populated results with their
+three snapshot targets present.
+
+The 100,000-message smoke run also passed all 27 candidate comparisons and the
+migration check. Use that scale to exercise query and migration behavior before
+running the full performance comparison.
+
+The cloud dev probe completed ten samples per path at concurrency two. All nine
+published endpoints responded. Usage summary and its shadow returned the same
+empty summary, with p95 of 618 ms through the endpoint API and 579 ms through the
+SQL API, including CLI startup. Both paths scanned zero rows. The cutover still
+needs endpoint-to-endpoint reads over the same populated synthetic fixture in an
+isolated cloud workspace, including a smaller org and concurrent reads.
+
+Canonical fact reads can see an ingest or correction before the snapshot manifest
+publishes all linked days. The settled-data comparisons measure exact response
+parity after Copy publication. Evaluate an in-flight cross-day correction before
+accepting that change in visibility. A new set of Worker Copy targets also needs
+a generation-aware rollout. The persisted Copy cursor uses the size and order of
+`AGENT_SNAPSHOT_TARGETS` to interpret work already scheduled. Drain those generations
+or pin the target list for each generation before editing the Worker list. Update
+Copy reconciliation, Worker token scopes and organization erasure targets before
+removing the Tinybird resources.
+
+## October 10 baseline
 
 The corrected 1M benchmark covers all 18 endpoints at 7/7, production-default
 7/30, and 30/30 window/plan-retention sets. **12 endpoints pass exact parity and
@@ -10,14 +98,11 @@ budget. The additional retention-clipped two-stage queries remain fast, but thei
 bytes exceed the budget for two endpoints at 7/30 and four at 30/30. Both
 file-attention two-stage variants pass the cost budget and fail parity.
 
-The largest safely completed scale remains **one million messages**. **2M, cloud
-latency and concurrency are unvalidated.** The round 1 two-million load failed;
-this round did not retry 2M or increase the 8 GiB container limit. Keep the
-snapshot layer until the missing validation and lifetime-history decision are made.
+The October run used one million messages. It left 2M scale, cloud latency and
+concurrency untested after the round 1 load failed in an 8 GiB container.
 
 This report implements [TRA-409](https://linear.app/zaks-io/issue/TRA-409) and
 responds to [PR #614's independent review](https://github.com/zaks-io/trace-flow/pull/614#issuecomment-6099483282).
-The proposal does not change ADR 0019, deployed pipes, snapshots, the consumer or ADRs.
 
 ## Reproduce
 
@@ -26,7 +111,7 @@ From an isolated worktree with `SBX_AGENT_ID` set:
 ```sh
 bun install --frozen-lockfile
 bash scripts/bench/run-agent-snapshot-benchmark.sh \
-  --messages 1000000 --runs 10 --output /tmp/agent-snapshot-benchmark.json
+  --messages 1000000 --runs 10 --output scripts/bench/results/local.json
 python3 -m unittest discover -s scripts/bench -p 'test_*.py'
 ```
 
@@ -325,7 +410,7 @@ active-session populations;
 they do not change the 1M synthetic benchmark, budgets or validation limits.
 No production reads were performed by this implementation worker.
 
-## Recommendation and limits
+## October recommendations and limits
 
 Provisional first slices are event-window usage summary/breakdown/timeseries,
 priced coverage, repo directory, context health, failure leaderboard, tool period

@@ -151,9 +151,9 @@ views 'Scenarios' {
     traceflow.rawApi.router -> traceflow.rawApi.tokenVerifier 'verifies signature, audience, scope and requestId'
     traceflow.rawApi.router -> traceflow.rawApi.authorizationClient 'rechecks access'
     traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'POST /worker/authorize-body-access'
+    traceflow.rawApi.authorizationClient <- traceflow.convex.bodyAccess 'authorized with current retention days'
     traceflow.rawApi.router -> traceflow.rawApi.bodyLoader 'loads the Body Object'
     traceflow.rawApi.bodyLoader -> traceflow.storage 'reads and decrypts bodies/{requestId}'
-    traceflow.rawApi.bodyLoader -> traceflow.apiKeysKv 'reads the sub:{orgId} tier'
     alt {
       when 'inside the retention window' {
         traceflow.web.bodyClient <- traceflow.rawApi.router 'request and response JSON, private and no-store'

@@ -22,6 +22,13 @@ crons.daily(
   internal.billing.modelPricing.importFromModelsDevInternal,
 );
 
+crons.interval(
+  'publish OpenRouter fallback prices',
+  { minutes: 5 },
+  internal.billing.pricingSync.publishOpenRouterCatalog,
+  {},
+);
+
 crons.daily(
   'import model pricing from OpenRouter',
   { hourUTC: 6, minuteUTC: 45 },

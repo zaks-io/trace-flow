@@ -66,7 +66,7 @@ workflow logic lives in the centrally managed org skills pinned by
   passing results still cover unchanged code, so avoid redundant manual runs.
   This also applies to the deploy workflow's CI gate, which calls root scripts.
 - Local gate cache policy: Turbo cache applies to normal turbo tasks; `dev`,
-  `deploy`, `deploy:dev`, and `deploy:preview` are cache-disabled in `turbo.json`
+  `deploy` and `deploy:dev` are cache-disabled in `turbo.json`. Preview uses the owner-dispatched GitHub workflow.
 - CI env passthrough: build env is declared in `turbo.json`; `ci:check` uses
   placeholder local-safe Auth0/Convex/Tinybird/body-access env defaults
 - Required merge check: GitHub ruleset requires `CI Status` from

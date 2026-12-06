@@ -11,7 +11,12 @@ import {
   sqliteTablesIn,
   workspaceDirectories,
 } from './source-scan';
-import { durableObjectBindings } from './wrangler-config';
+import { durableObjectBindings, runtimeWorkerConfigs } from './wrangler-config';
+import {
+  checkRuntimeDestinations,
+  modelRuntimeEdges,
+  wranglerRuntimeEdges,
+} from './runtime-relationships';
 
 // These rules keep the architecture map honest as the repository changes: a new app, package or
 // table needs an element, a moved file breaks its link, and nothing deployable goes undocumented.
@@ -203,6 +208,36 @@ describe('architecture model', () => {
       actual,
       'Title one element per bound class, link its class file and each file in its code that creates tables, and list those tables',
     ).toEqual(expected);
+  });
+
+  it.each(['development', 'production', 'preview'] as const)(
+    'matches runtime bindings and destinations in %s',
+    (environment) => {
+      const configs = runtimeWorkerConfigs(environment);
+      const instances = [...model.deployment.instances()].filter((instance) =>
+        instance.id.startsWith(`${environment}.cloudflare.`),
+      );
+      const workers = linkedPaths(logicalElements()).filter(({ path }) =>
+        configs.some(({ directory }) => path === directory),
+      );
+      for (const { name, directory } of configs) {
+        const owner = workers.find(({ path }) => path === directory)?.element;
+        expect(instances.find((instance) => instance.element.id === owner)?.title, directory).toBe(
+          name,
+        );
+      }
+      expect(wranglerRuntimeEdges(configs)).toEqual(
+        modelRuntimeEdges(instances, [...model.relationships()]),
+      );
+    },
+  );
+
+  it('isolates Worker, queue, bucket and KV destinations across environments', () => {
+    checkRuntimeDestinations({
+      development: runtimeWorkerConfigs('development'),
+      preview: runtimeWorkerConfigs('preview'),
+      production: runtimeWorkerConfigs('production'),
+    });
   });
 
   it('links only to repository paths that exist on disk', () => {

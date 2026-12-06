@@ -272,13 +272,10 @@ jobs:
           trap 'rm -rf "$secrets_directory"' EXIT
           umask 077
           consumer_secrets="$secrets_directory/consumer.env"
-          ingest_secrets="$secrets_directory/ingest.env"
           test -n "$BODY_ENCRYPTION_ROOT_KEY"
           bun scripts/ci/configure-agent-tinybird-tokens.mjs "$consumer_secrets"
           printf 'BODY_ENCRYPTION_ROOT_KEY=%s\n' "$BODY_ENCRYPTION_ROOT_KEY" >> "$consumer_secrets"
-          printf 'BODY_ENCRYPTION_ROOT_KEY=%s\n' "$BODY_ENCRYPTION_ROOT_KEY" > "$ingest_secrets"
           (cd apps/agent-consumer && bunx wrangler secret bulk "$consumer_secrets" --env production)
-          (cd apps/agent-ingest && bunx wrangler secret bulk "$ingest_secrets" --env production)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -290,7 +287,7 @@ jobs:
   deploy-proxy-consumer:
     name: Deploy Proxy Consumer Worker
     runs-on: blacksmith-4vcpu-ubuntu-2404
-    needs: [ci, deploy-tinybird-schema]
+    needs: [ci, deploy-tinybird-schema, deploy-convex]
     environment: Production
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -309,6 +306,11 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Publish model prices before switching readers
+        run: bunx convex run billing/pricingSync:publishOpenRouterCatalog '{"onlyIfMissing":true}' --prod
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
 
       - name: Deploy Proxy Consumer Worker
         uses: cloudflare/wrangler-action@ebbaa1584979971c8614a24965b4405ff95890e0 # v4.0.0

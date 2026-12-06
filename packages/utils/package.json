@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./agent-delivery-acceptance": "./src/agent-delivery-acceptance.ts",
     "./ids": "./src/ids.ts",
     "./security-headers": "./src/security-headers.ts",
     "./sentry-sampling": "./src/sentry-sampling.ts",

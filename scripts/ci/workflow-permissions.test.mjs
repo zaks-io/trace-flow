@@ -179,116 +179,130 @@ describe('automation caller authorization', () => {
 });
 
 describe('preview credential boundary', () => {
-  test('runs only through an owner-dispatched numeric PR input', () => {
-    expect(preview.on.pull_request).toBeUndefined();
-    expect(preview.on.workflow_dispatch.inputs.pull_request_number.type).toBe('number');
+  const sha = 'a'.repeat(40);
+  const repository = 'zaks-io/trace-flow';
 
-    const ownerGate = new Function('github', `return (${preview.jobs.prepare.if});`);
-    expect(ownerGate({ actor: 'isuttell', triggering_actor: 'isuttell' })).toBe(true);
-    expect(ownerGate({ actor: 'isuttell', triggering_actor: 'maintainer' })).toBe(false);
-    expect(ownerGate({ actor: 'maintainer', triggering_actor: 'isuttell' })).toBe(false);
-  });
-
-  test('provisions the complete dev-scoped Agent Tinybird secret file', () => {
-    const deployWorkers = preview.jobs.preview.steps.find(
-      (step) => step.name === 'Deploy Convex-backed Preview Workers',
-    );
-
-    expect(deployWorkers.run).toContain(
-      'bun scripts/ci/configure-agent-tinybird-tokens.mjs "$agent_consumer_secrets_file"',
-    );
-    expect(deployWorkers.run).toContain('unset TB_TOKEN');
-    expect(deployWorkers.run).toContain(
-      `printf 'BODY_ENCRYPTION_ROOT_KEY=%s\\n' "$AGENT_DELIVERY_ENCRYPTION_ROOT_KEY" >> "$agent_consumer_secrets_file"`,
-    );
-    expect(deployWorkers.env.TB_TOKEN).toBe('${{ secrets.TINYBIRD_DEV_TOKEN_MANAGER_TOKEN }}');
-    expect(deployWorkers.env.TB_HOST).toBe('https://api.us-west-2.aws.tinybird.co');
-    expect(deployWorkers.env).not.toHaveProperty('TINYBIRD_AGENT_DELIVERY_READ_TOKEN');
-    expect(deployWorkers.env).not.toHaveProperty('TINYBIRD_AGENT_SNAPSHOT_TOKEN');
-  });
-
-  test('binds Convex JWT signing to the approved dev Tinybird workspace', async () => {
-    const configure = preview.jobs['deploy-convex'].steps.find(
-      (step) => step.name === 'Configure Convex query tracing',
-    );
-    expect(configure.env.TB_TOKEN).toBe('${{ secrets.TINYBIRD_DEV_TOKEN_MANAGER_TOKEN }}');
-    expect(configure.env.TB_HOST).toBe('https://api.us-west-2.aws.tinybird.co');
-    const source = configure.run.match(/node --input-type=module <<'NODE'\n([\s\S]*?)\nNODE/)[1];
-    const lookup = new Function('process', 'fetch', `return (async () => { ${source} })()`);
-    const output = [];
-    const workspaceId = '11111111-2222-3333-4444-555555555555';
-    const context = {
-      env: { TB_HOST: configure.env.TB_HOST, TB_TOKEN: 'dummy-dev-admin-token' },
-      stdout: { write: (value) => output.push(value) },
-    };
-    await lookup(context, async (url, init) => {
-      expect(String(url)).toBe(`${context.env.TB_HOST}/v1/workspace`);
-      expect(init.headers.Authorization).toBe(`Bearer ${context.env.TB_TOKEN}`);
-      return Response.json({ name: 'trace_flow_dev', id: workspaceId });
+  test('accepts owner dispatches on main and serializes the single slot', () => {
+    expect(Object.keys(preview.on)).toEqual(['workflow_dispatch']);
+    expect(preview.on.workflow_dispatch.inputs.commit_sha.required).toBe(false);
+    expect(preview.jobs.preview.concurrency).toEqual({
+      group: 'trace-flow-preview',
+      'cancel-in-progress': false,
     });
-    expect(output).toEqual([workspaceId]);
-    for (const workspace of [
-      { name: 'trace_flow_prod', id: workspaceId },
-      { name: 'trace_flow_dev', id: 'test' },
-    ]) {
-      await expect(lookup(context, async () => Response.json(workspace))).rejects.toThrow(
-        'Preview requires the trace_flow_dev Tinybird workspace',
-      );
-    }
-    await expect(lookup(context, async () => new Response('', { status: 403 }))).rejects.toThrow(
-      'Tinybird workspace lookup failed: HTTP 403',
-    );
-    expect(output).toEqual([workspaceId]);
-    const push = configure.run.indexOf('convex deploy --preview-name "$BRANCH_NAME"');
-    for (const name of ['TINYBIRD_WORKSPACE_ID', 'TINYBIRD_API_URL', 'TINYBIRD_ADMIN_TOKEN']) {
-      const set = configure.run.indexOf(`convex env set --preview-name "$BRANCH_NAME" ${name}`);
-      expect(set).toBeGreaterThan(0);
-      expect(set).toBeLessThan(push);
-    }
-    expect(configure.run).toContain(`printf '%s' "$TB_TOKEN" |`);
+    const ownerGate = new Function('github', `return (${preview.jobs.prepare.if});`);
+    const event = { actor: 'isuttell', triggering_actor: 'isuttell', ref: 'refs/heads/main' };
+    expect(ownerGate(event)).toBe(true);
+    expect(ownerGate({ ...event, actor: 'maintainer' })).toBe(false);
+    expect(ownerGate({ ...event, triggering_actor: 'maintainer' })).toBe(false);
+    expect(ownerGate({ ...event, ref: 'refs/heads/feature' })).toBe(false);
   });
 
-  test('aligns Collector, key sync, and Analyst Preview authentication without production resources', () => {
-    const configure = preview.jobs['deploy-convex'].steps.find(
-      (step) => step.name === 'Configure Convex query tracing',
+  async function resolveRequest(pull, reviewedSha) {
+    const outputs = {};
+    const failures = [];
+    await resolvePreview(
+      {
+        rest: {
+          pulls: {
+            get: async ({ pull_number }) => {
+              expect(pull_number).toBe(123);
+              return { data: pull };
+            },
+          },
+        },
+      },
+      { repo: { owner: 'zaks-io', repo: 'trace-flow' } },
+      {
+        setFailed: (message) => failures.push(message),
+        setOutput: (key, value) => (outputs[key] = value),
+      },
+      { env: { PR_NUMBER: '123', REVIEWED_SHA: reviewedSha } },
+    );
+    return { outputs, failures };
+  }
+
+  const open = {
+    state: 'open',
+    base: { ref: 'main' },
+    head: { sha, repo: { full_name: repository } },
+  };
+
+  test('deploys exactly the reviewed head from an open same-repository pull request', async () => {
+    expect(await resolveRequest(open, sha)).toEqual({ outputs: { head_sha: sha }, failures: [] });
+    expect(await resolveRequest({ ...open, base: { ref: 'feature' } }, '')).toEqual({
+      outputs: { head_sha: sha },
+      failures: [],
+    });
+    for (const [pr, commit] of [
+      [open, 'a'.repeat(7)],
+      [open, 'b'.repeat(40)],
+      [{ ...open, state: 'closed' }, sha],
+      [{ ...open, head: { ...open.head, repo: { full_name: 'contributor/fork' } } }, sha],
+    ]) {
+      const result = await resolveRequest(pr, commit);
+      expect(result.outputs).toEqual({});
+      expect(result.failures).toHaveLength(1);
+    }
+  });
+
+  test('runs trusted deployment policy against one credential-free checkout', () => {
+    const job = preview.jobs.preview;
+    expect(job.needs).toEqual(['prepare']);
+    expect(job.environment).toBe('Preview');
+    const checkouts = job.steps.filter(({ uses }) => uses?.startsWith('actions/checkout@'));
+    expect(checkouts.map(({ with: options }) => options.ref)).toEqual([
+      '${{ github.workflow_sha }}',
+      '${{ needs.prepare.outputs.head_sha }}',
+    ]);
+    expect(checkouts.every((step) => step.with['persist-credentials'] === false)).toBe(true);
+    expect(job.steps.indexOf(checkouts[0])).toBeLessThan(
+      job.steps.findIndex(({ name }) => name === 'Save Preview deployment policy'),
+    );
+    expect(job.steps.indexOf(checkouts[1])).toBeGreaterThan(
+      job.steps.findIndex(({ name }) => name === 'Save Preview deployment policy'),
+    );
+    expect(preview.jobs.comment.needs).toEqual(['prepare', 'preview']);
+    expect(
+      preview.jobs.comment.steps.some(({ uses }) => uses?.startsWith('actions/checkout@')),
+    ).toBe(false);
+  });
+
+  test('validates Preview targets and bundles before publishing dependencies and Workers', () => {
+    const steps = preview.jobs.preview.steps.map(({ name }) => name);
+    const ordering = [
+      'Verify Preview source and bindings',
+      'Verify Preview targets',
+      'Build Web Preview',
+      'Build Preview Worker bundles',
+      'Deploy Tinybird Preview schema',
+      'Configure Preview R2 retention',
+      'Deploy Convex Preview',
+      'Deploy Preview Workers',
+      'Verify Preview endpoints',
+    ].map((name) => steps.indexOf(name));
+    expect(ordering[0]).toBeGreaterThan(0);
+    expect(ordering).toEqual([...new Set(ordering)].sort((a, b) => a - b));
+
+    const sensitiveSteps = preview.jobs.preview.steps.flatMap(({ env }) =>
+      Object.values(env ?? {}),
+    );
+    for (const value of sensitiveSteps.filter((value) => String(value).includes('secrets.'))) {
+      expect(value).toMatch(/^\$\{\{ secrets\.PREVIEW_[A-Z0-9_]+ \}\}$/);
+    }
+    const deploySteps = preview.jobs.preview.steps.filter(({ name }) =>
+      ['Deploy Convex Preview', 'Deploy Preview Workers'].includes(name),
     );
     for (const name of [
       'AUTH0_CLIENT_SECRET',
-      'CLOUDFLARE_ACCOUNT_ID',
-      'CLOUDFLARE_API_TOKEN',
-      'AGENT_INGEST_SHARED_SECRET',
+      'BODY_ACCESS_JWT_SECRET',
+      'PIPES_API_SHARED_SECRET',
       'USAGE_SYNC_SECRET',
+      'AGENT_INGEST_SHARED_SECRET',
+      'MCP_BACKEND_SHARED_SECRET',
     ]) {
-      expect(configure.env[name]).toBe(`\${{ secrets.${name} }}`);
-      expect(configure.run).toContain(name);
+      expect(deploySteps[0].env[name]).toBe(`\${{ secrets.PREVIEW_${name} }}`);
+      expect(deploySteps[1].env[name]).toBe(deploySteps[0].env[name]);
     }
-    expect(configure.run).toContain('test -n "$value"');
-    expect(configure.run).toContain(
-      `printf '%s' "$value" | bunx convex env set --preview-name "$BRANCH_NAME" "$name"`,
-    );
-    expect(configure.run).toContain('CLOUDFLARE_KV_NAMESPACE_ID "$PREVIEW_API_KEYS_NAMESPACE_ID"');
-    expect(configure.run).toContain(
-      'CLOUDFLARE_COLLECTOR_CREDS_NAMESPACE_ID "$PREVIEW_COLLECTOR_CREDS_NAMESPACE_ID"',
-    );
-    const workers = preview.jobs.preview.steps.find(
-      (step) => step.name === 'Deploy Convex-backed Preview Workers',
-    );
-    expect(workers.env.AGENT_INGEST_SHARED_SECRET).toBe(configure.env.AGENT_INGEST_SHARED_SECRET);
-    expect(workers.run).toContain(
-      `printf 'AGENT_INGEST_SHARED_SECRET=%s\\n' "$AGENT_INGEST_SHARED_SECRET" >> "$agent_ingest_secrets_file"`,
-    );
-    const analyst = preview.jobs.preview.steps.find(
-      (step) => step.name === 'Configure Analyst Preview authentication',
-    );
-    expect(analyst.env.OPENROUTER_API_KEY).toBe('${{ secrets.OPENROUTER_API_KEY }}');
-    expect(analyst.run).toContain('test -n "$OPENROUTER_API_KEY"');
-    expect(analyst.run).toContain(
-      'convex env set --preview-name "$BRANCH_NAME" OPENROUTER_API_KEY',
-    );
-    expect(analyst.run).not.toContain('wrangler');
-    expect(analyst.env).not.toHaveProperty('CLOUDFLARE_API_TOKEN');
-    expect(analyst.run).not.toContain('--cwd');
-    expect(analyst.run).not.toContain('--prod');
   });
 
   test('protects the Proxy token helper with its native Node tests in CI', () => {
@@ -309,220 +323,6 @@ describe('preview credential boundary', () => {
             step.uses?.startsWith('actions/setup-node@') && step.with?.['node-version'] === 24,
         ),
     ).toBe(true);
-  });
-
-  test('provisions Gateway usage auth and a scoped Proxy Consumer trace append token', () => {
-    const configure = preview.jobs['deploy-convex'].steps.find(
-      (step) => step.name === 'Configure Convex query tracing',
-    );
-    const workers = preview.jobs.preview.steps.find(
-      (step) => step.name === 'Deploy Convex-backed Preview Workers',
-    );
-    expect(workers.env.USAGE_SYNC_SECRET).toBe(configure.env.USAGE_SYNC_SECRET);
-    expect(workers.env.BODY_ENCRYPTION_ROOT_KEY).toBe('${{ secrets.BODY_ENCRYPTION_ROOT_KEY }}');
-    expect(workers.run).toContain(
-      'cd apps/proxy && bunx wrangler deploy --env preview --secrets-file "$proxy_secrets_file"',
-    );
-    expect(workers.run).toContain(
-      'cd apps/proxy-consumer && bunx wrangler deploy --env preview --secrets-file "$proxy_consumer_secrets_file"',
-    );
-    expect(workers.run).toContain(
-      'node scripts/ci/configure-proxy-tinybird-token.mjs "$proxy_consumer_secrets_file"',
-    );
-    expect(workers.run).toContain(
-      `printf 'BODY_ACCESS_JWT_SECRET=%s\\nBODY_ENCRYPTION_ROOT_KEY=%s\\n' "$BODY_ACCESS_JWT_SECRET" "$BODY_ENCRYPTION_ROOT_KEY" > "$api_secrets_file"`,
-    );
-    expect(workers.run).not.toContain(
-      '"$BODY_ENCRYPTION_ROOT_KEY" >> "$proxy_consumer_secrets_file"',
-    );
-  });
-
-  test('aligns Preview Web runtime authentication with the configured Auth0 application', () => {
-    const steps = preview.jobs.preview.steps;
-    const configure = steps.find((step) => step.name === 'Configure Web Preview authentication');
-    expect(configure.env.AUTH0_CLIENT_ID).toBe('${{ vars.NEXT_PUBLIC_AUTH0_CLIENT_ID }}');
-    expect(configure.env.AUTH0_DOMAIN).toBe('${{ vars.NEXT_PUBLIC_AUTH0_DOMAIN }}');
-    const configureConvex = preview.jobs['deploy-convex'].steps.find(
-      (step) => step.name === 'Configure Convex query tracing',
-    );
-    expect(configureConvex.env.AUTH0_CLIENT_ID).toBe(configure.env.AUTH0_CLIENT_ID);
-    expect(configureConvex.env.AUTH0_DOMAIN).toBe(configure.env.AUTH0_DOMAIN);
-    for (const name of ['AUTH0_CLIENT_ID', 'AUTH0_DOMAIN']) {
-      const setCommand = `convex env set --preview-name "$BRANCH_NAME" ${name} "$${name}"`;
-      expect(configureConvex.run).toContain(setCommand);
-      expect(configureConvex.run.indexOf(setCommand)).toBeLessThan(
-        configureConvex.run.indexOf('convex deploy --preview-name "$BRANCH_NAME"'),
-      );
-    }
-    for (const name of ['AUTH0_CLIENT_SECRET', 'AUTH0_SECRET', 'BODY_ACCESS_JWT_SECRET']) {
-      expect(configure.env[name]).toBe(`\${{ secrets.${name} }}`);
-    }
-    expect(configure.run).toContain('if (!value) throw new Error');
-    expect(configure.run).toContain('wrangler secret bulk "$web_secrets_file" --env preview');
-    expect(steps.indexOf(configure)).toBeLessThan(
-      steps.findIndex((step) => step.name === 'Deploy Web Preview'),
-    );
-  });
-
-  test('resolves an open same-repository PR to its immutable head', async () => {
-    const outputs = {};
-    const failures = [];
-    await resolvePreview(
-      {
-        rest: {
-          pulls: {
-            get: async ({ owner, repo, pull_number }) => {
-              expect({ owner, repo, pull_number }).toEqual({
-                owner: 'zaks-io',
-                repo: 'trace-flow',
-                pull_number: 123,
-              });
-              return {
-                data: {
-                  state: 'open',
-                  head: {
-                    ref: 'security-fix',
-                    sha: '0123456789abcdef',
-                    repo: { full_name: 'zaks-io/trace-flow' },
-                  },
-                },
-              };
-            },
-          },
-        },
-      },
-      { repo: { owner: 'zaks-io', repo: 'trace-flow' } },
-      {
-        setFailed: (message) => failures.push(message),
-        setOutput: (key, value) => (outputs[key] = value),
-      },
-      { env: { PR_NUMBER: '123' } },
-    );
-
-    expect(failures).toEqual([]);
-    expect(outputs).toEqual({ head_ref: 'security-fix', head_sha: '0123456789abcdef' });
-  });
-
-  test.each([
-    ['closed', 'zaks-io/trace-flow'],
-    ['open', 'contributor/trace-flow'],
-  ])('rejects a PR with state %s from %s', async (state, fullName) => {
-    const outputs = {};
-    const failures = [];
-    await resolvePreview(
-      {
-        rest: {
-          pulls: {
-            get: async () => ({
-              data: {
-                state,
-                head: { ref: 'unsafe', sha: 'badc0de', repo: { full_name: fullName } },
-              },
-            }),
-          },
-        },
-      },
-      { repo: { owner: 'zaks-io', repo: 'trace-flow' } },
-      {
-        setFailed: (message) => failures.push(message),
-        setOutput: (key, value) => (outputs[key] = value),
-      },
-      { env: { PR_NUMBER: '123' } },
-    );
-
-    expect(failures).toHaveLength(1);
-    expect(outputs).toEqual({});
-  });
-
-  test('credentialed jobs use the authorized SHA without checkout credentials', () => {
-    for (const name of ['deploy-convex', 'preview']) {
-      const job = preview.jobs[name];
-      expect(job.needs).toContain('prepare');
-      const checkout = job.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
-      expect(checkout.with.ref).toBe('${{ needs.prepare.outputs.head_sha }}');
-      expect(checkout.with['persist-credentials']).toBe(false);
-    }
-
-    expect(
-      preview.jobs.comment.steps.some((step) => step.uses?.startsWith('actions/checkout@')),
-    ).toBe(false);
-  });
-
-  test('pins preview Agent Ingest resources outside PR-controlled configuration', () => {
-    expect(preview.env.PREVIEW_COLLECTOR_CREDS_NAMESPACE_ID).toBe(
-      '422b54e456c7446ea5ba4f9ef9a8c84e',
-    );
-    expect(preview.env.PREVIEW_AGENT_DELIVERY_BUCKET).toBe('trace-flow-agent-deliveries-dev');
-
-    for (const jobName of ['deploy-convex', 'preview']) {
-      const steps = preview.jobs[jobName].steps;
-      const verify = steps.find((step) => step.name === 'Verify Preview resource isolation');
-      const installIndex = steps.findIndex((step) => step.name === 'Install dependencies');
-      expect(steps.indexOf(verify)).toBeLessThan(installIndex);
-      expect(verify.run).toContain('import agentIngestConfig');
-      expect(verify.run).toContain('Agent Ingest Preview namespace mismatch');
-      expect(verify.run).toContain('Agent delivery Preview bucket mismatch');
-    }
-  });
-
-  test('executes the Preview resource isolation check against Wrangler JSONC', () => {
-    const verify = preview.jobs['deploy-convex'].steps.find(
-      (step) => step.name === 'Verify Preview resource isolation',
-    );
-    const result = Bun.spawnSync({
-      cmd: ['bash', '-euo', 'pipefail', '-c', verify.run],
-      cwd: new URL('../..', import.meta.url).pathname,
-      env: {
-        ...process.env,
-        PREVIEW_API_KEYS_NAMESPACE_ID: preview.env.PREVIEW_API_KEYS_NAMESPACE_ID,
-        PREVIEW_COLLECTOR_CREDS_NAMESPACE_ID: preview.env.PREVIEW_COLLECTOR_CREDS_NAMESPACE_ID,
-        PREVIEW_AGENT_DELIVERY_BUCKET: preview.env.PREVIEW_AGENT_DELIVERY_BUCKET,
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-
-    expect(result.exitCode).toBe(0);
-  });
-
-  test('fails before deploying when Preview proxy keys target another namespace', () => {
-    const verify = preview.jobs['deploy-convex'].steps.find(
-      (step) => step.name === 'Verify Preview resource isolation',
-    );
-    const result = Bun.spawnSync({
-      cmd: ['bash', '-euo', 'pipefail', '-c', verify.run],
-      cwd: new URL('../..', import.meta.url).pathname,
-      env: {
-        ...process.env,
-        PREVIEW_API_KEYS_NAMESPACE_ID: 'wrong-namespace',
-        PREVIEW_COLLECTOR_CREDS_NAMESPACE_ID: preview.env.PREVIEW_COLLECTOR_CREDS_NAMESPACE_ID,
-        PREVIEW_AGENT_DELIVERY_BUCKET: preview.env.PREVIEW_AGENT_DELIVERY_BUCKET,
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain('Proxy Preview namespace mismatch');
-  });
-
-  test('fails the Preview resource isolation check on a trusted resource mismatch', () => {
-    const verify = preview.jobs['deploy-convex'].steps.find(
-      (step) => step.name === 'Verify Preview resource isolation',
-    );
-    const result = Bun.spawnSync({
-      cmd: ['bash', '-euo', 'pipefail', '-c', verify.run],
-      cwd: new URL('../..', import.meta.url).pathname,
-      env: {
-        ...process.env,
-        PREVIEW_API_KEYS_NAMESPACE_ID: preview.env.PREVIEW_API_KEYS_NAMESPACE_ID,
-        PREVIEW_COLLECTOR_CREDS_NAMESPACE_ID: 'wrong-namespace',
-        PREVIEW_AGENT_DELIVERY_BUCKET: preview.env.PREVIEW_AGENT_DELIVERY_BUCKET,
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-
-    expect(result.exitCode).not.toBe(0);
   });
 });
 
@@ -670,7 +470,7 @@ describe('production Worker secret boundary', () => {
     expect(deploy.jobs['deploy-agent-ingest']).not.toHaveProperty('if');
   });
 
-  test('maps the dedicated delivery key to both Workers and scoped tokens to the consumer', () => {
+  test('maps the delivery key and scoped Tinybird tokens only to the Consumer', () => {
     const configure = deploy.jobs['prepare-agent-delivery'].steps.find(
       (step) => step.name === 'Configure scoped Tinybird and delivery encryption secrets',
     );
@@ -678,7 +478,7 @@ describe('production Worker secret boundary', () => {
       '${{ secrets.AGENT_DELIVERY_ENCRYPTION_ROOT_KEY }}',
     );
     expect(configure.run).toContain('apps/agent-consumer');
-    expect(configure.run).toContain('apps/agent-ingest');
+    expect(configure.run).not.toContain('apps/agent-ingest');
     expect(configure.env.TB_TOKEN).toBe('${{ secrets.TINYBIRD_OPERATOR_TOKEN }}');
     const tokenScript = readFileSync(
       new URL('./configure-agent-tinybird-tokens.mjs', import.meta.url),

@@ -154,7 +154,7 @@ model {
 
     agentIngest = worker 'Agent Ingest' {
       #agent-analytics #gated
-      summary 'Public Collector intake at collector.trace-flow.dev. Authenticates Collector Credentials, validates and re-redacts facts, claims Agent Session ownership and stages encrypted deliveries'
+      summary 'Public Collector intake at collector.trace-flow.dev. Authenticates Collector Credentials, validates and re-redacts facts, claims Agent Session ownership and submits validated delivery groups'
       technology 'Cloudflare Workers, Hono, TypeScript'
       link https://github.com/zaks-io/trace-flow/tree/main/apps/agent-ingest 'Source'
 
@@ -194,11 +194,11 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/ownership.ts 'Source'
       }
 
-      stager = component 'Delivery stager' {
-        summary 'Checks admission, records the retry manifest before session claims, then stages encrypted envelopes, registers each delivery and sends queue references'
-        technology 'R2, Workers RPC, Queues'
+      stager = component 'Delivery submission' {
+        summary 'Checks admission, records the retry manifest before session claims, then submits bounded delivery groups to Agent Consumer'
+        technology 'R2, Workers RPC'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/retry-request.ts 'Retry manifest'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/agent-delivery.ts 'Envelope encryption'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/__tests__/handler-retries.test.ts 'Upload retry contract'
       }
 
       erasureRoute = component 'Organization erasure route' {
@@ -229,7 +229,8 @@ model {
       }
 
       ingestionRpc = component 'AgentIngestion entrypoint' {
-        summary 'Service RPC for Agent Ingest: canAcceptDeliveries, getDeliveryReceipt, registerDelivery and eraseOrganization'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/__tests__/agent-ingestion.test.ts 'Acceptance contract'
+        summary 'Checks admission, encrypts and stages accepted groups, registers each receipt and enqueues references. Also coordinates organization erasure'
         technology 'WorkerEntrypoint RPC'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/index.ts 'Source'
       }
@@ -366,11 +367,12 @@ model {
   traceflow.agentIngest.ownership -> traceflow.convex.collectorControl 'claims Agent Session ownership' {
     technology 'HTTPS POST /agent-ingest/claim-sessions, shared secret'
   }
-  traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes retry manifests and encrypted envelopes'
-  traceflow.agentIngest.stager -[rpc]-> traceflow.agentConsumer.ingestionRpc 'checks admission and registers deliveries' {
+  traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes retry manifests'
+  traceflow.agentIngest.stager -[rpc]-> traceflow.agentConsumer.ingestionRpc 'checks admission and submits validated groups' {
     technology 'Service binding AGENT_CONSUMER'
   }
-  traceflow.agentIngest.stager -[async]-> traceflow.agentQueue 'sends delivery references'
+  traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'stages encrypted envelopes'
+  traceflow.agentConsumer.ingestionRpc -[async]-> traceflow.agentQueue 'sends registered delivery references'
   traceflow.agentIngest.erasureRoute -[rpc]-> traceflow.agentConsumer.ingestionRpc 'erases an organization' {
     technology 'Service binding AGENT_CONSUMER'
   }

@@ -9,12 +9,15 @@ import {
   BODY_ACCESS_TOKEN_AUDIENCE,
   BODY_ACCESS_TOKEN_ISSUER,
   BODY_ACCESS_TOKEN_SCOPE,
+  RETENTION_DAYS,
   BODY_ACCESS_TOKEN_TTL_SECONDS,
 } from '@trace-flow/types';
 import { extractSub, getActiveOrganizationMembership, requireEnabledUser } from './auth/users';
 import { rateLimiter } from './rateLimits';
 import { analyticsKeyId } from '@trace-flow/utils';
 import { NORMALIZED_API_KEY_SQL, sanitizeAnalyticsKeyIds, sqlStringLiteral } from './tinybirdSql';
+
+import { getSubscriptionByOrgId } from './billing/currentPeriod';
 
 const BODY_ACCESS_DENIED_MESSAGE = 'Body access denied';
 
@@ -137,7 +140,7 @@ export const authorizeSubject = internalQuery({
     userId: v.id('users'),
     orgId: v.id('organizations'),
   },
-  returns: v.boolean(),
+  returns: v.union(v.null(), v.number()),
   handler: async (ctx, args) => {
     const user = await ctx.db.get(args.userId);
     if (
@@ -146,10 +149,12 @@ export const authorizeSubject = internalQuery({
       user.orgId !== args.orgId ||
       extractSub(user.tokenIdentifier) !== args.sub
     ) {
-      return false;
+      return null;
     }
     const membership = await getActiveOrganizationMembership(ctx, user);
-    return membership?.orgId === args.orgId;
+    if (membership?.orgId !== args.orgId) return null;
+    const subscription = await getSubscriptionByOrgId(ctx, args.orgId);
+    return RETENTION_DAYS[subscription?.tier ?? 'hobby'];
   },
 });
 

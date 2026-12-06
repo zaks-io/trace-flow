@@ -7,8 +7,9 @@ Self-Contained Local environments.
 
 The model is code. CI validates it on every change to this folder and runs its coverage test on
 every pull request, so a new, renamed or removed app, package, Convex table, Tinybird datasource
-or Durable Object SQLite table, or a moved linked file, fails the build. Calls, bindings, key
-formats and scenarios are not checked automatically; keep them current by hand.
+or Durable Object SQLite table, or a moved linked file, fails the build. CI compares service,
+queue, R2 and KV bindings against Wrangler in each cloud environment. Update HTTP calls, key
+formats and scenario steps when their contracts change.
 
 ## Use it
 
@@ -94,6 +95,9 @@ The tests fail when:
 - a source file under an app's or package's `src/` creates a SQLite table outside any Durable
   Object's code. The scan reads whole `CREATE TABLE` statements in string and template literals,
   with SQL comments and string values removed, so an interpolated table name is not seen;
+- a Worker, queue producer, queue consumer, dead-letter route, service entrypoint, R2 bucket,
+  or KV binding in Wrangler differs from the logical relationships and deployment instances
+  for development, preview, or production;
 - a GitHub link on an element or deployment node points at a path that no longer exists;
 - a container, store, table group, Durable Object or package lacks a summary, or a technology
   from itself or its kind;

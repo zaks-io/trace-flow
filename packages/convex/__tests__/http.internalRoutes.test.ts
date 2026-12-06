@@ -115,7 +115,7 @@ describe('convex/http.ts internal routes', () => {
     it('authorizes body access only while the signed subject remains active', async () => {
       vi.stubEnv('BODY_ACCESS_JWT_SECRET', 'body-secret');
       const app = createApp(deps);
-      ctx.runQuery.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      ctx.runQuery.mockResolvedValueOnce(30).mockResolvedValueOnce(null);
       const request = () =>
         app.request(
           'http://localhost/worker/authorize-body-access',
@@ -134,7 +134,10 @@ describe('convex/http.ts internal routes', () => {
           ctx,
         );
 
-      await expect((await request()).json()).resolves.toEqual({ authorized: true });
+      await expect((await request()).json()).resolves.toEqual({
+        authorized: true,
+        retentionDays: 30,
+      });
       await expect((await request()).json()).resolves.toEqual({ authorized: false });
       expect(ctx.runQuery).toHaveBeenCalledTimes(2);
     });

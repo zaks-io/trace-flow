@@ -269,3 +269,11 @@ and lookups finish before any rows change. A deterministic fixture with six cate
 33 identities and 100 ms per request completes in two waves, 200 ms, versus six serial
 category waves, 600 ms, with peak concurrency six. This is synthetic scheduling evidence,
 not a measured production latency improvement.
+
+## Delivery acceptance rollout
+
+Deploy the Agent Consumer before Agent Ingest. Its `acceptDeliveries` RPC accepts up to ten validated
+deliveries and returns after registration and queue publication. The original receipt RPCs support
+older Ingest deployments during rollout. Ingest persists the retry manifest before claiming sessions.
+After the rollback window, remove any previously provisioned encryption secret from Agent Ingest.
+The Consumer continues to need the key to process outstanding encrypted deliveries.

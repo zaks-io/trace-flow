@@ -1,6 +1,6 @@
 # Agent Ingest Worker
 
-The Agent Ingest Worker is the public collector intake boundary for Agent Conversation Analytics. It accepts parsed fact envelopes from Trace Flow CLI/Desktop, authenticates the Collector Credential, validates the upload, stamps tenancy and stable row identities, claims Agent Session ownership, stores encrypted fact deliveries in R2, and enqueues their references.
+The Agent Ingest Worker is the public collector intake boundary for Agent Conversation Analytics. It accepts parsed fact envelopes from Trace Flow CLI/Desktop, authenticates the Collector Credential, validates the upload, stamps tenancy and stable row identities, claims Agent Session ownership, and submits groups to Agent Consumer.
 
 Agent analytics is still not production-ready until the gates in `docs/guides/agent-conversation-analytics/ROADMAP.md` are complete.
 
@@ -14,10 +14,10 @@ Agent analytics is still not production-ready until the gates in `docs/guides/ag
 6. Validates the `AgentIngestEnvelope` shape.
 7. Re-redacts free-text excerpts as a server-side backstop.
 8. Assembles `session_pk`, row `*_pk` values, and `repo_fingerprint`.
-9. Claims first-writer session ownership through Convex.
-10. Splits facts into bounded encrypted R2 deliveries using stable collector retry identities.
-11. Registers each delivery with the organization coordinator to reserve its acceptance revision.
-12. Calls `AGENT_QUEUE.sendBatch` with small `AgentDeliveryReference` messages.
+9. Checks Consumer admission and persists the immutable batch identity in R2.
+10. Claims first-writer session ownership through Convex.
+11. Splits owned facts into bounded groups and calls `AGENT_CONSUMER.acceptDeliveries`.
+12. Returns HTTP 202 with session counts after all groups have been accepted.
 
 ## What It Does Not Do
 
@@ -32,10 +32,8 @@ Agent analytics is still not production-ready until the gates in `docs/guides/ag
 | Binding                      | Type       | Purpose                                            |
 | ---------------------------- | ---------- | -------------------------------------------------- |
 | `COLLECTOR_CREDS`            | KV         | Convex-synced Collector Credential hash lookup     |
-| `AGENT_QUEUE`                | Queue      | Agent delivery reference producer                  |
-| `AGENT_DELIVERIES`           | R2         | Encrypted bounded fact deliveries                  |
-| `AGENT_CONSUMER`             | Service    | Delivery registration and admission checks         |
-| `BODY_ENCRYPTION_ROOT_KEY`   | Secret     | Delivery encryption                                |
+| `AGENT_DELIVERIES`           | R2         | Immutable request retry manifests                  |
+| `AGENT_CONSUMER`             | Service    | Bounded delivery acceptance and admission checks   |
 | `AGENT_INGEST_LIMITER`       | RateLimit  | Per-org burst guard                                |
 | `CONVEX_SITE_URL`            | Secret/var | Compatibility policy and session ownership routes  |
 | `AGENT_INGEST_SHARED_SECRET` | Secret     | Authenticates worker-to-Convex agent ingest routes |

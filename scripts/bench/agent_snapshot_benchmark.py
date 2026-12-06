@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic, isolated Tinybird Local comparison. Never connects to cloud."""
+"""Synthetic Tinybird Local comparison with an optional read-only dev probe."""
 
 from __future__ import annotations
 
@@ -13,7 +13,9 @@ import tempfile
 import time
 import uuid
 import signal
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+from agent_benchmark_cloud import CLOUD_ORGS, CLOUD_WINDOWS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -23,9 +25,18 @@ def main():
     parser.add_argument("--messages", type=int, default=1_000_000)
     parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--local-memory-gib", type=int, choices=(8, 10), default=8)
+    parser.add_argument("--migration-proof", type=Path, metavar="OUTPUT_JSON")
+    parser.add_argument("--cloud-reads", action="store_true")
+    parser.add_argument("--cloud-shadow-endpoints", action="store_true")
+    parser.add_argument("--cloud-org", choices=CLOUD_ORGS, default=CLOUD_ORGS[0])
+    parser.add_argument("--cloud-window", choices=CLOUD_WINDOWS, default="7/30")
+    parser.add_argument("--workers", type=int, choices=(1, 2, 4), default=2)
     parser.add_argument("--setup-only", action="store_true")
     parser.add_argument("--write-queries", type=Path, metavar="TEMP_PROJECT")
     args = parser.parse_args()
+    if args.cloud_shadow_endpoints and not args.cloud_reads:
+        parser.error("--cloud-shadow-endpoints requires --cloud-reads")
     args.output = args.output.resolve()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.write_queries:
@@ -33,8 +44,28 @@ def main():
 
         write_variants(ROOT, args.write_queries, endpoint_inventory(ROOT))
         return
-    if args.messages < 1 or args.runs < 10:
-        parser.error("Positive fixture size and at least ten runs are required")
+    if args.runs < 10:
+        parser.error("At least ten runs are required")
+    if args.cloud_reads:
+        from agent_benchmark_cloud import measure_cloud
+
+        measure_cloud(
+            ROOT,
+            args.output,
+            args.runs,
+            args.workers,
+            args.cloud_shadow_endpoints,
+            args.cloud_org,
+            args.cloud_window,
+        )
+        return
+    if args.messages < 1:
+        parser.error("A positive fixture size is required")
+    if args.migration_proof:
+        args.migration_proof = args.migration_proof.resolve()
+        if args.setup_only or args.migration_proof == args.output:
+            parser.error("Migration proof needs fixture data and a distinct output path")
+        args.migration_proof.parent.mkdir(parents=True, exist_ok=True)
 
     def terminate(*_):
         raise SystemExit(143)
@@ -50,8 +81,10 @@ def main():
         for line in Path("/proc/meminfo").read_text().splitlines()
         if line.startswith("MemAvailable:")
     )
-    if available < 8 * 1024 * 1024:
-        raise RuntimeError("At least 8 GiB available memory is required")
+    if available < args.local_memory_gib * 1024 * 1024:
+        raise RuntimeError(
+            f"At least {args.local_memory_gib} GiB available memory is required"
+        )
     subprocess.run(["sbx-ps"], check=True)
     container = f"tra-409-{agent}-{uuid.uuid4().hex[:8]}"
     env = dict(os.environ)
@@ -68,14 +101,36 @@ def main():
         TB_LOCAL_WORKSPACE_TOKEN=tokens["workspace_token"],
         TRACE_FLOW_TINYBIRD_CONTAINER=container,
         TRACE_FLOW_TINYBIRD_PROJECT=container,
-        TRACE_FLOW_TINYBIRD_MEMORY="8g",
+        TRACE_FLOW_TINYBIRD_MEMORY=f"{args.local_memory_gib}g",
     )
-    with tempfile.TemporaryDirectory(prefix="tra-409-") as private:
-        env["TRACE_FLOW_TINYBIRD_VOLUMES"] = str(Path(private) / "volumes")
+    storage_root = ROOT / "scripts/bench/results"
+    storage_root.mkdir(parents=True, exist_ok=True)
+    # A tmpfs bind mount charges every database page to the container's memory limit.
+    with (
+        tempfile.TemporaryDirectory(prefix="db-", dir=storage_root) as storage,
+        tempfile.TemporaryDirectory(prefix="tra-409-") as private,
+    ):
+        env["TRACE_FLOW_TINYBIRD_VOLUMES"] = storage
         override = Path(private) / "ownership.yml"
-        override.write_text(
-            f"services:\n  tinybird-local:\n    ports: !override\n      - '127.0.0.1:17181:7181'\n      - '127.0.0.1:17182:7182'\n    labels:\n      sbx.agent: {agent}\n"
+        ownership = (
+            "services:\n  tinybird-local:\n    ports: !override\n"
+            "      - '127.0.0.1:17181:7181'\n      - '127.0.0.1:17182:7182'\n"
+            f"    labels:\n      sbx.agent: {agent}\n"
         )
+        if args.local_memory_gib == 10:
+            # Leave memory for the Tinybird API and bound the working set of background merges.
+            db_limits = Path(private) / "benchmark-limits.xml"
+            db_limits.write_text(
+                "<clickhouse>\n"
+                "    <max_server_memory_usage>7516192768</max_server_memory_usage>\n"
+                "    <merge_tree><merge_max_block_size>2048</merge_max_block_size></merge_tree>\n"
+                "</clickhouse>\n"
+            )
+            ownership += (
+                "    volumes:\n"
+                f"      - {db_limits}:/etc/clickhouse-server/config.d/zz-benchmark-limits.xml:ro\n"
+            )
+        override.write_text(ownership)
         compose = [
             "docker",
             "compose",
@@ -160,11 +215,15 @@ def main():
 
             endpoints = endpoint_inventory(ROOT)
             write_variants(ROOT, project, endpoints)
-            build_project(
-                Project(folder=str(project), workspace_name="tra409", max_depth=3),
-                client,
-                load_fixtures=False,
-            )
+
+            def rebuild(folder):
+                build_project(
+                    Project(folder=str(folder), workspace_name="tra409", max_depth=3),
+                    client,
+                    load_fixtures=False,
+                )
+
+            rebuild(project)
             print("Local build complete", flush=True)
             if not args.setup_only:
                 from agent_benchmark_fixture import fixture_sql, fixture_counts
@@ -174,7 +233,7 @@ def main():
                 ch = LocalClickHouse(container)
                 table_map = ch.tables(client)
                 end_ms = int(
-                    datetime.now(timezone.utc)
+                    (datetime.now(timezone.utc) - timedelta(minutes=1))
                     .replace(second=0, microsecond=0)
                     .timestamp()
                     * 1000
@@ -208,7 +267,7 @@ def main():
                     boundary_evidence,
                 )
 
-                evidence = provenance(ROOT, project, ch, container)
+                evidence = provenance(ROOT, project, ch, container, storage)
                 parts = parts_at_start(ch)
                 boundaries = boundary_evidence(ch, table_map, end_ms)
                 records = measure(client, endpoints, end_ms, args.runs, args.output)
@@ -247,6 +306,12 @@ def main():
                 if any(row["error"] for row in records):
                     raise RuntimeError(
                         "Incomplete benchmark; endpoint errors recorded in output"
+                    )
+                if args.migration_proof:
+                    from agent_benchmark_migration import verify_migration
+
+                    verify_migration(
+                        client, rebuild, ROOT, project, end_ms, args.migration_proof
                     )
 
         finally:

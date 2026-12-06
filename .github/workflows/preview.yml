@@ -7,402 +7,224 @@ on:
         description: Same-repository pull request to deploy
         required: true
         type: number
+      commit_sha:
+        description: Optional expected PR head SHA
+        required: false
+        type: string
 
-concurrency:
-  group: preview-${{ inputs.pull_request_number }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 env:
-  TURBO_LOG_VERBOSITY: 1
   PREVIEW_WEB_URL: https://preview.trace-flow.dev
   PREVIEW_GATEWAY_URL: https://gateway.preview.trace-flow.dev
   PREVIEW_PIPES_API_URL: https://pipes.preview.trace-flow.dev
   PREVIEW_RAW_API_URL: https://raw.preview.trace-flow.dev
   PREVIEW_COLLECTOR_URL: https://collector.preview.trace-flow.dev
   PREVIEW_MCP_URL: https://mcp.preview.trace-flow.dev
-  PREVIEW_API_KEYS_NAMESPACE_ID: 30c9a31ff3af4b408b4d64b8ecfa98a5
-  PREVIEW_COLLECTOR_CREDS_NAMESPACE_ID: 422b54e456c7446ea5ba4f9ef9a8c84e
-  PREVIEW_AGENT_DELIVERY_BUCKET: trace-flow-agent-deliveries-dev
-
-permissions:
-  contents: read
+  TB_HOST: https://api.us-west-2.aws.tinybird.co
 
 jobs:
   prepare:
     name: Authorize Preview
-    if: github.actor == 'isuttell' && github.triggering_actor == 'isuttell'
+    if: github.actor == 'isuttell' && github.triggering_actor == 'isuttell' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      head_ref: ${{ steps.resolve.outputs.head_ref }}
       head_sha: ${{ steps.resolve.outputs.head_sha }}
     steps:
-      - name: Resolve reviewed pull request
+      - name: Verify the reviewed pull request head
         id: resolve
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           PR_NUMBER: ${{ inputs.pull_request_number }}
+          REVIEWED_SHA: ${{ inputs.commit_sha }}
         with:
           script: |
             const pull_number = Number(process.env.PR_NUMBER);
+            const sha = process.env.REVIEWED_SHA;
+            if (!Number.isSafeInteger(pull_number) || pull_number <= 0 || (sha && !/^[0-9a-f]{40}$/.test(sha))) {
+              core.setFailed('Use a positive pull request number and a full SHA when pinning a commit');
+              return;
+            }
             const { data: pull } = await github.rest.pulls.get({
               owner: context.repo.owner,
               repo: context.repo.repo,
               pull_number,
             });
             const expectedRepository = `${context.repo.owner}/${context.repo.repo}`;
-            if (pull.state !== 'open') {
-              core.setFailed(`Pull request ${pull_number} is not open`);
+            if (pull.state !== 'open' || pull.head.repo?.full_name !== expectedRepository) {
+              core.setFailed('Preview requires an open same-repository pull request');
               return;
             }
-            if (pull.head.repo?.full_name !== expectedRepository) {
-              core.setFailed('Preview deployments accept same-repository pull requests only');
+            if (sha && pull.head.sha !== sha) {
+              core.setFailed('The pull request head has moved since the specified commit');
               return;
             }
-            core.setOutput('head_ref', pull.head.ref);
             core.setOutput('head_sha', pull.head.sha);
-
-  deploy-convex:
-    name: Deploy Convex Preview
-    needs: [prepare]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    environment: Preview
-    outputs:
-      convex_url: ${{ steps.deploy.outputs.convex_url }}
-      convex_site_url: ${{ steps.deploy.outputs.convex_site_url }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-          ref: ${{ needs.prepare.outputs.head_sha }}
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 24
-
-      - name: Verify Preview resource isolation
-        run: |
-          bun -e '
-            import agentIngestConfig from "./apps/agent-ingest/wrangler.jsonc";
-            const proxyConfig = Bun.TOML.parse(await Bun.file("./apps/proxy/wrangler.toml").text());
-            const expectedApiKeysNamespace = process.env.PREVIEW_API_KEYS_NAMESPACE_ID;
-            const expectedNamespace = process.env.PREVIEW_COLLECTOR_CREDS_NAMESPACE_ID;
-            const expectedDeliveryBucket = process.env.PREVIEW_AGENT_DELIVERY_BUCKET;
-            if (!expectedApiKeysNamespace || !expectedNamespace || !expectedDeliveryBucket) throw new Error("Trusted Preview resources are required");
-
-            const findBinding = (items, name) => items?.find((item) => item.binding === name);
-            const ingestNamespace = findBinding(agentIngestConfig.env?.preview?.kv_namespaces, "COLLECTOR_CREDS")?.id;
-            const deliveryBucket = findBinding(agentIngestConfig.env?.preview?.r2_buckets, "AGENT_DELIVERIES")?.bucket_name;
-
-            const apiKeysNamespace = findBinding(proxyConfig.env?.preview?.kv_namespaces, "API_KEYS")?.id;
-            if (apiKeysNamespace !== expectedApiKeysNamespace) throw new Error("Proxy Preview namespace mismatch");
-            if (ingestNamespace !== expectedNamespace) throw new Error("Agent Ingest Preview namespace mismatch");
-            if (deliveryBucket !== expectedDeliveryBucket) throw new Error("Agent delivery Preview bucket mismatch");
-          '
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Deploy Convex Preview
-        id: deploy
-        run: |
-          bunx convex deploy --preview-create "$BRANCH_NAME" \
-            --preview-run integrations/splitch:install \
-            --cmd 'bash scripts/ci/export-convex-outputs.sh' \
-            --cmd-url-env-var-name NEXT_PUBLIC_CONVEX_URL
-        env:
-          BRANCH_NAME: ${{ needs.prepare.outputs.head_ref }}
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-
-      - name: Configure Convex query tracing
-        run: |
-          test -n "$SENTRY_DSN"
-          test -n "$PIPES_API_SHARED_SECRET"
-          test -n "$BODY_ACCESS_JWT_SECRET"
-          test -n "$AUTH0_DOMAIN"
-          test -n "$AUTH0_CLIENT_ID"
-          test -n "$TB_TOKEN"
-          tinybird_workspace_id=$(node --input-type=module <<'NODE'
-          const response = await fetch(new URL("/v1/workspace", process.env.TB_HOST), {
-            headers: { Authorization: `Bearer ${process.env.TB_TOKEN}` },
-          });
-          if (!response.ok) throw new Error(`Tinybird workspace lookup failed: HTTP ${response.status}`);
-          const workspace = await response.json();
-          if (workspace.name !== "trace_flow_dev" || !/^[0-9a-f-]{36}$/.test(workspace.id ?? "")) {
-            throw new Error("Preview requires the trace_flow_dev Tinybird workspace");
-          }
-          process.stdout.write(workspace.id);
-          NODE
-          )
-          bunx convex env set --preview-name "$BRANCH_NAME" TINYBIRD_WORKSPACE_ID "$tinybird_workspace_id"
-          bunx convex env set --preview-name "$BRANCH_NAME" TINYBIRD_API_URL "$TB_HOST"
-          bunx convex env set --preview-name "$BRANCH_NAME" CLOUDFLARE_KV_NAMESPACE_ID "$PREVIEW_API_KEYS_NAMESPACE_ID"
-          bunx convex env set --preview-name "$BRANCH_NAME" CLOUDFLARE_COLLECTOR_CREDS_NAMESPACE_ID "$PREVIEW_COLLECTOR_CREDS_NAMESPACE_ID"
-          for name in AUTH0_CLIENT_SECRET CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN AGENT_INGEST_SHARED_SECRET USAGE_SYNC_SECRET; do
-            value="${!name}"
-            test -n "$value"
-            printf '%s' "$value" | bunx convex env set --preview-name "$BRANCH_NAME" "$name"
-          done
-          printf '%s' "$TB_TOKEN" |
-            bunx convex env set --preview-name "$BRANCH_NAME" TINYBIRD_ADMIN_TOKEN
-          bunx convex env set --preview-name "$BRANCH_NAME" AUTH0_DOMAIN "$AUTH0_DOMAIN"
-          bunx convex env set --preview-name "$BRANCH_NAME" AUTH0_CLIENT_ID "$AUTH0_CLIENT_ID"
-          printf '%s' "$SENTRY_DSN" |
-            bunx convex env set --preview-name "$BRANCH_NAME" SENTRY_DSN
-          printf '%s' "$PIPES_API_SHARED_SECRET" |
-            bunx convex env set --preview-name "$BRANCH_NAME" PIPES_API_SHARED_SECRET
-          printf '%s' "$BODY_ACCESS_JWT_SECRET" |
-            bunx convex env set --preview-name "$BRANCH_NAME" BODY_ACCESS_JWT_SECRET
-          bunx convex env set --preview-name "$BRANCH_NAME" SENTRY_ENVIRONMENT preview
-          bunx convex env set --preview-name "$BRANCH_NAME" AGENT_INGEST_URL "$PREVIEW_COLLECTOR_URL"
-          bunx convex env set --preview-name "$BRANCH_NAME" APP_URL "$PREVIEW_WEB_URL"
-          # Auth configuration is evaluated when the deployment is pushed.
-          bunx convex deploy --preview-name "$BRANCH_NAME"
-        env:
-          SENTRY_DSN: ${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
-          PIPES_API_SHARED_SECRET: ${{ secrets.PIPES_API_SHARED_SECRET }}
-          BODY_ACCESS_JWT_SECRET: ${{ secrets.BODY_ACCESS_JWT_SECRET }}
-          AUTH0_DOMAIN: ${{ vars.NEXT_PUBLIC_AUTH0_DOMAIN }}
-          AUTH0_CLIENT_ID: ${{ vars.NEXT_PUBLIC_AUTH0_CLIENT_ID }}
-          AUTH0_CLIENT_SECRET: ${{ secrets.AUTH0_CLIENT_SECRET }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          AGENT_INGEST_SHARED_SECRET: ${{ secrets.AGENT_INGEST_SHARED_SECRET }}
-          USAGE_SYNC_SECRET: ${{ secrets.USAGE_SYNC_SECRET }}
-          TB_TOKEN: ${{ secrets.TINYBIRD_DEV_TOKEN_MANAGER_TOKEN }}
-          TB_HOST: https://api.us-west-2.aws.tinybird.co
-          BRANCH_NAME: ${{ needs.prepare.outputs.head_ref }}
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
 
   preview:
     name: Deploy Preview
+    concurrency:
+      group: trace-flow-preview
+      cancel-in-progress: false
     runs-on: blacksmith-4vcpu-ubuntu-2404
-    needs: [prepare, deploy-convex]
+    needs: [prepare]
     environment: Preview
+    env:
+      PREVIEW_SHA: ${{ needs.prepare.outputs.head_sha }}
+      PREVIEW_CONVEX_URL: ${{ vars.PREVIEW_CONVEX_URL }}
+      PREVIEW_TINYBIRD_WORKSPACE_ID: ${{ vars.PREVIEW_TINYBIRD_WORKSPACE_ID }}
+      PREVIEW_API_KEYS_NAMESPACE_ID: ${{ vars.PREVIEW_API_KEYS_NAMESPACE_ID }}
+      PREVIEW_MODEL_PRICING_NAMESPACE_ID: ${{ vars.PREVIEW_MODEL_PRICING_NAMESPACE_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 2
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
+
+      # Keep deployment policy and credential-handling entry points tied to the dispatched main.
+      - name: Save Preview deployment policy
+        run: |
+          policy="$RUNNER_TEMP/preview-policy"
+          mkdir -p "$policy/ci"
+          cp scripts/ci/{preview-cloud.mjs,preview-workers.mjs,deploy-preview-*.sh,configure-agent-tinybird-tokens.mjs,configure-proxy-tinybird-token.mjs,body-retention.mjs} "$policy/ci/"
+          cp scripts/setup-r2-lifecycle.ts "$policy/"
+          printf 'PREVIEW_POLICY=%s\n' "$policy/ci" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
           ref: ${{ needs.prepare.outputs.head_sha }}
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
 
-      - name: Verify Preview resource isolation
+      - name: Verify Preview source and bindings
         run: |
-          bun -e '
-            import agentIngestConfig from "./apps/agent-ingest/wrangler.jsonc";
-            const expectedNamespace = process.env.PREVIEW_COLLECTOR_CREDS_NAMESPACE_ID;
-            const expectedDeliveryBucket = process.env.PREVIEW_AGENT_DELIVERY_BUCKET;
-            if (!expectedNamespace || !expectedDeliveryBucket) throw new Error("Trusted Preview resources are required");
-
-            const findBinding = (items, name) => items?.find((item) => item.binding === name);
-            const ingestNamespace = findBinding(agentIngestConfig.env?.preview?.kv_namespaces, "COLLECTOR_CREDS")?.id;
-            const deliveryBucket = findBinding(agentIngestConfig.env?.preview?.r2_buckets, "AGENT_DELIVERIES")?.bucket_name;
-
-            if (ingestNamespace !== expectedNamespace) throw new Error("Agent Ingest Preview namespace mismatch");
-            if (deliveryBucket !== expectedDeliveryBucket) throw new Error("Agent delivery Preview bucket mismatch");
-          '
+          test "$(git rev-parse HEAD)" = "$PREVIEW_SHA"
+          bun --no-env-file "$PREVIEW_POLICY/preview-workers.mjs" check
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Configure R2 retention
+      - name: Verify Preview targets
         run: |
-          node --test scripts/ci/body-retention.test.mjs
-          bun scripts/ci/provision-agent-delivery.mjs dev
-          bun scripts/setup-r2-lifecycle.ts \
-            trace-flow-storage-dev \
-            trace-flow-agent-deliveries-dev
+          bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" cloudflare
+          bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" convex
+          bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" tinybird
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-
-      - name: Deploy Static Preview Workers
-        run: |
-          for attempt in 1 2 3; do
-            if bunx turbo run deploy:preview \
-              --filter='./apps/*' \
-              --filter='!@trace-flow/web' \
-              --filter='!@trace-flow/proxy' \
-              --filter='!@trace-flow/proxy-consumer' \
-              --filter='!@trace-flow/mcp' \
-              --filter='!@trace-flow/agent-ingest' \
-              --filter='!@trace-flow/agent-consumer' \
-              --filter='!@trace-flow/pipes-api' \
-              --filter='!@trace-flow/api' \
-              --env-mode=loose \
-              --concurrency=1; then
-              exit 0
-            fi
-
-            status=$?
-            if [ "$attempt" -eq 3 ]; then
-              exit "$status"
-            fi
-
-            sleep $((attempt * 20))
-          done
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-
-      - name: Configure Pipes API query tracing
-        working-directory: apps/pipes-api
-        run: |
-          test -n "$SENTRY_DSN"
-          printf '%s' "$SENTRY_DSN" | bunx wrangler secret put SENTRY_DSN --env preview
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          SENTRY_DSN: ${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
-
-      - name: Deploy Convex-backed Preview Workers
-        run: |
-          secrets_directory=$(mktemp -d)
-          trap 'rm -rf "$secrets_directory"' EXIT
-          umask 077
-          pipes_secrets_file="$secrets_directory/pipes-api.env"
-          api_secrets_file="$secrets_directory/api.env"
-          agent_consumer_secrets_file="$secrets_directory/agent-consumer.env"
-          agent_ingest_secrets_file="$secrets_directory/agent-ingest.env"
-          proxy_secrets_file="$secrets_directory/proxy.env"
-          proxy_consumer_secrets_file="$secrets_directory/proxy-consumer.env"
-          test -n "$PIPES_API_SHARED_SECRET"
-          test -n "$BODY_ACCESS_JWT_SECRET"
-          test -n "$AGENT_DELIVERY_ENCRYPTION_ROOT_KEY"
-          test -n "$AGENT_INGEST_SHARED_SECRET"
-          test -n "$USAGE_SYNC_SECRET"
-          test -n "$BODY_ENCRYPTION_ROOT_KEY"
-          test -n "$TB_TOKEN"
-          printf 'PIPES_API_SHARED_SECRET=%s\n' "$PIPES_API_SHARED_SECRET" > "$pipes_secrets_file"
-          printf 'BODY_ACCESS_JWT_SECRET=%s\nBODY_ENCRYPTION_ROOT_KEY=%s\n' "$BODY_ACCESS_JWT_SECRET" "$BODY_ENCRYPTION_ROOT_KEY" > "$api_secrets_file"
-          bun scripts/ci/configure-agent-tinybird-tokens.mjs "$agent_consumer_secrets_file"
-          node scripts/ci/configure-proxy-tinybird-token.mjs "$proxy_consumer_secrets_file"
-          unset TB_TOKEN
-          printf 'USAGE_SYNC_SECRET=%s\nBODY_ENCRYPTION_ROOT_KEY=%s\n' "$USAGE_SYNC_SECRET" "$BODY_ENCRYPTION_ROOT_KEY" > "$proxy_secrets_file"
-          printf 'BODY_ENCRYPTION_ROOT_KEY=%s\n' "$AGENT_DELIVERY_ENCRYPTION_ROOT_KEY" >> "$agent_consumer_secrets_file"
-          printf 'BODY_ENCRYPTION_ROOT_KEY=%s\n' "$AGENT_DELIVERY_ENCRYPTION_ROOT_KEY" > "$agent_ingest_secrets_file"
-          printf 'AGENT_INGEST_SHARED_SECRET=%s\n' "$AGENT_INGEST_SHARED_SECRET" >> "$agent_ingest_secrets_file"
-          for attempt in 1 2 3; do
-            if (
-              cd apps/proxy && bunx wrangler deploy --env preview --secrets-file "$proxy_secrets_file" --var CONVEX_SITE_URL:"$CONVEX_SITE_URL"
-            ) && (
-              cd apps/proxy-consumer && bunx wrangler deploy --env preview --secrets-file "$proxy_consumer_secrets_file"
-            ) && (
-              cd apps/mcp && bunx wrangler deploy --env preview
-            ) && (
-              cd apps/agent-consumer && bunx wrangler deploy --secrets-file "$agent_consumer_secrets_file"
-            ) && (
-              cd apps/agent-ingest && bunx wrangler deploy --env preview \
-                --secrets-file "$agent_ingest_secrets_file" \
-                --var CONVEX_SITE_URL:"$CONVEX_SITE_URL"
-            ) && (
-              cd apps/api && bunx wrangler deploy --env preview \
-                --secrets-file "$api_secrets_file" \
-                --var CONVEX_SITE_URL:"$CONVEX_SITE_URL"
-            ) && (
-              cd apps/pipes-api && bunx wrangler deploy --env preview \
-                --secrets-file "$pipes_secrets_file" \
-                --var CONVEX_SITE_URL:"$CONVEX_SITE_URL"
-            ); then
-              exit 0
-            fi
-
-            status=$?
-            if [ "$attempt" -eq 3 ]; then
-              exit "$status"
-            fi
-
-            sleep $((attempt * 20))
-          done
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          PIPES_API_SHARED_SECRET: ${{ secrets.PIPES_API_SHARED_SECRET }}
-          BODY_ACCESS_JWT_SECRET: ${{ secrets.BODY_ACCESS_JWT_SECRET }}
-          AGENT_DELIVERY_ENCRYPTION_ROOT_KEY: ${{ secrets.AGENT_DELIVERY_ENCRYPTION_ROOT_KEY }}
-          AGENT_INGEST_SHARED_SECRET: ${{ secrets.AGENT_INGEST_SHARED_SECRET }}
-          USAGE_SYNC_SECRET: ${{ secrets.USAGE_SYNC_SECRET }}
-          BODY_ENCRYPTION_ROOT_KEY: ${{ secrets.BODY_ENCRYPTION_ROOT_KEY }}
-          TB_TOKEN: ${{ secrets.TINYBIRD_DEV_TOKEN_MANAGER_TOKEN }}
-          TB_HOST: https://api.us-west-2.aws.tinybird.co
-          CONVEX_SITE_URL: ${{ needs.deploy-convex.outputs.convex_site_url }}
-
-      # The proxy refuses every request with 503 when its secrets fail startup validation.
-      # A bad BODY_ENCRYPTION_ROOT_KEY otherwise only surfaces as truncated response bodies.
-      # Custom Domain DNS and certificates can take a few minutes on the first deployment.
-      - name: Verify Proxy Preview health
-        run: curl --fail --silent --show-error --retry-all-errors --retry 20 --retry-delay 15 --retry-max-time 300 --connect-timeout 10 --max-time 30 "$PREVIEW_GATEWAY_URL/healthz"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PREVIEW_CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CONVEX_DEPLOY_KEY: ${{ secrets.PREVIEW_CONVEX_DEPLOY_KEY }}
+          TB_TOKEN: ${{ secrets.PREVIEW_TINYBIRD_TOKEN }}
 
       - name: Build Web Preview
-        run: bunx turbo run build --filter=@trace-flow/web && cd apps/web && bunx opennextjs-cloudflare build
+        working-directory: apps/web
+        run: bun --no-env-file x opennextjs-cloudflare build
         env:
-          NEXT_PUBLIC_CONVEX_URL: ${{ needs.deploy-convex.outputs.convex_url }}
+          NEXT_PUBLIC_CONVEX_URL: ${{ env.PREVIEW_CONVEX_URL }}
           NEXT_PUBLIC_API_URL: ${{ env.PREVIEW_RAW_API_URL }}
           NEXT_PUBLIC_PIPES_API_URL: ${{ env.PREVIEW_PIPES_API_URL }}
           NEXT_PUBLIC_RAW_API_URL: ${{ env.PREVIEW_RAW_API_URL }}
-          NEXT_PUBLIC_AUTH0_DOMAIN: ${{ vars.NEXT_PUBLIC_AUTH0_DOMAIN }}
-          NEXT_PUBLIC_AUTH0_CLIENT_ID: ${{ vars.NEXT_PUBLIC_AUTH0_CLIENT_ID }}
-          NEXT_PUBLIC_TINYBIRD_API_URL: ${{ vars.NEXT_PUBLIC_TINYBIRD_API_URL }}
+          NEXT_PUBLIC_TINYBIRD_API_URL: ${{ env.TB_HOST }}
           NEXT_PUBLIC_SENTRY_DSN: ${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
           NEXT_PUBLIC_SENTRY_ENVIRONMENT: preview
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          AUTH0_SECRET: ${{ secrets.AUTH0_SECRET }}
-          AUTH0_CLIENT_SECRET: ${{ secrets.AUTH0_CLIENT_SECRET }}
-          BODY_ACCESS_JWT_SECRET: ${{ secrets.BODY_ACCESS_JWT_SECRET }}
+          AUTH0_DOMAIN: ${{ vars.PREVIEW_AUTH0_DOMAIN }}
+          AUTH0_CLIENT_ID: ${{ vars.PREVIEW_AUTH0_CLIENT_ID }}
+          AUTH0_CLIENT_SECRET: ${{ secrets.PREVIEW_AUTH0_CLIENT_SECRET }}
+          AUTH0_SECRET: ${{ secrets.PREVIEW_AUTH0_SECRET }}
+          BODY_ACCESS_JWT_SECRET: ${{ secrets.PREVIEW_BODY_ACCESS_JWT_SECRET }}
           APP_BASE_URL: ${{ env.PREVIEW_WEB_URL }}
-          NEXT_PUBLIC_DEPLOY_ID: ${{ needs.prepare.outputs.head_sha }}
+          NEXT_PUBLIC_DEPLOY_ID: ${{ env.PREVIEW_SHA }}
 
-      - name: Configure Web Preview authentication
-        working-directory: apps/web
+      - name: Build Preview Worker bundles
+        run: bash "$PREVIEW_POLICY/deploy-preview-workers.sh" validate
+
+      - name: Install Tinybird CLI
         run: |
-          web_secrets_file=$(mktemp)
-          trap 'rm -f "$web_secrets_file"' EXIT
-          bun -e '
-            const names = ["AUTH0_DOMAIN", "AUTH0_CLIENT_ID", "AUTH0_CLIENT_SECRET", "AUTH0_SECRET", "BODY_ACCESS_JWT_SECRET"];
-            const values = Object.fromEntries(names.map((name) => {
-              const value = process.env[name];
-              if (!value) throw new Error(name + " is required");
-              return [name, value];
-            }));
-            await Bun.write(process.argv[1], JSON.stringify(values));
-          ' "$web_secrets_file"
-          bunx wrangler secret bulk "$web_secrets_file" --env preview
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          AUTH0_DOMAIN: ${{ vars.NEXT_PUBLIC_AUTH0_DOMAIN }}
-          AUTH0_CLIENT_ID: ${{ vars.NEXT_PUBLIC_AUTH0_CLIENT_ID }}
-          AUTH0_CLIENT_SECRET: ${{ secrets.AUTH0_CLIENT_SECRET }}
-          AUTH0_SECRET: ${{ secrets.AUTH0_SECRET }}
-          BODY_ACCESS_JWT_SECRET: ${{ secrets.BODY_ACCESS_JWT_SECRET }}
+          curl -fsSL https://tinybird.co | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      # Deploy web to Workers preview
-      - name: Deploy Web Preview
-        run: cd apps/web && bunx opennextjs-cloudflare deploy --env preview
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-
-      - name: Configure Analyst Preview authentication
+      - name: Deploy Tinybird Preview schema
         run: |
-          test -n "$OPENROUTER_API_KEY"
-          printf '%s' "$OPENROUTER_API_KEY" |
-            bunx convex env set --preview-name "$BRANCH_NAME" OPENROUTER_API_KEY
+          bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" tinybird
+          test "$(git rev-parse HEAD)" = "$PREVIEW_SHA"
+          bash scripts/verify-tinybird-copy-policy.sh
+          tb --cloud deploy --check
+          tb --cloud deploy
         env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-          BRANCH_NAME: ${{ needs.prepare.outputs.head_ref }}
+          TB_TOKEN: ${{ secrets.PREVIEW_TINYBIRD_TOKEN }}
+          TB_VERSION_WARNING: 0
+
+      - name: Configure Preview R2 retention
+        run: |
+          bun --no-env-file "$PREVIEW_POLICY/../setup-r2-lifecycle.ts" \
+            trace-flow-storage-preview trace-flow-agent-deliveries-preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PREVIEW_CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Deploy Convex Preview
+        run: bash "$PREVIEW_POLICY/deploy-preview-convex.sh"
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.PREVIEW_CONVEX_DEPLOY_KEY }}
+          PREVIEW_CONVEX_KV_TOKEN: ${{ secrets.PREVIEW_CONVEX_KV_TOKEN }}
+          PREVIEW_CLOUDFLARE_ANALYTICS_TOKEN: ${{ secrets.PREVIEW_CLOUDFLARE_ANALYTICS_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          TB_TOKEN: ${{ secrets.PREVIEW_TINYBIRD_TOKEN }}
+          AUTH0_DOMAIN: ${{ vars.PREVIEW_AUTH0_DOMAIN }}
+          AUTH0_CLIENT_ID: ${{ vars.PREVIEW_AUTH0_CLIENT_ID }}
+          AUTH0_CLIENT_SECRET: ${{ secrets.PREVIEW_AUTH0_CLIENT_SECRET }}
+          BODY_ACCESS_JWT_SECRET: ${{ secrets.PREVIEW_BODY_ACCESS_JWT_SECRET }}
+          PIPES_API_SHARED_SECRET: ${{ secrets.PREVIEW_PIPES_API_SHARED_SECRET }}
+          USAGE_SYNC_SECRET: ${{ secrets.PREVIEW_USAGE_SYNC_SECRET }}
+          AGENT_INGEST_SHARED_SECRET: ${{ secrets.PREVIEW_AGENT_INGEST_SHARED_SECRET }}
+          MCP_BACKEND_SHARED_SECRET: ${{ secrets.PREVIEW_MCP_BACKEND_SHARED_SECRET }}
+          MCP_JWT_SECRET: ${{ secrets.PREVIEW_MCP_JWT_SECRET }}
+          MCP_JWT_PUBLIC_KEY: ${{ secrets.PREVIEW_MCP_JWT_PUBLIC_KEY }}
+          MCP_JWT_PRIVATE_KEY: ${{ secrets.PREVIEW_MCP_JWT_PRIVATE_KEY }}
+          SENTRY_DSN: ${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
+          SPLITCH_API_KEY: ${{ secrets.PREVIEW_SPLITCH_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.PREVIEW_OPENROUTER_API_KEY }}
+
+      - name: Deploy Preview Workers
+        run: bash "$PREVIEW_POLICY/deploy-preview-workers.sh"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PREVIEW_CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          TB_TOKEN: ${{ secrets.PREVIEW_TINYBIRD_TOKEN }}
+          SENTRY_DSN: ${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
+          AUTH0_DOMAIN: ${{ vars.PREVIEW_AUTH0_DOMAIN }}
+          AUTH0_CLIENT_ID: ${{ vars.PREVIEW_AUTH0_CLIENT_ID }}
+          AUTH0_CLIENT_SECRET: ${{ secrets.PREVIEW_AUTH0_CLIENT_SECRET }}
+          AUTH0_SECRET: ${{ secrets.PREVIEW_AUTH0_SECRET }}
+          BODY_ACCESS_JWT_SECRET: ${{ secrets.PREVIEW_BODY_ACCESS_JWT_SECRET }}
+          PIPES_API_SHARED_SECRET: ${{ secrets.PREVIEW_PIPES_API_SHARED_SECRET }}
+          USAGE_SYNC_SECRET: ${{ secrets.PREVIEW_USAGE_SYNC_SECRET }}
+          AGENT_INGEST_SHARED_SECRET: ${{ secrets.PREVIEW_AGENT_INGEST_SHARED_SECRET }}
+          AGENT_DELIVERY_ENCRYPTION_ROOT_KEY: ${{ secrets.PREVIEW_AGENT_DELIVERY_ENCRYPTION_ROOT_KEY }}
+          BODY_ENCRYPTION_ROOT_KEY: ${{ secrets.PREVIEW_BODY_ENCRYPTION_ROOT_KEY }}
+          MCP_BACKEND_SHARED_SECRET: ${{ secrets.PREVIEW_MCP_BACKEND_SHARED_SECRET }}
+          MCP_SESSION_SECRET: ${{ secrets.PREVIEW_MCP_SESSION_SECRET }}
+
+      - name: Verify Preview endpoints
+        run: |
+          for origin in "$PREVIEW_WEB_URL" "$PREVIEW_GATEWAY_URL" "$PREVIEW_RAW_API_URL" "$PREVIEW_PIPES_API_URL" "$PREVIEW_COLLECTOR_URL" "$PREVIEW_MCP_URL"; do
+            curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 10 --max-time 20 "$origin/healthz" >/dev/null
+          done
+          issuer="${PREVIEW_CONVEX_URL%.convex.cloud}.convex.site"
+          curl --fail --silent --show-error "$PREVIEW_MCP_URL/.well-known/oauth-authorization-server" |
+            jq -e --arg issuer "$issuer" '.issuer == $issuer'
+          curl --fail --silent --show-error "$issuer/.well-known/jwks.json" |
+            jq -e '.keys | length > 0'
 
   comment:
     name: Comment Preview URLs
@@ -412,14 +234,15 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - name: Comment PR
+      - name: Report the Preview slot
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const marker = '<!-- trace-flow-preview-comment -->';
+            const sha = process.env.PREVIEW_SHA;
             const body = `${marker}
-            ## Preview Deployed
+            The shared preview slot deployed commit \`${sha}\`. A later dispatch can replace it.
 
             | Service | URL |
             |---------|-----|
@@ -431,37 +254,22 @@ jobs:
             | MCP | ${process.env.PREVIEW_MCP_URL} |
             `;
 
-            const { data: comments } = await github.rest.issues.listComments({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: Number(process.env.PR_NUMBER)
-            });
-
-            const botComment = comments.find(comment =>
-              comment.user?.type === 'Bot' &&
+            const issue_number = Number(process.env.PR_NUMBER);
+            const params = { ...context.repo, issue_number };
+            const comments = await github.paginate(github.rest.issues.listComments, params);
+            const previous = comments.find(comment =>
               comment.user?.login === 'github-actions[bot]' &&
-              (comment.body?.includes(marker) || comment.body?.includes('Preview Deployed'))
+              comment.body?.includes(marker)
             );
-
-            try {
-              if (botComment) {
-                await github.rest.issues.updateComment({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  comment_id: botComment.id,
-                  body
-                });
-                return;
-              }
-
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: Number(process.env.PR_NUMBER),
-                body
+            if (previous) {
+              await github.rest.issues.updateComment({
+                ...context.repo,
+                comment_id: previous.id,
+                body,
               });
-            } catch (error) {
-              core.warning(`Unable to write preview comment: ${error.message}`);
+            } else {
+              await github.rest.issues.createComment({ ...params, body });
             }
         env:
           PR_NUMBER: ${{ inputs.pull_request_number }}
+          PREVIEW_SHA: ${{ needs.prepare.outputs.head_sha }}

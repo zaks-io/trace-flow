@@ -20,6 +20,7 @@ export interface AgentConsumerEnv
   AGENT_SNAPSHOT_QUEUE: Queue<AgentSnapshotQueueMessage>;
   AGENT_DELIVERIES: R2Bucket;
   BODY_ENCRYPTION_ROOT_KEY: string;
+  BODY_ENCRYPTION_KEY_ID?: string;
   AGENT_DELIVERY: DurableObjectNamespace<AgentDeliveryInstance>;
   AGENT_DELIVERY_COORDINATOR: DurableObjectNamespace<AgentDeliveryCoordinatorInstance>;
   AGENT_SNAPSHOT_CAPACITY: DurableObjectNamespace<SnapshotCapacityInstance>;

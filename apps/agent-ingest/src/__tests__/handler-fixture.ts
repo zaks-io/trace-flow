@@ -1,4 +1,8 @@
 import { vi } from 'vitest';
+import {
+  acceptAgentDeliveryGroup,
+  type AgentDeliveryReceipts,
+} from '@trace-flow/utils/agent-delivery-acceptance';
 import { sha256Hex } from '@trace-flow/utils';
 import type { AgentDeliveryReference, AgentDeliveryStagedReference } from '@trace-flow/types';
 import type { AgentConsumerService, AgentIngestEnv } from '../context';
@@ -27,9 +31,9 @@ interface EnvOverrides {
   limitSuccess?: boolean;
   queueSend?: ReturnType<typeof vi.fn>;
   deliveryPut?: ReturnType<typeof vi.fn>;
-  canAcceptDeliveries?: AgentConsumerService['canAcceptDeliveries'];
-  registerDelivery?: AgentConsumerService['registerDelivery'];
-  getDeliveryReceipt?: AgentConsumerService['getDeliveryReceipt'];
+  canAcceptDeliveries?: AgentDeliveryReceipts['canAcceptDeliveries'];
+  registerDelivery?: AgentDeliveryReceipts['registerDelivery'];
+  getDeliveryReceipt?: AgentDeliveryReceipts['getDeliveryReceipt'];
 }
 
 export async function validCredEntries(
@@ -50,7 +54,8 @@ export async function validCredEntries(
 }
 
 export function makeEnv(over: EnvOverrides = {}): {
-  env: AgentIngestEnv;
+  env: AgentIngestEnv & { AGENT_CONSUMER: AgentConsumerService & AgentDeliveryReceipts };
+  deliveryPut: ReturnType<typeof vi.fn>;
   queueSend: ReturnType<typeof vi.fn>;
   rateLimit: ReturnType<typeof vi.fn>;
   deliveryObjects: Map<string, string>;
@@ -58,14 +63,17 @@ export function makeEnv(over: EnvOverrides = {}): {
   const queueSend = over.queueSend ?? vi.fn(async () => {});
   const rateLimit = vi.fn(async () => ({ success: over.limitSuccess ?? true }));
   const deliveryObjects = new Map<string, string>();
-  const receipts = new Map<string, { reference: AgentDeliveryStagedReference; revision: number }>();
+  const receiptsByKey = new Map<
+    string,
+    { reference: AgentDeliveryStagedReference; revision: number }
+  >();
   let nextRevision = 0;
-  const canAcceptDeliveries: AgentConsumerService['canAcceptDeliveries'] =
+  const canAcceptDeliveries: AgentDeliveryReceipts['canAcceptDeliveries'] =
     over.canAcceptDeliveries ?? vi.fn(async () => true);
-  const registerDelivery: AgentConsumerService['registerDelivery'] =
+  const registerDelivery: AgentDeliveryReceipts['registerDelivery'] =
     over.registerDelivery ??
     vi.fn(async (reference: AgentDeliveryStagedReference) => {
-      const existing = receipts.get(reference.key);
+      const existing = receiptsByKey.get(reference.key);
       if (existing) {
         if (JSON.stringify(existing.reference) !== JSON.stringify(reference)) {
           throw new Error('Delivery registration conflict');
@@ -73,7 +81,7 @@ export function makeEnv(over: EnvOverrides = {}): {
         return existing.revision;
       }
       const revision = (nextRevision += 1);
-      receipts.set(reference.key, { reference, revision });
+      receiptsByKey.set(reference.key, { reference, revision });
       return revision;
     });
   const deliveryPut =
@@ -99,28 +107,38 @@ export function makeEnv(over: EnvOverrides = {}): {
       };
     }),
   } as unknown as R2Bucket;
+  const receipts: AgentDeliveryReceipts = {
+    canAcceptDeliveries,
+    registerDelivery,
+    getDeliveryReceipt:
+      over.getDeliveryReceipt ??
+      vi.fn(async (key: string) => receiptsByKey.get(key)?.reference ?? null),
+  };
   const env = {
     COLLECTOR_CREDS: makeKv(over.creds ?? {}),
-    // The handler enqueues via sendBatch (one call per <=100-message group). Tests assert on it.
-    AGENT_QUEUE: { sendBatch: queueSend } as unknown as Queue<AgentDeliveryReference>,
     AGENT_DELIVERIES: deliveries,
     AGENT_CONSUMER: {
-      canAcceptDeliveries,
-      registerDelivery,
-      getDeliveryReceipt:
-        over.getDeliveryReceipt ??
-        vi.fn(async (key: string) => receipts.get(key)?.reference ?? null),
+      ...receipts,
+      acceptDeliveries(messages) {
+        return acceptAgentDeliveryGroup(
+          {
+            AGENT_DELIVERIES: deliveries,
+            AGENT_QUEUE: { sendBatch: queueSend } as unknown as Queue<AgentDeliveryReference>,
+            BODY_ENCRYPTION_ROOT_KEY: ROOT_KEY,
+          },
+          this,
+          messages,
+        );
+      },
       eraseOrganization: async () => {
         throw new Error('Unexpected erasure');
       },
     },
-    BODY_ENCRYPTION_ROOT_KEY: ROOT_KEY,
-    BODY_ENCRYPTION_KEY_ID: 'v1',
     AGENT_INGEST_LIMITER: {
       limit: rateLimit,
     } as unknown as RateLimit,
     CONVEX_SITE_URL: CONVEX,
     AGENT_INGEST_SHARED_SECRET: 'shared-secret',
-  } satisfies AgentIngestEnv;
-  return { env, queueSend, rateLimit, deliveryObjects };
+  } satisfies AgentIngestEnv & { AGENT_CONSUMER: AgentConsumerService & AgentDeliveryReceipts };
+  return { env, queueSend, rateLimit, deliveryObjects, deliveryPut };
 }

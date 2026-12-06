@@ -43,9 +43,6 @@
       "entrypoint": "AgentIngestion",
     },
   ],
-  "queues": {
-    "producers": [{ "queue": "agent-ingest-dev", "binding": "AGENT_QUEUE" }],
-  },
   // Per-org ingest burst limit (abuse guard, NOT a throughput throttle). namespace_id 2006 is
   // AGENT_INGEST_LIMITER (see specs/architecture/workers.md#rate-limit-namespace-registry). Keyed by orgId.
   //
@@ -71,7 +68,8 @@
   "env": {
     "preview": {
       "name": "trace-flow-agent-ingest-preview",
-      "workers_dev": true,
+      "workers_dev": false,
+      "preview_urls": false,
       "routes": [{ "pattern": "collector.preview.trace-flow.dev", "custom_domain": true }],
       "observability": {
         "traces": {
@@ -91,18 +89,15 @@
       },
       "kv_namespaces": [{ "binding": "COLLECTOR_CREDS", "id": "422b54e456c7446ea5ba4f9ef9a8c84e" }],
       "r2_buckets": [
-        { "binding": "AGENT_DELIVERIES", "bucket_name": "trace-flow-agent-deliveries-dev" },
+        { "binding": "AGENT_DELIVERIES", "bucket_name": "trace-flow-agent-deliveries-preview" },
       ],
       "services": [
         {
           "binding": "AGENT_CONSUMER",
-          "service": "trace-flow-agent-consumer-dev",
+          "service": "trace-flow-agent-consumer-preview",
           "entrypoint": "AgentIngestion",
         },
       ],
-      "queues": {
-        "producers": [{ "queue": "agent-ingest-dev", "binding": "AGENT_QUEUE" }],
-      },
       "ratelimits": [
         {
           "name": "AGENT_INGEST_LIMITER",
@@ -142,9 +137,6 @@
           "entrypoint": "AgentIngestion",
         },
       ],
-      "queues": {
-        "producers": [{ "queue": "agent-ingest-prod", "binding": "AGENT_QUEUE" }],
-      },
       "ratelimits": [
         {
           "name": "AGENT_INGEST_LIMITER",

@@ -47,9 +47,6 @@ function env(storageGet = vi.fn()) {
     BODY_ENCRYPTION_ROOT_KEY: ROOT_KEY,
     BODY_ENCRYPTION_KEY_ID: 'v1',
     STORAGE: { get: storageGet },
-    API_KEYS: {
-      get: vi.fn().mockResolvedValue({ tier: 'hobby' }),
-    },
     BODIES_LIMITER: {
       limit: vi.fn().mockResolvedValue({ success: true }),
     },
@@ -57,7 +54,10 @@ function env(storageGet = vi.fn()) {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ authorized: true })));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(Response.json({ authorized: true, retentionDays: 7 })),
+  );
 });
 
 afterEach(() => {
@@ -276,6 +276,41 @@ describe('GET /bodies/:requestId', () => {
 
     expect(res.status).toBe(404);
     await expect(res.json()).resolves.toEqual({ error: 'Bodies not found' });
+  });
+
+  it('applies a plan downgrade to an existing body on the next read', async () => {
+    const storage = vi.fn().mockResolvedValue(
+      storedObject(JSON.stringify({ requestBody: 'old', responseBody: null }), {
+        uploaded: new Date(Date.now() - 10 * 86400000),
+      }),
+    );
+    const token = await signBodyToken();
+    const read = () =>
+      apiApp.fetch(
+        new Request('https://raw.trace-flow.dev/bodies/req_123', {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        env(storage),
+        executionCtx(),
+      );
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ authorized: true, retentionDays: 30 }));
+    expect((await read()).status).toBe(200);
+    expect((await read()).status).toBe(410);
+  });
+
+  it('fails closed when authorization lacks a valid window', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ authorized: true }));
+    const storage = vi.fn();
+    const token = await signBodyToken();
+    const response = await apiApp.fetch(
+      new Request('https://raw.trace-flow.dev/bodies/req_123', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env(storage),
+      executionCtx(),
+    );
+    expect(response.status).toBe(503);
+    expect(storage).not.toHaveBeenCalled();
   });
 
   it('returns expired when the Body Object is outside the visibility window', async () => {

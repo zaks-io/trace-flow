@@ -150,7 +150,7 @@ const batcherId = env.TRACE_BATCHER.idFromName(`batcher-${shardId}`);
 
 **Location**: `apps/agent-ingest/`
 
-**Responsibility**: Accept collector uploads, authenticate Collector Credentials, validate and normalize agent fact envelopes, claim session ownership, stage encrypted R2 deliveries, and enqueue tenant-bound references for the agent consumer.
+**Responsibility**: Accept collector uploads, authenticate Collector Credentials, validate and normalize agent fact envelopes, claim session ownership, and submit bounded groups to the Agent Consumer.
 
 Agent analytics is still not production-ready until the gates in `docs/guides/agent-conversation-analytics/ROADMAP.md` are complete.
 
@@ -164,9 +164,8 @@ Agent analytics is still not production-ready until the gates in `docs/guides/ag
 - Server-side re-redaction of free-text excerpts
 - Stable `session_pk`, row `*_pk`, and `repo_fingerprint` assembly
 - First-writer Agent Session ownership claims through Convex
-- Bounded encrypted R2 delivery staging and stable retry identities
-- Delivery admission checks and registration through `AGENT_CONSUMER`
-- Reference publication through `AGENT_QUEUE.sendBatch`
+- Stable request retry manifests in R2
+- Delivery admission and group submission through `AGENT_CONSUMER`
 
 ### What It Does NOT Own
 
@@ -182,9 +181,8 @@ Agent analytics is still not production-ready until the gates in `docs/guides/ag
   - KV for Collector Credential lookup
   - Convex HTTP routes for compatibility policy and session ownership claims
   - Cloudflare Rate Limiting for per-org burst control
-  - R2 for encrypted fact deliveries
-  - Agent Consumer service for admission, receipt reuse, and registration
-  - Cloudflare Queue for agent delivery references
+  - R2 for request retry manifests
+  - Agent Consumer service for admission and durable acceptance
 
 ### Configuration
 
@@ -192,13 +190,11 @@ Defined in `apps/agent-ingest/wrangler.jsonc`:
 
 ```jsonc
 "kv_namespaces": [{ "binding": "COLLECTOR_CREDS", "id": "..." }],
-"queues": {
-  "producers": [{ "queue": "agent-ingest-dev", "binding": "AGENT_QUEUE" }]
-},
+"services": [{ "binding": "AGENT_CONSUMER", "service": "trace-flow-agent-consumer-dev", "entrypoint": "AgentIngestion" }],
 "ratelimits": [{ "name": "AGENT_INGEST_LIMITER", "namespace_id": "2006" }]
 ```
 
-Production uses `trace-flow-agent-ingest`, `collector.trace-flow.dev`, the production `COLLECTOR_CREDS` namespace, and `agent-ingest-prod`.
+Production uses `trace-flow-agent-ingest`, `collector.trace-flow.dev`, the production `COLLECTOR_CREDS` namespace, and the production Agent Consumer service.
 
 ## Agent Consumer Worker
 
@@ -208,6 +204,7 @@ Production uses `trace-flow-agent-ingest`, `collector.trace-flow.dev`, the produ
 
 ### What It Owns
 
+- Encrypted delivery staging, receipt registration, and queue publication for accepted RPC groups
 - Queue consumption and message acknowledgment/retry
 - Delivery reference validation and off-contract message rejection
 - Agent Message pricing through the shared `MODEL_PRICING` KV catalog
@@ -228,7 +225,7 @@ Production uses `trace-flow-agent-ingest`, `collector.trace-flow.dev`, the produ
 
 ### Communication
 
-- **Inbound**: Delivery references from Agent Ingest and separate snapshot queue messages
+- **Inbound**: RPC delivery groups from Agent Ingest, queued references, and separate snapshot queue messages
 - **Outbound**:
   - KV for model pricing lookup
   - R2 for encrypted delivery bodies and immutable priced row plans

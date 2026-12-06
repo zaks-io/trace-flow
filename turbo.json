@@ -81,10 +81,9 @@
       "dependsOn": ["build"],
       "cache": false
     },
-    "deploy:preview": {
-      "dependsOn": ["build"],
-      "cache": false,
-      "passThroughEnv": ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]
+    "@trace-flow/agent-ingest#deploy:dev": {
+      "dependsOn": ["build", "@trace-flow/agent-consumer#deploy:dev"],
+      "cache": false
     },
     "transit": {
       "dependsOn": ["^transit"]

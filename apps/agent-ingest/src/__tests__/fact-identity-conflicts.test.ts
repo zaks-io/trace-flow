@@ -4,7 +4,7 @@ import type {
   AgentIngestQueueFacts,
   AgentIngestQueueMessage,
 } from '@trace-flow/types';
-import { loadAgentDelivery, sha256Hex } from '@trace-flow/utils';
+import { loadAgentDelivery } from '@trace-flow/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentIngestEnv } from '../context';
 import {
@@ -16,10 +16,15 @@ import { app } from '../index';
 import { __resetPolicyCache } from '../policy';
 import { emptyFacts, envelope, facts, messageFact, toolEventFact } from './factories';
 
-const CONVEX = 'https://convex.test';
-const SECRET = 'valid-collector-secret';
+import {
+  makeEnv as makeHandlerEnv,
+  validCredEntries,
+  SECRET,
+  ROOT_KEY,
+  CONVEX,
+} from './handler-fixture';
+
 const INGEST_URL = 'https://ingest.test/v1/ingest';
-const ROOT_KEY = btoa('0123456789abcdef'.repeat(2));
 
 const IDENTITY_FIELDS = {
   messages: 'message_pk',
@@ -30,59 +35,12 @@ const IDENTITY_FIELDS = {
   review_unit_attributions: 'review_unit_attribution_pk',
 } as const;
 
-async function makeEnv(): Promise<{
-  env: AgentIngestEnv;
-  deliveryPut: ReturnType<typeof vi.fn>;
-  registerDelivery: ReturnType<typeof vi.fn>;
-  queueSend: ReturnType<typeof vi.fn>;
-  deliveryObjects: Map<string, string>;
-}> {
-  const credentialKey = `collector:${await sha256Hex(SECRET)}`;
-  const deliveryObjects = new Map<string, string>();
-  const deliveryPut = vi.fn(async (key: string, value: string) => {
-    deliveryObjects.set(key, value);
-    return { key };
-  });
+async function makeEnv() {
   const registerDelivery = vi.fn(async () => 1);
-  const queueSend = vi.fn(async () => {});
-  const env = {
-    COLLECTOR_CREDS: {
-      get: async (key: string) =>
-        key === credentialKey
-          ? JSON.stringify({
-              orgId: 'org-1',
-              userId: 'user-1',
-              collectorId: 'collector-1',
-              expiresAt: Date.now() + 3_600_000,
-              status: 'active',
-              createdAt: Date.now(),
-            })
-          : null,
-    } as unknown as KVNamespace,
-    AGENT_QUEUE: { sendBatch: queueSend } as unknown as Queue<AgentDeliveryReference>,
-    AGENT_DELIVERIES: {
-      put: deliveryPut,
-      get: async (key: string) => {
-        const value = deliveryObjects.get(key);
-        if (value === undefined) return null;
-        return { key, size: value.length, text: async () => value };
-      },
-    } as unknown as R2Bucket,
-    AGENT_CONSUMER: {
-      eraseOrganization: async () => {
-        throw new Error('Unexpected erasure');
-      },
-      canAcceptDeliveries: vi.fn(async () => true),
-      getDeliveryReceipt: vi.fn(async () => null),
-      registerDelivery,
-    },
-    BODY_ENCRYPTION_ROOT_KEY: ROOT_KEY,
-    BODY_ENCRYPTION_KEY_ID: 'v1',
-    AGENT_INGEST_LIMITER: { limit: vi.fn(async () => ({ success: true })) } as unknown as RateLimit,
-    CONVEX_SITE_URL: CONVEX,
-    AGENT_INGEST_SHARED_SECRET: 'shared-secret',
-  } satisfies AgentIngestEnv;
-  return { env, deliveryPut, registerDelivery, queueSend, deliveryObjects };
+  return {
+    ...makeHandlerEnv({ creds: await validCredEntries(), registerDelivery }),
+    registerDelivery,
+  };
 }
 
 async function queueFactsFor(

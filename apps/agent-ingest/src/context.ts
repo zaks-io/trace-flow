@@ -1,4 +1,4 @@
-import type { AgentDeliveryReference, AgentDeliveryStagedReference } from '@trace-flow/types';
+import type { AgentIngestQueueMessage } from '@trace-flow/types';
 
 export interface AgentConsumerService {
   eraseOrganization(
@@ -6,8 +6,7 @@ export interface AgentConsumerService {
     afterId?: number,
   ): Promise<{ ready: boolean; nextAfterId?: number }>;
   canAcceptDeliveries(orgId: string): Promise<boolean>;
-  getDeliveryReceipt(key: string, orgId: string): Promise<AgentDeliveryStagedReference | null>;
-  registerDelivery(reference: AgentDeliveryStagedReference, days: string[]): Promise<number | null>;
+  acceptDeliveries(messages: AgentIngestQueueMessage[]): Promise<boolean>;
 }
 
 /**
@@ -19,16 +18,10 @@ export interface AgentConsumerService {
 export interface AgentIngestEnv {
   /** Convex-synced Collector Credential records, keyed `collector:<sha256-hex-of-secret>`. */
   COLLECTOR_CREDS: KVNamespace;
-  /** Producer for the agent ingest queue; the consumer (2c) prices + writes to Tinybird. */
-  AGENT_QUEUE: Queue<AgentDeliveryReference>;
-  /** Encrypted, bounded queue payloads. Queue messages carry references to these durable objects. */
+  /** Immutable Collector request manifests used for batch identity checks before ownership claims. */
   AGENT_DELIVERIES: R2Bucket;
   /** Assigns the per-organization acceptance revision before a delivery reaches the Queue. */
   AGENT_CONSUMER: AgentConsumerService;
-  /** Root key for per-organization, per-object AES-GCM delivery encryption. */
-  BODY_ENCRYPTION_ROOT_KEY: string;
-  /** Existing body-encryption key version. Defaults to v1 in the shared crypto helper. */
-  BODY_ENCRYPTION_KEY_ID?: string;
   /** Per-org ingest burst limit (namespace 2006). */
   AGENT_INGEST_LIMITER: RateLimit;
   /** Convex HTTP site URL, e.g. `https://{deployment}.convex.site`. */
