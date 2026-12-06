@@ -11,12 +11,16 @@ model {
       technology 'Convex, TypeScript, Hono HTTP actions'
       link https://github.com/zaks-io/trace-flow/tree/main/packages/convex 'Source'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/http.ts 'HTTP routes'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/components/convex.md 'Convex backend spec'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/costs/convex-pricing.md 'Convex pricing reference'
 
       identity = component 'Auth and membership' {
         summary 'Maps Auth0 identities to users, organizations, memberships and invitations'
         technology 'Convex queries and mutations'
         link https://github.com/zaks-io/trace-flow/tree/main/packages/convex/auth 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/app.ts 'Session context'
+        link https://github.com/zaks-io/trace-flow/blob/main/specs/features/invite-system.md 'Invitations and self-serve signup'
+        link https://github.com/zaks-io/trace-flow/blob/main/specs/features/multi-org-rbac.md 'Multi-organization RBAC proposal'
       }
 
       apiKeys = component 'API keys' {
@@ -31,6 +35,8 @@ model {
         technology 'Convex actions, Stripe SDK'
         link https://github.com/zaks-io/trace-flow/tree/main/packages/convex/billing 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/stripeWebhook.ts 'Webhook route'
+        link https://github.com/zaks-io/trace-flow/blob/main/specs/features/stripe-billing.md 'Organization billing spec'
+        link https://github.com/zaks-io/trace-flow/blob/main/specs/refactoring/subscriptions-test-plan.md 'Subscription test plan'
       }
 
       usage = component 'Usage metering' {
@@ -41,7 +47,7 @@ model {
 
       pricingCatalog = component 'Model pricing catalog' {
         #scheduled
-        summary 'Daily import of OpenRouter and models.dev prices into the modelPricing table'
+        summary 'Imports OpenRouter and models.dev rates daily, accepts admin edits and imports, and publishes modelPricing changes to KV'
         technology 'Convex cron and action'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/modelPricing.ts 'Source'
       }
@@ -50,6 +56,8 @@ model {
         summary 'Signs short-lived Pipe Tokens with fixed_params row filters; authorizes Pipes API queries; runs admin SQL and org data deletion'
         technology 'Convex actions, HS256 JWT'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/tinybird.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0002-jwt-tinybird-auth.md 'ADR 0002 · Original direct-query design'
+        link https://github.com/zaks-io/trace-flow/blob/main/specs/security/api-key-sanitization.md 'Earlier API key sanitization design'
       }
 
       bodyAccess = component 'Body access' {
@@ -91,6 +99,7 @@ model {
         technology '@convex-dev/agent, AI SDK'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/analyst.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/analystTools.ts 'Tools'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0022-trace-flow-analyst-convex-runtime.md 'ADR 0022 · Convex runtime (October decision update)'
       }
 
       costAlerts = component 'Cost alerts' {
@@ -98,6 +107,7 @@ model {
         summary 'Evaluates cost alert monitors against Tinybird and delivers email or signed webhook notifications'
         technology 'Convex actions'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/costAlerts.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/cost-alert-webhooks.md 'Webhook payload and delivery'
       }
 
       traceAlerts = component 'Trace alert rules' {
@@ -121,7 +131,7 @@ model {
       }
 
       notifications = component 'Email notifications' {
-        summary 'Waitlist, invitation, admin signup and cost alert emails rendered from packages/emails'
+        summary 'Waitlist, invitation and admin signup emails rendered from packages/emails'
         technology 'Resend SDK'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/emails.ts 'Source'
       }
@@ -154,7 +164,6 @@ model {
       mcpBackend -> apiKeys 'authorizes API-key bearer tokens'
       apiKeys -> readGrants 'erases a removed key\'s trace rows now and again an hour later'
       identity -> notifications 'sends invitation and signup emails'
-      costAlerts -> notifications 'sends alert emails'
       erasure -> readGrants 'deletes the organization\'s trace rows from Tinybird before removing API keys'
       waitlist -> notifications 'sends confirmation, admin and invitation emails'
     }
@@ -189,6 +198,7 @@ model {
   traceflow.convex.notifications -> resend 'sends transactional email' {
     technology 'Resend SDK'
   }
+  traceflow.convex.costAlerts -> resend 'delivers cost alert emails'
   traceflow.convex.costAlerts -> alertReceiver 'posts signed cost alert events' {
     technology 'HTTPS webhook, HMAC signature'
   }

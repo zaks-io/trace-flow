@@ -8,12 +8,14 @@ views 'Data' {
     title 'Data stores'
     description '''
       Every store Trace Flow keeps data in, with the containers that read or write it. Queues are
-      left out; they carry references, never data of record. Open a store for its tables.
+      left out; they carry references, never data of record. Open [[view:convexData]] for table owners, [[view:convexReferences]] for document IDs or [[view:tinybirdComponents]] for analytical schemas.
     '''
     order 1
 
     include * where kind is database or kind is bucket or kind is keyValue
-    include traceflow.* ->
+    include traceflow.proxy, traceflow.proxyConsumer, traceflow.rawApi, traceflow.pipesApi, traceflow.mcp
+    include traceflow.convex, traceflow.agentIngest, traceflow.agentConsumer, traceflow.desktop, traceflow.cli
+    exclude * -> * where target.kind is not database and target.kind is not bucket and target.kind is not keyValue and target.kind is not tables and target.kind is not pipeSet
     global predicate runtimeOnly
     autoLayout LeftRight
   }
@@ -28,8 +30,21 @@ views 'Data' {
     order 2
 
     include *
-    include traceflow.convex.* ->
+    include traceflow.convex.* -> traceflow.convexDb.*
+    exclude * -> * where kind is references
     exclude traceflow.convex
+    autoLayout LeftRight
+  }
+
+  view convexReferences of traceflow.convexDb {
+    title 'Convex schema references'
+    description '''
+      Each arrow follows a typed document ID across table groups. For example, costAlerts.apiKeyIds
+      narrows a monitor to particular API keys. Open a group for field validators and indexes.
+      [[view:convexData]] shows the application components that read and write these tables.
+    '''
+    order 3
+    include traceflow.convexDb.* -> traceflow.convexDb.* where kind is references
     autoLayout LeftRight
   }
 }

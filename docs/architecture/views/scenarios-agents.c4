@@ -40,6 +40,30 @@ views 'Scenarios' {
     traceflow.desktop.engine -> traceflow.collectorState 'advances cursors'
   }
 
+  dynamic view cliSync {
+    #gated
+    title 'Agent analytics / Connect and run the CLI service'
+    description 'The Linux service runs sync --watch. Status reads the local record for the last cycle, including failures.'
+    variant sequence
+    user -> traceflow.cli.commandRouter 'runs trace-flow login'
+    traceflow.cli.commandRouter -> traceflow.convex.collectorControl 'exchanges the browser sign-in code and verifier'
+    traceflow.cli.commandRouter -> osCredentialStore 'stores the Collector Credential'
+    traceflow.cli.commandRouter -> traceflow.collectorState 'saves the connection'
+    user -> traceflow.cli.commandRouter 'installs the service with the selected input paths'
+    traceflow.cli.commandRouter -> traceflow.cli.watch 'starts sync --watch under systemd'
+    loop 'each sync cycle' {
+      traceflow.cli.watch -> traceflow.collectorState 'loads the connection, previous cycle and cursors'
+      traceflow.cli.watch -> codingAgents.codex 'reads a configured source, here a Codex rollout'
+      traceflow.cli.watch -> traceflow.agentIngest.routes 'uploads redacted facts' {
+        navigateTo agentUpload
+      }
+      traceflow.cli.watch -> traceflow.collectorState 'checkpoints acknowledged batches and records the cycle result'
+    }
+    user -> traceflow.cli.commandRouter 'runs status'
+    traceflow.cli.commandRouter -> traceflow.collectorState 'reads the connection and the last cycle for this organization'
+    user <- traceflow.cli.commandRouter 'prints credential presence, service status and cycle result'
+  }
+
   dynamic view agentUpload {
     #gated
     title 'Agent analytics / Upload a fact envelope'
@@ -81,7 +105,7 @@ views 'Scenarios' {
     title 'Agent analytics / Write facts and publish a snapshot'
     description '''
       The Agent Consumer writes versioned facts for one delivery, then publishes a snapshot
-      generation after a per-organization debounce. Dashboards read only published generations.
+      generation after a per-organization debounce. Snapshot-backed dashboard queries read the published generation for each day.
     '''
     variant sequence
     order 8

@@ -165,6 +165,12 @@ specification {
     color amber
   }
 
+  relationship references {
+    notation 'Convex document ID reference'
+    line dotted
+    color slate
+  }
+
   relationship imports {
     title 'imports'
     technology 'workspace dependency'

@@ -18,32 +18,52 @@ bun run dev:architecture        # live diagrams at http://localhost:5173, reload
 bun run --filter @trace-flow/architecture build:site   # static site in docs/architecture/dist
 ```
 
-Start at **System context**, then open a product path under **Containers**. Click any
-container to drill into its components. **Data** shows every store with the containers that read
-or write it, and the Convex data model; open any store, table group or Durable Object to see its
-tables, keys or prefixes. **Scenarios** holds sequence diagrams; **Deployment** shows what runs
-where in each environment.
+The site opens at **System context**. Click the view title and choose **Layers** for the client or application layer,
+or **Data** for stores and schemas. Search (Ctrl/Cmd+K) opens a diagram by name. On a node, **Open details** shows its source, specs and ADRs.
+**Browse relationships** includes callers and dependencies from across the model. Select an
+edge to inspect the underlying calls.
+
+| When investigating…            | Start here                                                                                                                                                                            |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A new workspace with no traces | **Sign up and record the first trace**. Follow the capture step to the R2 envelope, then **Hand off spans and the Body Object** for the queue and Tinybird write.                     |
+| A trace with a missing body    | **Open a request and response body**. Check the Body Access Token, the Raw API authorization recheck, the R2 key and the retention result.                                            |
+| Stale agent metrics            | **Inspect agent sessions, cost and signals**. For a snapshot-backed metric, follow the publication step to the generation manifest. For a fact-backed metric, inspect its datasource. |
+| An alert that never arrived    | **Highlight a trace or deliver a cost alert**. Trace rules highlight rows in the browser. Cost monitors query Tinybird and record channel deliveries in Convex.                       |
+| A failing client or Worker     | Open its **Components** view, then **Observability** for telemetry destinations and **Deployment** for the environment-specific Worker, queue and store names.                        |
+
+**User journeys** covers actions in Web. **Scenarios** covers Desktop and CLI sync, MCP,
+the Analyst, LLM capture and operational recovery. **Data stores** shows readers and writers.
+**Convex schema references** shows typed document IDs between table groups. Each group links to
+field and index definitions. **Tinybird workspace** connects read endpoints, materializations
+and copy pipes to their datasource schemas. Local SQLite, Durable Objects, KV, queue messages
+and R2 objects link to their definitions on the corresponding elements.
+
+The checked-out implementation determines the arrows. Document links also include proposals,
+historical designs and superseded decisions. For example, the body-read design in the Raw API
+spec predates the implemented read boundary in ADR 0020. The gated agent analytics views link
+to the production readiness roadmap. The diagrams describe repository state, including deployment
+configuration. Use logs or traces to confirm what happened to an individual request.
 
 The `serve` script clears LLM provider keys from its environment, because `likec4 serve`
 otherwise enables its AI layout features and installs an adapter package whenever it finds one.
 
 ## Layout
 
-| Path                          | Contents                                                                     |
-| ----------------------------- | ---------------------------------------------------------------------------- |
-| `specification.c4`            | Element, relationship, tag and deployment node kinds, each with a notation   |
-| `model/landscape.c4`          | People, the Trace Flow system and external systems                           |
-| `model/llm-capture.c4`        | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine         |
-| `model/read-apis.c4`          | Raw API and Pipes API                                                        |
-| `model/web.c4`, `mcp.c4`      | Web and the MCP server                                                       |
-| `model/control-plane.c4`      | Convex components and the services only Convex calls                         |
-| `model/convex-data.c4`        | Convex table groups and what each Convex component reads or writes           |
-| `model/data-plane.c4`         | Tinybird datasource groups and pipes                                         |
-| `model/agent-analytics.c4`    | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                  |
-| `model/packages.c4`           | Workspace packages and `imports` edges mirroring package.json and Cargo.toml |
-| `deployment/environments.c4`  | Worker names, routes, queues, buckets and Convex and Tinybird deployments    |
-| `views/`                      | Context, container, component, data, code, scenario and deployment views     |
-| `test/model-coverage.test.ts` | Rules that tie the model to the repository                                   |
+| Path                          | Contents                                                                                             |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `specification.c4`            | Element, relationship, tag and deployment node kinds, each with a notation                           |
+| `model/landscape.c4`          | People, the Trace Flow system and external systems                                                   |
+| `model/llm-capture.c4`        | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine                                 |
+| `model/read-apis.c4`          | Raw API and Pipes API                                                                                |
+| `model/web.c4`, `mcp.c4`      | Web and the MCP server                                                                               |
+| `model/control-plane.c4`      | Convex components and the services only Convex calls                                                 |
+| `model/convex-data.c4`        | Convex table groups and what each Convex component reads or writes                                   |
+| `model/data-plane.c4`         | Tinybird datasource groups and pipes                                                                 |
+| `model/agent-analytics.c4`    | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                                          |
+| `model/packages.c4`           | Workspace packages and `imports` edges mirroring package.json and Cargo.toml                         |
+| `deployment/environments.c4`  | Worker names, routes, queues, buckets and Convex and Tinybird deployments                            |
+| `views/`                      | System context, layers, containers, components, data, code, user journeys, scenarios and deployments |
+| `test/model-coverage.test.ts` | Rules that tie the model to the repository                                                           |
 
 ## Conventions
 
@@ -59,6 +79,12 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 - Element names must stay unique enough to resolve inside `view of traceflow`. A child name that
   matches a top-level element silently wins there, which is why the providers group is `providers`
   and the KV namespace is `apiKeysKv`.
+- Link specs and ADRs on the element that implements the behavior or owns the design. Mark proposals,
+  historical references and superseded decisions in the link title. Link each Next.js page from its
+  Web component and add a sequence view when it introduces a distinct user journey.
+- Use the same element IDs across views. Use Markdown descriptions for clickable references such as
+  `[[view:bodyRetrieval]]` and `navigateTo` on the step that hands work to another flow.
+  See the [LikeC4 reference](https://likec4.dev/llms-full.txt).
 - Sequence views accept only leaf elements, so scenarios use components and stores, not
   containers.
 - Data stores are containers. Tables are grouped by domain into `tables` elements inside their
@@ -98,6 +124,8 @@ The tests fail when:
 - a Worker, queue producer, queue consumer, dead-letter route, service entrypoint, R2 bucket,
   or KV binding in Wrangler differs from the logical relationships and deployment instances
   for development, preview, or production;
+- a spec, ADR or Web page has no link from the model, a Tinybird table group omits a datasource
+  schema link, or a typed Convex document ID crosses groups without a matching schema relationship;
 - a GitHub link on an element or deployment node points at a path that no longer exists;
 - a container, store, table group, Durable Object or package lacks a summary, or a technology
   from itself or its kind;

@@ -1,0 +1,29 @@
+views 'Layers' {
+  view clientLayer {
+    title 'Client layer'
+    description '''
+      The browser uses [[traceflow.web]] for the dashboard, invitations and the Analyst.
+      [[traceflow.desktop]] and [[traceflow.cli]] read local coding-agent data.
+      Customer apps send model requests or OTLP to the Proxy. MCP clients discover tools at the MCP server.
+      Choose [[view:firstTrace|first trace]], [[view:importExecution|OTLP import]], [[view:collectorSignIn|Desktop sync]],
+      [[view:cliSync|CLI sync]] or [[view:mcpToolCall|MCP authorization and tools]]. Open [[view:webComponents]] for dashboard flows.
+    '''
+    include user, operator, clientApp, mcpClient, codingAgents
+    include traceflow.web, traceflow.desktop, traceflow.cli, traceflow.proxy, traceflow.mcp
+    include traceflow.agentIngest, traceflow.convex, traceflow.pipesApi, traceflow.rawApi
+    global predicate runtimeOnly
+  }
+
+  view applicationLayer {
+    title 'Application layer'
+    description '''
+      Follow application calls and queue handoffs between the Workers and Convex. Open a service
+      for its component view. Follow persistence in [[view:dataStores]], and match a service to its
+      Worker and environment in [[view:production]].
+    '''
+    include traceflow.web, traceflow.proxy, traceflow.proxyConsumer, traceflow.agentIngest, traceflow.agentConsumer
+    include traceflow.requestQueue, traceflow.agentQueue, traceflow.snapshotQueue
+    include traceflow.convex, traceflow.pipesApi, traceflow.rawApi, traceflow.mcp
+    global predicate runtimeOnly
+  }
+}

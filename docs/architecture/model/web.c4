@@ -10,6 +10,9 @@ model {
       technology 'Next.js 16, React 19, OpenNext on Cloudflare Workers'
       icon tech:nextjs
       link https://github.com/zaks-io/trace-flow/tree/main/apps/web 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0004-nextjs-opennext-frontend.md 'ADR 0004 · Next.js and OpenNext'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0010-ui-redesign.md 'ADR 0010 · Dashboard design'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/components/web.md 'Web spec'
 
       workerEntry = component 'Worker entry' {
         summary 'Wraps the OpenNext handler with Sentry and Axiom logging, CSP protection and Markdown negotiation for public pages'
@@ -21,49 +24,105 @@ model {
         summary 'Middleware that sets security headers and requires an Auth0 session with a usable ID token for /app routes'
         technology 'Next.js middleware, Auth0 Next.js SDK'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/middleware.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/auth/error/page.tsx '/auth/error'
       }
 
       publicSite = component 'Public site and docs' {
         summary 'Marketing home, /docs, legal pages, invitation and waitlist confirmation'
+        description '''See [[view:inviteJourney]], [[view:firstTrace]].'''
         technology 'Next.js App Router'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/(public) 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(public)/page.tsx '/'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(public)/invite/%5Btoken%5D/page.tsx '/invite/[token]'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(public)/waitlist/confirm/%5Btoken%5D/page.tsx '/waitlist/confirm/[token]'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/docs/page.tsx '/docs'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/docs/%5Bslug%5D/page.tsx '/docs/[slug]'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(legal)/privacy/page.tsx '/privacy'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(legal)/security/page.tsx '/security'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(legal)/terms/page.tsx '/terms'
       }
 
       traceViews = component 'Traces and requests' {
         summary '/app/traces, /app/trace/[traceId] and /app/requests: trace lists, span trees and request detail'
+        description '''See [[view:dashboardQuery]], [[view:bodyRetrieval]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/traces 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/specs/bugs/cache-hit-rate-fix.md 'Cache hit rate display'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/traces/page.tsx '/app/traces'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/trace/%5BtraceId%5D/page.tsx '/app/trace/[traceId]'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/requests/page.tsx '/app/requests'
       }
 
       usageViews = component 'Usage and operations dashboards' {
-        summary '/app, /app/operations and /app/pricing: cost, token and operation analytics'
+        summary 'First-request onboarding at /app, then cost, token and operation analytics at /app and /app/operations'
+        description '''See [[view:firstTrace]], [[view:exploreUsage]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/operations 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/specs/features/llm-usage-reporting.md 'Separate usage page (proposal)'
+        link https://github.com/zaks-io/trace-flow/blob/main/specs/features/signup-onboarding.md 'Earlier user-level onboarding design'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/page.tsx '/app'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/operations/page.tsx '/app/operations'
       }
 
       agentViews = component 'Agent analytics dashboard' {
         #agent-analytics #gated
-        summary '/app/agents: Agent Session usage, cost, tools, files and signals from the published snapshots'
+        summary '/app/agents: Agent Session usage, cost, tools, files and signals from published snapshots and scoped fact queries'
+        description '''See [[view:exploreAgentSessions]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/agents 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/specs/features/agent-analytics-query-engine.md 'Statistical query engine (proposal)'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0021-agent-analytics-statistical-methods.md 'ADR 0021 · Statistical methods catalog'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/signal-catalog.md 'Signal definitions'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/agents/page.tsx '/app/agents'
       }
 
       settingsViews = component 'Settings and alerts' {
         summary '/app/api-keys, /app/alerts and /app/settings/billing'
+        description '''See [[view:manageKeys]], [[view:configureAlerts]], [[view:billingCheckout]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/api-keys 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/api-keys/page.tsx '/app/api-keys'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/settings/billing/page.tsx '/app/settings/billing'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/alerts/page.tsx '/app/alerts'
       }
 
       adminViews = component 'Admin console' {
         summary '/app/admin: users, invitations and platform analytics for administrators'
+        description '''See [[view:adminOperations]], [[view:inviteJourney]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/admin 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/admin/page.tsx '/app/admin'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/admin/analytics/page.tsx '/app/admin/analytics'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/admin/invites/page.tsx '/app/admin/invites'
+      }
+
+      pricingView = component 'Model pricing' {
+        summary 'Lists model prices at /app/pricing. Administrators can edit, import and publish prices.'
+        description '''See [[view:adminOperations]].'''
+        technology 'React, Convex React'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/components/billing/Pricing.tsx 'Pricing actions'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/pricing/page.tsx '/app/pricing'
+      }
+
+      inviteView = component 'Accept invitation' {
+        summary 'Validates the invite against the signed-in email and initializes the account before redirecting to /app'
+        description '''See [[view:inviteJourney]].'''
+        technology 'Next.js App Router, Convex React'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/invite/%5Btoken%5D/page.tsx '/app/invite/[token]'
+      }
+
+      feedback = component 'Feedback dialog' {
+        summary 'Submits signed-in user feedback from the sidebar'
+        technology 'React, Convex React'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/components/FeedbackDialog.tsx 'Source'
       }
 
       analystSidebar = component 'Analyst Sidebar' {
         summary 'Pro-only chat surface for the Trace Flow Analyst with Page Context References'
+        description '''See [[view:analystQuestion]].'''
         technology 'React, Convex React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/components/analyst 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0023-analyst-page-context-references.md 'ADR 0023 · Page context references'
       }
 
       convexClient = component 'Convex client session' {
@@ -92,6 +151,10 @@ model {
       authGate -> agentViews 'serves signed-in routes'
       authGate -> settingsViews 'serves signed-in routes'
       authGate -> adminViews 'serves admin routes'
+      authGate -> inviteView 'serves the authenticated invitation'
+      authGate -> pricingView 'serves the pricing catalog'
+      publicSite -> authGate 'starts signup or continues an invitation'
+      usageViews -> convexClient 'loads session context and accessible keys'
       traceViews -> pipeClient 'queries trace pipes'
       traceViews -> bodyClient 'loads request and response bodies'
       usageViews -> pipeClient 'queries usage pipes'
@@ -114,7 +177,27 @@ model {
   traceflow.web.convexClient -> traceflow.convex 'runs authenticated queries, mutations and actions' {
     technology 'Convex client over WebSocket and HTTPS'
   }
+  operator -> traceflow.web.adminViews 'uses the platform admin console'
+  traceflow.web.publicSite -> traceflow.convex.waitlist 'submits and confirms a waitlist entry'
+  traceflow.web.publicSite -> traceflow.convex.identity 'checks an invitation token'
+  traceflow.web.inviteView -> traceflow.convex.identity 'accepts the invitation and initializes membership'
+  traceflow.web.convexClient -> traceflow.convex.identity 'initializes the signed-in account'
+  traceflow.web.usageViews -> traceflow.convex.apiKeys 'creates a default key when needed'
+  traceflow.web.usageViews -> traceflow.convex.identity 'marks onboarding complete after the first visible trace'
+  traceflow.web.settingsViews -> traceflow.convex.apiKeys 'creates, edits and removes Proxy API Keys'
+  traceflow.web.settingsViews -> traceflow.convex.traceAlerts 'configures trace highlighting rules'
+  traceflow.web.traceViews -> traceflow.convex.traceAlerts 'loads rules to evaluate against visible requests'
+  traceflow.web.settingsViews -> traceflow.convex.costAlerts 'configures monitors and channels and reads delivery history'
+  traceflow.web.feedback -> traceflow.convex.waitlist 'submits feedback'
+  user -> traceflow.web.feedback 'opens the feedback dialog'
+  traceflow.web.adminViews -> traceflow.convex.adminConsole 'reads platform analytics and subscription health'
+  traceflow.web.adminViews -> traceflow.convex.waitlist 'lists waitlist entries and sends invitations'
+  traceflow.web.adminViews -> traceflow.convex.identity 'creates or revokes invitations'
+  traceflow.web.adminViews -> traceflow.convex.erasure 'starts organization deletion and queries progress'
+  traceflow.web.adminViews -> traceflow.convex.pricingCatalog 'imports model prices'
+  traceflow.web.pricingView -> traceflow.convex.pricingCatalog 'reads the catalog and runs authorized pricing changes'
   traceflow.web.analystSidebar -> traceflow.convex.analyst 'asks the Analyst'
+  traceflow.web.settingsViews -> stripe 'redirects the browser to the checkout or portal session URL'
   traceflow.web.settingsViews -> traceflow.convex.billing 'opens Stripe checkout and billing portal'
   traceflow.web.pipeClient -> traceflow.convex.readGrants 'obtains a scoped Pipes grant'
   traceflow.web.bodyClient -> traceflow.convex.bodyAccess 'obtains a Body Access Token'

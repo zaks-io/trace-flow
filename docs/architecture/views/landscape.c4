@@ -4,7 +4,7 @@ global {
   // Package imports are code structure, not runtime traffic. Runtime views drop them.
   predicateGroup runtimeOnly {
     exclude traceflow.packages
-    exclude * -> * where kind is imports
+    exclude * -> * where kind is imports or kind is references
   }
 }
 
@@ -14,7 +14,9 @@ views {
     title 'System context'
     description '''
       Trace Flow captures LLM calls at the edge and collects coding-agent analytics from the
-      user\'s machine. Open [[traceflow]] to see its containers, or start from a product path:
+      user\'s machine. Start with the [[view:clientLayer|client layer]], [[view:applicationLayer|application layer]] or
+      [[view:dataStores|data layer]]. Open [[view:webComponents|Web]] for screen-by-screen walkthroughs.
+      Follow a request through
       [[view:llmCapturePath]], [[view:agentAnalyticsPath]], [[view:readPath]] and
       [[view:controlPlane]].
     '''

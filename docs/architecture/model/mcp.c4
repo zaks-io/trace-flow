@@ -7,6 +7,7 @@ model {
     mcp = worker 'MCP server' {
       #read-path
       summary 'Streamable HTTP MCP endpoint. Delegates OAuth to MCP Connect in Convex and runs the shared Trace Flow Tools against Tinybird'
+      description '''See [[view:mcpToolCall]].'''
       technology 'Cloudflare Workers, Hono, TypeScript'
       link https://github.com/zaks-io/trace-flow/tree/main/apps/mcp 'Source'
 

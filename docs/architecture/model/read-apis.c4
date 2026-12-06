@@ -10,6 +10,8 @@ model {
       summary 'Serves decrypted request and response bodies to Web under short-lived Body Access Tokens'
       technology 'Cloudflare Workers, Hono, TypeScript'
       link https://github.com/zaks-io/trace-flow/tree/main/apps/api 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/components/api.md 'Earlier body-read design'
 
       router = component 'HTTP router' {
         summary 'GET /healthz and GET /bodies/:requestId with a GET-only browser CORS policy; everything else is a JSON 404'
@@ -44,6 +46,7 @@ model {
       summary 'Browser-facing Tinybird Pipes gateway. Exchanges a Pipe Access Grant for a 60-second Tinybird JWT and caches results per token'
       technology 'Cloudflare Workers, Hono, TypeScript'
       link https://github.com/zaks-io/trace-flow/tree/main/apps/pipes-api 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
 
       router = component 'Pipe router' {
         summary 'GET /healthz and GET /v0/pipes/{pipe}[.json] with pipe-name validation, Web-origin CORS and a per-token rate limit'

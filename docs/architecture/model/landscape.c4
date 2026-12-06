@@ -13,7 +13,18 @@ model {
 
   traceflow = system 'Trace Flow' {
     summary 'Model API and coding-agent observability on Cloudflare Workers'
+    description '''
+      Explore the [[view:clientLayer]], [[view:applicationLayer]] and [[view:dataStores|data layer]].
+      Start a user journey at [[view:webComponents|Web]], inspect [[view:convexReferences|schema references]],
+      or find a Worker in [[view:production|production]].
+    '''
     link https://github.com/zaks-io/trace-flow 'Repository'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md 'System architecture spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/README.md 'Spec index'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0003-naming-conventions.md 'ADR 0003 · Resource naming'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/costs/cost-analysis.md 'Historical cost model'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/costs/blind-spots.md 'Historical cost audit'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/refactoring/test-coverage-baseline.md 'Historical test coverage'
   }
 
   clientApp = external 'Customer LLM application' {
@@ -40,6 +51,7 @@ model {
 
   providers = external 'LLM providers' {
     summary 'Upstream model APIs the Proxy forwards to under /openai, /anthropic, /google, /openrouter, /groq and /typesafe. Their API keys pass through untouched'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/providers.md 'Provider integration spec'
 
     openai = external 'OpenAI' {
       style {
@@ -65,6 +77,8 @@ model {
 
   auth0 = external 'Auth0' {
     summary 'Identity provider for Web sign-in'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/auth0.md 'Identity integration spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/costs/third-party-pricing.md 'Third-party pricing reference'
     style {
       icon tech:auth0
     }
