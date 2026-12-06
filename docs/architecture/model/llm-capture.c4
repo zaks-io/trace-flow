@@ -28,6 +28,26 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/pipeline/validateRequest.ts 'Source'
       }
 
+      ipLimiter = rateLimiter 'IP_LIMITER' {
+        summary '600 requests per 60 seconds per client IP in each Cloudflare location. Customers behind one NAT address share it'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Binding'
+        metadata {
+          limit '600'
+          period '60'
+          keyedBy 'client IP'
+        }
+      }
+
+      orgLimiter = rateLimiter 'ORG_LIMITER' {
+        summary '300 requests per 60 seconds per organization in each Cloudflare location. Provider and OTLP requests share it'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Binding'
+        metadata {
+          limit '300'
+          period '60'
+          keyedBy 'organization'
+        }
+      }
+
       recordingPolicy = component 'Recording Policy' {
         summary 'Decides record or skip from the subscription snapshot and metered usage; skips suspended, canceled and unsubscribed tenants. Snapshots are cached for 60 seconds in isolate memory and the Cache API, and an exceeded quota is cached in the isolate'
         technology 'Two-layer cache over Workers KV'
@@ -38,6 +58,7 @@ model {
       }
 
       usageTracker = durableObject 'UsageTracker' {
+        #bottleneck
         summary 'One per organization. Counts Monthly Units in SQLite and syncs snapshots to Convex from an outbox on its alarm'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/usage-tracker.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/usage-period.ts 'SQLite schema'
@@ -78,7 +99,7 @@ model {
       }
 
       deliverySweep = durableObject 'TraceDeliverySweep' {
-        #scheduled
+        #scheduled #bottleneck
         summary 'Singleton that pages through envelopes with a stored cursor and republishes those older than five minutes'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/trace-delivery-sweep.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
@@ -90,6 +111,10 @@ model {
       router -> validateRequest 'runs Provider requests through the Pipeline Stages'
       router -> otlpIngest 'routes POST /v1/traces'
       router -[rpc]-> deliverySweep 'runs the sweep on each cron tick'
+      validateRequest -> ipLimiter 'checks the client IP before authorization'
+      validateRequest -> orgLimiter 'checks the organization after authorization'
+      otlpIngest -> ipLimiter 'checks the client IP'
+      otlpIngest -> orgLimiter 'checks the organization'
       validateRequest -> recordingPolicy 'starts the recording decision'
       validateRequest -> forwarder 'hands off the buffered request'
       recordingPolicy -> usageTracker 'checks and charges one unit' {
@@ -132,6 +157,7 @@ model {
       }
 
       batcher = durableObject 'TraceBatcher' {
+        #bottleneck
         summary 'Ten shards named batcher-{n}. Stages and deduplicates spans in SQLite, flushes inline at 10,000 staged traces or on its alarm, keeps recovery records'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/batcher.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/tinybird-client/src/recovery.ts 'SQLite schema'
@@ -167,7 +193,7 @@ model {
     }
 
     requestQueue = queue 'trace-flow-requests queue' {
-      #llm-capture
+      #llm-capture #bottleneck
       summary 'Small Trace Delivery references, never bodies. Five retries, then the dead-letter queue'
       link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/wrangler.toml 'Consumer config'
       link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'

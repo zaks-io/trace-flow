@@ -39,6 +39,7 @@ const describedKinds = new Set([
   'library',
   'tables',
   'durableObject',
+  'rateLimiter',
 ]);
 
 type ComputedModel = Awaited<ReturnType<LikeC4['computedModel']>>;
@@ -95,6 +96,23 @@ function tinybirdDatasources(): string[] {
   return readdirSync(join(repoRoot, 'datasources'))
     .filter((file) => file.endsWith('.datasource'))
     .map((file) => file.replace(/\.datasource$/, ''));
+}
+
+// Views whose queue-to-consumer edges state the consumer's Wrangler settings.
+const limitViews = ['cloudflareLimits', 'llmCaptureLimits', 'agentAnalyticsLimits'] as const;
+
+/** Resolves a production Worker or queue name to the logical element it deploys. */
+function productionElementFor(): (name: string) => string {
+  const elements = new Map(
+    [...model.deployment.instances()]
+      .filter((instance) => instance.id.startsWith('production.cloudflare.'))
+      .map((instance) => [instance.title, instance.element.id]),
+  );
+  return (name) => {
+    const element = elements.get(name);
+    if (!element) throw new Error(`No production instance is titled ${name}`);
+    return element;
+  };
 }
 
 function tableGroupListing(store: string): string[] {
@@ -273,6 +291,74 @@ describe('architecture model', () => {
       preview: runtimeWorkerConfigs('preview'),
       production: runtimeWorkerConfigs('production'),
     });
+  });
+
+  it('models every production rate-limit binding with its limit and period', () => {
+    const elementFor = productionElementFor();
+    const expected = runtimeWorkerConfigs('production')
+      .flatMap(({ name, section }) =>
+        (section.ratelimits ?? []).map(
+          ({ name: binding, simple }) =>
+            `${elementFor(name)} ${binding}: ${simple.limit} per ${simple.period}`,
+        ),
+      )
+      .sort();
+    const limiters = [...model.elements()].filter((element) => element.kind === 'rateLimiter');
+    const actual = limiters
+      .map(
+        (element) =>
+          `${element.parent?.id} ${element.title}: ${element.getMetadata('limit')} per ${element.getMetadata('period')}`,
+      )
+      .sort();
+    const misdescribed = limiters
+      .filter(
+        (element) =>
+          !(element.summary.text ?? '').startsWith(
+            `${element.getMetadata('limit')} requests per ${element.getMetadata('period')} seconds`,
+          ),
+      )
+      .map((element) => element.id);
+
+    expect(actual, 'Add a rateLimiter element under its Worker, titled with the binding').toEqual(
+      expected,
+    );
+    expect(misdescribed, 'Start each summary with its limit and period').toEqual([]);
+  });
+
+  it.each(limitViews)('labels %s queue consumers with their production settings', (viewId) => {
+    const elementFor = productionElementFor();
+    const expected = new Map<string, string>(
+      runtimeWorkerConfigs('production').flatMap(({ name, section }) =>
+        (section.queues?.consumers ?? []).map((consumer) => {
+          const { max_batch_size, max_batch_timeout, max_concurrency } = consumer;
+          if ([max_batch_size, max_batch_timeout, max_concurrency].includes(undefined)) {
+            throw new Error(`${name} must set every consumer setting for ${consumer.queue}`);
+          }
+          return [
+            `${elementFor(consumer.queue)} -> ${elementFor(name)}`,
+            `batches of ${max_batch_size}, ${max_batch_timeout} s wait, ${max_concurrency} concurrent consumers`,
+          ] as const;
+        }),
+      ),
+    );
+    const view = model.view(viewId);
+    const consumerEdges = [...view.edges()].flatMap((edge) => {
+      const source = edge.source.element;
+      const target = edge.target.element;
+      if (source?.kind !== 'queue' || !target) return [];
+      const key = `${source.id} -> ${target.id.split('.').slice(0, 2).join('.')}`;
+      return expected.has(key) ? [{ key, label: edge.label ?? '' }] : [];
+    });
+    const queuesShown = [...expected.keys()].filter((key) =>
+      [...view.nodes()].some((node) => node.id === key.split(' -> ')[0]),
+    );
+
+    expect(consumerEdges.map(({ key }) => key).sort(), 'Show each consumer edge').toEqual(
+      queuesShown.sort(),
+    );
+    for (const { key, label } of consumerEdges) {
+      expect(label.startsWith(expected.get(key)!), `${key}: ${label}`).toBe(true);
+    }
   });
 
   it('links only to repository paths that exist on disk', () => {

@@ -17,6 +17,26 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/src/index.ts 'Source'
       }
 
+      mcpLimiter = rateLimiter 'MCP_LIMITER' {
+        summary '120 requests per 60 seconds per client IP in each Cloudflare location, on /mcp'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/wrangler.toml 'Binding'
+        metadata {
+          limit '120'
+          period '60'
+          keyedBy 'client IP'
+        }
+      }
+
+      registrationLimiter = rateLimiter 'MCP_REGISTRATION_LIMITER' {
+        summary '10 requests per 60 seconds per client IP in each Cloudflare location, on dynamic client registration'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/wrangler.toml 'Binding'
+        metadata {
+          limit '10'
+          period '60'
+          keyedBy 'client IP'
+        }
+      }
+
       oauthFacade = component 'Connect OAuth facade' {
         summary 'Proxies authorization-server metadata, client registration and token exchange to MCP Connect; redirects authorization'
         technology 'HTTPS proxy'
@@ -41,6 +61,8 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/src/backend.ts 'Source'
       }
 
+      routes -> mcpLimiter 'checks the client IP on /mcp'
+      routes -> registrationLimiter 'checks the client IP on client registration'
       routes -> oauthFacade 'serves OAuth routes'
       routes -> authenticator 'authenticates /mcp requests'
       routes -> rpcDispatcher 'dispatches JSON-RPC'

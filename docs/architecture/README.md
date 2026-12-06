@@ -30,6 +30,7 @@ edge to inspect the underlying calls.
 | Stale agent metrics            | **Inspect agent sessions, cost and signals**. For a snapshot-backed metric, follow the publication step to the generation manifest. For a fact-backed metric, inspect its datasource. |
 | An alert that never arrived    | **Highlight a trace or deliver a cost alert**. Trace rules highlight rows in the browser. Cost monitors query Tinybird and record channel deliveries in Convex.                       |
 | A failing client or Worker     | Open its **Components** view, then **Observability** for telemetry destinations and **Deployment** for the environment-specific Worker, queue and store names.                        |
+| A throughput ceiling           | **Cloudflare limits**. Red marks a single object, fixed shard count, platform-wide queue or account-wide quota. Open a Worker for its Durable Objects and rate limiters.              |
 
 **User journeys** covers actions in Web. **Scenarios** covers Desktop and CLI sync, MCP,
 the Analyst, LLM capture and operational recovery. **Data stores** shows readers and writers.
@@ -62,7 +63,7 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 | `model/agent-analytics.c4`    | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                                          |
 | `model/packages.c4`           | Workspace packages and `imports` edges mirroring package.json and Cargo.toml                         |
 | `deployment/environments.c4`  | Worker names, routes, queues, buckets and Convex and Tinybird deployments                            |
-| `views/`                      | System context, layers, containers, components, data, code, user journeys, scenarios and deployments |
+| `views/`                      | System context, layers, containers, components, data, code, journeys, scenarios, limits, deployments |
 | `test/model-coverage.test.ts` | Rules that tie the model to the repository                                                           |
 
 ## Conventions
@@ -75,7 +76,13 @@ otherwise enables its AI layout features and installs an adapter package wheneve
   `imports` with `global predicate runtimeOnly`.
 - Tags mark the product path (`#llm-capture`, `#agent-analytics`, `#read-path`,
   `#control-plane`), cron-driven work (`#scheduled`) and Agent Conversation Analytics, which is not
-  production-ready (`#gated`).
+  production-ready (`#gated`). `#bottleneck` marks a single object, fixed shard count,
+  platform-wide queue or account-wide quota that only sharding, batching or a new partition key can
+  raise.
+- Each Wrangler `ratelimits` binding is a `rateLimiter` inside its Worker, titled with the binding
+  name, with `limit`, `period` and `keyedBy` metadata and a summary that starts with its limit.
+  The **Cloudflare limits** views restate limits in `with` overrides; link the Cloudflare page a
+  platform limit comes from on the view.
 - Element names must stay unique enough to resolve inside `view of traceflow`. A child name that
   matches a top-level element silently wins there, which is why the providers group is `providers`
   and the KV namespace is `apiKeysKv`.
@@ -124,10 +131,13 @@ The tests fail when:
 - a Worker, queue producer, queue consumer, dead-letter route, service entrypoint, R2 bucket,
   or KV binding in Wrangler differs from the logical relationships and deployment instances
   for development, preview, or production;
+- a production rate-limit binding has no matching `rateLimiter`, or its limit or period differs,
+  or a queue consumer edge in a Cloudflare limits view states batch size, wait or concurrency that
+  differs from production Wrangler;
 - a spec, ADR or Web page has no link from the model, a Tinybird table group omits a datasource
   schema link, or a typed Convex document ID crosses groups without a matching schema relationship;
 - a GitHub link on an element or deployment node points at a path that no longer exists;
-- a container, store, table group, Durable Object or package lacks a summary, or a technology
+- a container, store, table group, Durable Object, rate limiter or package lacks a summary, or a technology
   from itself or its kind;
 - a container or store has no production instance, or an element appears in no view.
 

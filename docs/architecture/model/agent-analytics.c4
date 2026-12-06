@@ -191,6 +191,16 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/auth.ts 'Source'
       }
 
+      agentIngestLimiter = rateLimiter 'AGENT_INGEST_LIMITER' {
+        summary '600 requests per 60 seconds per organization in each Cloudflare location. Each upload carries up to about 200 sessions'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/wrangler.jsonc 'Binding'
+        metadata {
+          limit '600'
+          period '60'
+          keyedBy 'organization'
+        }
+      }
+
       intake = component 'Envelope intake' {
         summary 'Bounds declared, streamed and inflated sizes, parses JSON and validates the envelope and client versions'
         technology 'TypeScript'
@@ -229,6 +239,7 @@ model {
       }
 
       routes -> credentialGate 'authenticates uploads'
+      credentialGate -> agentIngestLimiter 'checks the organization once per upload'
       credentialGate -> intake 'passes authenticated uploads'
       intake -> policy 'checks client versions'
       intake -> normalizer 'passes valid envelopes'
@@ -274,6 +285,7 @@ model {
       }
 
       coordinator = durableObject 'AgentDeliveryCoordinator' {
+        #bottleneck
         summary 'One per Organization: reserves revisions, serializes canonical writes, tracks dirty days and schedules snapshots with a 60-second alarm'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-delivery-coordinator.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-delivery-coordinator-storage.ts 'SQLite schema'
@@ -306,6 +318,7 @@ model {
       }
 
       capacity = durableObject 'SnapshotCapacity' {
+        #bottleneck
         summary 'Global object that allows at most two snapshot runs at once'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/snapshot-capacity.ts 'Source'
         metadata {
@@ -314,6 +327,7 @@ model {
       }
 
       deadLetters = durableObject 'AgentDeadLetters' {
+        #bottleneck
         summary 'Shared __dlq__ instance that preserves dead-lettered payloads before acknowledgement'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/dead-letters.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/tinybird-client/src/recovery.ts 'SQLite schema'
