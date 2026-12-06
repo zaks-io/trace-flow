@@ -102,6 +102,7 @@ export function registerMcpBackendRoutes(app: HonoWithConvex<ActionCtx>): void {
     return c.json({
       enabled: userContext.enabled,
       retentionDays: userContext.retentionDays,
+      agentVisibilityDays: userContext.agentVisibilityDays,
       apiKeys,
     });
   });
@@ -160,14 +161,13 @@ export function registerMcpBackendRoutes(app: HonoWithConvex<ActionCtx>): void {
       return c.json({ error: 'Unknown or unauthorized API key IDs' }, 400);
     }
 
-    // retentionDays is derived server-side from the user's tier — the worker
-    // never supplies it.
+    // The token's visibility windows come from the org's tier inside mintToken; the
+    // worker never supplies them.
     let token: string;
     try {
       token = await backend.mintToken(
         body.scopes as { type: string; resource: string }[],
         resolved.keyIds,
-        userContext.retentionDays,
       );
     } catch (error) {
       logger.error('convex.mcp_backend_mint_failed', error);

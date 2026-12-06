@@ -61,12 +61,10 @@ describe('analytics MCP helpers', () => {
       }),
     );
 
-    const result = await getUsageSummary(
-      mockCtx,
-      ['raw-key'],
-      { hours: 24, operation: 'heartbeat' },
-      7,
-    );
+    const result = await getUsageSummary(mockCtx, ['raw-key'], {
+      hours: 24,
+      operation: 'heartbeat',
+    });
     const payload = JSON.parse(result.content[0]!.text!);
 
     expect(payload.window.hours).toBe(24);
@@ -125,16 +123,11 @@ describe('analytics MCP helpers', () => {
       }),
     );
 
-    const result = await listOperationUsage(
-      mockCtx,
-      ['raw-key'],
-      {
-        hours: 48,
-        model: 'gpt-4.1',
-        limit: 5,
-      },
-      7,
-    );
+    const result = await listOperationUsage(mockCtx, ['raw-key'], {
+      hours: 48,
+      model: 'gpt-4.1',
+      limit: 5,
+    });
     const payload = JSON.parse(result.content[0]!.text!);
 
     expect(payload.operations[0].operation).toBe('heartbeat');
@@ -179,16 +172,11 @@ describe('analytics MCP helpers', () => {
       }),
     );
 
-    const result = await listModelUsage(
-      mockCtx,
-      ['raw-key'],
-      {
-        hours: 72,
-        provider: 'anthropic',
-        status: 'STATUS_CODE_OK',
-      },
-      7,
-    );
+    const result = await listModelUsage(mockCtx, ['raw-key'], {
+      hours: 72,
+      provider: 'anthropic',
+      status: 'STATUS_CODE_OK',
+    });
     const payload = JSON.parse(result.content[0]!.text!);
 
     expect(payload.models[0].model).toBe('anthropic/claude-3-7-sonnet');

@@ -15,6 +15,22 @@ per working session or task hand-off. Copy the template.
 
 ---
 
+## 2026-12-06 Pro sees a year of agent facts fix/agent-analytics-90d-cost
+
+**Status:** in review
+**Changed:** Every Pipe Token stamped `retention_days` with the proxy Span retention (Pro 30 days),
+so agent pipes hid everything older than 30 days from Pro orgs. The 30d and 90d dashboard views
+showed identical totals, the prior-period comparison was always empty, and the 90d projection
+divided 30 days of cost by 91 calendar days. ADR 0012 gives Pro the full one-year fact window.
+Convex now stamps each scope from the org's tier: `agent_*` pipes get `AGENT_VISIBILITY_DAYS`
+(Hobby 7, Pro 366 so a leap-spanning year of the fact TTL stays visible), other pipes keep `RETENTION_DAYS`. The MCP token minter no longer accepts a day
+count from callers. The MCP agent tools may reach back across the whole agent window; 180 days
+now caps only one query's span, and a derived start never predates the window.
+**Verified:** `bun run type-check`; mcp-core, mcp, convex and web test suites; new tests tie each
+allowlisted pipe's window to whether its source is org-scoped and drive a Pro 90-day agent query
+through the real Convex backend.
+**Next / blockers:** Hobby orgs still get 30d and 90d range options they cannot see.
+
 ## 2026-11-14 Collector reads compressed Codex rollouts fix/collector-read-compressed-codex
 
 **Status:** in review

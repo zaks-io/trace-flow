@@ -49,16 +49,11 @@ describe('getTraceSpans', () => {
   it('returns an empty page when a stale cursor is beyond the available spans', async () => {
     mockFetchJson({ data: [] });
 
-    const result = await getTraceSpans(
-      mockCtx,
-      ['raw-key'],
-      {
-        trace_id: TRACE_ID,
-        limit: 10,
-        cursor: '100',
-      },
-      7,
-    );
+    const result = await getTraceSpans(mockCtx, ['raw-key'], {
+      trace_id: TRACE_ID,
+      limit: 10,
+      cursor: '100',
+    });
 
     expect(result.isError).toBeUndefined();
     expect(parseResultText(result)).toEqual({
@@ -79,17 +74,12 @@ describe('getTraceSpans', () => {
       data: [spanRow('span-1', 2), spanRow('span-2', 2)],
     });
 
-    const result = await getTraceSpans(
-      mockCtx,
-      ['raw-key'],
-      {
-        trace_id: TRACE_ID,
-        top_n: 2,
-        limit: 1,
-        cursor: '5',
-      },
-      7,
-    );
+    const result = await getTraceSpans(mockCtx, ['raw-key'], {
+      trace_id: TRACE_ID,
+      top_n: 2,
+      limit: 1,
+      cursor: '5',
+    });
 
     expect(parseResultText(result)).toEqual({
       trace_id: TRACE_ID,

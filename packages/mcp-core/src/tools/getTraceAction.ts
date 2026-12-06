@@ -44,7 +44,6 @@ export async function getTrace(
   ctx: ToolCtx,
   apiKeyIds: string[],
   params: GetTraceParams,
-  retentionDays: number,
 ): Promise<ToolCallResult> {
   if (apiKeyIds.length === 0) {
     return noApiKeysError();
@@ -56,7 +55,7 @@ export async function getTrace(
   }
 
   const pipes = ['mcp_trace_summary', 'mcp_trace_by_provider', 'mcp_trace_by_model'];
-  const token = await mintPipeReadToken(ctx, apiKeyIds, retentionDays, pipes);
+  const token = await mintPipeReadToken(ctx, apiKeyIds, pipes);
 
   const baseParams = { trace_id: traceId };
 

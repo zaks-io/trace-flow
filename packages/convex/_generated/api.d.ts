@@ -2742,8 +2742,8 @@ export declare const internal: {
         {
           analyticsKeyIds: Array<string>;
           orgId?: string;
-          retentionDays?: number;
           scopes: Array<{ resource: string; type: string }>;
+          tier: "hobby" | "pro";
           traceContext?: { sampled: boolean; spanId: string; traceId: string };
         },
         string

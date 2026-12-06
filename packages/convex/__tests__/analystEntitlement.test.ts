@@ -245,6 +245,39 @@ describe('Analyst Pro entitlement', () => {
     ]);
   });
 
+  it('lets Pro agent queries read past the proxy retention window', async () => {
+    const world = await seedAnalystWorld({ tier: 'pro', status: 'active' });
+    const queries: { scopes: unknown; url: URL }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: unknown, init?: RequestInit) => {
+        const authorization = new Headers(init?.headers).get('Authorization');
+        if (authorization?.startsWith('Bearer ')) {
+          queries.push({
+            scopes: decodeJwt(authorization.slice(7)).scopes,
+            url: new URL(String(input)),
+          });
+        }
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }),
+    );
+
+    await executeTool(world, 'query_agent_analytics', { view: 'summary', hours: 90 * 24 });
+
+    expect(queries).toHaveLength(1);
+    expect(queries[0]!.scopes).toEqual([
+      {
+        type: 'PIPES:READ',
+        resource: 'agent_usage_summary',
+        fixed_params: { api_keys: '__NO_KEYS__', retention_days: 366, org_id: world.orgId },
+      },
+    ]);
+    const { searchParams } = queries[0]!.url;
+    const spanMs =
+      Number(searchParams.get('end_time_ms')) - Number(searchParams.get('start_time_ms'));
+    expect(spanMs).toBe(90 * 24 * 60 * 60 * 1000);
+  });
+
   it.each([
     ['a missing subscription', undefined],
     ['Hobby', { tier: 'hobby' as const, status: 'active' as const }],

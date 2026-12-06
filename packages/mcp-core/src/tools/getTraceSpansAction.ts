@@ -47,7 +47,6 @@ export async function getTraceSpans(
   ctx: ToolCtx,
   apiKeyIds: string[],
   params: GetTraceSpansParams,
-  retentionDays: number,
 ): Promise<ToolCallResult> {
   if (apiKeyIds.length === 0) {
     return noApiKeysError();
@@ -58,7 +57,7 @@ export async function getTraceSpans(
     return invalidTraceIdError();
   }
 
-  const token = await mintPipeReadToken(ctx, apiKeyIds, retentionDays, 'mcp_trace_detail');
+  const token = await mintPipeReadToken(ctx, apiKeyIds, 'mcp_trace_detail');
 
   const baseParams: Record<string, string | number | undefined> = {
     trace_id: traceId,

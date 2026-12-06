@@ -41,7 +41,7 @@ function createSentryScope() {
 
 function createBackend(overrides: Partial<McpBackend> = {}): McpBackend {
   return {
-    getUserContext: async () => ({ enabled: true, retentionDays: 30 }),
+    getUserContext: async () => ({ enabled: true, retentionDays: 30, agentVisibilityDays: 366 }),
     listApiKeys: async () => [],
     resolveKeyIds: async () => ({ ok: true, keyIds: ['key-1'] }),
     mintToken: async () => 'query-token',

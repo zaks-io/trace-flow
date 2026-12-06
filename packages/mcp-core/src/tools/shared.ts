@@ -172,14 +172,12 @@ export function addPatternParams(
 export async function mintPipeReadToken(
   ctx: ToolCtx,
   apiKeyIds: string[],
-  retentionDays: number,
   pipes: string | string[],
 ): Promise<string> {
   const resources = Array.isArray(pipes) ? pipes : [pipes];
   return ctx.mintToken(
     resources.map((resource) => ({ type: 'PIPES:READ', resource })),
     apiKeyIds,
-    retentionDays,
   );
 }
 

@@ -371,16 +371,20 @@ API keys connect the two databases:
 
 ```typescript
 // packages/convex/integrations/tinybird.ts
+export function visibilityDaysForPipe(resource: string, tier: SubscriptionTier): number {
+  return resource.startsWith('agent_') ? AGENT_VISIBILITY_DAYS[tier] : RETENTION_DAYS[tier];
+}
+
 export function withRowSecurityParams(
   scopes: TinybirdScope[],
-  params: { apiKeyString: string; retentionDays: number; orgId: string },
+  params: RowSecurityParams, // { apiKeyString, tier, orgId }
 ): TinybirdScope[] {
   return scopes.map((scope) => ({
     ...scope,
     fixed_params: {
       ...scope.fixed_params,
       api_keys: params.apiKeyString || NO_KEYS_SENTINEL,
-      retention_days: params.retentionDays,
+      retention_days: visibilityDaysForPipe(scope.resource, params.tier),
       org_id: params.orgId || NO_ORG_SENTINEL,
     },
   }));
@@ -388,7 +392,10 @@ export function withRowSecurityParams(
 ```
 
 The sentinels `__NO_KEYS__` and `__NO_ORG__` keep an empty value from matching rows when a caller
-has no API keys or organization. `retention_days` caps reads at the Subscription Tier's retention.
+has no API keys or organization. `retention_days` caps reads at the Subscription Tier's Visibility
+Window for the data the pipe reads: proxy pipes get the Span retention (Hobby 7 days, Pro 30), and
+`agent_*` pipes get the agent window (Hobby 7 days, Pro 366, covering the one-calendar-year agent fact TTL). Convex derives
+both from the organization's tier; neither the Web nor the MCP worker can choose the value.
 
 Agent pipes also receive `org_id` as a fixed parameter. Agent rows are scoped by organization rather than by user-facing API key because Collector Credentials are not API keys and never appear in API-key filters.
 

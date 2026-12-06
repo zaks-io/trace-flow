@@ -132,7 +132,6 @@ export async function getUsageSummary(
   ctx: ToolCtx,
   apiKeyIds: string[],
   params: AnalyticsParams,
-  retentionDays: number,
 ): Promise<ToolCallResult> {
   if (apiKeyIds.length === 0) {
     return noApiKeysError();
@@ -141,7 +140,6 @@ export async function getUsageSummary(
   const token = await ctx.mintToken(
     [{ type: 'PIPES:READ', resource: 'llm_usage_summary' }],
     apiKeyIds,
-    retentionDays,
   );
   const { hours, pipeParams } = buildPipeParams(params);
   const data = await queryPipe<UsageSummaryRow>(ctx, token, 'llm_usage_summary', pipeParams);
@@ -178,7 +176,6 @@ export async function listOperationUsage(
   ctx: ToolCtx,
   apiKeyIds: string[],
   params: AnalyticsParams,
-  retentionDays: number,
 ): Promise<ToolCallResult> {
   if (apiKeyIds.length === 0) {
     return noApiKeysError();
@@ -187,7 +184,6 @@ export async function listOperationUsage(
   const token = await ctx.mintToken(
     [{ type: 'PIPES:READ', resource: 'operations_leaderboard' }],
     apiKeyIds,
-    retentionDays,
   );
   const { hours, pipeParams } = buildPipeParams(params);
   pipeParams.limit = clampAnalyticsLimit(params.limit);
@@ -219,7 +215,6 @@ export async function listModelUsage(
   ctx: ToolCtx,
   apiKeyIds: string[],
   params: AnalyticsParams,
-  retentionDays: number,
 ): Promise<ToolCallResult> {
   if (apiKeyIds.length === 0) {
     return noApiKeysError();
@@ -228,7 +223,6 @@ export async function listModelUsage(
   const token = await ctx.mintToken(
     [{ type: 'PIPES:READ', resource: 'llm_usage_by_model' }],
     apiKeyIds,
-    retentionDays,
   );
   const { hours, pipeParams } = buildPipeParams(params);
   pipeParams.limit = clampAnalyticsLimit(params.limit);

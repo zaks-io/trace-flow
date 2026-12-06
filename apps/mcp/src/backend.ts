@@ -17,9 +17,7 @@ export class McpBackendError extends Error {
   }
 }
 
-interface ContextResponse {
-  enabled: boolean;
-  retentionDays: number;
+interface ContextResponse extends McpUserContext {
   apiKeys: McpApiKeyMeta[];
 }
 
@@ -48,6 +46,7 @@ function isContextResponse(value: unknown): value is ContextResponse {
     isRecord(value) &&
     typeof value.enabled === 'boolean' &&
     typeof value.retentionDays === 'number' &&
+    typeof value.agentVisibilityDays === 'number' &&
     Array.isArray(value.apiKeys) &&
     value.apiKeys.every(isApiKeyMeta)
   );
@@ -116,13 +115,7 @@ export function createWorkerBackend(userId: string, config: WorkerBackendConfig)
   };
 
   return {
-    mintToken: async (
-      scopes: TinybirdScope[],
-      apiKeyIds: string[],
-      _retentionDays: number,
-    ): Promise<string> => {
-      // retentionDays is re-derived server-side from the user's tier; the worker
-      // is untrusted and doesn't supply it.
+    mintToken: async (scopes: TinybirdScope[], apiKeyIds: string[]): Promise<string> => {
       const res = await post('/mcp-backend/mint', { userId, scopes, apiKeyIds });
       if (!res.ok) throw new McpBackendError('mint failed', res.status);
       const body = await parseJsonResponse(res, 'mint response malformed');
@@ -141,7 +134,13 @@ export function createWorkerBackend(userId: string, config: WorkerBackendConfig)
     },
     getUserContext: async (): Promise<McpUserContext | null> => {
       const ctx = await getContext();
-      return ctx ? { enabled: ctx.enabled, retentionDays: ctx.retentionDays } : null;
+      return ctx
+        ? {
+            enabled: ctx.enabled,
+            retentionDays: ctx.retentionDays,
+            agentVisibilityDays: ctx.agentVisibilityDays,
+          }
+        : null;
     },
   };
 }

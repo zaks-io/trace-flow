@@ -183,6 +183,8 @@ describe('convex/http.ts MCP backend routes', () => {
       expect(res.status).toBe(200);
       const json = await res.json();
       expect(json.enabled).toBe(true);
+      expect(json.retentionDays).toBe(30);
+      expect(json.agentVisibilityDays).toBe(366);
       expect(json.apiKeys).toEqual([
         { id: 'k1', name: 'prod', expiresAt: Number.MAX_SAFE_INTEGER },
       ]);
@@ -208,6 +210,7 @@ describe('convex/http.ts MCP backend routes', () => {
     it('mints a scoped token for owned key ids', async () => {
       stubBackendQueries({
         keys: [{ _id: 'k1', key: 'raw-secret-1', expiresAt: Number.MAX_SAFE_INTEGER }],
+        tier: 'pro',
       });
       ctx.runAction.mockResolvedValue('minted-tinybird-jwt');
       const app = createApp(deps);
@@ -231,6 +234,7 @@ describe('convex/http.ts MCP backend routes', () => {
           'sha256:f42ffc628be4e7fd158fdea6f57970e4f201f537dcdd5b80e355105fd77648e7',
         ],
         orgId: 'org_1',
+        tier: 'pro',
       });
       expect(JSON.stringify(ctx.runAction.mock.calls[0]?.[1])).not.toContain('raw-secret-1');
     });
