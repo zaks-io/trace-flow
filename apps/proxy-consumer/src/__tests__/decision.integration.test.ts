@@ -7,13 +7,17 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QueueMessage, TinybirdTrace, TraceDeliveryEnvelope } from '@trace-flow/types';
 import { GEN_AI, GEN_AI_COST, GEN_AI_USAGE } from '@trace-flow/otel-conventions';
-import { serializeModelPricing, TYPESAFE_JEV_PRICING } from '@trace-flow/pricing';
+import {
+  buildOpenRouterCatalog,
+  OPENROUTER_CATALOG_KEY,
+  serializeModelPricing,
+  TYPESAFE_JEV_PRICING,
+} from '@trace-flow/pricing';
 import { buildTraceDeliveryKey, encryptStoredBodyPayload } from '@trace-flow/utils';
 import worker from '../index';
 import { calculateShardId } from '../sharding';
 
 const rootKeyBase64 = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
-const catalogRequests: URL[] = [];
 
 function decision(provider: 'typesafe' | 'openrouter', resolvedModel: string): QueueMessage {
   const requestId = crypto.randomUUID();
@@ -152,39 +156,28 @@ async function deliver(payload: QueueMessage) {
 }
 
 describe('Jev accounting through the consumer queue and durable staging', () => {
-  beforeEach(() => {
-    catalogRequests.length = 0;
-    if (!env.TINYBIRD_HOST) throw new Error('Missing Tinybird test host');
-    const tinybirdOrigin = new URL(env.TINYBIRD_HOST).origin;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const request = new Request(input, init);
-      const url = new URL(request.url);
-      if (
-        request.method === 'GET' &&
-        url.origin === 'https://openrouter.ai' &&
-        url.pathname === '/api/v1/models'
-      ) {
-        catalogRequests.push(url);
-        expect(url.searchParams.get('output_modalities')).toBe('text,decisions');
-        return Response.json({
-          data: [
+  beforeEach(async () => {
+    await env.MODEL_PRICING.put(
+      OPENROUTER_CATALOG_KEY,
+      JSON.stringify(
+        buildOpenRouterCatalog(
+          [
             {
               id: 'typesafe/jev-1.13',
               canonical_slug: 'typesafe/jev-1.13-20260917',
               pricing: { prompt: '0.000000042', completion: '0' },
             },
-            {
-              id: '~typesafe/jev-latest',
-              alias_target: { slug: 'typesafe/jev-1.13' },
-              pricing: { prompt: '0.000099', completion: '0.000099' },
-            },
-            {
-              id: 'typesafe/jev-9.99.0',
-              pricing: { prompt: '0.000099', completion: '0.000099' },
-            },
+            { id: 'typesafe/jev-9.99.0', pricing: { prompt: '0.000099', completion: '0.000099' } },
           ],
-        });
-      }
+          Date.now(),
+        ),
+      ),
+    );
+    if (!env.TINYBIRD_HOST) throw new Error('Missing Tinybird test host');
+    const tinybirdOrigin = new URL(env.TINYBIRD_HOST).origin;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
       if (
         request.method === 'POST' &&
         url.origin === tinybirdOrigin &&
@@ -207,7 +200,12 @@ describe('Jev accounting through the consumer queue and durable staging', () => 
       [GEN_AI_COST.TOTAL]: '0.000042',
     });
     expect(root.SpanAttributes[GEN_AI_COST.UPSTREAM]).toBeUndefined();
-    expect(catalogRequests).toHaveLength(0);
+  });
+
+  it('acknowledges and stages a gateway span when KV cannot decode the fallback catalog', async () => {
+    await env.MODEL_PRICING.put(OPENROUTER_CATALOG_KEY, 'unreadable publication');
+    const root = await deliver(decision('openrouter', 'typesafe/jev-1.13'));
+    expect(root.SpanAttributes[GEN_AI_COST.TOTAL]).toBeUndefined();
   });
 
   it('leaves an unknown direct TypeSafe version unpriced despite a gateway catalog match', async () => {
@@ -215,7 +213,6 @@ describe('Jev accounting through the consumer queue and durable staging', () => 
     expect(root.SpanAttributes[GEN_AI_COST.TOTAL]).toBeUndefined();
     expect(root.SpanAttributes[GEN_AI_COST.INPUT]).toBeUndefined();
     expect(root.SpanAttributes[GEN_AI_COST.UPSTREAM]).toBeUndefined();
-    expect(catalogRequests).toHaveLength(0);
     expect(await env.MODEL_PRICING.get('pricing:typesafe:jev-9.99.0')).toBeNull();
   });
 
@@ -240,15 +237,9 @@ describe('Jev accounting through the consumer queue and durable staging', () => 
         [GEN_AI_COST.TOTAL]: '0.000042',
         [GEN_AI_COST.UPSTREAM]: String(upstreamCost),
       });
-      const cached = await env.MODEL_PRICING.get(
-        'pricing:openrouter:typesafe/jev-1.13-20260917',
-        'json',
-      );
-      expect(cached).toMatchObject({
-        promptCostPerMillion: 42_000,
-        completionCostPerMillion: 0,
-        source: 'openrouter',
-      });
+      expect(
+        await env.MODEL_PRICING.get('pricing:openrouter:typesafe/jev-1.13-20260917'),
+      ).toBeNull();
     },
   );
 });

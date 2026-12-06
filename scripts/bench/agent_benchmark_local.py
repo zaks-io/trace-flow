@@ -54,34 +54,57 @@ class LocalClickHouse:
 
 def publish_snapshots(client, root):
     copies = sorted((root / "copies").glob("repair_agent_*_snapshots.pipe"))
+    contract = (
+        root / "apps/agent-consumer/src/agent-delivery-coordinator-contract.ts"
+    ).read_text()
+    limits = {
+        name: int(value)
+        for name, value in re.findall(r"^export const (\w+) = (\d+);$", contract, re.M)
+    }
+    copy_days = limits["MAX_AGENT_SNAPSHOT_COPY_DAYS"]
+    max_chunks = limits["MAX_AGENT_SNAPSHOT_COPY_CHUNKS"]
+    attempt_multiplier = limits["AGENT_SNAPSHOT_COPY_ATTEMPT_MULTIPLIER"]
     rows = client.query(
         "SELECT OrgId, arraySort(groupUniqArray(toString(toDate(EventAt)))) AS days FROM agent_message_fact_versions FINAL WHERE IsDeleted = 0 GROUP BY OrgId ORDER BY OrgId FORMAT JSON"
     )["data"]
     jobs = []
     for generation, row in enumerate(rows, 1):
-        params = {
-            "org_id": row["OrgId"],
-            "snapshot_days": ",".join(row["days"]),
-            "snapshot_generation": str(generation),
-            "copy_attempt": str(generation),
-        }
-        for copy in copies:
-            started = time.perf_counter()
-            receipt = client.pipe_run(copy.stem, "copy", params, "append")
-            job_id = receipt.get("job", {}).get("job_id")
-            if not job_id:
-                raise RuntimeError(f"{copy.stem} returned no Copy receipt")
-            client.wait_for_job(
-                job_id, backoff_seconds=0.1, maximum_backoff_seconds=0.5
+        days = row["days"]
+        chunks = [
+            days[index : index + copy_days] for index in range(0, len(days), copy_days)
+        ]
+        if not chunks or len(chunks) > max_chunks:
+            raise RuntimeError("Fixture days exceed the Worker Copy bounds")
+        for chunk_index, chunk in enumerate(chunks):
+            attempt = (
+                generation
+                if len(chunks) == 1
+                else generation * attempt_multiplier + chunk_index
             )
-            jobs.append(
-                {
+            params = {
+                "org_id": row["OrgId"],
+                "snapshot_days": ",".join(chunk),
+                "snapshot_generation": str(generation),
+                "copy_attempt": str(attempt),
+            }
+            for copy in copies:
+                started = time.perf_counter()
+                receipt = client.pipe_run(copy.stem, "copy", params, "append")
+                job_id = receipt.get("job", {}).get("job_id")
+                if not job_id:
+                    raise RuntimeError(f"{copy.stem} returned no Copy receipt")
+                client.wait_for_job(
+                    job_id, backoff_seconds=0.1, maximum_backoff_seconds=0.5
+                )
+                job = {
                     "org_id": row["OrgId"],
                     "pipe": copy.stem,
+                    "copy_attempt": attempt,
+                    "days": len(chunk),
                     "wall_ms": (time.perf_counter() - started) * 1000,
                 }
-            )
-            print(json.dumps(jobs[-1]), flush=True)
+                jobs.append(job)
+                print(json.dumps(job), flush=True)
         manifest = {
             "OrgId": row["OrgId"],
             "SnapshotGeneration": generation,

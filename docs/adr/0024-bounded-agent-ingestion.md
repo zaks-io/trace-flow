@@ -269,3 +269,14 @@ and lookups finish before any rows change. A deterministic fixture with six cate
 33 identities and 100 ms per request completes in two waves, 200 ms, versus six serial
 category waves, 600 ms, with peak concurrency six. This is synthetic scheduling evidence,
 not a measured production latency improvement.
+
+## Delivery acceptance rollout
+
+Deploy the Agent Consumer before Agent Ingest. Its `acceptDeliveries` RPC accepts up to ten validated
+deliveries and returns after registration and queue publication. The original receipt RPCs support
+older Ingest deployments during rollout. Ingest persists the retry manifest before claiming sessions.
+Wrangler preserves secrets omitted from a deployment. After the rollback window for each
+environment, remove `BODY_ENCRYPTION_ROOT_KEY` from the Agent Ingest Worker and confirm with
+`wrangler secret list` from `apps/agent-ingest`. Dev uses the default config. Production uses
+`--env production` and requires owner approval. Keep the Agent Consumer's key for outstanding
+encrypted deliveries.

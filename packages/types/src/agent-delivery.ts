@@ -1,6 +1,8 @@
 import type { EncryptedStoredBodiesPayload } from './storage';
 import type { SentryTraceContext } from './sentry';
 
+export const AGENT_DELIVERY_GROUP_SIZE = 10;
+
 /** Small Queue message pointing at one encrypted, durable analytics chunk in R2. */
 export interface AgentDeliveryReference {
   type: 'agent-delivery';

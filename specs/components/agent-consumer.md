@@ -6,6 +6,13 @@ versioned canonical facts, and publishes bounded snapshots used by `/app/agents`
 Agent analytics is still not production-ready until the gates in
 `docs/guides/agent-conversation-analytics/ROADMAP.md` are complete.
 
+The `AgentIngestion.acceptDeliveries` RPC reuses or stages encrypted R2 objects, registers
+their receipts and sends compact queue references before acknowledging the group to Agent Ingest.
+While a receipt is live, a retry reuses its revision and expiry. Completion removes the
+ciphertext, and the receipt expires on its original deadline. A submission after expiry can
+create a new delivery. If only some members of a group register, each receipt alarm recovers
+its own delivery. Reserved members can reach the queue while other members wait for capacity.
+
 ## What it does
 
 1. Receives `AgentDeliveryReference` messages from `agent-ingest-{env}`.

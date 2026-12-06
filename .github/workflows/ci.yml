@@ -101,6 +101,10 @@ jobs:
               - 'scripts/ci/configure-proxy-tinybird-token*'
               - 'scripts/ci/provision-agent-delivery*'
               - 'scripts/ci/workflow-permissions.test.mjs'
+              - 'scripts/ci/preview*.mjs'
+              - 'scripts/ci/deploy-preview-*.sh'
+              - 'scripts/setup-r2-lifecycle.ts'
+              - 'apps/*/wrangler.*'
               - 'scripts/ci/ubuntu_https_sources.py'
               - 'scripts/ci/ubuntu_https_sources_test.py'
               - '.github/workflows/**'
@@ -225,6 +229,7 @@ jobs:
           bun test \
             scripts/ci/configure-agent-tinybird-tokens.test.mjs \
             scripts/ci/provision-agent-delivery.test.mjs \
+            scripts/ci/preview.test.mjs \
             scripts/ci/tinybird-destructive-diff.test.mjs \
             scripts/ci/verify-tinybird-resources.test.mjs \
             scripts/ci/workflow-permissions.test.mjs

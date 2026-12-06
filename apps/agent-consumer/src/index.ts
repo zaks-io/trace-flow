@@ -1,3 +1,4 @@
+import { acceptAgentDeliveryGroup } from '@trace-flow/utils/agent-delivery-acceptance';
 import { sentryRequestPrivacy } from '@trace-flow/utils/sentry-tracing';
 /**
  * Queue entrypoint for encrypted fact deliveries and published analytics snapshots.
@@ -34,7 +35,11 @@ export { AgentDelivery } from './agent-delivery';
 export { AgentDeliveryCoordinator } from './agent-delivery-coordinator';
 export { SnapshotCapacity } from './snapshot-capacity';
 
-const AGENT_DLQ_NAMES = new Set(['agent-ingest-dlq-dev', 'agent-ingest-dlq-prod']);
+const AGENT_DLQ_NAMES = new Set([
+  'agent-ingest-dlq-dev',
+  'agent-ingest-dlq-preview',
+  'agent-ingest-dlq-prod',
+]);
 const DLQ_PRESERVATION_RETRY_DELAY_SECONDS = 60;
 const DLQ_PRESERVATION_MAX_RETRY_DELAY_SECONDS = 14_400;
 
@@ -164,6 +169,11 @@ class AgentIngestionEntrypoint extends WorkerEntrypoint<AgentConsumerEnv> {
     );
   }
 
+  acceptDeliveries(messages: AgentIngestQueueMessage[]): Promise<boolean> {
+    return acceptAgentDeliveryGroup(this.env, this, messages);
+  }
+
+  // Older Ingest deployments still call the two receipt operations during rolling upgrades.
   async registerDelivery(
     reference: AgentDeliveryStagedReference,
     days: string[],

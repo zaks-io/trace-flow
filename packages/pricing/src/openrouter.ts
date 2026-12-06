@@ -120,3 +120,30 @@ export function findOpenRouterModel(
   }
   return match;
 }
+
+// One publication makes newly discovered models available to every consumer on its first read.
+export const OPENROUTER_CATALOG_KEY = 'catalog:openrouter:v1';
+
+export interface OpenRouterCatalog {
+  updatedAt: number;
+  rates: Record<string, OpenRouterModelRates>;
+}
+
+export function buildOpenRouterCatalog(
+  models: OpenRouterModel[],
+  updatedAt: number,
+): OpenRouterCatalog {
+  const index = indexOpenRouterModels(models);
+  if (!index.size) throw new Error('OpenRouter returned no valid prices');
+  const rates = new Map<string, OpenRouterModelRates>();
+  const bareNames = new Set<string>();
+  for (const [id, entry] of index) {
+    rates.set(id, convertOpenRouterModelRates(entry));
+    bareNames.add(id.slice(id.lastIndexOf('/') + 1));
+  }
+  for (const name of bareNames) {
+    const resolved = findOpenRouterModel(index, name);
+    if (resolved) rates.set(name, convertOpenRouterModelRates(resolved));
+  }
+  return { updatedAt, rates: Object.fromEntries(rates) };
+}

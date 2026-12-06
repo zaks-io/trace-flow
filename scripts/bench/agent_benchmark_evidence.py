@@ -6,7 +6,7 @@ import platform
 import subprocess
 
 
-def provenance(root, project, ch, container):
+def provenance(root, project, ch, container, storage):
     def command(*args):
         return subprocess.check_output(args, cwd=root, text=True).strip()
 
@@ -15,6 +15,7 @@ def provenance(root, project, ch, container):
         + list((root / "pipes").glob("agent_*.pipe"))
         + list((root / "copies").glob("repair_agent_*_snapshots.pipe"))
         + list((root / "datasources").glob("agent_*.datasource"))
+        + [root / "apps/agent-consumer/src/agent-delivery-coordinator-contract.ts"]
     )
     return {
         "measured_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -31,7 +32,17 @@ def provenance(root, project, ch, container):
         "tinybird_cli": command("tb", "--version"),
         "python": platform.python_version(),
         "clickhouse": ch.rows("SELECT version() AS version")[0]["version"],
+        "clickhouse_memory_settings": {
+            row["name"]: row["value"]
+            for row in ch.rows(
+                "SELECT name, value FROM system.server_settings "
+                "WHERE name = 'max_server_memory_usage' UNION ALL "
+                "SELECT name, value FROM system.merge_tree_settings "
+                "WHERE name = 'merge_max_block_size'"
+            )
+        },
         "image": command("docker", "inspect", "--format", "{{.Image}}", container),
+        "database_storage_filesystem": command("findmnt", "-n", "-o", "FSTYPE", "-T", storage),
         "container_memory_bytes": int(
             command(
                 "docker", "inspect", "--format", "{{.HostConfig.Memory}}", container

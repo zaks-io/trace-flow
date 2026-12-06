@@ -7,7 +7,11 @@ import { runAgentSnapshot } from './snapshot-runner';
 import { captureSnapshotException } from './snapshot-diagnostics';
 import { getActiveSpan } from '@sentry/cloudflare';
 
-export const AGENT_SNAPSHOT_QUEUE_NAMES = new Set(['agent-snapshot-dev', 'agent-snapshot-prod']);
+export const AGENT_SNAPSHOT_QUEUE_NAMES = new Set([
+  'agent-snapshot-dev',
+  'agent-snapshot-preview',
+  'agent-snapshot-prod',
+]);
 
 export async function processSnapshotQueue(
   batch: MessageBatch<unknown>,

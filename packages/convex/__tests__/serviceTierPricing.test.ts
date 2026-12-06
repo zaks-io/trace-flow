@@ -43,6 +43,7 @@ describe('service tier pricing storage', () => {
     const t = initConvexTest();
     await t.mutation(internal.billing.modelPricing.upsertInternal, {
       ...pricing,
+      source: 'default',
       serviceTiers: { flex },
     });
     await t.mutation(internal.billing.modelPricing.upsertInternal, {

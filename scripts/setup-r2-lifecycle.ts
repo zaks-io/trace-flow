@@ -11,7 +11,7 @@ if (
   buckets.some(
     (name) =>
       !/^trace-flow-storage-[a-z0-9-]+$/.test(name) &&
-      !/^trace-flow-agent-deliveries-(dev|prod)$/.test(name),
+      !/^trace-flow-agent-deliveries-(dev|prod|preview)$/.test(name),
   )
 ) {
   throw new Error('Expected an explicit Trace Flow storage or agent delivery bucket name');
@@ -40,7 +40,9 @@ for (const bucket of buckets) {
   const agentDeliveryBucket = bucket.startsWith('trace-flow-agent-deliveries-');
   const rules = agentDeliveryBucket
     ? agentDeliveryRetentionRules(current?.rules)
-    : bodyRetentionRules(current?.rules);
+    : bodyRetentionRules(current?.rules, {
+        ensureBodyExpiration: bucket === 'trace-flow-storage-preview',
+      });
   if (!isDeepStrictEqual(current?.rules, rules)) {
     await lifecycle(bucket, JSON.stringify({ rules }));
   }

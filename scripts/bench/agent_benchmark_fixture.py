@@ -230,7 +230,7 @@ def fixture_sql(
     table_map: dict[str, str],
     messages: int,
     end_ms: int,
-    batch_rows: int = 100_000,
+    batch_rows: int = 25_000,
 ) -> Iterator[tuple[str, str]]:
     """Yield (label, SQL) in insertion order; table_map supplies quoted db.table names.
 
@@ -319,7 +319,8 @@ def fixture_sql(
                 f"INSERT INTO {table_map[table]} ({names})\nWITH\n    "
                 + ",\n    ".join(aliases)
                 + f"\nSELECT\n    {select}\n"
-                + f"FROM numbers({counts[table]['base']})\nWHERE {predicate};"
+                + f"FROM numbers({counts[table]['base']})\nWHERE {predicate}\n"
+                + "SETTINGS max_threads = 2, max_insert_threads = 1;"
             )
             for offset in range(0, counts[table]["base"], batch_rows):
                 length = min(batch_rows, counts[table]["base"] - offset)

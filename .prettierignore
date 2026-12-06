@@ -18,3 +18,6 @@ apps/desktop/src-tauri/gen/
 # Stray copies dropped by the skills installer (gitignored, never validated)
 agent/
 skills/ziw-*/
+
+# Generated benchmark evidence and the disposable Tinybird Local database
+scripts/bench/results/

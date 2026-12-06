@@ -105,11 +105,11 @@ deployment {
   }
 
   preview = environment 'Preview' {
-    summary 'Manually dispatched by the repository owner through .github/workflows/preview.yml. Shares non-production data resources'
+    summary 'One slot on fixed domains. The repository owner dispatches a reviewed pull request SHA through .github/workflows/preview.yml.'
     link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/preview.yml 'Preview workflow'
 
     cloudflare = cloud 'Cloudflare' {
-      summary '*.preview.trace-flow.dev custom domains, with workers.dev also enabled on the routed Workers. Data resources and Analytics Engine datasets are the development ones, except a dedicated COLLECTOR_CREDS namespace'
+      summary 'Fixed custom domains. Preview uses its own Worker versions, Durable Objects, queues, buckets, KV namespaces, and Analytics Engine datasets.'
 
       proxy = instanceOf traceflow.proxy {
         title 'trace-flow-proxy-preview'
@@ -146,68 +146,55 @@ deployment {
         title 'trace-flow-agent-ingest-preview'
         summary 'collector.preview.trace-flow.dev'
       }
-      collectorCreds = instanceOf traceflow.collectorCreds {
-        title 'COLLECTOR_CREDS preview namespace'
-        summary 'Dedicated to Preview. The preview workflow checks Agent Ingest binds it and points the branch Convex deployment at it'
-      }
-
-      // Shared with Development: the same physical resources appear here so the view shows them.
-      agentQueue = instanceOf traceflow.agentQueue {
-        title 'agent-ingest-dev (shared)'
-      }
-      agentDlq = instanceOf traceflow.agentDlq {
-        title 'agent-ingest-dlq-dev (shared)'
-      }
-      snapshotQueue = instanceOf traceflow.snapshotQueue {
-        title 'agent-snapshot-dev (shared)'
-      }
       agentConsumer = instanceOf traceflow.agentConsumer {
         #gated
-        title 'trace-flow-agent-consumer-dev (shared)'
-        summary 'Preview deploys the top-level Agent Consumer config'
+        title 'trace-flow-agent-consumer-preview'
+        summary 'Consumes preview deliveries and snapshots; provides the AgentIngestion RPC entry point.'
+      }
+      agentQueue = instanceOf traceflow.agentQueue {
+        title 'agent-ingest-preview'
+      }
+      agentDlq = instanceOf traceflow.agentDlq {
+        title 'agent-ingest-dlq-preview'
+      }
+      snapshotQueue = instanceOf traceflow.snapshotQueue {
+        title 'agent-snapshot-preview'
       }
       storage = instanceOf traceflow.storage {
-        title 'trace-flow-storage-dev (shared)'
+        title 'trace-flow-storage-preview'
       }
       agentDeliveries = instanceOf traceflow.agentDeliveries {
-        title 'trace-flow-agent-deliveries-dev (shared)'
+        title 'trace-flow-agent-deliveries-preview'
       }
       apiKeysKv = instanceOf traceflow.apiKeysKv {
-        title 'API_KEYS dev namespace (shared)'
+        title 'API_KEYS preview namespace'
+      }
+      collectorCreds = instanceOf traceflow.collectorCreds {
+        title 'COLLECTOR_CREDS preview namespace'
       }
       modelPricing = instanceOf traceflow.modelPricing {
-        title 'MODEL_PRICING dev namespace (shared)'
+        title 'MODEL_PRICING preview namespace'
       }
       workersAnalytics = instanceOf traceflow.workersAnalytics {
-        title 'Workers Analytics Engine (shared)'
-        summary 'Datasets trace-flow-proxy-dev and trace-flow-consumer-dev'
+        summary 'Datasets trace-flow-proxy-preview and trace-flow-consumer-preview'
       }
     }
 
     convexCloud = cloud 'Convex' {
       convex = instanceOf traceflow.convex {
-        title 'Branch preview deployment'
-        summary 'Created per branch with convex deploy --preview-create'
+        title 'Preview deployment'
+        summary 'A dedicated deployment serves Convex HTTP actions and MCP Connect on its own .convex.site origin.'
       }
       convexDb = instanceOf traceflow.convexDb {
-        title 'Branch preview database'
+        title 'Preview database'
       }
     }
 
     tinybirdCloud = cloud 'Tinybird' {
       tinybird = instanceOf traceflow.tinybird {
-        title 'trace_flow_dev (shared)'
-        summary 'The preview workflow refuses any other workspace'
+        title 'trace_flow_preview'
+        summary 'The workflow verifies the workspace before deploying the schema or using a token.'
       }
-    }
-
-    // MCP Preview sends OAuth and backend calls to production Connect until Connect has preview
-    // deploys (apps/mcp/wrangler.toml), so its Tinybird tokens are minted for production.
-    cloudflare.mcp -> production.convexCloud.convex 'authorizes and mints tokens through production MCP Connect' {
-      technology 'HTTPS to connect.trace-flow.dev'
-    }
-    cloudflare.mcp -> production.tinybirdCloud.tinybird 'queries with production-minted tokens' {
-      technology 'Tinybird Pipes API'
     }
   }
 
@@ -242,7 +229,6 @@ deployment {
       }
       agentConsumer = instanceOf traceflow.agentConsumer {
         title 'trace-flow-agent-consumer-dev'
-        summary 'Also serves Preview Agent Ingest'
       }
       requestQueue = instanceOf traceflow.requestQueue {
         title 'trace-flow-requests-dev'

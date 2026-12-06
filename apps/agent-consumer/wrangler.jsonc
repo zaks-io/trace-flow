@@ -23,6 +23,7 @@
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
     "SENTRY_ENVIRONMENT": "development",
+    "BODY_ENCRYPTION_KEY_ID": "v1",
     "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
   },
   // CI provisions append-only TINYBIRD_TOKEN, scoped delivery/snapshot tokens, a separate
@@ -94,6 +95,74 @@
   // binds — never the dev catalog. Secrets (TINYBIRD_TOKEN, SENTRY_DSN) are set per-env via
   // `wrangler secret put --env production`, never committed.
   "env": {
+    "preview": {
+      "name": "trace-flow-agent-consumer-preview",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": {
+        "traces": {
+          "enabled": true,
+          "destinations": ["axiom-traces"],
+          "head_sampling_rate": 1,
+        },
+        "logs": {
+          "enabled": true,
+          "destinations": ["axiom-logs"],
+          "head_sampling_rate": 1,
+        },
+      },
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
+      "vars": {
+        "SENTRY_ENVIRONMENT": "preview",
+        "BODY_ENCRYPTION_KEY_ID": "v1",
+        "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
+      },
+      "kv_namespaces": [{ "binding": "MODEL_PRICING" }],
+      "r2_buckets": [
+        { "binding": "AGENT_DELIVERIES", "bucket_name": "trace-flow-agent-deliveries-preview" },
+      ],
+      "durable_objects": {
+        "bindings": [
+          { "name": "AGENT_DEAD_LETTERS", "class_name": "AgentDeadLetters" },
+          { "name": "AGENT_DELIVERY", "class_name": "AgentDelivery" },
+          { "name": "AGENT_DELIVERY_COORDINATOR", "class_name": "AgentDeliveryCoordinator" },
+          { "name": "AGENT_SNAPSHOT_CAPACITY", "class_name": "SnapshotCapacity" },
+        ],
+      },
+      "queues": {
+        "producers": [
+          { "queue": "agent-ingest-preview", "binding": "AGENT_QUEUE" },
+          { "queue": "agent-snapshot-preview", "binding": "AGENT_SNAPSHOT_QUEUE" },
+        ],
+        "consumers": [
+          {
+            "queue": "agent-ingest-preview",
+            "max_batch_size": 100,
+            // Delivery wake-ups are serial per org; see the dev consumer (TRA-449).
+            "max_batch_timeout": 0,
+            "max_concurrency": 6,
+            "max_retries": 5,
+            "dead_letter_queue": "agent-ingest-dlq-preview",
+          },
+          {
+            "queue": "agent-snapshot-preview",
+            "max_batch_size": 1,
+            "max_batch_timeout": 1,
+            "max_concurrency": 2,
+            "max_retries": 100,
+            "retry_delay": 60,
+          },
+          {
+            "queue": "agent-ingest-dlq-preview",
+            "max_batch_size": 10,
+            "max_batch_timeout": 5,
+            "max_concurrency": 2,
+            "max_retries": 100,
+            "retry_delay": 14400,
+          },
+        ],
+      },
+    },
     "production": {
       "name": "trace-flow-agent-consumer",
       "workers_dev": false,
@@ -112,6 +181,7 @@
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": {
         "SENTRY_ENVIRONMENT": "prod",
+        "BODY_ENCRYPTION_KEY_ID": "v1",
         "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
       },
       "kv_namespaces": [{ "binding": "MODEL_PRICING", "id": "45dd0d5e619d44fc831ccab01ed428a4" }],

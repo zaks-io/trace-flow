@@ -1,67 +1,25 @@
 import {
-  convertOpenRouterModelPricing,
-  findOpenRouterModel,
-  indexOpenRouterModels,
-  OPENROUTER_MODELS_URL,
-  OPENROUTER_PRICING_TTL_SECONDS,
+  OPENROUTER_CATALOG_KEY,
+  parseModelPricing,
   type ModelPricing,
-  type OpenRouterModel,
+  type OpenRouterCatalog,
+  type PricingStore,
 } from '@trace-flow/pricing';
 
-interface OpenRouterModelsResponse {
-  data: OpenRouterModel[];
-}
-
-// In-memory cache for the worker lifecycle
-let modelsCache: Map<string, OpenRouterModel> | null = null;
-let cacheTimestamp = 0;
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes in-memory
-
-async function fetchOpenRouterModels(): Promise<Map<string, OpenRouterModel>> {
-  const now = Date.now();
-  if (modelsCache && now - cacheTimestamp < CACHE_TTL_MS) {
-    return modelsCache;
-  }
-
-  const response = await fetch(OPENROUTER_MODELS_URL);
-  if (!response.ok) {
-    throw new Error(`OpenRouter API error: ${response.status}`);
-  }
-
-  const data: OpenRouterModelsResponse = await response.json();
-  modelsCache = indexOpenRouterModels(data.data);
-  cacheTimestamp = now;
-  return modelsCache;
-}
-
-export async function fetchOpenRouterPricing(
-  model: string,
-  kv: KVNamespace,
-  cacheKey?: string,
-): Promise<ModelPricing | null> {
-  try {
-    const models = await fetchOpenRouterModels();
-
-    const orModel = findOpenRouterModel(models, model);
-
-    if (!orModel) {
+/** A queue batch shares one publication across all of its model misses. */
+export function openRouterPricingReader(kv: PricingStore) {
+  let publication: Promise<OpenRouterCatalog | null> | undefined;
+  return async (model: string): Promise<ModelPricing | null> => {
+    publication ??= kv.get<OpenRouterCatalog>(OPENROUTER_CATALOG_KEY, 'json').catch(() => {
+      console.warn('Could not read the OpenRouter fallback price catalog');
       return null;
-    }
-
-    const pricing = convertOpenRouterModelPricing(orModel);
-
-    const key = cacheKey ?? `pricing:openrouter:${model}`;
-    try {
-      await kv.put(key, JSON.stringify(pricing), {
-        expirationTtl: OPENROUTER_PRICING_TTL_SECONDS,
-      });
-    } catch {
-      console.warn('Failed to cache OpenRouter pricing');
-    }
-
-    return pricing;
-  } catch (error) {
-    console.error('Failed to fetch OpenRouter pricing:', error);
-    return null;
-  }
+    });
+    const catalog = await publication;
+    if (!catalog?.rates || !Object.hasOwn(catalog.rates, model)) return null;
+    return parseModelPricing({
+      ...catalog.rates[model],
+      updatedAt: catalog.updatedAt,
+      source: 'openrouter',
+    });
+  };
 }

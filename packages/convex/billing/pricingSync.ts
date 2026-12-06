@@ -1,6 +1,12 @@
 import { internalAction } from '../_generated/server';
-import { OPENROUTER_PRICING_TTL_SECONDS, serializeModelPricing } from '@trace-flow/pricing';
+import {
+  buildOpenRouterCatalog,
+  OPENROUTER_CATALOG_KEY,
+  OPENROUTER_PRICING_TTL_SECONDS,
+  serializeModelPricing,
+} from '@trace-flow/pricing';
 import { v } from 'convex/values';
+import { fetchOpenRouterModels } from './modelPricing';
 import { internal } from '../_generated/api';
 import { cloudflareKvValuesUrl } from '../integrations/cloudflareApi';
 
@@ -10,7 +16,7 @@ interface PricingKvConfig {
 }
 
 interface PricingKvRequest {
-  method: 'PUT' | 'DELETE';
+  method: 'GET' | 'PUT' | 'DELETE';
   body?: string;
   failureLabel: string;
   allowNotFound?: boolean;
@@ -40,13 +46,9 @@ function pricingKvKey(provider: string, model: string): string {
   return `pricing:${provider}:${model}`;
 }
 
-async function requestPricingKv(
-  provider: string,
-  model: string,
-  request: PricingKvRequest,
-): Promise<void> {
+async function requestPricingKv(key: string, request: PricingKvRequest): Promise<Response> {
   const { apiToken, namespaceUrl } = getPricingKvConfig();
-  const url = new URL(`${namespaceUrl}/${encodeURIComponent(pricingKvKey(provider, model))}`);
+  const url = new URL(`${namespaceUrl}/${encodeURIComponent(key)}`);
   if (request.expirationTtl !== undefined) {
     url.searchParams.set('expiration_ttl', String(request.expirationTtl));
   }
@@ -79,6 +81,7 @@ async function requestPricingKv(
     const errorText = await response.text();
     throw new Error(`Failed to ${request.failureLabel}: ${response.status} - ${errorText}`);
   }
+  return response;
 }
 
 export const syncToKV = internalAction({
@@ -112,7 +115,7 @@ export const syncToKV = internalAction({
       });
 
       try {
-        await requestPricingKv(args.provider, args.model, {
+        await requestPricingKv(pricingKvKey(args.provider, args.model), {
           method: 'PUT',
           body: value,
           failureLabel: 'sync pricing to KV',
@@ -143,12 +146,36 @@ export const deleteFromKV = internalAction({
   },
   returns: v.null(),
   handler: async (_ctx, args) => {
-    await requestPricingKv(args.provider, args.model, {
+    await requestPricingKv(pricingKvKey(args.provider, args.model), {
       method: 'DELETE',
       failureLabel: 'delete pricing from KV',
       allowNotFound: true,
     });
 
+    return null;
+  },
+});
+
+export const publishOpenRouterCatalog = internalAction({
+  args: { onlyIfMissing: v.optional(v.boolean()) },
+  returns: v.null(),
+  handler: async (_ctx, { onlyIfMissing }) => {
+    if (onlyIfMissing) {
+      const existing = await requestPricingKv(OPENROUTER_CATALOG_KEY, {
+        method: 'GET',
+        allowNotFound: true,
+        failureLabel: 'check published prices',
+      });
+      await existing.body?.cancel();
+      if (existing.ok) return null;
+    }
+    const value = buildOpenRouterCatalog(await fetchOpenRouterModels(), Date.now());
+    await requestPricingKv(OPENROUTER_CATALOG_KEY, {
+      method: 'PUT',
+      body: JSON.stringify(value),
+      expirationTtl: OPENROUTER_PRICING_TTL_SECONDS,
+      failureLabel: 'publish OpenRouter catalog',
+    });
     return null;
   },
 });

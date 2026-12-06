@@ -118,14 +118,14 @@ The worker is wrapped with Sentry for error monitoring. All unhandled exceptions
 
 ## Bindings
 
-| Binding/Variable           | Type         | Purpose                                   |
-| -------------------------- | ------------ | ----------------------------------------- |
-| `STORAGE`                  | R2 Bucket    | Reads combined body payloads              |
-| `API_KEYS`                 | KV Namespace | Org membership and subscription tier data |
-| `AUTH0_DOMAIN`             | Variable     | Auth0 tenant domain                       |
-| `AUTH0_CLIENT_ID`          | Variable     | Auth0 application client ID               |
-| `BODY_ENCRYPTION_ROOT_KEY` | Secret       | Root key for decrypting stored bodies     |
-| `BODY_ENCRYPTION_KEY_ID`   | Variable     | Current body-encryption write key id      |
+| Binding/Variable           | Type      | Purpose                                  |
+| -------------------------- | --------- | ---------------------------------------- |
+| `STORAGE`                  | R2 Bucket | Reads combined body payloads             |
+| `CONVEX_SITE_URL`          | Variable  | Body authorization and current retention |
+| `AUTH0_DOMAIN`             | Variable  | Auth0 tenant domain                      |
+| `AUTH0_CLIENT_ID`          | Variable  | Auth0 application client ID              |
+| `BODY_ENCRYPTION_ROOT_KEY` | Secret    | Root key for decrypting stored bodies    |
+| `BODY_ENCRYPTION_KEY_ID`   | Variable  | Current body-encryption write key id     |
 
 ## Key Files
 

@@ -2,19 +2,14 @@ import type { Context } from 'hono';
 import { axiomConfigFromEnv, createWorkerLogger, type Logger } from '@trace-flow/logging';
 import { currentSentryTraceContext } from '@trace-flow/utils/sentry-tracing';
 import {
-  MAX_AGENT_ANALYTICS_DAY_BUCKETS,
   BodySizeLimitError,
   readBodyWithLimit,
-  stageAgentDelivery,
-  agentDeliveryRetryKey,
   agentDeliveryCanonicalJson,
   sha256Hex,
-  validateAgentDeliveryStagedReference,
   utf8ByteLength,
 } from '@trace-flow/utils';
+import { AGENT_DELIVERY_GROUP_SIZE } from '@trace-flow/types';
 import type {
-  AgentDeliveryReference,
-  AgentDeliveryStagedReference,
   AgentIngestEnvelope,
   AgentIngestQueueFacts,
   AgentIngestQueueMessage,
@@ -52,53 +47,12 @@ const COLLECTOR_SECRET_HEADER = 'X-Trace-Flow-Collector-Secret';
 /** Hard cap on the request body. */
 const MAX_INGEST_BYTES = 10 * 1024 * 1024;
 
-// Cloudflare Queues limits each sendBatch to 100 messages and 256 KB total. Bound the serialized
-// delivery references by both limits with headroom for the batch's own JSON framing.
-const QUEUE_SEND_BATCH_MAX_MESSAGES = 100;
-const QUEUE_SEND_BATCH_MAX_BYTES = 240 * 1024;
-const DELIVERY_GROUP_SIZE = 10;
 const MAX_LOGGED_IDENTITY_CONFLICTS = 10;
 // The snapshot gate lease is at most five minutes and backpressure drains faster, so one minute
 // avoids hammering a closed gate without stretching the Collector's next attempt.
 const DELIVERY_ADMISSION_RETRY_AFTER_SECONDS = 60;
 
-class DeliveryAdmissionClosedError extends Error {
-  constructor() {
-    super('Agent delivery admission is temporarily unavailable');
-    this.name = 'DeliveryAdmissionClosedError';
-  }
-}
-
-const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-
-/**
- * Group `messages` into `sendBatch`-sized batches that respect BOTH the 100-message and 256 KB-total
- * caps. A single message already fits the per-message limit, so a message larger than the byte budget
- * still ships alone in its own batch rather than being dropped.
- */
-function groupForSendBatch(messages: AgentDeliveryReference[]): AgentDeliveryReference[][] {
-  const groups: AgentDeliveryReference[][] = [];
-  let current: AgentDeliveryReference[] = [];
-  let currentBytes = 0;
-
-  for (const message of messages) {
-    const size = encoder.encode(JSON.stringify(message)).length;
-    const wouldOverflow =
-      current.length > 0 &&
-      (current.length >= QUEUE_SEND_BATCH_MAX_MESSAGES ||
-        currentBytes + size > QUEUE_SEND_BATCH_MAX_BYTES);
-    if (wouldOverflow) {
-      groups.push(current);
-      current = [];
-      currentBytes = 0;
-    }
-    current.push(message);
-    currentBytes += size;
-  }
-  if (current.length > 0) groups.push(current);
-  return groups;
-}
 
 /**
  * Ingest entrypoint for `POST /v1/ingest`. Gate order is deliberate: cheap rejections first, then
@@ -298,11 +252,10 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
     // claim below still drops conflicted sessions and the coordinator re-enforces the gate on
     // registration. Checking first avoids writing ownership claims for a batch that cannot land.
     try {
-      await assertDeliveriesAdmitted(c.env, credential.orgId);
-    } catch (err) {
-      if (err instanceof DeliveryAdmissionClosedError) {
+      if (!(await c.env.AGENT_CONSUMER.canAcceptDeliveries(credential.orgId))) {
         return admissionClosedResponse(c, logger, credential.orgId);
       }
+    } catch (err) {
       logger.error('agent_ingest.delivery_admission_failed', err);
       return c.json({ error: 'enqueue_failed' }, 503);
     }
@@ -369,11 +322,13 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
         : chunkFacts({ ...base, enqueued_at: enqueuedAt }, owned, undefined, true);
 
     try {
-      await publishDeliveryGroups(c.env, messages, enqueuedAt);
-    } catch (err) {
-      if (err instanceof DeliveryAdmissionClosedError) {
-        return admissionClosedResponse(c, logger, credential.orgId);
+      for (let offset = 0; offset < messages.length; offset += AGENT_DELIVERY_GROUP_SIZE) {
+        const group = messages.slice(offset, offset + AGENT_DELIVERY_GROUP_SIZE);
+        const accepted = await c.env.AGENT_CONSUMER.acceptDeliveries(group);
+        if (accepted === false) return admissionClosedResponse(c, logger, credential.orgId);
+        if (accepted !== true) throw new Error('Invalid delivery acceptance response');
       }
+    } catch (err) {
       logger.error('agent_ingest.delivery_publish_failed', err, { messages: messages.length });
       return c.json({ error: 'enqueue_failed' }, 503);
     }
@@ -398,87 +353,6 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
   }
 }
 
-async function publishDeliveryGroups(
-  env: AgentIngestEnv,
-  messages: AgentIngestQueueMessage[],
-  now: number,
-): Promise<void> {
-  for (let offset = 0; offset < messages.length; offset += DELIVERY_GROUP_SIZE) {
-    const messageGroup = messages.slice(offset, offset + DELIVERY_GROUP_SIZE);
-    await assertDeliveriesAdmitted(env, messageGroup[0]!.tenancy.org_id);
-    const days = messageGroup.map(deliveryDays);
-    const staged = await settleAll(
-      messageGroup.map(async (message) => {
-        const key = await agentDeliveryRetryKey(message);
-        const receipt = await reusableDeliveryReceipt(env, key, message.tenancy.org_id, now);
-        if (receipt) return receipt;
-        const reference = await stageAgentDelivery({
-          storage: env.AGENT_DELIVERIES,
-          message,
-          encryption: {
-            rootKeyBase64: env.BODY_ENCRYPTION_ROOT_KEY,
-            keyId: env.BODY_ENCRYPTION_KEY_ID,
-          },
-          now,
-          retryIdentity: true,
-        });
-        // Completion can delete the original body between lookup and conditional staging. The
-        // receipt remains authoritative; discard recreated bytes instead of renewing retention.
-        const registered = await reusableDeliveryReceipt(env, key, message.tenancy.org_id, now);
-        if (
-          registered &&
-          (registered.sha256 !== reference.sha256 ||
-            registered.created_at !== reference.created_at ||
-            registered.expires_at !== reference.expires_at)
-        ) {
-          await env.AGENT_DELIVERIES.delete(key);
-        }
-        return registered ?? reference;
-      }),
-    );
-    const deliveries = await settleAll(
-      staged.map(async (reference, index): Promise<AgentDeliveryReference> => {
-        const revision = await env.AGENT_CONSUMER.registerDelivery(reference, days[index]!);
-        if (revision === null) throw new DeliveryAdmissionClosedError();
-        if (!Number.isSafeInteger(revision) || revision <= 0) {
-          throw new Error('Agent consumer returned an invalid delivery revision');
-        }
-        return { ...reference, delivery_revision: revision };
-      }),
-    );
-
-    // Every delivery in this group is durable and registered before the first Queue write. A failed
-    // send keeps the encrypted objects and registrations available for the recovery sweep.
-    for (const group of groupForSendBatch(deliveries)) {
-      await env.AGENT_QUEUE.sendBatch(group.map((body) => ({ body })));
-    }
-  }
-}
-
-async function reusableDeliveryReceipt(
-  env: AgentIngestEnv,
-  key: string,
-  orgId: string,
-  now: number,
-): Promise<AgentDeliveryStagedReference | null> {
-  const receipt = await env.AGENT_CONSUMER.getDeliveryReceipt(key, orgId);
-  if (
-    receipt &&
-    (validateAgentDeliveryStagedReference(receipt) ||
-      receipt.key !== key ||
-      receipt.org_id !== orgId ||
-      receipt.expires_at <= now)
-  )
-    throw new Error('Agent consumer returned an invalid delivery receipt');
-  return receipt;
-}
-
-async function assertDeliveriesAdmitted(env: AgentIngestEnv, orgId: string): Promise<void> {
-  if (!(await env.AGENT_CONSUMER.canAcceptDeliveries(orgId))) {
-    throw new DeliveryAdmissionClosedError();
-  }
-}
-
 function admissionClosedResponse(
   c: Context<{ Bindings: AgentIngestEnv }>,
   logger: Logger,
@@ -488,39 +362,6 @@ function admissionClosedResponse(
   return c.json({ error: 'enqueue_failed' }, 503, {
     'Retry-After': String(DELIVERY_ADMISSION_RETRY_AFTER_SECONDS),
   });
-}
-
-async function settleAll<T>(promises: Promise<T>[]): Promise<T[]> {
-  const results = await Promise.allSettled(promises);
-  const failures = results.filter(
-    (result): result is PromiseRejectedResult => result.status === 'rejected',
-  );
-  const failure =
-    failures.find((result) => !(result.reason instanceof DeliveryAdmissionClosedError)) ??
-    failures[0];
-  if (failure) throw failure.reason;
-  return results.map((result) => {
-    if (result.status !== 'fulfilled') throw new Error('Unreachable rejected delivery operation');
-    return result.value;
-  });
-}
-
-function deliveryDays(message: AgentIngestQueueMessage): string[] {
-  const timestamps = [
-    ...message.facts.messages.map((fact) => fact.event_at),
-    ...message.facts.tool_events.map((fact) => fact.event_at),
-    ...message.facts.file_events.map((fact) => fact.event_at),
-    ...message.facts.capability_snapshots.map((fact) => fact.event_at),
-    ...message.facts.pull_request_links.map((fact) => fact.event_at),
-    ...(message.facts.review_unit_attributions ?? []).map((fact) => fact.decided_at),
-  ];
-  const days = [
-    ...new Set(timestamps.map((timestamp) => new Date(timestamp).toISOString().slice(0, 10))),
-  ].sort();
-  if (days.length === 0 || days.length > MAX_AGENT_ANALYTICS_DAY_BUCKETS) {
-    throw new Error('Agent delivery has an invalid retention-day set');
-  }
-  return days;
 }
 
 /** True when the request declares a gzip body (case-insensitive; the Collector sends exactly `gzip`). */

@@ -27,12 +27,14 @@ export function registerWorkerAuthorizationRoutes(app: HonoWithConvex<ActionCtx>
     ) {
       return c.json({ error: 'Invalid request' }, 400);
     }
-    const authorized = await c.env.runQuery(internal.bodyAccess.authorizeSubject, {
+    const retentionDays = await c.env.runQuery(internal.bodyAccess.authorizeSubject, {
       sub: body.sub,
       userId: body.userId as Id<'users'>,
       orgId: body.orgId as Id<'organizations'>,
     });
-    return c.json({ authorized });
+    return c.json(
+      retentionDays === null ? { authorized: false } : { authorized: true, retentionDays },
+    );
   });
 
   app.post('/worker/authorize-api-key', async (c) => {

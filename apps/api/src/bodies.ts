@@ -1,10 +1,8 @@
 import {
-  RETENTION_DAYS,
   buildStoredBodyKey,
   isEncryptedStoredBodiesPayload,
   type BodyEncryptionConfig,
   type StoredBodiesPayload,
-  type SubscriptionTier,
 } from '@trace-flow/types';
 import type { Logger } from '@trace-flow/logging';
 import { decryptStoredBodyPayload } from '@trace-flow/utils';
@@ -20,12 +18,8 @@ function isStoredBodiesRecord(value: unknown): value is {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function resolveVisibilityWindowDays(tier?: SubscriptionTier): number {
-  return RETENTION_DAYS[tier ?? 'hobby'];
-}
-
-export function isBodyVisible(uploaded: Date, tier?: SubscriptionTier, now = Date.now()): boolean {
-  return uploaded.getTime() + resolveVisibilityWindowDays(tier) * MS_PER_DAY > now;
+export function isBodyVisible(uploaded: Date, retentionDays: number, now = Date.now()): boolean {
+  return uploaded.getTime() + retentionDays * MS_PER_DAY > now;
 }
 
 function parseStoredBodiesRecord(parsed: unknown, logger: Logger): StoredBodiesPayload {

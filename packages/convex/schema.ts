@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 import { apiKeyPermissionValidator } from './apiKeyPermissions';
+import { orgDeletionFields } from './admin/orgDeletionState';
 import { modelPricingFields } from './billing/pricingSchema';
 import {
   sandboxBackupHandle,
@@ -37,6 +38,8 @@ export default defineSchema({
   })
     .index('by_owner_id', ['ownerId'])
     .index('by_stripe_customer_id', ['stripeCustomerId']),
+
+  orgDeletions: defineTable(orgDeletionFields).index('by_org', ['orgId']),
 
   subscriptions: defineTable({
     orgId: v.id('organizations'),

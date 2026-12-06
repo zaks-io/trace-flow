@@ -3,12 +3,7 @@ import { buildStoredBodyKey } from '@trace-flow/types';
 import type { Logger } from '@trace-flow/logging';
 import { encryptStoredBodyPayload } from '@trace-flow/utils';
 import { captureException } from '@sentry/cloudflare';
-import {
-  getStoredBodies,
-  isBodyVisible,
-  parseStoredBodiesPayload,
-  resolveVisibilityWindowDays,
-} from '../bodies';
+import { getStoredBodies, isBodyVisible, parseStoredBodiesPayload } from '../bodies';
 
 vi.mock('@sentry/cloudflare', () => ({ captureException: vi.fn() }));
 
@@ -92,19 +87,17 @@ describe('bodies helpers', () => {
   });
 
   it('uses current-tier visibility windows', () => {
-    expect(resolveVisibilityWindowDays('hobby')).toBe(7);
-    expect(resolveVisibilityWindowDays('pro')).toBe(30);
     expect(
       isBodyVisible(
         new Date('2026-03-01T00:00:00.000Z'),
-        'hobby',
+        7,
         Date.parse('2026-03-05T00:00:00.000Z'),
       ),
     ).toBe(true);
     expect(
       isBodyVisible(
         new Date('2026-03-01T00:00:00.000Z'),
-        'hobby',
+        7,
         Date.parse('2026-03-10T00:00:00.000Z'),
       ),
     ).toBe(false);
@@ -112,7 +105,7 @@ describe('bodies helpers', () => {
     expect(
       isBodyVisible(
         new Date('2026-03-01T00:00:00.000Z'),
-        'hobby',
+        7,
         Date.parse('2026-03-08T00:00:00.000Z'),
       ),
     ).toBe(false);
@@ -120,7 +113,7 @@ describe('bodies helpers', () => {
     expect(
       isBodyVisible(
         new Date('2026-03-01T00:00:00.000Z'),
-        'hobby',
+        7,
         Date.parse('2026-03-08T00:00:00.000Z') - 1,
       ),
     ).toBe(true);
@@ -287,37 +280,29 @@ describe('bodies helpers', () => {
     expect(storage.get).toHaveBeenCalledWith('bodies/req_123');
   });
 
-  describe('resolveVisibilityWindowDays', () => {
-    it('returns 7 for hobby, 30 for pro, 7 for undefined', () => {
-      expect(resolveVisibilityWindowDays('hobby')).toBe(7);
-      expect(resolveVisibilityWindowDays('pro')).toBe(30);
-      expect(resolveVisibilityWindowDays(undefined)).toBe(7);
-    });
-  });
-
   describe('isBodyVisible (immediate hobby retention, post-downgrade access)', () => {
     it('body uploaded 5 days ago with hobby tier: visible', () => {
       const now = Date.parse('2026-03-10T00:00:00.000Z');
       const uploaded = new Date(now - 5 * 86_400_000);
-      expect(isBodyVisible(uploaded, 'hobby', now)).toBe(true);
+      expect(isBodyVisible(uploaded, 7, now)).toBe(true);
     });
 
     it('body uploaded 10 days ago with hobby tier: not visible', () => {
       const now = Date.parse('2026-03-10T00:00:00.000Z');
       const uploaded = new Date(now - 10 * 86_400_000);
-      expect(isBodyVisible(uploaded, 'hobby', now)).toBe(false);
+      expect(isBodyVisible(uploaded, 7, now)).toBe(false);
     });
 
     it('body uploaded 10 days ago with pro tier: visible', () => {
       const now = Date.parse('2026-03-10T00:00:00.000Z');
       const uploaded = new Date(now - 10 * 86_400_000);
-      expect(isBodyVisible(uploaded, 'pro', now)).toBe(true);
+      expect(isBodyVisible(uploaded, 30, now)).toBe(true);
     });
 
     it('body uploaded 35 days ago with pro tier: not visible', () => {
       const now = Date.parse('2026-03-10T00:00:00.000Z');
       const uploaded = new Date(now - 35 * 86_400_000);
-      expect(isBodyVisible(uploaded, 'pro', now)).toBe(false);
+      expect(isBodyVisible(uploaded, 30, now)).toBe(false);
     });
   });
 });

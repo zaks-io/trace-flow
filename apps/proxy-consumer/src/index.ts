@@ -41,7 +41,7 @@ import {
   TRACE_FLOW,
 } from '@trace-flow/otel-conventions';
 import { getPricing, TYPESAFE_JEV_PRICING, type ModelPricing } from '@trace-flow/pricing';
-import { fetchOpenRouterPricing } from './openrouter-pricing';
+import { openRouterPricingReader } from './openrouter-pricing';
 import {
   ByteBudget,
   ENVELOPE_BYTES_IN_FLIGHT,
@@ -189,6 +189,7 @@ function writeTraceBatcherHealthMetric(
 async function getPricingForMessage(
   data: QueueMessage,
   kv: KVNamespace,
+  fallback: ReturnType<typeof openRouterPricingReader>,
 ): Promise<ModelPricing | null> {
   const provider = data.request.provider;
   const model = data.responseMetadata?.model ?? data.request.model;
@@ -202,16 +203,8 @@ async function getPricingForMessage(
     return model === TYPESAFE_JEV_PRICING.model ? TYPESAFE_JEV_PRICING : null;
   }
 
-  // For OpenRouter, the model ID is already in OpenRouter format
-  if (provider === 'openrouter') {
-    return fetchOpenRouterPricing(model, kv);
-  }
-
-  // Fallback: fetch pricing from OpenRouter for any provider.
-  // OpenRouter model IDs are "{provider}/{model}" (e.g., "google/gemini-2.5-pro").
-  // Cache under the original provider key so future KV lookups hit directly.
-  const cacheKey = `pricing:${provider}:${model}`;
-  return fetchOpenRouterPricing(`${provider}/${model}`, kv, cacheKey);
+  const catalogModel = provider === 'openrouter' ? model : `${provider}/${model}`;
+  return fallback(catalogModel);
 }
 
 interface ResolvedQueueItem {
@@ -277,13 +270,17 @@ function isQueueMessageUnion(value: unknown): value is QueueMessageUnion {
 async function buildDeliveryTraces(
   payload: TraceDeliveryPayload,
   env: Env,
+  fallback = openRouterPricingReader(env.MODEL_PRICING),
 ): Promise<TinybirdTrace[]> {
   const apiKey = await normalizeAnalyticsKey(payload.apiKey);
   if (payload.type === 'otlp') {
     const traces = payload.traces.map((trace) => ({ ...trace, ApiKey: apiKey }));
     return payload.importedExecution ? priceImportedTraces(traces, env.MODEL_PRICING) : traces;
   }
-  return buildSpans({ ...payload, apiKey }, await getPricingForMessage(payload, env.MODEL_PRICING));
+  return buildSpans(
+    { ...payload, apiKey },
+    await getPricingForMessage(payload, env.MODEL_PRICING, fallback),
+  );
 }
 
 function importedMetadata(
@@ -394,6 +391,7 @@ async function preserveDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): 
 }
 
 async function processQueueBatch(batch: MessageBatch<QueueMessageUnion>, env: Env): Promise<void> {
+  const fallback = openRouterPricingReader(env.MODEL_PRICING);
   const numShards = getNumShards(env);
   const logger = createLogger({
     service: 'proxy-consumer',
@@ -427,7 +425,7 @@ async function processQueueBatch(batch: MessageBatch<QueueMessageUnion>, env: En
   const processMessage = async ({ message, resolved }: ResolvedMessage): Promise<void> => {
     try {
       await copyDeliveryBody(resolved, env);
-      const traces = await buildDeliveryTraces(resolved.payload, env);
+      const traces = await buildDeliveryTraces(resolved.payload, env, fallback);
       // Keep pre-cutover queue retries on the shard that owns their message ledger.
       const shardId = calculateShardId(traceShardKey(resolved.payload), numShards);
 

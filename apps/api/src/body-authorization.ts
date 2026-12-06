@@ -1,7 +1,8 @@
 import { internalTraceHeaders } from '@trace-flow/utils/sentry-tracing';
+import { RETENTION_DAYS } from '@trace-flow/types';
 import type { VerifiedBodyAccessToken } from './body-access-token';
 
-export type BodyAuthorizationResult = 'authorized' | 'denied' | 'unavailable';
+export type BodyAuthorizationResult = { retentionDays: number } | 'denied' | 'unavailable';
 
 export async function authorizeBodyAccess(
   env: { CONVEX_SITE_URL: string; BODY_ACCESS_JWT_SECRET: string },
@@ -23,7 +24,14 @@ export async function authorizeBodyAccess(
     if (!response.ok) return 'unavailable';
     const body: unknown = await response.json();
     if (!body || typeof body !== 'object' || !('authorized' in body)) return 'unavailable';
-    if (body.authorized === true) return 'authorized';
+    if (
+      body.authorized === true &&
+      'retentionDays' in body &&
+      typeof body.retentionDays === 'number' &&
+      Object.values<number>(RETENTION_DAYS).includes(body.retentionDays)
+    ) {
+      return { retentionDays: body.retentionDays };
+    }
     if (body.authorized === false) return 'denied';
     return 'unavailable';
   } catch {

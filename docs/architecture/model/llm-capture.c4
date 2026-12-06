@@ -114,7 +114,7 @@ model {
       }
 
       pricing = component 'Pricing resolver' {
-        summary 'Exact then dated-model lookup in MODEL_PRICING; on a miss, prices from the OpenRouter catalog and caches the rate for 24 hours'
+        summary 'Exact then dated-model lookup in MODEL_PRICING; on a miss, reads the published OpenRouter catalog'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/openrouter-pricing.ts 'Source'
       }
 
@@ -183,10 +183,10 @@ model {
     }
 
     modelPricing = keyValue 'MODEL_PRICING' {
-      summary 'pricing:{provider}:{model} rates published by Convex and cached by consumers on a miss'
+      summary 'pricing:{provider}:{model} rates and the OpenRouter fallback catalog published by Convex'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/pricing/src/pricing.ts 'Reader'
       metadata {
-        keyFormats ['pricing:{provider}:{model}']
+        keyFormats ['pricing:{provider}:{model}', 'catalog:openrouter:v1']
       }
     }
 
@@ -255,8 +255,8 @@ model {
   traceflow.requestQueue -[async]-> traceflow.requestDlq 'dead-letters after five failed deliveries'
   traceflow.requestDlq -[async]-> traceflow.proxyConsumer.queueRouter 'delivers dead letters for preservation'
   traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads envelopes, writes bodies/{requestId}, deletes envelopes'
-  traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads and caches model prices'
-  traceflow.proxyConsumer.pricing -> providers.openrouter 'fetches the models catalog on a pricing miss' {
+  traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads published model prices'
+  traceflow.convex.kvSync -> providers.openrouter 'refreshes the fallback catalog every five minutes' {
     technology 'HTTPS'
   }
   traceflow.proxyConsumer.tinybirdWriter -> traceflow.tinybird.spans 'inserts span rows' {
@@ -273,7 +273,7 @@ model {
   traceflow.convex.kvSync -> traceflow.apiKeysKv 'writes and deletes sub:{orgId} snapshots' {
     technology 'Cloudflare KV REST API'
   }
-  traceflow.convex.kvSync -> traceflow.modelPricing 'writes pricing:{provider}:{model}' {
+  traceflow.convex.kvSync -> traceflow.modelPricing 'publishes model rates and the OpenRouter catalog' {
     technology 'Cloudflare KV REST API'
   }
 

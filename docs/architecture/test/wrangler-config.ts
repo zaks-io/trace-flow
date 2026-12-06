@@ -5,6 +5,14 @@ import { parse as parseToml } from 'smol-toml';
 import { repoRoot, workspaceDirectories } from './source-scan';
 
 interface WorkerSection {
+  name?: string;
+  services?: { binding: string; service: string; entrypoint?: string }[];
+  r2_buckets?: { bucket_name: string }[];
+  kv_namespaces?: { binding: string; id?: string }[];
+  queues?: {
+    producers?: { queue: string }[];
+    consumers?: { queue: string; dead_letter_queue?: string }[];
+  };
   main?: string;
   durable_objects?: { bindings?: { class_name: string; script_name?: string }[] };
 }
@@ -61,4 +69,18 @@ export function durableObjectBindings(): DurableObjectBinding[] {
       bindings.map((binding) => [`${binding.entry}#${binding.className}`, binding]),
     ).values(),
   ];
+}
+
+export type WorkerEnvironment = 'development' | 'preview' | 'production';
+
+export function runtimeWorkerConfigs(environment: WorkerEnvironment) {
+  return workspaceDirectories().flatMap((directory) => {
+    const name = configNames.find((file) => existsSync(join(repoRoot, directory, file)));
+    if (!name) return [];
+    const config = readConfig(join(repoRoot, directory, name));
+    const section =
+      config.env?.[environment] ?? (environment === 'development' ? config : undefined);
+    if (!section?.name) throw new Error(`Missing ${environment} Worker in ${directory}/${name}`);
+    return [{ directory, name: section.name, section }];
+  });
 }

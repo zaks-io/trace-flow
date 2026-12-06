@@ -53,13 +53,13 @@ model {
       }
 
       bodyAccess = component 'Body access' {
-        summary 'Issues request-scoped Body Access Tokens and rechecks their subject for the Raw API'
+        summary 'Issues request-scoped Body Access Tokens. Each Raw API read rechecks the subject and reads its current plan in one query'
         technology 'Convex actions, JWT'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/bodyAccess.ts 'Source'
       }
 
       kvSync = component 'Cloudflare KV sync' {
-        summary 'Publishes sub:<orgId> subscription snapshots, collector:<hash> credential records and pricing:<provider>:<model> prices to Workers KV'
+        summary 'Publishes sub:<orgId> subscription snapshots, collector:<hash> credential records and model prices to Workers KV. Publishes an OpenRouter fallback catalog every five minutes'
         technology 'Cloudflare KV REST API'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/cloudflare.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/pricingSync.ts 'Pricing sync'
@@ -127,7 +127,9 @@ model {
       }
 
       erasure = component 'Organization deletion' {
-        summary 'Admin action, also run 30 days after a subscription is canceled. Asks Agent Ingest to erase agent data, deletes the organization\'s trace rows in Tinybird and its Convex records, cancels the Stripe subscription, erases Analyst conversations once no running answer can write to them, then marks the organization deleted'
+        summary 'Runs on admin request or 30 days after a subscription is canceled. Convex records progress after Agent Ingest drains, Tinybird erases trace rows, Convex sweeps records, Stripe confirms cancellation when a subscription ID is recorded, and the Analyst write window closes and conversations are erased. An interrupted attempt resumes from the pending step'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/orgDeletion.ts 'Deletion workflow'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/__tests__/admin.deleteOrgData.test.ts 'Deletion and retry contracts'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/admin.ts 'Admin action'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentIngestionErasure.ts 'Agent Ingest call'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/analystErasure.ts 'Analyst erasure'
@@ -153,7 +155,7 @@ model {
       apiKeys -> readGrants 'erases a removed key\'s trace rows now and again an hour later'
       identity -> notifications 'sends invitation and signup emails'
       costAlerts -> notifications 'sends alert emails'
-      erasure -> readGrants 'deletes the organization\'s trace rows from Tinybird'
+      erasure -> readGrants 'deletes the organization\'s trace rows from Tinybird before removing API keys'
       waitlist -> notifications 'sends confirmation, admin and invitation emails'
     }
   }

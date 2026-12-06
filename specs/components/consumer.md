@@ -80,21 +80,19 @@ The consumer calculates costs for each request using pricing data from KV:
 
 1. Looks up pricing by `pricing:{provider}:{model}` key
 2. Falls back to model prefix match (strips date suffix like `-20250929`)
-3. For OpenRouter, auto-fetches pricing from their API if not in KV
+3. Checks the published OpenRouter catalog on a miss, except for direct TypeSafe requests
 4. Calculates cost breakdown (input, output, cache, reasoning)
 
 Costs are stored in microdollars (1/1,000,000 of a dollar) for precision, then converted to dollar strings in span attributes.
 
 ## OpenRouter Pricing Fallback
 
-When processing OpenRouter requests with unknown models, the consumer fetches pricing directly from the OpenRouter API:
-
-1. Calls `https://openrouter.ai/api/v1/models`
-2. Caches result in memory for 5 minutes
-3. Stores fetched pricing in KV with 1-year TTL
-4. Returns null if model not found (request proceeds without cost data)
-
-This auto-discovery means new models work without manual pricing updates.
+Convex publishes the validated OpenRouter catalog to `catalog:openrouter:v1` every five minutes.
+The Proxy Consumer reads the catalog on an exact and family price miss. Qualified IDs, canonical slugs
+and unique bare names resolve on the first request after publication. Unknown or ambiguous names
+remain unpriced. If the catalog read fails, the batch still stages its spans with unknown fallback
+prices. The next batch reads KV again. The last successful publication expires after 24 hours. Direct TypeSafe requests
+use the official TypeSafe rate. Agent Consumer uses first-party model rates for agent authoring cost.
 
 ## Tinybird Integration
 
@@ -138,5 +136,5 @@ Common failure scenarios:
 - `apps/proxy-consumer/src/traces.ts` - OpenTelemetry trace construction
 - `apps/proxy-consumer/src/sharding.ts` - Consistent hashing for shards
 - `apps/proxy-consumer/src/pricing.ts` - Cost calculation logic
-- `apps/proxy-consumer/src/openrouter-pricing.ts` - OpenRouter API fallback
+- `apps/proxy-consumer/src/openrouter-pricing.ts` - Published OpenRouter catalog reader
 - `apps/proxy-consumer/src/tinybird.ts` - Tinybird API client with retry

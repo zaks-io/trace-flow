@@ -1,12 +1,20 @@
-export function bodyRetentionRules(rules) {
+export function bodyRetentionRules(rules, { ensureBodyExpiration = false } = {}) {
   if (!Array.isArray(rules)) throw new Error('R2 lifecycle response is missing rules');
   const next = structuredClone(rules);
-  const managed = next.find((rule) => rule.id === 'auto-expire-30d');
+  let managed = next.find((rule) => rule.id === 'auto-expire-30d');
+  if (ensureBodyExpiration && !managed) {
+    managed = { id: 'auto-expire-30d', conditions: { prefix: 'bodies/' } };
+    next.push(managed);
+  }
   if (managed) {
     if (!['', 'bodies/'].includes(managed.conditions?.prefix)) {
       throw new Error('Unexpected scope for the managed body retention rule');
     }
     managed.conditions = { ...managed.conditions, prefix: 'bodies/' };
+    if (ensureBodyExpiration) {
+      managed.enabled = true;
+      managed.deleteObjectsTransition = { condition: { type: 'Age', maxAge: 30 * 86_400 } };
+    }
   }
   for (const rule of next) {
     if (rule.actions) throw new Error(`Unsupported legacy lifecycle actions: ${rule.id}`);

@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OPENROUTER_MODELS_URL, OPENROUTER_PRICING_TTL_SECONDS } from '@trace-flow/pricing';
+import {
+  OPENROUTER_CATALOG_KEY,
+  OPENROUTER_MODELS_URL,
+  OPENROUTER_PRICING_TTL_SECONDS,
+} from '@trace-flow/pricing';
 import { internal } from '../_generated/api';
 import { initConvexTest } from './convexTest.setup';
 
@@ -62,6 +66,58 @@ describe('OpenRouter catalog refresh', () => {
         source: 'openrouter',
       });
     }
+  });
+
+  it('publishes fallback prices in one write and preserves them on an empty refresh', async () => {
+    const t = initConvexTest();
+    await t.action(internal.billing.pricingSync.publishOpenRouterCatalog, {});
+    const writes = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(writes).toHaveLength(1);
+    expect(decodeURIComponent(String(writes[0]![0]))).toContain(OPENROUTER_CATALOG_KEY);
+    expect(JSON.parse(String(writes[0]![1]?.body)).rates['jev-latest']).toMatchObject({
+      promptCostPerMillion: 42_000,
+      completionCostPerMillion: 0,
+    });
+    vi.mocked(fetch)
+      .mockClear()
+      .mockResolvedValueOnce(Response.json({ data: [] }));
+    await expect(
+      t.action(internal.billing.pricingSync.publishOpenRouterCatalog, {}),
+    ).rejects.toThrow('no valid prices');
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+  });
+
+  it('can deploy readers during an upstream outage when a prior publication exists', async () => {
+    const t = initConvexTest();
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ updatedAt: 123, rates: {} }));
+    await t.action(internal.billing.pricingSync.publishOpenRouterCatalog, { onlyIfMissing: true });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetch).mock.calls[0]![1]?.method).toBe('GET');
+  });
+
+  it('preserves manual native rates when an importer attempts a concurrent replacement', async () => {
+    const t = initConvexTest();
+    const pricing = {
+      provider: 'openai',
+      model: 'manual',
+      promptCostPerMillion: 42,
+      completionCostPerMillion: 0,
+    };
+    await t.mutation(internal.billing.modelPricing.upsertInternal, {
+      ...pricing,
+      source: 'manual',
+    });
+    await t.mutation(internal.billing.modelPricing.upsertInternal, {
+      ...pricing,
+      promptCostPerMillion: 1,
+      source: 'models.dev',
+    });
+    expect(
+      await t.query(internal.billing.modelPricing.getInternal, {
+        provider: pricing.provider,
+        model: pricing.model,
+      }),
+    ).toMatchObject({ ...pricing, source: 'manual' });
   });
 
   it('preserves a manual override during refresh', async () => {

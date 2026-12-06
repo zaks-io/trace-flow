@@ -23,9 +23,24 @@ LIFETIME = FILE_ATTENTION | {
     "agent_review_unit_costs",
 }
 EXTRAS = {"agent_priced_usage", "agent_priced_coverage"} | SIGNALS
+CANDIDATES = (
+    "agent_usage_summary",
+    "agent_usage_breakdown",
+    "agent_usage_timeseries",
+    "agent_priced_coverage",
+    "agent_repo_directory",
+    "agent_context_health",
+    "agent_failure_leaderboard",
+    "agent_tool_period_delta",
+    "agent_notable_changes",
+)
 START = "start_dt"
 END = "end_dt"
 RETENTION = "now() - toIntervalDay({{ Int32(retention_days, 7) }})"
+OLDEST_DAY = (
+    "if(toMonth(today()) = 2 AND toDayOfMonth(today()) = 29, "
+    "toDate(concat(toString(toYear(today()) - 1), '-03-01')), addYears(today(), -1))"
+)
 
 
 def endpoint_inventory(root: Path) -> list[str]:
@@ -66,14 +81,27 @@ def retained_start(text: str) -> str:
 
 
 def copy_sql(
-    copy: Path, lower: str, bounds: str, extra: str = "", end_day: str | None = None
+    copy: Path,
+    lower: str,
+    bounds: str,
+    extra: str = "",
+    end_day: str | None = None,
+    shadow: bool = False,
 ) -> str:
     sql = copy.read_text().split("SQL >", 1)[1].split("\nTYPE COPY", 1)[0]
     sql = re.sub(r"\s+SETTINGS max_threads = 1\s*$", "", sql)
     end_day = end_day or f"toDate({END} - toIntervalMillisecond(1))"
+    start_day = f"toDate({lower})"
+    if shadow:
+        start_day = f"greatest({start_day}, {OLDEST_DAY})"
+        end_day = f"least({end_day}, today())"
+        sql = sql.replace("{{ String(org_id) }}", "{{ String(org_id, '') }}")
+    day_parameter = "IN {{ Array(snapshot_days, 'Date') }}"
+    if day_parameter not in sql:
+        raise ValueError(f"Missing snapshot day predicate in {copy.name}")
     sql = sql.replace(
-        "IN {{ Array(snapshot_days, 'Date') }}",
-        f">= toDate({lower})\n      AND toDate(EventAt) <= {end_day}{extra}",
+        day_parameter,
+        f">= {start_day}\n      AND toDate(EventAt) <= {end_day}{extra}",
     )
     sql = sql.replace("    SELECT", bounds + "    SELECT", 1)
     return sql.replace("{{ UInt64(snapshot_generation) }}", "toUInt64(1)").replace(
@@ -119,14 +147,19 @@ def activity_node(signal: bool, lower: str, bounds: str) -> str:
     )
 
 
-def write_variants(root: Path, project: Path, endpoints: list[str]) -> None:
-    if project.resolve().is_relative_to((root / "scripts/bench").resolve()):
-        raise ValueError("Benchmark resources must be generated outside scripts/bench")
-    (project / "pipes").mkdir(parents=True, exist_ok=True)
+def snapshot_copies(root: Path) -> dict[str, Path]:
     copies = {}
     for copy in sorted((root / "copies").glob("repair_agent_*_snapshots.pipe")):
         target = re.search(r"^TARGET_DATASOURCE (\w+)$", copy.read_text(), re.M)[1]
         copies[target.removesuffix("_snapshots") + "_published"] = copy
+    return copies
+
+
+def write_variants(root: Path, project: Path, endpoints: list[str]) -> None:
+    if project.resolve().is_relative_to(root.resolve()):
+        raise ValueError("Benchmark resources must be generated outside the repository")
+    (project / "pipes").mkdir(parents=True, exist_ok=True)
+    copies = snapshot_copies(root)
     for endpoint in endpoints:
         original = (root / f"pipes/{endpoint}.pipe").read_text()
         for kind in ("direct", "two_stage") if endpoint in LIFETIME else ("direct",):
@@ -135,6 +168,14 @@ def write_variants(root: Path, project: Path, endpoints: list[str]) -> None:
             lower = retained_start(original)
             bounds = normalized_bounds(original) if "_published" in original else ""
             prefix = f"bench_{kind}_{endpoint}"
+            shadow = endpoint in CANDIDATES
+            if shadow:
+                text = (
+                    f"DESCRIPTION >\n    Bounded canonical-fact shadow of {endpoint}.\n\n"
+                    + text[text.index("NODE "):]
+                )
+            # The current directory filters the latest observation after grouping all days.
+            end_day = "today()" if endpoint == "agent_repo_directory" else None
             for published, copy in copies.items():
                 if not re.search(rf"\b{published}\b", original):
                     continue
@@ -162,7 +203,7 @@ def write_variants(root: Path, project: Path, endpoints: list[str]) -> None:
                 else:
                     (project / f"pipes/{name}.pipe").write_text(
                         "NODE direct\nSQL >"
-                        + copy_sql(copy, lower, bounds, extra)
+                        + copy_sql(copy, lower, bounds, extra, end_day, shadow)
                         + "\n"
                     )
                 text = re.sub(rf"\b{published}\b", name, text)

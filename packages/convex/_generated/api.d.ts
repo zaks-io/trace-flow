@@ -25,30 +25,59 @@ export declare const api: {
       deleteOrgData: FunctionReference<
         "action",
         "public",
-        { orgId: Id<"organizations"> },
-        {
-          analystErasureAt: null | number;
-          convexDeleted: {
-            addonPurchases: number;
-            agentSessionOwners: number;
-            alerts: number;
-            analystUsage: number;
-            apiKeys: number;
-            collectorCredentials: number;
-            invites: number;
-            mcpRefreshTokens: number;
-            mcpSessions: number;
-            membersRemoved: number;
-            usage: number;
-          };
-          stripeCanceled: boolean;
-          tinybirdResults:
-            | { deleted: false; reason: string }
-            | {
-                deleted: true;
-                results: Record<string, { error?: string; success: boolean }>;
-              };
-        }
+        { orgId: Id<"organizations">; reportProgress?: boolean },
+        | {
+            convexDeleted: {
+              addonPurchases: number;
+              agentSessionOwners: number;
+              alerts: number;
+              analystUsage: number;
+              apiKeys: number;
+              collectorCredentials: number;
+              invites: number;
+              mcpRefreshTokens: number;
+              mcpSessions: number;
+              membersRemoved: number;
+              usage: number;
+            };
+            failed: boolean;
+            leaseExpiresAt?: number;
+            nextRunAt?: number;
+            orgName: string;
+            step:
+              | "agentIngestion"
+              | "tinybird"
+              | "convexRecords"
+              | "billing"
+              | "analyst"
+              | "finalSweep"
+              | "complete";
+            stripe: "pending" | "canceled" | "no_subscription" | "unknown";
+            tinybirdDatasources?: Array<string>;
+          }
+        | {
+            analystErasureAt: null | number;
+            convexDeleted: {
+              addonPurchases: number;
+              agentSessionOwners: number;
+              alerts: number;
+              analystUsage: number;
+              apiKeys: number;
+              collectorCredentials: number;
+              invites: number;
+              mcpRefreshTokens: number;
+              mcpSessions: number;
+              membersRemoved: number;
+              usage: number;
+            };
+            stripeCanceled: boolean;
+            tinybirdResults:
+              | { deleted: false; reason: string }
+              | {
+                  deleted: true;
+                  results: Record<string, { success: boolean }>;
+                };
+          }
       >;
       forceActivateAndVerify: FunctionReference<
         "action",
@@ -101,6 +130,40 @@ export declare const api: {
             tier: "hobby" | "pro";
           };
         }>
+      >;
+      orgDeletionStatus: FunctionReference<
+        "query",
+        "public",
+        { orgId: Id<"organizations"> },
+        null | {
+          convexDeleted: {
+            addonPurchases: number;
+            agentSessionOwners: number;
+            alerts: number;
+            analystUsage: number;
+            apiKeys: number;
+            collectorCredentials: number;
+            invites: number;
+            mcpRefreshTokens: number;
+            mcpSessions: number;
+            membersRemoved: number;
+            usage: number;
+          };
+          failed: boolean;
+          leaseExpiresAt?: number;
+          nextRunAt?: number;
+          orgName: string;
+          step:
+            | "agentIngestion"
+            | "tinybird"
+            | "convexRecords"
+            | "billing"
+            | "analyst"
+            | "finalSweep"
+            | "complete";
+          stripe: "pending" | "canceled" | "no_subscription" | "unknown";
+          tinybirdDatasources?: Array<string>;
+        }
       >;
       stats: FunctionReference<
         "query",
@@ -1211,10 +1274,7 @@ export declare const api: {
         "action",
         "public",
         {},
-        {
-          collectorCredSynced: number;
-          subSynced: number;
-        }
+        { collectorCredSynced: number; subSynced: number }
       >;
     };
     splitch: {
@@ -1277,18 +1337,11 @@ export declare const api: {
 export declare const internal: {
   admin: {
     admin: {
-      beginOrgDeletion: FunctionReference<
-        "mutation",
-        "internal",
-        { orgId: Id<"organizations"> },
-        null
-      >;
       deleteOrgDataScheduled: FunctionReference<
         "action",
         "internal",
-        { orgId: Id<"organizations"> },
-        {
-          analystErasureAt: null | number;
+        { orgId: Id<"organizations">; scheduledFor?: number },
+        null | {
           convexDeleted: {
             addonPurchases: number;
             agentSessionOwners: number;
@@ -1302,41 +1355,21 @@ export declare const internal: {
             membersRemoved: number;
             usage: number;
           };
-          stripeCanceled: boolean;
-          tinybirdResults:
-            | { deleted: false; reason: string }
-            | {
-                deleted: true;
-                results: Record<string, { error?: string; success: boolean }>;
-              };
+          failed: boolean;
+          leaseExpiresAt?: number;
+          nextRunAt?: number;
+          orgName: string;
+          step:
+            | "agentIngestion"
+            | "tinybird"
+            | "convexRecords"
+            | "billing"
+            | "analyst"
+            | "finalSweep"
+            | "complete";
+          stripe: "pending" | "canceled" | "no_subscription" | "unknown";
+          tinybirdDatasources?: Array<string>;
         }
-      >;
-      deleteOrgRecordsBatch: FunctionReference<
-        "mutation",
-        "internal",
-        { orgId: Id<"organizations"> },
-        {
-          counts: {
-            addonPurchases: number;
-            agentSessionOwners: number;
-            alerts: number;
-            analystUsage: number;
-            apiKeys: number;
-            collectorCredentials: number;
-            invites: number;
-            mcpRefreshTokens: number;
-            mcpSessions: number;
-            membersRemoved: number;
-            usage: number;
-          };
-          hasMore: boolean;
-        }
-      >;
-      finalizeOrgDeletion: FunctionReference<
-        "mutation",
-        "internal",
-        { orgId: Id<"organizations"> },
-        null
       >;
       forceActivateSubscription: FunctionReference<
         "mutation",
@@ -1354,7 +1387,11 @@ export declare const internal: {
       deleteAnalystThreadRecords: FunctionReference<
         "mutation",
         "internal",
-        { analystThreadId: Id<"analystThreads"> },
+        {
+          analystThreadId: Id<"analystThreads">;
+          orgId: Id<"organizations">;
+          runId: string;
+        },
         null
       >;
       eraseAnalystConversations: FunctionReference<
@@ -1363,20 +1400,120 @@ export declare const internal: {
         { attempt?: number; orgId: Id<"organizations"> },
         null
       >;
-      listAnalystThreadsToErase: FunctionReference<
+      nextAnalystErasurePage: FunctionReference<
+        "mutation",
+        "internal",
+        { orgId: Id<"organizations">; runId: string },
+        null | Array<{ _id: Id<"analystThreads">; agentThreadId: string }>
+      >;
+    };
+    orgDeletion: {
+      claimOrgDeletion: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          adminRetry?: boolean;
+          orgId: Id<"organizations">;
+          runId: string;
+          scheduledFor?: number;
+        },
+        boolean
+      >;
+      confirmBillingErasure: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          canceledStripeId?: string;
+          orgId: Id<"organizations">;
+          runId: string;
+        },
+        null
+      >;
+      confirmExternalErasure: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          datasources?: Array<string>;
+          orgId: Id<"organizations">;
+          runId: string;
+          step: "agentIngestion" | "tinybird";
+        },
+        null
+      >;
+      deferOrgDeletion: FunctionReference<
+        "mutation",
+        "internal",
+        { orgId: Id<"organizations">; runId: string },
+        null
+      >;
+      failOrgDeletion: FunctionReference<
+        "mutation",
+        "internal",
+        { onlyIfExpired?: boolean; orgId: Id<"organizations">; runId: string },
+        null
+      >;
+      getOrgDeletionStatus: FunctionReference<
         "query",
         "internal",
         { orgId: Id<"organizations"> },
         null | {
-          eraseAt: number;
-          threads: Array<{ _id: Id<"analystThreads">; agentThreadId: string }>;
+          convexDeleted: {
+            addonPurchases: number;
+            agentSessionOwners: number;
+            alerts: number;
+            analystUsage: number;
+            apiKeys: number;
+            collectorCredentials: number;
+            invites: number;
+            mcpRefreshTokens: number;
+            mcpSessions: number;
+            membersRemoved: number;
+            usage: number;
+          };
+          failed: boolean;
+          leaseExpiresAt?: number;
+          nextRunAt?: number;
+          orgName: string;
+          step:
+            | "agentIngestion"
+            | "tinybird"
+            | "convexRecords"
+            | "billing"
+            | "analyst"
+            | "finalSweep"
+            | "complete";
+          stripe: "pending" | "canceled" | "no_subscription" | "unknown";
+          tinybirdDatasources?: Array<string>;
         }
       >;
-      scheduleAnalystErasure: FunctionReference<
+      getOrgDeletionWork: FunctionReference<
+        "query",
+        "internal",
+        { orgId: Id<"organizations">; runId: string },
+        any
+      >;
+    };
+    orgDeletionRecords: {
+      deleteOrgRecordsBatch: FunctionReference<
         "mutation",
         "internal",
-        { orgId: Id<"organizations"> },
-        null | number
+        { orgId: Id<"organizations">; runId: string },
+        {
+          counts: {
+            addonPurchases: number;
+            agentSessionOwners: number;
+            alerts: number;
+            analystUsage: number;
+            apiKeys: number;
+            collectorCredentials: number;
+            invites: number;
+            mcpRefreshTokens: number;
+            mcpSessions: number;
+            membersRemoved: number;
+            usage: number;
+          };
+          hasMore: boolean;
+        }
       >;
     };
   };
@@ -1584,6 +1721,14 @@ export declare const internal: {
         "internal",
         { orgId: Id<"organizations">; stripeCustomerId: string },
         null
+      >;
+    };
+    userHelpers: {
+      requireMembershipForAction: FunctionReference<
+        "query",
+        "internal",
+        { ownerOnly: boolean },
+        any
       >;
     };
     users: {
@@ -1903,7 +2048,7 @@ export declare const internal: {
           };
           source: "manual" | "openrouter" | "default" | "models.dev";
         },
-        Id<"modelPricing">
+        Id<"modelPricing"> | null
       >;
     };
     pricingSync: {
@@ -1911,6 +2056,12 @@ export declare const internal: {
         "action",
         "internal",
         { model: string; provider: string },
+        null
+      >;
+      publishOpenRouterCatalog: FunctionReference<
+        "action",
+        "internal",
+        { onlyIfMissing?: boolean },
         null
       >;
       syncToKV: FunctionReference<
@@ -2147,7 +2298,7 @@ export declare const internal: {
       "query",
       "internal",
       { orgId: Id<"organizations">; sub: string; userId: Id<"users"> },
-      boolean
+      null | number
     >;
     currentSubject: FunctionReference<
       "query",
@@ -2715,6 +2866,35 @@ export declare const internal: {
         "internal",
         {},
         { migrated: number; scanned: number }
+      >;
+    };
+    repairOrganizationMemberships: {
+      repairOrganizationMemberships: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          dryRun?: boolean;
+          paginationOpts: {
+            cursor: string | null;
+            endCursor?: string | null;
+            id?: number;
+            maximumBytesRead?: number;
+            maximumRowsRead?: number;
+            numItems: number;
+          };
+          table: "users" | "organizationMembers" | "organizations";
+        },
+        {
+          continueCursor: string;
+          isDone: boolean;
+          missingOwnerUsers: number;
+          nonOwnerRolesToRepair: number;
+          orphanMemberships: number;
+          ownerMembershipsToCreate: number;
+          ownerRolesToRepair: number;
+          scanned: number;
+          usersWithoutActiveMembership: number;
+        }
       >;
     };
   };

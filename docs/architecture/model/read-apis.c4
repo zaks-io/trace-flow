@@ -26,6 +26,7 @@ model {
       authorizationClient = component 'Convex authorization client' {
         summary 'Rechecks that the user is still enabled, still a member and still bound to the token subject'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/api/src/body-authorization.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/api/src/__tests__/body-route.test.ts 'Revocation and retention contracts'
       }
 
       bodyLoader = component 'Body loader' {
@@ -72,14 +73,13 @@ model {
     }
   }
 
-  traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'rechecks user, membership and subject' {
+  traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'rechecks user, membership and subject and returns current retention days' {
     technology 'HTTPS POST /worker/authorize-body-access'
   }
   traceflow.rawApi.bodyLoader -> traceflow.storage 'reads bodies/{requestId}' {
     #read-path
     technology 'R2 get'
   }
-  traceflow.rawApi.bodyLoader -> traceflow.apiKeysKv 'reads the sub:{orgId} tier for retention'
 
   traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants 'verifies the grant and mints a Tinybird JWT' {
     technology 'HTTPS POST /worker/authorize-pipes-query'

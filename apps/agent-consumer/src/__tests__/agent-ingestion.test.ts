@@ -1,3 +1,6 @@
+import { env } from 'cloudflare:workers';
+import type { AgentDeliveryReference } from '@trace-flow/types';
+import { queueMessage } from './factories';
 import { createExecutionContext } from 'cloudflare:test';
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_ACTIVE_AGENT_DELIVERIES } from '../agent-delivery-coordinator-contract';
@@ -45,4 +48,37 @@ describe('AgentIngestion delivery admission', () => {
     await expect(entrypoint.canAcceptDeliveries('org:1')).rejects.toThrow('agent shardId');
     expect(getByName).not.toHaveBeenCalled();
   });
+});
+
+it('refuses delivery acceptance when the encryption key ID is missing', async () => {
+  const entrypoint = new AgentIngestion(createExecutionContext(), {
+    ...env,
+    BODY_ENCRYPTION_KEY_ID: '',
+  });
+  await expect(entrypoint.acceptDeliveries([queueMessage()])).rejects.toThrow(
+    'encryption key ID is required',
+  );
+});
+
+it('reuses the registered revision and original ciphertext after a lost publication response', async () => {
+  const batches: AgentDeliveryReference[][] = [];
+  const entrypoint = new AgentIngestion(createExecutionContext(), {
+    ...env,
+    AGENT_QUEUE: {
+      sendBatch: async (items: { body: AgentDeliveryReference }[]) => {
+        batches.push(items.map(({ body }) => body));
+        if (batches.length === 1) throw new Error('reply lost');
+      },
+    },
+  } as unknown as AgentConsumerEnv);
+  const message = queueMessage();
+  message.tenancy.org_id = `retry-${crypto.randomUUID()}`;
+  await expect(entrypoint.acceptDeliveries([message])).rejects.toThrow('reply lost');
+  const reference = batches[0]![0]!;
+  const stored = await env.AGENT_DELIVERIES.get(reference.key);
+  const original = await stored!.text();
+  await expect(entrypoint.acceptDeliveries([message])).resolves.toBe(true);
+  expect(batches[1]).toEqual(batches[0]);
+  expect(reference.delivery_revision).toBeGreaterThan(0);
+  expect(await (await env.AGENT_DELIVERIES.get(reference.key))!.text()).toBe(original);
 });

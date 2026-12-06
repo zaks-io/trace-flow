@@ -73,11 +73,11 @@ A single TraceBatcher instance. Queue Messages fan out across Trace Shards to am
 _Avoid_: "shard" (unqualified), "partition", "batcher worker".
 
 **Agent Ingest**:
-`apps/agent-ingest`. Public Collector intake worker for Agent Conversation Analytics. It accepts gzip fact envelopes from the CLI/Desktop Collector, authenticates **Collector Credentials**, applies compatibility and rate-limit checks, claims **Agent Session** ownership through Convex, stores encrypted deliveries in R2, and enqueues tenant-bound delivery references.
+`apps/agent-ingest`. Public Collector intake worker for Agent Conversation Analytics. It accepts gzip fact envelopes from the CLI/Desktop Collector, authenticates **Collector Credentials**, applies compatibility and rate-limit checks, claims **Agent Session** ownership through Convex, and submits validated groups to Agent Consumer.
 _Avoid_: "agent proxy", "desktop API", "collector backend".
 
 **Agent Consumer**:
-`apps/agent-consumer`. Queue consumer that resolves encrypted agent delivery references, prices **Agent Message** facts once from `MODEL_PRICING`, writes versioned canonical facts, and publishes bounded Tinybird snapshots through **AgentDeliveryCoordinator**.
+`apps/agent-consumer`. Worker that stages encrypted deliveries, registers receipts and enqueues references. Its queue consumer resolves those references, prices **Agent Message** facts once from `MODEL_PRICING`, writes versioned canonical facts, and publishes bounded Tinybird snapshots through **AgentDeliveryCoordinator**.
 _Avoid_: "Consumer" without the "Agent" qualifier.
 
 **AgentDeadLetters**:
@@ -219,23 +219,21 @@ route), so each is live at `https://<worker-name>.isaac-a46.workers.dev`. Produc
 unauthenticated request: a deployed Worker returns 401/403/400 (auth/validation), a missing one returns
 Cloudflare's 404.
 
-| Purpose                                                                               | Dev (deployed cloud `-dev` Worker)                                       | Preview (shared deployed Workers)                                | Production                                                                                               |
-| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Agent ingest (`POST /v1/ingest`) — collector egress target                            | `https://trace-flow-agent-ingest-dev.isaac-a46.workers.dev`              | `https://collector.preview.trace-flow.dev`                       | `https://collector.trace-flow.dev`                                                                       |
-| Agent consumer (queue → Tinybird)                                                     | `trace-flow-agent-consumer-dev` (queue consumer, no public route)        | `trace-flow-agent-consumer-dev` (shared queue consumer)          | `trace-flow-agent-consumer`                                                                              |
-| Web dashboard                                                                         | `https://trace-flow-web-dev.isaac-a46.workers.dev` (`/app/agents`)       | `https://preview.trace-flow.dev`                                 | prod web has no custom route in `apps/web/wrangler.jsonc` — confirm the live prod host before citing one |
-| LLM proxy / gateway                                                                   | `https://trace-flow-proxy-dev.isaac-a46.workers.dev` (`/` → 401, live)   | `https://gateway.preview.trace-flow.dev`                         | `https://gateway.trace-flow.dev`                                                                         |
-| Tinybird Pipe API                                                                     | `https://trace-flow-pipes-api-dev.isaac-a46.workers.dev` (`/v0/pipes/*`) | `https://pipes.preview.trace-flow.dev`                           | `https://pipes.trace-flow.dev`                                                                           |
-| Body-retrieval Raw API                                                                | `https://trace-flow-raw-api-dev.isaac-a46.workers.dev` (`/bodies/*`)     | `https://raw.preview.trace-flow.dev`                             | `https://raw.trace-flow.dev`                                                                             |
-| Convex **site** origin (`/collector/authorize`, `/agent-ingest/compatibility-policy`) | `https://hardy-iguana-812.convex.site`                                   | Branch-scoped Convex Preview URL emitted by the preview workflow | `https://laudable-bison-427.convex.site`                                                                 |
-| MCP server                                                                            | `https://trace-flow-mcp-dev.isaac-a46.workers.dev`                       | `https://mcp.preview.trace-flow.dev`                             | `https://mcp.trace-flow.dev`                                                                             |
+| Purpose                                                                               | Dev (deployed cloud `-dev` Worker)                                       | Preview (single deployed slot)                                        | Production                                                                                               |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Agent ingest (`POST /v1/ingest`) — collector egress target                            | `https://trace-flow-agent-ingest-dev.isaac-a46.workers.dev`              | `https://collector.preview.trace-flow.dev`                            | `https://collector.trace-flow.dev`                                                                       |
+| Agent consumer (queue → Tinybird)                                                     | `trace-flow-agent-consumer-dev` (queue consumer, no public route)        | `trace-flow-agent-consumer-preview` (queue consumer, no public route) | `trace-flow-agent-consumer`                                                                              |
+| Web dashboard                                                                         | `https://trace-flow-web-dev.isaac-a46.workers.dev` (`/app/agents`)       | `https://preview.trace-flow.dev`                                      | prod web has no custom route in `apps/web/wrangler.jsonc` — confirm the live prod host before citing one |
+| LLM proxy / gateway                                                                   | `https://trace-flow-proxy-dev.isaac-a46.workers.dev` (`/` → 401, live)   | `https://gateway.preview.trace-flow.dev`                              | `https://gateway.trace-flow.dev`                                                                         |
+| Tinybird Pipe API                                                                     | `https://trace-flow-pipes-api-dev.isaac-a46.workers.dev` (`/v0/pipes/*`) | `https://pipes.preview.trace-flow.dev`                                | `https://pipes.trace-flow.dev`                                                                           |
+| Body-retrieval Raw API                                                                | `https://trace-flow-raw-api-dev.isaac-a46.workers.dev` (`/bodies/*`)     | `https://raw.preview.trace-flow.dev`                                  | `https://raw.trace-flow.dev`                                                                             |
+| Convex **site** origin (`/collector/authorize`, `/agent-ingest/compatibility-policy`) | `https://hardy-iguana-812.convex.site`                                   | Preview Convex site derived from `PREVIEW_CONVEX_URL`                 | `https://laudable-bison-427.convex.site`                                                                 |
+| MCP server                                                                            | `https://trace-flow-mcp-dev.isaac-a46.workers.dev`                       | `https://mcp.preview.trace-flow.dev`                                  | `https://mcp.trace-flow.dev`                                                                             |
 
-Preview Custom Domains are declared in each Worker's `env.preview` config. Cloudflare provisions
-DNS and TLS for the exact hosts, including nested subdomains. API, MCP, and Collector `workers.dev`
-URLs remain available during rollout; Web sign-in uses `https://preview.trace-flow.dev`. Preview
-shares the existing non-production data resources. MCP Preview uses the
-production Connect backend; authorizing the new MCP resource host requires an approved production
-Connect deployment.
+Preview Custom Domains are declared in each Worker's `env.preview` config. The owner dispatches
+one reviewed commit at a time. Workers use Preview queues, storage, KV and Analytics Engine
+datasets. The dedicated Convex deployment serves MCP Connect and issues Tinybird grants for
+`trace_flow_preview`. See [Preview environment setup](docs/agents/preview-environment.md).
 
 **Collector env overrides** (CLI + desktop; `packages/collector-embedder/src/defaults.rs` bakes **production**,
 so reaching the cloud `-dev` target REQUIRES setting these): `TRACE_FLOW_INGEST_URL` = the dev ingest Worker
@@ -471,7 +469,7 @@ _Avoid_: "hung" or "crashed" (the Supervisor observes silence, not process death
 - **Trace Flow Analyst** conversations happen in the **Analyst Sidebar** and are represented by creator-private **Analyst Threads**, which use the **Analyst Runtime** to answer user questions through approved **Analyst Tools**.
 - **Context Selection Mode** adds one or more **Page Context References** to the next **Analyst Thread** message.
 - The **Collector** parses local **Source** transcripts into agent facts and uploads them to **Agent Ingest** with a **Collector Credential**.
-- **Agent Ingest** validates the upload, claims **Agent Session** ownership through Convex, stores encrypted R2 deliveries, and sends their references to the agent queue.
+- **Agent Ingest** validates the upload, claims **Agent Session** ownership through Convex, and submits validated groups to **Agent Consumer**.
 - **Agent Consumer** prices deliveries once, writes versioned agent facts, and publishes snapshots to `agent_*` **Datasources** for `/app/agents`.
 - A **Pipe Token** is scoped to an **Organization**'s **API Keys** and **Retention Window**.
 - Agent-analytics reads are scoped by **Organization** and do not use user-facing **API Keys** as identity; the separate **Provider Usage Tracking** feature adds **User** scope for user-private **Provider Usage Snapshots**.

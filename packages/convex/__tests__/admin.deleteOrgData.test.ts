@@ -1,86 +1,69 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getFunctionName } from 'convex/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThread, saveMessage } from '@convex-dev/agent';
-import { deleteOrgData, deleteOrgDataScheduled } from '../admin/admin';
 import { ANALYST_WRITE_WINDOW_MS } from '../admin/analystErasure';
-import { components, internal } from '../_generated/api';
+import type * as StripeModule from '../billing/stripe';
+import { api, components, internal } from '../_generated/api';
 import { initConvexTest } from './convexTest.setup';
 
-interface DeleteCounts {
-  apiKeys: number;
-  collectorCredentials: number;
-  usage: number;
-  addonPurchases: number;
-  membersRemoved: number;
-  invites: number;
-  alerts: number;
-  mcpSessions: number;
-  mcpRefreshTokens: number;
-  analystUsage: number;
-  agentSessionOwners: number;
-}
+import { beginDeletionSweep } from './orgDeletion.setup';
 
-interface DeleteResult {
-  tinybirdResults:
-    | { deleted: false; reason: string }
-    | { deleted: true; results: Record<string, { success: boolean; error?: string }> };
-  convexDeleted: DeleteCounts;
-  stripeCanceled: boolean;
-  analystErasureAt: number | null;
-}
+const stripe = vi.hoisted(() => ({ cancel: vi.fn(), retrieve: vi.fn() }));
+vi.mock('../billing/stripe', async (importOriginal) => ({
+  ...(await importOriginal<typeof StripeModule>()),
+  getStripeClient: () => ({ subscriptions: stripe }),
+}));
 
-type DeleteHandler = (
-  ctx: ReturnType<typeof makeDeleteCtx>,
-  args: { orgId: string },
-) => Promise<DeleteResult>;
-
-const emptyCounts = (): DeleteCounts => ({
-  apiKeys: 0,
-  collectorCredentials: 0,
-  usage: 0,
-  addonPurchases: 0,
-  membersRemoved: 0,
-  invites: 0,
-  alerts: 0,
-  mcpSessions: 0,
-  mcpRefreshTokens: 0,
-  analystUsage: 0,
-  agentSessionOwners: 0,
-});
-
-function makeDeleteCtx(batchCounts: DeleteCounts[], analystErasureAt: number | null = null) {
-  let queryCount = 0;
-  let batchIndex = 0;
-
-  return {
-    auth: {
-      getUserIdentity: vi.fn().mockResolvedValue({ subject: 'admin' }),
-    },
-    runAction: vi.fn().mockResolvedValue({ deleted: true, results: {} }),
-    runQuery: vi.fn().mockImplementation(() => {
-      queryCount++;
-      if (queryCount === 1) return Promise.resolve({ _id: 'org_1' });
-      if (queryCount === 2) return Promise.resolve(null);
-      throw new Error(`Unexpected query ${queryCount}`);
-    }),
-    runMutation: vi.fn().mockImplementation((ref: Parameters<typeof getFunctionName>[0]) => {
-      const name = getFunctionName(ref);
-      if (name === 'admin/analystErasure:scheduleAnalystErasure') {
-        return Promise.resolve(analystErasureAt);
+function mockProviders() {
+  const ingest = vi.fn(() => Response.json({ ready: true }));
+  const tinybird = vi.fn((url: URL) => {
+    const match = /^\/v0\/datasources\/([^/]+)\/delete$/.exec(url.pathname);
+    if (match) return Response.json({ job_id: match[1]!.replaceAll('_', '-') });
+    const jobId = url.pathname.slice('/v0/jobs/'.length);
+    return Response.json({ job_id: jobId, status: 'done' });
+  });
+  vi.stubEnv('AGENT_INGEST_URL', 'https://collector.example.com');
+  vi.stubEnv('AGENT_INGEST_SHARED_SECRET', 'fixture-secret');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: URL | string) => {
+      const url = new URL(input);
+      if (url.host === 'collector.example.com') return ingest();
+      if (url.pathname.startsWith('/v0/datasources/') || url.pathname.startsWith('/v0/jobs/')) {
+        return tinybird(url);
       }
-      if (name === 'admin/admin:deleteOrgRecordsBatch') {
-        // Batches after the given ones are the final sweep, which finds nothing left.
-        const counts = batchCounts[batchIndex] ?? emptyCounts();
-        batchIndex++;
-        return Promise.resolve({ counts, hasMore: batchIndex < batchCounts.length });
-      }
-      return Promise.resolve(null);
+      throw new Error('Unexpected network call in organization deletion test');
     }),
-  };
+  );
+  return { ingest, tinybird };
 }
 
-function mutationNames(ctx: ReturnType<typeof makeDeleteCtx>) {
-  return ctx.runMutation.mock.calls.map((call) => getFunctionName(call[0]));
+async function seedOrg(t: ReturnType<typeof initConvexTest>, stripeSubscriptionId?: string) {
+  const admin = t.withIdentity({ tokenIdentifier: 'deletion-admin' });
+  const orgId = await t.run(async (ctx) => {
+    const ownerId = await ctx.db.insert('users', {
+      email: 'deletion-admin@example.com',
+      enabled: true,
+      isAdmin: true,
+      tokenIdentifier: 'deletion-admin',
+    });
+    const orgId = await ctx.db.insert('organizations', { name: 'Deleting', ownerId });
+    if (stripeSubscriptionId !== undefined) {
+      await ctx.db.insert('subscriptions', {
+        orgId,
+        status: 'active',
+        tier: 'pro',
+        monthlyUnits: 100,
+        addonUnits: 0,
+        currentPeriodStart: 1,
+        currentPeriodEnd: 2,
+        currentPeriodOverageSpentCents: 0,
+        addonPurchaseCount: 0,
+        stripeSubscriptionId,
+      });
+    }
+    return orgId;
+  });
+  return { orgId, admin };
 }
 
 async function seedRetiringOrg(
@@ -112,12 +95,21 @@ async function seedRetiringOrg(
   });
 }
 
-const scheduledHandler = (deleteOrgDataScheduled as unknown as { _handler: DeleteHandler })
-  ._handler;
-
 describe('admin.deleteOrgData', () => {
+  let providers: ReturnType<typeof mockProviders>;
+
+  beforeEach(() => {
+    providers = mockProviders();
+    stripe.retrieve.mockReset();
+    stripe.cancel.mockReset();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it('deletes Analyst conversations, usage and Agent Session owners without touching another org', async () => {
@@ -207,8 +199,12 @@ describe('admin.deleteOrgData', () => {
 
     // Same order as deleteOrgDataImpl: record batches first, then conversations once the write
     // window has passed.
-    const batch = await t.mutation(internal.admin.admin.deleteOrgRecordsBatch, {
-      orgId: seeded.orgId,
+    const run = await beginDeletionSweep(t, seeded.orgId);
+    const batch = await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
+    await t.mutation(internal.admin.orgDeletion.confirmBillingErasure, run);
+    await t.run(async (ctx) => {
+      const deletion = await ctx.db.query('orgDeletions').unique();
+      await ctx.db.patch(deletion!._id, { run: undefined });
     });
     expect(batch).toMatchObject({
       hasMore: false,
@@ -290,71 +286,57 @@ describe('admin.deleteOrgData', () => {
     });
   });
 
-  it('keeps the Analyst thread row and the organization when a conversation cannot be erased', async () => {
+  it('preserves the Analyst pointer and retries a failed erasure up to five times', async () => {
     vi.useFakeTimers();
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const t = initConvexTest();
     const { orgId } = await seedRetiringOrg(
       t,
       Date.now() - ANALYST_WRITE_WINDOW_MS,
       'not-an-agent-thread',
     );
-    const erasureJobs = () =>
-      t.run(async (ctx) =>
-        (await ctx.db.system.query('_scheduled_functions').collect())
-          .filter((job) => job.name.includes('eraseAnalystConversations'))
-          .map((job) => job.args[0]),
-      );
-
-    await expect(
-      t.action(internal.admin.analystErasure.eraseAnalystConversations, { orgId }),
-    ).rejects.toThrow();
+    const status = () => t.query(internal.admin.orgDeletion.getOrgDeletionStatus, { orgId });
+    const run = () => t.action(internal.admin.analystErasure.eraseAnalystConversations, { orgId });
+    providers.ingest.mockReturnValueOnce(new Response(null, { status: 503 }));
+    await run();
+    expect(await status()).toMatchObject({ step: 'agentIngestion', failed: true });
+    expect((await status())?.nextRunAt).toBe(Date.now() + 60_000);
+    await run();
+    expect(providers.ingest).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 60_000);
+    await run();
+    for (const minutes of [1, 2, 4, 8]) {
+      expect(await status()).toMatchObject({
+        step: 'analyst',
+        failed: true,
+        nextRunAt: Date.now() + minutes * 60_000,
+      });
+      // Run the scheduled handler at its due time without advancing other test scheduler jobs.
+      vi.setSystemTime(Date.now() + minutes * 60_000);
+      if (minutes === 8) {
+        await expect(run()).rejects.toThrow('needs administrator attention at analyst');
+      } else {
+        await run();
+      }
+    }
+    expect(await status()).toMatchObject({ step: 'analyst', failed: true });
+    expect((await status())?.nextRunAt).toBeUndefined();
     expect(await t.run((ctx) => ctx.db.query('analystThreads').collect())).toHaveLength(1);
     expect((await t.run((ctx) => ctx.db.get(orgId)))?.deletedAt).toBeUndefined();
-    expect(await erasureJobs()).toEqual([{ orgId, attempt: 2 }]);
-    expect(logged).toHaveBeenCalledWith(
-      'Analyst erasure failed on attempt 1 of 5',
-      { orgId },
-      expect.anything(),
-    );
+    expect(providers.ingest).toHaveBeenCalledTimes(2);
 
-    // The last attempt schedules no further retry.
-    await expect(
-      t.action(internal.admin.analystErasure.eraseAnalystConversations, { orgId, attempt: 5 }),
-    ).rejects.toThrow();
-    expect(await erasureJobs()).toHaveLength(1);
-    logged.mockRestore();
-  });
-
-  it('stops at its time budget and leaves the rest to the next run', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const t = initConvexTest();
-    const { orgId } = await seedRetiringOrg(t, Date.now() - ANALYST_WRITE_WINDOW_MS);
-    await t.run(async (ctx) => {
-      const [thread] = await ctx.db.query('analystThreads').collect();
-      await saveMessage(ctx, components.agent, {
-        threadId: thread!.agentThreadId,
-        message: { role: 'user', content: 'Question' },
-      });
+    // A late scheduled retry cannot start a new chain after the previous one was exhausted.
+    await t.action(internal.admin.admin.deleteOrgDataScheduled, {
+      orgId,
+      scheduledFor: Date.now(),
     });
-    // Every clock reading lands a full budget later, so the first page check finds it spent.
-    const start = Date.now();
-    let readings = 0;
-    vi.spyOn(Date, 'now').mockImplementation(() => start + readings++ * 10 * 60_000);
+    expect((await status())?.nextRunAt).toBeUndefined();
 
-    await t.action(internal.admin.analystErasure.eraseAnalystConversations, { orgId });
-
-    vi.mocked(Date.now).mockRestore();
-    const state = await t.run(async (ctx) => ({
-      threads: await ctx.db.query('analystThreads').collect(),
-      org: await ctx.db.get(orgId),
-      next: (await ctx.db.system.query('_scheduled_functions').collect()).filter((job) =>
-        job.name.includes('eraseAnalystConversations'),
-      ),
-    }));
-    expect(state.threads).toHaveLength(1);
-    expect(state.org?.deletedAt).toBeUndefined();
-    expect(state.next.map((job) => job.args[0])).toEqual([{ orgId }]);
+    // Only an explicit administrator retry can start a fresh chain.
+    await run();
+    expect((await status())?.nextRunAt).toBeUndefined();
+    const { admin } = await seedOrg(t);
+    await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true });
+    expect((await status())?.nextRunAt).toBe(Date.now() + 60_000);
   });
 
   it('waits until an answer started before deletion can no longer write', async () => {
@@ -364,38 +346,27 @@ describe('admin.deleteOrgData', () => {
     const { orgId } = await seedRetiringOrg(t, deletionStartedAt);
     const eraseAt = deletionStartedAt + ANALYST_WRITE_WINDOW_MS;
 
-    expect(await t.mutation(internal.admin.analystErasure.scheduleAnalystErasure, { orgId })).toBe(
-      eraseAt,
-    );
-    // Run early, erasure only reschedules itself for the end of the window.
+    expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toMatchObject({
+      step: 'analyst',
+      nextRunAt: eraseAt,
+    });
     await t.action(internal.admin.analystErasure.eraseAnalystConversations, { orgId });
 
     const state = await t.run(async (ctx) => ({
       threads: await ctx.db.query('analystThreads').collect(),
       org: await ctx.db.get(orgId),
       scheduled: (await ctx.db.system.query('_scheduled_functions').collect()).filter((job) =>
-        job.name.includes('eraseAnalystConversations'),
+        job.name.includes('deleteOrgDataScheduled'),
       ),
     }));
     expect(state.threads).toHaveLength(1);
     expect(state.org?.deletedAt).toBeUndefined();
-    expect(state.scheduled.map((job) => job.scheduledTime)).toEqual([eraseAt, eraseAt]);
-  });
-
-  it('schedules no Analyst erasure for an organization without conversations', async () => {
-    const t = initConvexTest();
-    const orgId = await t.run(async (ctx) => {
-      const ownerId = await ctx.db.insert('users', {
-        email: 'quiet@example.com',
-        enabled: true,
-        tokenIdentifier: 'quiet',
-      });
-      return ctx.db.insert('organizations', { name: 'Quiet', ownerId, deletionStartedAt: 1 });
-    });
-
-    expect(
-      await t.mutation(internal.admin.analystErasure.scheduleAnalystErasure, { orgId }),
-    ).toBeNull();
+    expect(state.scheduled.map((job) => job.scheduledTime)).toEqual([eraseAt]);
+    vi.setSystemTime(eraseAt);
+    await vi.runOnlyPendingTimersAsync();
+    await t.finishInProgressScheduledFunctions();
+    expect((await t.run((ctx) => ctx.db.get(orgId)))?.deletedAt).toEqual(expect.any(Number));
+    expect(providers.ingest).toHaveBeenCalledTimes(1);
   });
 
   it('deletes legacy runtime rows in bounded batches without touching another org', async () => {
@@ -455,10 +426,11 @@ describe('admin.deleteOrgData', () => {
       });
       return { orgId, otherRunId };
     });
-    const first = await t.mutation(internal.admin.admin.deleteOrgRecordsBatch, { orgId });
+    const run = await beginDeletionSweep(t, orgId);
+    const first = await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
     expect(first.hasMore).toBe(true);
     expect(await t.run((ctx) => ctx.db.query('analystSandboxRunEvents').collect())).toHaveLength(6);
-    const second = await t.mutation(internal.admin.admin.deleteOrgRecordsBatch, { orgId });
+    const second = await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
     expect(second.hasMore).toBe(false);
     expect(await t.run((ctx) => ctx.db.query('analystSandboxRuns').collect())).toEqual([
       expect.objectContaining({ _id: otherRunId }),
@@ -483,115 +455,274 @@ describe('admin.deleteOrgData', () => {
       });
     });
 
-    await t.mutation(internal.admin.admin.beginOrgDeletion, { orgId });
+    await t.mutation(internal.admin.orgDeletion.claimOrgDeletion, { orgId, runId: 'start' });
     const organization = await t.run((ctx) => ctx.db.get(orgId));
 
     expect(organization?.deletionStartedAt).toEqual(expect.any(Number));
     expect(organization?.agentIngestionMigrationId).toBe('bounded-agent-ingestion-v1');
   });
 
-  it('reports zero Collector Credentials when scheduled deletion finds an already-deleted org', async () => {
-    const ctx = makeDeleteCtx([]);
-    ctx.runQuery.mockResolvedValueOnce(null);
-
-    const result = await scheduledHandler(ctx, { orgId: 'org_1' });
-
-    expect(result.convexDeleted.collectorCredentials).toBe(0);
-    expect(ctx.runMutation).not.toHaveBeenCalled();
-  });
-
-  it('accumulates Collector Credential counts across deletion batches', async () => {
-    const firstBatch = { ...emptyCounts(), apiKeys: 498, collectorCredentials: 2 };
-    const secondBatch = { ...emptyCounts(), collectorCredentials: 3, usage: 4 };
-    const ctx = makeDeleteCtx([firstBatch, secondBatch]);
-
-    const result = await scheduledHandler(ctx, { orgId: 'org_1' });
-
-    expect(result.convexDeleted).toEqual({
-      ...emptyCounts(),
-      apiKeys: 498,
-      collectorCredentials: 5,
-      usage: 4,
-    });
-  });
-
-  it('reports Collector Credential counts from the public admin action', async () => {
-    const ctx = makeDeleteCtx([{ ...emptyCounts(), collectorCredentials: 2 }]);
-    ctx.runQuery.mockReset().mockResolvedValueOnce(true).mockResolvedValueOnce(null);
-    const handler = (deleteOrgData as unknown as { _handler: DeleteHandler })._handler;
-
-    const result = await handler(ctx, { orgId: 'org_1' });
-
-    expect(result.convexDeleted.collectorCredentials).toBe(2);
-  });
-
-  it('starts organization deletion before the ingestion erasure action', async () => {
-    const ctx = makeDeleteCtx([emptyCounts()]);
-    const handler = (deleteOrgData as unknown as { _handler: DeleteHandler })._handler;
-
-    await handler(ctx, { orgId: 'org_1' });
-
-    expect(ctx.runMutation.mock.calls[0]?.[1]).toEqual({ orgId: 'org_1' });
-    expect(ctx.runMutation.mock.invocationCallOrder[0]).toBeLessThan(
-      ctx.runAction.mock.invocationCallOrder[0]!,
-    );
-  });
-
-  it('drains agent ingestion before deleting Tinybird data', async () => {
-    const ctx = makeDeleteCtx([emptyCounts()]);
-    const handler = (deleteOrgData as unknown as { _handler: DeleteHandler })._handler;
-    await handler(ctx, { orgId: 'org_1' });
-    expect(ctx.runAction.mock.calls.map((call) => getFunctionName(call[0]))).toEqual([
-      'agentIngestionErasure:eraseOrganization',
-      'integrations/tinybird:deleteOrgTraces',
-    ]);
-    expect(ctx.runMutation.mock.invocationCallOrder[1]).toBeGreaterThan(
-      ctx.runAction.mock.invocationCallOrder[1]!,
-    );
-  });
-
-  it('finalizes at once, after a final sweep, when the organization has no Analyst conversations', async () => {
-    const ctx = makeDeleteCtx([emptyCounts()]);
-    const result = await scheduledHandler(ctx, { orgId: 'org_1' });
-
-    expect(mutationNames(ctx)).toEqual([
-      'admin/admin:beginOrgDeletion',
-      'admin/admin:deleteOrgRecordsBatch',
-      'admin/analystErasure:scheduleAnalystErasure',
-      'admin/admin:deleteOrgRecordsBatch',
-      'admin/admin:finalizeOrgDeletion',
-    ]);
-    expect(result.analystErasureAt).toBeNull();
-  });
-
-  it('leaves finalizing to Analyst erasure while answers may still be writing', async () => {
-    const ctx = makeDeleteCtx([emptyCounts()], 1_234);
-    const result = await scheduledHandler(ctx, { orgId: 'org_1' });
-
-    expect(mutationNames(ctx)).not.toContain('admin/admin:finalizeOrgDeletion');
-    expect(result.analystErasureAt).toBe(1_234);
-  });
-
-  it('keeps the first deletion time when another erasure run finalized the organization', async () => {
+  it('leaves a failed Stripe cancellation pending and resumes without redoing confirmed work', async () => {
     const t = initConvexTest();
-    const orgId = await t.run(async (ctx) => {
-      const ownerId = await ctx.db.insert('users', {
-        email: 'finalized@example.com',
-        enabled: true,
-        tokenIdentifier: 'finalized',
-      });
-      return ctx.db.insert('organizations', { name: 'Finalized', ownerId, deletedAt: 1_234 });
-    });
+    const { orgId, admin } = await seedOrg(t, 'sub_pending');
+    const keyId = await t.run((ctx) =>
+      ctx.db.insert('apiKeys', {
+        key: 'sk-test-deletion',
+        orgId,
+        expiresAt: Date.now() + 60_000,
+      }),
+    );
+    stripe.retrieve.mockResolvedValue({ id: 'sub_pending', status: 'active' });
+    stripe.cancel.mockRejectedValueOnce(new Error('Cancellation response lost'));
 
-    const batch = await t.mutation(internal.admin.admin.deleteOrgRecordsBatch, { orgId });
-    const erasureAt = await t.mutation(internal.admin.analystErasure.scheduleAnalystErasure, {
+    const first = await admin.action(api.admin.admin.deleteOrgData, {
       orgId,
+      reportProgress: true,
     });
-    await t.mutation(internal.admin.admin.finalizeOrgDeletion, { orgId });
+    expect(first).toMatchObject({
+      step: 'billing',
+      failed: true,
+      stripe: 'pending',
+      convexDeleted: { apiKeys: 1 },
+    });
+    expect(await admin.query(api.admin.admin.orgDeletionStatus, { orgId })).toEqual(first);
+    expect(await t.run((ctx) => ctx.db.get(keyId))).toBeNull();
+    expect(await t.run((ctx) => ctx.db.query('subscriptions').first())).toMatchObject({
+      stripeSubscriptionId: 'sub_pending',
+    });
+    expect((await t.run((ctx) => ctx.db.get(orgId)))?.deletedAt).toBeUndefined();
+    const tinybirdCalls = providers.tinybird.mock.calls.length;
 
-    expect(batch).toEqual({ counts: emptyCounts(), hasMore: false });
-    expect(erasureAt).toBeNull();
-    expect(await t.run((ctx) => ctx.db.get(orgId))).toMatchObject({ deletedAt: 1_234 });
+    // A successful cancel whose reply was lost is reconciled by a Stripe read on retry.
+    stripe.retrieve.mockResolvedValue({ id: 'sub_pending', status: 'canceled' });
+    const second = await admin.action(api.admin.admin.deleteOrgData, {
+      orgId,
+      reportProgress: true,
+    });
+    expect(second).toMatchObject({
+      step: 'complete',
+      failed: false,
+      stripe: 'canceled',
+      convexDeleted: { apiKeys: 1 },
+    });
+    expect(stripe.cancel).toHaveBeenCalledExactlyOnceWith('sub_pending');
+    expect(providers.ingest).toHaveBeenCalledTimes(1);
+    expect(providers.tinybird).toHaveBeenCalledTimes(tinybirdCalls);
+    expect(await t.run((ctx) => ctx.db.query('subscriptions').first())).toBeNull();
+    const previousClient = await admin.action(api.admin.admin.deleteOrgData, { orgId });
+    expect(previousClient).toMatchObject({
+      tinybirdResults: { deleted: true, results: { otel_trace_spans: { success: true } } },
+      stripeCanceled: true,
+      analystErasureAt: null,
+      convexDeleted: { apiKeys: 1 },
+    });
+  });
+
+  it('does not treat an unknown Stripe ID as cancellation and retains the captured ID across writes', async () => {
+    const t = initConvexTest();
+    const { orgId, admin } = await seedOrg(t, 'sub_unknown');
+    stripe.retrieve.mockRejectedValueOnce(
+      Object.assign(new Error('Missing'), { code: 'resource_missing' }),
+    );
+    expect(
+      await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true }),
+    ).toMatchObject({
+      step: 'billing',
+      stripe: 'pending',
+      failed: true,
+    });
+    await t.run(async (ctx) => {
+      const subscription = await ctx.db.query('subscriptions').first();
+      await ctx.db.patch(subscription!._id, { stripeSubscriptionId: undefined });
+    });
+    stripe.retrieve.mockResolvedValueOnce({ id: 'sub_unknown', status: 'active' });
+    stripe.cancel.mockResolvedValueOnce({ id: 'sub_unknown', status: 'canceled' });
+    expect(
+      await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true }),
+    ).toMatchObject({
+      step: 'complete',
+      stripe: 'canceled',
+    });
+    expect(stripe.cancel).toHaveBeenCalledExactlyOnceWith('sub_unknown');
+  });
+
+  it('lets only one public or scheduled attempt erase data and never changes completed progress', async () => {
+    const t = initConvexTest();
+    const { orgId, admin } = await seedOrg(t);
+    let allowIngest!: (response: Response) => void;
+    let ingestStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      ingestStarted = resolve;
+    });
+    const response = new Promise<Response>((resolve) => {
+      allowIngest = resolve;
+    });
+    const network = vi.mocked(fetch);
+    network.mockImplementationOnce(async () => {
+      expect((await t.run((ctx) => ctx.db.get(orgId)))?.deletionStartedAt).toEqual(
+        expect.any(Number),
+      );
+      ingestStarted();
+      return response;
+    });
+
+    const first = admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true });
+    await started;
+    expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toMatchObject({
+      step: 'agentIngestion',
+      leaseExpiresAt: expect.any(Number),
+    });
+    expect(network).toHaveBeenCalledTimes(1);
+    allowIngest(Response.json({ ready: true }));
+    const completed = await first;
+    expect(completed).toMatchObject({ step: 'complete', stripe: 'no_subscription' });
+    expect(stripe.retrieve).not.toHaveBeenCalled();
+
+    const state = await t.run(async (ctx) => ({
+      org: await ctx.db.get(orgId),
+      deletion: await ctx.db.query('orgDeletions').unique(),
+    }));
+    expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toEqual(
+      completed,
+    );
+    await t.mutation(internal.admin.orgDeletion.failOrgDeletion, { orgId, runId: 'stale' });
+    expect(
+      await t.run(async (ctx) => ({
+        org: await ctx.db.get(orgId),
+        deletion: await ctx.db.query('orgDeletions').unique(),
+      })),
+    ).toEqual(state);
+  });
+
+  it('checks a subscription that appears while Analyst erasure is waiting', async () => {
+    vi.useFakeTimers();
+    const t = initConvexTest();
+    const startedAt = Date.now();
+    const { orgId } = await seedRetiringOrg(t, startedAt);
+    expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toMatchObject({
+      step: 'analyst',
+      stripe: 'no_subscription',
+    });
+    const subscriptionId = await t.run((ctx) =>
+      ctx.db.insert('subscriptions', {
+        orgId,
+        status: 'active',
+        tier: 'pro',
+        monthlyUnits: 100,
+        addonUnits: 0,
+        currentPeriodStart: 1,
+        currentPeriodEnd: 2,
+        currentPeriodOverageSpentCents: 0,
+        addonPurchaseCount: 0,
+        stripeSubscriptionId: 'sub_late',
+      }),
+    );
+    stripe.retrieve.mockRejectedValueOnce(new Error('Stripe timeout'));
+    vi.setSystemTime(startedAt + ANALYST_WRITE_WINDOW_MS);
+    expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toMatchObject({
+      step: 'finalSweep',
+      stripe: 'pending',
+      failed: true,
+    });
+    expect(await t.run((ctx) => ctx.db.get(subscriptionId))).not.toBeNull();
+    expect(await t.run((ctx) => ctx.db.query('analystThreads').collect())).toEqual([]);
+
+    stripe.retrieve.mockResolvedValueOnce({ id: 'sub_late', status: 'active' });
+    stripe.cancel.mockResolvedValueOnce({ id: 'sub_late', status: 'canceled' });
+    vi.setSystemTime(Date.now() + 60_000);
+    expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toMatchObject({
+      step: 'complete',
+      stripe: 'canceled',
+      failed: false,
+    });
+    expect(await t.run((ctx) => ctx.db.get(subscriptionId))).toBeNull();
+    expect(stripe.cancel).toHaveBeenCalledExactlyOnceWith('sub_late');
+    expect(providers.ingest).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers a terminated attempt after its lease expires and fences the old attempt', async () => {
+    vi.useFakeTimers();
+    const t = initConvexTest();
+    const { orgId, admin } = await seedOrg(t);
+    const previous = { orgId, runId: 'terminated' };
+    expect(await t.mutation(internal.admin.orgDeletion.claimOrgDeletion, previous)).toBe(true);
+    await t.mutation(internal.admin.orgDeletion.confirmExternalErasure, {
+      ...previous,
+      step: 'agentIngestion',
+    });
+    const pending = await admin.query(api.admin.admin.orgDeletionStatus, { orgId });
+    expect(pending?.step).toBe('tinybird');
+    await vi.advanceTimersByTimeAsync(pending!.leaseExpiresAt! - Date.now());
+    await t.finishInProgressScheduledFunctions();
+    expect(await admin.query(api.admin.admin.orgDeletionStatus, { orgId })).toMatchObject({
+      step: 'tinybird',
+      failed: true,
+      nextRunAt: Date.now() + 60_000,
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(await admin.query(api.admin.admin.orgDeletionStatus, { orgId })).toMatchObject({
+      step: 'complete',
+      stripe: 'no_subscription',
+    });
+    expect(providers.ingest).not.toHaveBeenCalled();
+    await expect(
+      t.mutation(internal.admin.orgDeletion.confirmExternalErasure, {
+        ...previous,
+        step: 'tinybird',
+      }),
+    ).rejects.toThrow('attempt is no longer active');
+  });
+
+  it('keeps API keys for Tinybird retries and skips the confirmed ingestion drain', async () => {
+    const t = initConvexTest();
+    const { orgId, admin } = await seedOrg(t);
+    const keyId = await t.run((ctx) =>
+      ctx.db.insert('apiKeys', {
+        key: 'sk-retry',
+        orgId,
+        expiresAt: Date.now() + 60_000,
+      }),
+    );
+    providers.tinybird.mockReturnValueOnce(new Response(null, { status: 503 }));
+    expect(
+      await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true }),
+    ).toMatchObject({
+      step: 'tinybird',
+      failed: true,
+    });
+    expect(await t.run((ctx) => ctx.db.get(keyId))).not.toBeNull();
+    expect(
+      await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true }),
+    ).toMatchObject({
+      step: 'complete',
+      convexDeleted: { apiKeys: 1 },
+    });
+    expect(providers.ingest).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps later phases pending and automatically resumes after an ingestion outage', async () => {
+    vi.useFakeTimers();
+    const t = initConvexTest();
+    const { orgId } = await seedOrg(t);
+    providers.ingest.mockReturnValueOnce(new Response(null, { status: 503 }));
+    expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toMatchObject({
+      step: 'agentIngestion',
+      failed: true,
+      nextRunAt: Date.now() + 60_000,
+    });
+    expect(providers.tinybird).not.toHaveBeenCalled();
+    expect(stripe.retrieve).not.toHaveBeenCalled();
+    expect((await t.run((ctx) => ctx.db.get(orgId)))?.deletedAt).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(await t.query(internal.admin.orgDeletion.getOrgDeletionStatus, { orgId })).toMatchObject(
+      {
+        step: 'complete',
+        failed: false,
+      },
+    );
+    expect(providers.ingest).toHaveBeenCalledTimes(2);
   });
 
   it("deletes all of a member's alerts before marking it removed, across batches", async () => {
@@ -627,10 +758,14 @@ describe('admin.deleteOrgData', () => {
       return { orgId, userId, membershipId };
     });
 
+    const run = await beginDeletionSweep(t, orgId);
     let batches = 0;
     let hasMore = true;
     while (hasMore) {
-      ({ hasMore } = await t.mutation(internal.admin.admin.deleteOrgRecordsBatch, { orgId }));
+      ({ hasMore } = await t.mutation(
+        internal.admin.orgDeletionRecords.deleteOrgRecordsBatch,
+        run,
+      ));
       batches++;
     }
 
@@ -678,7 +813,8 @@ describe('admin.deleteOrgData', () => {
       return { orgId, userId, membershipId };
     });
 
-    const batch = await t.mutation(internal.admin.admin.deleteOrgRecordsBatch, { orgId });
+    const run = await beginDeletionSweep(t, orgId);
+    const batch = await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
 
     const state = await t.run(async (ctx) => ({
       alerts: await ctx.db
@@ -690,15 +826,5 @@ describe('admin.deleteOrgData', () => {
     expect(batch.hasMore).toBe(false);
     expect(state.alerts).toHaveLength(1);
     expect(state.membership).toMatchObject({ status: 'removed' });
-  });
-
-  it('does not delete analytics or finalize the organization while ingestion is still writing', async () => {
-    const ctx = makeDeleteCtx([emptyCounts()]);
-    ctx.runAction.mockRejectedValueOnce(new Error('Outstanding ingestion writes'));
-    await expect(scheduledHandler(ctx, { orgId: 'org_1' })).rejects.toThrow(
-      'Outstanding ingestion writes',
-    );
-    expect(ctx.runAction).toHaveBeenCalledTimes(1);
-    expect(ctx.runMutation).toHaveBeenCalledTimes(1);
   });
 });

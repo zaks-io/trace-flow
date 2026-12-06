@@ -44,8 +44,8 @@ views 'Scenarios' {
     #gated
     title 'Agent analytics / Upload a fact envelope'
     description '''
-      Agent Ingest authenticates, re-redacts and stages one Collector upload, registers it with the
-      Agent Consumer and queues a reference for [[view:agentSnapshotPublish|fact writing]].
+      Agent Ingest authenticates and re-redacts one Collector upload. Agent Consumer durably stages
+      each group and queues registered references for [[view:agentSnapshotPublish|fact writing]].
     '''
     variant sequence
     order 7
@@ -66,12 +66,12 @@ views 'Scenarios' {
     traceflow.agentIngest.routes -> traceflow.agentIngest.ownership 'claims sessions'
     traceflow.agentIngest.ownership -> traceflow.convex.collectorControl 'POST /agent-ingest/claim-sessions'
     traceflow.agentIngest.routes -> traceflow.agentIngest.stager 'publishes each delivery group'
-    traceflow.agentIngest.stager -> traceflow.agentDeliveries 'stages the encrypted envelope'
-    traceflow.agentIngest.stager -> traceflow.agentConsumer.ingestionRpc 'registerDelivery'
+    traceflow.agentIngest.stager -> traceflow.agentConsumer.ingestionRpc 'acceptDeliveries'
+    traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'stages the encrypted envelope'
     traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.delivery 'stores the receipt and sets its alarm'
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'reserves a revision'
-    traceflow.agentIngest.stager -> traceflow.agentQueue 'sends AgentDeliveryReferences'
-    traceflow.desktop.engine <- traceflow.agentIngest.routes '202 with the receipt' {
+    traceflow.agentConsumer.ingestionRpc -> traceflow.agentQueue 'sends AgentDeliveryReferences'
+    traceflow.desktop.engine <- traceflow.agentIngest.routes '202 with acceptance and session counts' {
       navigateTo agentSnapshotPublish
     }
   }

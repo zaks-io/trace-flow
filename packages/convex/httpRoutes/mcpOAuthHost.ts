@@ -7,5 +7,9 @@ const MCP_OAUTH_HOSTS = new Set([
 ]);
 
 export function isAllowedMcpOAuthHost(request: Request): boolean {
-  return MCP_OAUTH_HOSTS.has(new URL(request.url).hostname);
+  const url = new URL(request.url);
+  if (process.env.SENTRY_ENVIRONMENT === 'preview') {
+    return url.protocol === 'https:' && url.origin === process.env.CONVEX_SITE_URL;
+  }
+  return MCP_OAUTH_HOSTS.has(url.hostname);
 }

@@ -20,6 +20,14 @@ model {
         }
       }
 
+      deletionTables = tables 'Organization deletion progress' {
+        summary 'One progress record per organization. An attempt claims a lease before work starts, records each confirmation, and holds Stripe subscription IDs until cancellation is confirmed'
+        technology 'Convex table'
+        metadata {
+          tables ['orgDeletions']
+        }
+      }
+
       billingTables = tables 'Billing and usage' {
         summary 'One subscription per organization with its Stripe IDs, Monthly Units per billing period, add-on purchases and processed Stripe events'
         technology 'Convex tables'
@@ -147,6 +155,7 @@ model {
   traceflow.convex.adminConsole -> traceflow.convexDb.billingTables 'reads subscription health and force-activates subscriptions'
 
   traceflow.convex.snapshotCleanup -> traceflow.convexDb.identityTables 'lists organizations to clean'
-  traceflow.convex.erasure -> traceflow.convexDb 'deletes the organization\'s keys, credentials, billing, alert, Analyst usage, session owner and retired rows in batches and removes its members. Deletes Analyst threads after their conversations, sweeps again, then marks it deleted'
+  traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'claims work and records completed steps so subsequent attempts resume safely'
+  traceflow.convex.erasure -> traceflow.convexDb 'deletes keys, credentials, billing, alert, Analyst usage, session owner and retired rows in batches and removes members. Deletes Analyst pointers after their conversations. The final sweep removes the subscription and marks the organization deleted in the same transaction'
   traceflow.convex.erasure -> traceflow.convexDb.componentTables 'erases each Analyst conversation 31 minutes after deletion starts, when no running answer can still write to it'
 }

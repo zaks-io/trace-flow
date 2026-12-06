@@ -38,6 +38,8 @@ Trace Flow CLI/Desktop -> Agent Ingest Worker
           |                       |
           |                       +-> Convex compatibility policy and session ownership
           |                       v
+          |              Agent Consumer acceptance RPC
+          |                       v
           |              Encrypted R2 Agent Delivery
           |                       |
           |              Registered delivery reference
@@ -137,8 +139,8 @@ The local collector in the CLI or desktop app parses supported local transcript 
 3. **Rate limiting**: Apply the per-org `AGENT_INGEST_LIMITER`
 4. **Validation and redaction**: Validate the envelope, inflate gzip bodies, and re-redact free-text excerpts as a server-side backstop
 5. **Session ownership**: Claim `OrgId + session_pk` in Convex so duplicate uploads from another user do not overwrite ownership
-6. **Durable staging**: Assemble stable row identities, store bounded encrypted R2 deliveries, and reserve their acceptance revisions
-7. **Queue publication**: Enqueue small tenant-bound delivery references
+6. **Durable staging**: Agent Ingest submits groups to Agent Consumer, which stores bounded encrypted R2 deliveries and reserves their acceptance revisions
+7. **Queue publication**: Agent Consumer enqueues small tenant-bound delivery references
 
 ### 5. Agent Fact Processing
 

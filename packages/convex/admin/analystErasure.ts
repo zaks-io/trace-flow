@@ -1,25 +1,17 @@
-import {
-  internalAction,
-  internalMutation,
-  internalQuery,
-  type ActionCtx,
-} from '../_generated/server';
+import { internalAction, internalMutation, type ActionCtx } from '../_generated/server';
 import { v } from 'convex/values';
 import { components, internal } from '../_generated/api';
-import type { Id } from '../_generated/dataModel';
-import { finalizeSweptOrgDeletion } from './admin';
-
-// Organization deletion erases each Analyst conversation from the Agent component before the
-// analystThreads row that points at it, and finalizes the organization only after the last one. A
-// failure leaves the remaining rows for the next deletion run, so no conversation is orphaned.
+import {
+  deletionRunArgs,
+  requireDeletionRun,
+  scheduleDeletionRun,
+  type DeletionRun,
+} from './orgDeletionState';
 
 // The Agent component accepts writes to a deleted thread, and an Analyst answer that started before
 // deletion can keep writing until Convex ends its action: 30 minutes in the Convex runtime
-// (https://docs.convex.dev/production/state/limits). No answer can start once deletion has begun,
-// so erasing after this window leaves nothing that can still write.
+// (https://docs.convex.dev/production/state/limits). No answer can start once deletion has begun.
 export const ANALYST_WRITE_WINDOW_MS = 31 * 60_000;
-// Each erasure run starts no new page after this budget, well inside its own action limit, and
-// schedules the next run to resume from what is left.
 const ERASURE_RUN_BUDGET_MS = 10 * 60_000;
 // A message can be as large as Convex's 1 MiB document limit, so ten per transaction stays under the
 // 16 MiB read limit.
@@ -27,138 +19,91 @@ const AGENT_MESSAGES_PER_PAGE = 10;
 const AGENT_STREAM_STATES = ['streaming', 'finished', 'aborted'] as const;
 const STREAM_DELETE_POLL_MS = 1_000;
 const THREADS_PER_PAGE = 100;
-// Convex runs a scheduled action at most once, so a failed run schedules its own retry, waiting
-// 1, 2, 4 and 8 minutes. After the last attempt the organization stays pending until an admin
-// runs the deletion again, which schedules erasure afresh.
-const ERASURE_ATTEMPTS = 5;
-const ERASURE_RETRY_BASE_MS = 60_000;
 
-/**
- * Schedules erasure when the organization has Analyst conversations. Returns when it will run, or
- * null when there is nothing to erase.
- */
-export const scheduleAnalystErasure = internalMutation({
-  args: { orgId: v.id('organizations') },
-  returns: v.union(v.null(), v.number()),
-  handler: async (ctx, args) => {
-    const org = await ctx.db.get(args.orgId);
-    if (!org) throw new Error('Organization not found');
-    // An overlapping deletion run already erased and finalized the organization.
-    if (org.deletedAt !== undefined) return null;
-    if (org.deletionStartedAt === undefined) {
-      throw new Error('Organization deletion has not started');
-    }
-    const thread = await ctx.db
-      .query('analystThreads')
-      .withIndex('by_org_id', (q) => q.eq('orgId', args.orgId))
-      .first();
-    if (!thread) return null;
-
-    const eraseAt = org.deletionStartedAt + ANALYST_WRITE_WINDOW_MS;
-    await ctx.scheduler.runAt(eraseAt, internal.admin.analystErasure.eraseAnalystConversations, {
-      orgId: args.orgId,
-    });
-    return eraseAt;
+// Previously scheduled jobs enter the same workflow as an admin retry, including legacy jobs
+// without durable progress or a cancellation confirmation.
+export const eraseAnalystConversations = internalAction({
+  args: { orgId: v.id('organizations'), attempt: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, { orgId }) => {
+    await ctx.runAction(internal.admin.admin.deleteOrgDataScheduled, { orgId });
+    return null;
   },
 });
 
-/** Returns null once the organization is finalized, as when another erasure run finished it. */
-export const listAnalystThreadsToErase = internalQuery({
-  args: { orgId: v.id('organizations') },
+export const nextAnalystErasurePage = internalMutation({
+  args: deletionRunArgs,
   returns: v.union(
     v.null(),
-    v.object({
-      eraseAt: v.number(),
-      threads: v.array(v.object({ _id: v.id('analystThreads'), agentThreadId: v.string() })),
-    }),
+    v.array(v.object({ _id: v.id('analystThreads'), agentThreadId: v.string() })),
   ),
   handler: async (ctx, args) => {
-    const org = await ctx.db.get(args.orgId);
-    if (!org) throw new Error('Organization not found');
-    if (org.deletedAt !== undefined) return null;
-    if (org.deletionStartedAt === undefined) {
-      throw new Error('Organization deletion has not started');
-    }
+    const { deletion, startedAt } = await requireDeletionRun(ctx, args);
+    if (deletion.step !== 'analyst')
+      throw new Error('Organization deletion is not erasing Analyst conversations');
     const threads = await ctx.db
       .query('analystThreads')
       .withIndex('by_org_id', (q) => q.eq('orgId', args.orgId))
       .take(THREADS_PER_PAGE);
-    return {
-      eraseAt: org.deletionStartedAt + ANALYST_WRITE_WINDOW_MS,
-      threads: threads.map(({ _id, agentThreadId }) => ({ _id, agentThreadId })),
-    };
+    if (threads.length === 0) {
+      await ctx.db.patch(deletion._id, { step: 'finalSweep', retryCount: 0 });
+      return [];
+    }
+
+    const eraseAt = startedAt + ANALYST_WRITE_WINDOW_MS;
+    if (Date.now() < eraseAt) {
+      await scheduleDeletionRun(ctx, deletion, eraseAt);
+      return null;
+    }
+    return threads.map(({ _id, agentThreadId }) => ({ _id, agentThreadId }));
   },
 });
 
-/** Deletes the thread row with its usage totals, so a late usage step has nothing to attach to. */
+/** Deletes the local pointer only after the Agent component has erased the conversation. */
 export const deleteAnalystThreadRecords = internalMutation({
-  args: { analystThreadId: v.id('analystThreads') },
+  args: { ...deletionRunArgs, analystThreadId: v.id('analystThreads') },
   returns: v.null(),
   handler: async (ctx, args) => {
+    const { deletion, startedAt } = await requireDeletionRun(ctx, args);
+    if (deletion.step !== 'analyst' || Date.now() < startedAt + ANALYST_WRITE_WINDOW_MS) {
+      throw new Error('Analyst erasure is not ready');
+    }
+    const thread = await ctx.db.get(args.analystThreadId);
+    if (thread?.orgId !== args.orgId)
+      throw new Error('Analyst conversation does not belong to the organization');
     const usage = await ctx.db
       .query('analystUsageLedger')
       .withIndex('by_thread_agent', (q) => q.eq('analystThreadId', args.analystThreadId))
       .collect();
     for (const row of usage) await ctx.db.delete(row._id);
-    if (await ctx.db.get(args.analystThreadId)) await ctx.db.delete(args.analystThreadId);
+    await ctx.db.delete(thread._id);
     return null;
   },
 });
 
-export const eraseAnalystConversations = internalAction({
-  args: { orgId: v.id('organizations'), attempt: v.optional(v.number()) },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    const attempt = args.attempt ?? 1;
-    try {
-      await eraseOrganizationConversations(ctx, args.orgId);
-    } catch (error) {
-      console.error(
-        `Analyst erasure failed on attempt ${attempt} of ${ERASURE_ATTEMPTS}`,
-        { orgId: args.orgId },
-        error,
-      );
-      if (attempt < ERASURE_ATTEMPTS) {
-        await ctx.scheduler.runAfter(
-          ERASURE_RETRY_BASE_MS * 2 ** (attempt - 1),
-          internal.admin.analystErasure.eraseAnalystConversations,
-          { orgId: args.orgId, attempt: attempt + 1 },
-        );
-      }
-      throw error;
-    }
-    return null;
-  },
-});
-
-async function eraseOrganizationConversations(
+export async function eraseOrganizationConversations(
   ctx: ActionCtx,
-  orgId: Id<'organizations'>,
+  run: DeletionRun,
+  actionDeadline: number,
 ): Promise<void> {
-  const deadline = Date.now() + ERASURE_RUN_BUDGET_MS;
-  const next = internal.admin.analystErasure.eraseAnalystConversations;
+  const deadline = Math.min(actionDeadline, Date.now() + ERASURE_RUN_BUDGET_MS);
   for (;;) {
-    const page = await ctx.runQuery(internal.admin.analystErasure.listAnalystThreadsToErase, {
-      orgId,
-    });
-    if (page === null) return;
-    if (Date.now() < page.eraseAt) {
-      await ctx.scheduler.runAt(page.eraseAt, next, { orgId });
-      return;
-    }
-    if (page.threads.length === 0) break;
-
-    for (const thread of page.threads) {
+    const threads = await ctx.runMutation(
+      internal.admin.analystErasure.nextAnalystErasurePage,
+      run,
+    );
+    if (!threads?.length) return;
+    for (const thread of threads) {
       if (!(await eraseAgentThread(ctx, thread.agentThreadId, deadline))) {
-        await ctx.scheduler.runAfter(0, next, { orgId });
+        await ctx.runMutation(internal.admin.orgDeletion.deferOrgDeletion, run);
         return;
       }
       await ctx.runMutation(internal.admin.analystErasure.deleteAnalystThreadRecords, {
+        ...run,
         analystThreadId: thread._id,
       });
     }
   }
-  await finalizeSweptOrgDeletion(ctx, orgId);
 }
 
 /** Returns false when the deadline comes first; the next run resumes from what is left. */

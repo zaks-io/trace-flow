@@ -492,29 +492,27 @@ describe('TraceBatcher logic', () => {
     expect(stats.oldestQueuedTraceTime).toBe(firstInsertTime);
   });
 
-  it('waits for the low-volume flush interval before flushing sparse traffic', async () => {
-    vi.useRealTimers();
+  it('schedules sparse traffic from the last flush time', async () => {
+    vi.setSystemTime(vi.getRealSystemTime());
 
     const scheduled = await runInDurableObject(
       batcher,
       async (instance: TraceBatcherInstance, state) => {
-        const before = Date.now();
+        const { lastFlushTime } = instance.getStats();
+        // Make the first insert measurably later than the start of the flush interval.
+        vi.setSystemTime(lastFlushTime + TRACE_BATCHER_MAX_JITTER_MS + 1);
         await instance.addMessageTraces([
           { messageId: 'msg-sparse', traces: [createMockTrace('t-sparse')] },
         ]);
         const scheduledAlarm = await state.storage.getAlarm();
-        const after = Date.now();
         await state.storage.deleteAlarm();
-        return { after, before, alarm: scheduledAlarm };
+        return { lastFlushTime, alarm: scheduledAlarm };
       },
     );
 
-    expect(scheduled.alarm).toBeGreaterThanOrEqual(
-      scheduled.before + TRACE_BATCHER_FLUSH_INTERVAL_MS,
-    );
-    expect(scheduled.alarm).toBeLessThanOrEqual(
-      scheduled.after + TRACE_BATCHER_FLUSH_INTERVAL_MS + TRACE_BATCHER_MAX_JITTER_MS,
-    );
+    const earliestFlush = scheduled.lastFlushTime + TRACE_BATCHER_FLUSH_INTERVAL_MS;
+    expect(scheduled.alarm).toBeGreaterThanOrEqual(earliestFlush);
+    expect(scheduled.alarm).toBeLessThan(earliestFlush + TRACE_BATCHER_MAX_JITTER_MS);
   });
 
   // insertMessageTraces chunks by TRACE_BATCHER_MAX_INSERT_ROWS

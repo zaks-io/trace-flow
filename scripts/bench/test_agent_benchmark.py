@@ -1,8 +1,12 @@
+import json
 import unittest
 from pathlib import Path
+import shutil
 import tempfile
 from agent_benchmark_measure import measure
-from agent_benchmark_queries import write_variants, endpoint_inventory, LIFETIME
+from agent_benchmark_local import publish_snapshots
+from agent_benchmark_migration import prepare_migration
+from agent_benchmark_queries import CANDIDATES, write_variants, endpoint_inventory, LIFETIME
 from agent_benchmark_measure import output_hash, summarize
 from agent_benchmark_evidence import boundary_evidence
 
@@ -52,6 +56,41 @@ class MeasurementTests(unittest.TestCase):
 
 
 class RunnerContractTests(unittest.TestCase):
+    def test_copy_chunks_publish_one_manifest_after_every_job(self):
+        root = Path(__file__).resolve().parents[2]
+        days = [f"2026-10-{day:02d}" for day in range(1, 32)] + ["2026-11-01"]
+
+        class Client:
+            def __init__(self):
+                self.events = []
+
+            def query(self, sql):
+                return {"data": [{"OrgId": "benchmark-org", "days": days}]}
+
+            def pipe_run(self, pipe, kind, params, mode):
+                self.events.append(("start", params))
+                return {"job": {"job_id": pipe}}
+
+            def wait_for_job(self, job_id, **_):
+                self.events.append(("finish", job_id))
+
+            def _req(self, path, method, data, headers):
+                self.events.append(("manifest", json.loads(data)))
+                return {"successful_rows": 1}
+
+        client = Client()
+        jobs = publish_snapshots(client, root)
+        self.assertEqual(
+            [(job["days"], job["copy_attempt"]) for job in jobs],
+            [(31, 16)] * 9 + [(1, 17)] * 9,
+        )
+        self.assertEqual(
+            [event[0] for event in client.events], ["start", "finish"] * 18 + ["manifest"]
+        )
+        manifest = client.events[-1][1]
+        self.assertEqual(manifest["SnapshotDays"], days)
+        self.assertEqual(manifest["SnapshotGeneration"], 1)
+
     def test_no_deployable_benchmark_resources_at_any_depth(self):
         bench = Path(__file__).resolve().parent
         resources = list(bench.rglob("*.pipe")) + list(bench.rglob("*.datasource"))
@@ -59,7 +98,56 @@ class RunnerContractTests(unittest.TestCase):
             resources, [], "Generate Tinybird resources in a temporary project"
         )
         with self.assertRaises(ValueError):
-            write_variants(bench.parents[1], bench, [])
+            write_variants(bench.parents[1], bench.parents[1], [])
+
+    def test_last_reader_migration_preserves_lifetime_pipes(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as private:
+            shadow = Path(private) / "shadow"
+            migrated = Path(private) / "migrated"
+            write_variants(root, shadow, CANDIDATES)
+            shutil.copy(root / "tinybird.config.json", shadow)
+            targets = prepare_migration(root, migrated, shadow)
+
+            expected_retained = {
+                "agent_session_summaries_snapshots",
+                "agent_session_signals_snapshots",
+                "agent_session_file_signals_snapshots",
+            }
+            self.assertEqual(len(targets), 9)
+            for name, target in targets.items():
+                self.assertTrue(target["readers_before"], name)
+                retained = name in expected_retained
+                self.assertEqual(bool(target["readers_after"]), retained, name)
+                self.assertEqual(
+                    (migrated / "datasources" / f"{name}.datasource").exists(), retained
+                )
+                self.assertEqual((migrated / "copies" / f"repair_{name}.pipe").exists(), retained)
+            self.assertEqual(
+                targets["agent_usage_hourly_snapshots"]["readers_before"],
+                ["agent_priced_coverage", "agent_usage_breakdown", "agent_usage_summary", "agent_usage_timeseries"],
+            )
+            for endpoint in LIFETIME:
+                relative = Path("pipes") / f"{endpoint}.pipe"
+                self.assertEqual((root / relative).read_bytes(), (migrated / relative).read_bytes())
+
+    def test_shadow_queries_keep_org_and_day_bounds_on_final(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as private:
+            shadow = Path(private)
+            write_variants(root, shadow, CANDIDATES)
+            for endpoint in CANDIDATES:
+                source_pipes = list((shadow / "pipes").glob(f"bench_direct_{endpoint}_*.pipe"))
+                self.assertTrue(source_pipes, endpoint)
+                for pipe in source_pipes:
+                    sql = pipe.read_text()
+                    self.assertIn(" FINAL", sql)
+                    self.assertIn("OrgId = {{ String(org_id, '') }}", sql)
+                    self.assertIn("toDate(EventAt) >= greatest(", sql)
+                    self.assertIn("addYears(today(), -1)", sql)
+                    self.assertIn("toDate(EventAt) <= least(", sql)
+            repo_directory = shadow / "pipes/bench_direct_agent_repo_directory_repositories.pipe"
+            self.assertIn("toDate(EventAt) <= least(today(), today())", repo_directory.read_text())
 
     def test_future_facts_fail_before_measurement(self):
         class Client:

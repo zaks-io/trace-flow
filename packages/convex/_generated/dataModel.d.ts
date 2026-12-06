@@ -157,9 +157,9 @@ export type DataModel = {
       | "seq"
       | "type";
     indexes: {
-      by_org_id: ["orgId", "_creationTime"];
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
+      by_org_id: ["orgId", "_creationTime"];
       by_run_seq: ["runId", "seq", "_creationTime"];
       by_thread_seq: ["analystThreadId", "seq", "_creationTime"];
     };
@@ -248,7 +248,6 @@ export type DataModel = {
       | "usageApplied.totalCost"
       | "usageApplied.totalTokens";
     indexes: {
-      by_org_id: ["orgId", "_creationTime"];
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_creator_status_updated: [
@@ -257,6 +256,7 @@ export type DataModel = {
         "updatedAt",
         "_creationTime",
       ];
+      by_org_id: ["orgId", "_creationTime"];
       by_status_updated: ["status", "updatedAt", "_creationTime"];
       by_thread_updated: ["analystThreadId", "updatedAt", "_creationTime"];
     };
@@ -1092,6 +1092,76 @@ export type DataModel = {
       by_creation_time: ["_creationTime"];
       by_owner_id: ["ownerId", "_creationTime"];
       by_stripe_customer_id: ["stripeCustomerId", "_creationTime"];
+    };
+    searchIndexes: {};
+    vectorIndexes: {};
+  };
+  orgDeletions: {
+    document: {
+      confirmedStripeIds?: Array<string>;
+      convexDeleted: {
+        addonPurchases: number;
+        agentSessionOwners: number;
+        alerts: number;
+        analystUsage: number;
+        apiKeys: number;
+        collectorCredentials: number;
+        invites: number;
+        mcpRefreshTokens: number;
+        mcpSessions: number;
+        membersRemoved: number;
+        usage: number;
+      };
+      failed?: boolean;
+      nextRunAt?: number;
+      orgId: Id<"organizations">;
+      pendingStripeId?: string;
+      retryCount: number;
+      run?: { expiresAt: number; id: string };
+      step:
+        | "agentIngestion"
+        | "tinybird"
+        | "convexRecords"
+        | "billing"
+        | "analyst"
+        | "finalSweep"
+        | "complete";
+      stripeCanceled: boolean;
+      tinybirdDatasources?: Array<string>;
+      _id: Id<"orgDeletions">;
+      _creationTime: number;
+    };
+    fieldPaths:
+      | "_creationTime"
+      | "_id"
+      | "confirmedStripeIds"
+      | "convexDeleted"
+      | "convexDeleted.addonPurchases"
+      | "convexDeleted.agentSessionOwners"
+      | "convexDeleted.alerts"
+      | "convexDeleted.analystUsage"
+      | "convexDeleted.apiKeys"
+      | "convexDeleted.collectorCredentials"
+      | "convexDeleted.invites"
+      | "convexDeleted.mcpRefreshTokens"
+      | "convexDeleted.mcpSessions"
+      | "convexDeleted.membersRemoved"
+      | "convexDeleted.usage"
+      | "failed"
+      | "nextRunAt"
+      | "orgId"
+      | "pendingStripeId"
+      | "retryCount"
+      | "run"
+      | "run.expiresAt"
+      | "run.id"
+      | "step"
+      | "stripeCanceled"
+      | "tinybirdDatasources";
+    indexes: {
+      by_id: ["_id"];
+      by_creation_time: ["_creationTime"];
+      by_org: ["orgId", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};

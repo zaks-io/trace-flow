@@ -1,7 +1,7 @@
 {
   // Agent Collector ingest Worker. Authenticates the Collector Credential, assembles canonical
-  // *_pk surrogates + repo_fingerprint, claims session ownership, and stages encrypted R2 deliveries
-  // before enqueuing references. Default deploys use the dev-named worker and dev resources; the
+  // *_pk surrogates + repo_fingerprint, claims session ownership, and submits deliveries
+  // to Agent Consumer for encrypted staging and publication. Default deploys use dev resources; the
   // production env block below binds prod resources. Production readiness still depends on the
   // gates in docs/guides/agent-conversation-analytics/ROADMAP.md.
   "$schema": "node_modules/wrangler/config-schema.json",
@@ -43,9 +43,6 @@
       "entrypoint": "AgentIngestion",
     },
   ],
-  "queues": {
-    "producers": [{ "queue": "agent-ingest-dev", "binding": "AGENT_QUEUE" }],
-  },
   // Per-org ingest burst limit (abuse guard, NOT a throughput throttle). namespace_id 2006 is
   // AGENT_INGEST_LIMITER (see specs/architecture/workers.md#rate-limit-namespace-registry). Keyed by orgId.
   //
@@ -63,7 +60,7 @@
   ],
   // Production agent pipeline. Prod-named worker reachable at collector.trace-flow.dev
   // (same trace-flow.dev zone as gateway/api). Binds the prod COLLECTOR_CREDS namespace and the
-  // prod ingest queue; the rate limiter uses a fresh namespace_id 2007 (dev uses 2006 — never reuse
+  // prod Agent Consumer service; the rate limiter uses a fresh namespace_id 2007 (dev uses 2006 — never reuse
   // a namespace_id, see specs/architecture/workers.md#rate-limit-namespace-registry). CONVEX_SITE_URL is injected by
   // the production deploy workflow; secrets (AGENT_INGEST_SHARED_SECRET, SENTRY_DSN)
   // are set per-env via `wrangler secret put --env production`;
@@ -71,7 +68,8 @@
   "env": {
     "preview": {
       "name": "trace-flow-agent-ingest-preview",
-      "workers_dev": true,
+      "workers_dev": false,
+      "preview_urls": false,
       "routes": [{ "pattern": "collector.preview.trace-flow.dev", "custom_domain": true }],
       "observability": {
         "traces": {
@@ -91,18 +89,15 @@
       },
       "kv_namespaces": [{ "binding": "COLLECTOR_CREDS", "id": "422b54e456c7446ea5ba4f9ef9a8c84e" }],
       "r2_buckets": [
-        { "binding": "AGENT_DELIVERIES", "bucket_name": "trace-flow-agent-deliveries-dev" },
+        { "binding": "AGENT_DELIVERIES", "bucket_name": "trace-flow-agent-deliveries-preview" },
       ],
       "services": [
         {
           "binding": "AGENT_CONSUMER",
-          "service": "trace-flow-agent-consumer-dev",
+          "service": "trace-flow-agent-consumer-preview",
           "entrypoint": "AgentIngestion",
         },
       ],
-      "queues": {
-        "producers": [{ "queue": "agent-ingest-dev", "binding": "AGENT_QUEUE" }],
-      },
       "ratelimits": [
         {
           "name": "AGENT_INGEST_LIMITER",
@@ -142,9 +137,6 @@
           "entrypoint": "AgentIngestion",
         },
       ],
-      "queues": {
-        "producers": [{ "queue": "agent-ingest-prod", "binding": "AGENT_QUEUE" }],
-      },
       "ratelimits": [
         {
           "name": "AGENT_INGEST_LIMITER",

@@ -100,6 +100,14 @@ Representative query performance is checked with
 `scripts/tinybird-agent-signal-performance-report.sh`, which times fixture-backed Tinybird tests for
 session risk, file hotspots, tool failures, and daily repo-baseline movement.
 
+The [snapshot retirement benchmark](../guides/agent-snapshot-retirement-benchmark.md)
+tests tenant- and day-bounded canonical `FINAL` reads against the published paths.
+The benchmark generates shadow endpoints in an isolated Tinybird project. A runtime
+exception to the `FINAL` rule requires measured endpoint parity and cost, a decision
+about correction visibility before manifest publication, and a migration proof for
+every snapshot target scheduled for removal. Session and file lifetime totals continue
+to use their published history.
+
 ## Alternatives Considered
 
 ### Query raw facts directly from dashboard and MCP

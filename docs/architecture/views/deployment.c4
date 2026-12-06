@@ -15,18 +15,13 @@ views 'Deployment' {
   deployment view preview {
     title 'Preview'
     description '''
-      Preview Workers share the development data resources, Analytics Engine datasets and Agent
-      Consumer. MCP Preview authorizes through production Connect and reads production Tinybird.
+      The owner dispatches one reviewed commit into a serialized preview slot. Consumers deploy before
+      their publishers. The workflow verifies the active version and commit SHA for every Worker.
     '''
     order 2
 
     include preview.**
-    include preview.cloudflare.mcp -> production.convexCloud.convex
-    include preview.cloudflare.mcp -> production.tinybirdCloud.tinybird
     exclude * -> * where kind is imports
-    // Derived from the logical model, but MCP Preview never calls the branch deployment.
-    exclude preview.cloudflare.mcp -> preview.convexCloud.convex
-    exclude preview.cloudflare.mcp -> preview.tinybirdCloud.tinybird
   }
 
   deployment view development {

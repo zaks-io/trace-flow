@@ -7,14 +7,12 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { axiomConfigFromEnv, createWorkerLogger, type Logger } from '@trace-flow/logging';
 import { applySecurityHeaders, sentryTracesSampleRate } from '@trace-flow/utils';
-import type { SubscriptionKVData } from '@trace-flow/types';
 import { readBearerToken, verifyBodyAccessToken } from './body-access-token';
 import { authorizeBodyAccess } from './body-authorization';
 import { getStoredBodies, isBodyVisible } from './bodies';
 
 interface Env {
   STORAGE: R2Bucket;
-  API_KEYS: KVNamespace;
   BODIES_LIMITER: RateLimit;
   AXIOM_TOKEN?: string;
   AXIOM_DATASET?: string;
@@ -165,8 +163,6 @@ apiApp.get('/bodies/:requestId', async (c) => {
     return c.json({ error: 'Forbidden', message: 'Object missing organization metadata' }, 403);
   }
 
-  const subData = await c.env.API_KEYS.get<SubscriptionKVData>(`sub:${orgId}`, 'json');
-
   if (bodyAccess.orgId !== orgId) {
     requestLogger.warn('api.bodies_forbidden_wrong_org', {
       orgId,
@@ -176,11 +172,10 @@ apiApp.get('/bodies/:requestId', async (c) => {
     return c.json({ error: 'Forbidden', message: 'Organization mismatch' }, 403);
   }
 
-  const tier = subData?.tier ?? 'hobby';
-  if (!isBodyVisible(storedBodies.uploaded, tier)) {
+  if (!isBodyVisible(storedBodies.uploaded, authorization.retentionDays)) {
     requestLogger.warn('api.bodies_expired', {
       orgId,
-      tier,
+      retentionDays: authorization.retentionDays,
     });
     return c.json({ error: 'Bodies expired under current retention policy' }, 410);
   }

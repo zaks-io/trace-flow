@@ -153,7 +153,8 @@ class_name = "TraceDeliverySweep"
 
 [env.preview]
 name = "trace-flow-proxy-preview"
-workers_dev = true
+workers_dev = false
+preview_urls = false
 
 [[env.preview.routes]]
 pattern = "gateway.preview.trace-flow.dev"
@@ -181,7 +182,7 @@ TRACE_DELIVERY_NAMESPACE = "preview"
 
 [[env.preview.kv_namespaces]]
 binding = "API_KEYS"
-id = "30c9a31ff3af4b408b4d64b8ecfa98a5"
+# ID resolved from the Preview API_KEYS namespace before deployment.
 
 [[env.preview.queues.producers]]
 queue = "trace-flow-requests-preview"
@@ -189,11 +190,11 @@ binding = "REQUEST_QUEUE"
 
 [[env.preview.r2_buckets]]
 binding = "STORAGE"
-bucket_name = "trace-flow-storage-dev"
+bucket_name = "trace-flow-storage-preview"
 
 [[env.preview.analytics_engine_datasets]]
 binding = "ANALYTICS"
-dataset = "trace-flow-proxy-dev"
+dataset = "trace-flow-proxy-preview"
 
 [[env.preview.ratelimits]]
 name = "ORG_LIMITER"
