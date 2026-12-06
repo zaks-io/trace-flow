@@ -49,7 +49,7 @@ import {
 } from '@/lib/upstreamAccount';
 import { importedCostStatusLabel } from '@/components/usage/costCoverage';
 import type { AlertSeverity } from '@/types/alerts';
-import type { RequestRow } from '@/components/requests/data-table';
+import type { RequestRow } from '@/types/requests';
 
 interface RequestDetailSidePanelProps {
   request: RequestRow | null;

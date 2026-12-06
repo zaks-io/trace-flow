@@ -51,12 +51,14 @@ workflow logic lives in the centrally managed org skills pinned by
 - Install: `bun install`; CI and remote setup use `bun install --frozen-lockfile`
 - Worktree install: `bash setup-worktree.sh`; standalone install: `bun install --frozen-lockfile`
 - Full local gate: `bun run ci:check` (`scripts/ci-check.sh` sets non-production
-  placeholder env, runs `bun run duplicates:check`, then `bun run check`)
+  placeholder env, runs `bun run duplicates:check` and `bun run imports:check`,
+  then `bun run check`)
 - `bun run check`: prettier check for `ts/tsx/js/jsx/json/css/md`, then
   `turbo run lint type-check test build --concurrency=2 --summarize`
 - Local hooks:
   - pre-commit: `bun run lint`; `bun run prettier --check .`
-  - pre-push: `bun run knip`; `bun turbo run type-check test --concurrency=2`
+  - pre-push: `bun run knip`; `bun run imports:check`;
+    `bun turbo run type-check test --concurrency=2`
 - Root check resource policy: build, lint, type-check, test, test:coverage,
   and check scripts cap Turbo at two concurrent tasks per invocation. Hooks
   preserve that cap. Persistent dev and test:watch tasks use their existing
@@ -78,8 +80,8 @@ workflow logic lives in the centrally managed org skills pinned by
   job was removed by the 2026-10-09 Analyst decision. Rerunning a production deploy
   needs explicit production approval.
 - Gate parity: hosted `CI Status` aggregates one package gate running
-  `turbo run lint type-check test build --affected --concurrency=2`, plus knip
-  and formatting. The affected comparison uses full Git history, the PR base
+  `turbo run lint type-check test build --affected --concurrency=2`, plus knip,
+  module import rules and formatting. The affected comparison uses full Git history, the PR base
   SHA for pull requests, and the previous main SHA for pushes. Shared TypeScript
   and ESLint configuration, the root package manifest, dependency patches and
   shared setup action are global dependencies in the Turbo graph, so their
@@ -103,7 +105,7 @@ workflow logic lives in the centrally managed org skills pinned by
   required hosted gate; no gitleaks/trivy/semgrep/secret-scan workflow was
   verified
 - Focused checks: `bun run lint`; `bun run type-check`; `bun run test`;
-  `bun run knip`; `bun run --filter <pkg> test`;
+  `bun run knip`; `bun run imports:check`; `bun run --filter <pkg> test`;
   `bun run --filter <pkg> type-check`
 - Build: `bun run build`
 - Tinybird checks: `bun run test:tinybird`; `bun run tinybird:contract`;

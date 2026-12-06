@@ -38,6 +38,7 @@
     "check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,css,md}\" && turbo run lint type-check test build --concurrency=2 --summarize",
     "ci:check": "bash scripts/ci-check.sh",
     "duplicates:check": "jscpd --config .jscpd.json apps packages scripts",
+    "imports:check": "depcruise apps packages --ignore-known --output-type err-long && depcruise apps packages --config .dependency-cruiser.runtime.js --output-type err-long",
     "knip": "knip",
     "prepare": "node scripts/dev/prepare-hooks.mjs"
   },
@@ -53,6 +54,7 @@
     "@eslint/js": "^9.39.5",
     "@types/node": "^24.13.3",
     "convex": "1.44.0",
+    "dependency-cruiser": "^18.9.0",
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react-hooks": "^5.2.0",

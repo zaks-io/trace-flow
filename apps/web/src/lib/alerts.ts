@@ -6,7 +6,7 @@ import {
   HTTP,
   isErrorStatus,
 } from '@trace-flow/otel-conventions';
-import type { RequestRow } from '@/components/requests/data-table/columns';
+import type { RequestRow } from '@/types/requests';
 import type {
   Alert,
   AlertField,

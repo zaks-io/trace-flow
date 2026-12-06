@@ -1,7 +1,7 @@
 'use client';
 
 import type { ColumnDef, VisibilityState } from '@tanstack/react-table';
-import { parseSpanAttributes, type TraceSpanRow } from '@trace-flow/spans';
+import { parseSpanAttributes } from '@trace-flow/spans';
 import {
   GEN_AI,
   GEN_AI_COST,
@@ -15,27 +15,12 @@ import {
 import { cn } from '@/lib/utils';
 import { formatCurrency, formatNumber, formatRelativeTime } from '@/lib/format';
 import { calculateCacheHitRate } from '@/lib/cacheMetrics';
+import type { RequestRow } from '@/types/requests';
 import { AlertIndicator } from '@/components/alerts';
 import { ModelPill } from '@/components/traces/spans-table/ModelPill';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { readAlertSummary } from './metadata';
 import { accountColumns } from './accountColumns';
-
-export type RequestRow = Pick<
-  TraceSpanRow,
-  | 'Timestamp'
-  | 'TraceId'
-  | 'SpanId'
-  | 'SpanName'
-  | 'ServiceName'
-  | 'Duration'
-  | 'StatusCode'
-  | 'SpanAttributes'
-  | 'AccountKey'
-> & {
-  ReceivedAt: number;
-  BaggageOperation: string;
-};
 
 function getSpanAttribute(row: RequestRow, key: string): string | undefined {
   return parseSpanAttributes(row.SpanAttributes)[key];

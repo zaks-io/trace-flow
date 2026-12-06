@@ -1,13 +1,11 @@
 import { getActiveSpan } from '@sentry/core';
+import { generateSpanId, validateSpanId, validateTraceId } from '@trace-flow/utils/ids';
 import {
   formatBaggage,
   formatTraceparent,
-  generateSpanId,
   parseBaggage,
   parseTraceparent,
-  validateSpanId,
-  validateTraceId,
-} from '@trace-flow/utils';
+} from '@trace-flow/utils/trace-context';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 export type LogRuntime = 'cloudflare-worker' | 'durable-object' | 'convex' | 'nextjs' | 'node';

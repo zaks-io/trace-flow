@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Id } from '@trace-flow/convex/_generated/dataModel';
-import type { RequestRow } from '@/components/requests/data-table/columns';
+import type { RequestRow } from '@/types/requests';
 import type { Alert } from '@/types/alerts';
 import { evaluateAlertsForSpans } from '../alerts';
 

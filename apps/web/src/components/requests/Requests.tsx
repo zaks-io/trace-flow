@@ -19,10 +19,10 @@ import {
   DataTable,
   allColumns,
   defaultColumnVisibility,
-  type RequestRow,
   type AlertFilterValue,
 } from '@/components/requests/data-table';
 import { evaluateAlertsForTraces } from '@/lib/alerts';
+import type { RequestRow } from '@/types/requests';
 
 function getRequestId(row: RequestRow): string | undefined {
   return parseSpanAttributes(row.SpanAttributes)[GEN_AI.REQUEST_ID];
