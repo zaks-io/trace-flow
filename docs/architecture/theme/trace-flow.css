@@ -28,6 +28,9 @@
   --trace-flow-primary: oklch(0.65 0.2 35);
 
   --likec4-app-font: 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  /* Diagrams read the app font, but the Mantine chrome (breadcrumbs, menus, buttons) reads these. */
+  --fonts-body: var(--likec4-app-font);
+  --fonts-display: var(--likec4-app-font);
   --fonts-mono: 'Fira Code Variable', ui-monospace, monospace;
 
   /* Terracotta ramp for LikeC4's accent; step 6 is the Web --primary. */
