@@ -116,6 +116,9 @@ model usage and costs remain tracked.
 
 ## Architecture
 
+Explore the client, application and data layers, user journeys, and linked decisions in the
+[interactive architecture map](./docs/architecture/README.md).
+
 Two inputs feed one control plane and one data plane. Convex owns users and organizations (signed in
 through Auth0), API keys, Collector Credentials, Stripe subscriptions, session ownership, cost
 alerts, MCP OAuth, and scoped Tinybird token minting. Tinybird holds the trace spans and agent facts

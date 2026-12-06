@@ -11,9 +11,13 @@ model {
     desktop = localApp 'Trace Flow Desktop' {
       #agent-analytics #gated
       summary 'Tray app for the Collector: browser sign-in, explicit first-egress consent, 7-day backfill then incremental sync'
+      description '''See [[view:collectorSignIn]].'''
       technology 'Tauri 2, Rust, static HTML and JavaScript UI'
       icon tech:tauri
       link https://github.com/zaks-io/trace-flow/tree/main/apps/desktop 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0015-trace-flow-desktop-collector.md 'ADR 0015 · Desktop Collector'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/features/local-agent-monitoring.md 'Local monitoring (proposal)'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md 'ADR 0016 · Provider usage tracking (proposal)'
 
       ui = component 'Window UI' {
         summary 'Connection, source, sync and diagnostics screens'
@@ -75,6 +79,7 @@ model {
     cli = localApp 'Trace Flow CLI' {
       #agent-analytics #gated
       summary 'Command-line Collector: login, sources list, sync, sync --watch, service install, status and disconnect'
+      description '''See [[view:cliSync]].'''
       technology 'Rust, Tokio, clap'
       icon tech:rust
       link https://github.com/zaks-io/trace-flow/tree/main/apps/cli 'Source'
@@ -94,7 +99,8 @@ model {
       watch = component 'Watch and service' {
         summary 'Runs recurring sync and installs or removes the Linux systemd user service'
         technology 'Rust, systemd'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/src/watch.rs 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/src/watch.rs 'Watch loop'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/src/service.rs 'Service install and uninstall'
       }
 
       report = component 'Reporter' {
@@ -113,8 +119,13 @@ model {
       summary 'connection.json, per-organization cursors-<org>.sqlite3 checkpoints and the cursor gate lock'
       technology 'SQLite and JSON files'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-embedder/src/connection.rs 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-sync/src/cursor.rs 'SQLite cursor schema'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-sync/src/session_git.rs 'Session Git migration'
+      link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/settings.rs 'Desktop settings schema'
+      link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/src/watch.rs 'CLI service state'
       metadata {
-        files ['connection.json', 'cursors-{org}.sqlite3', 'cursor-gate-{org}.lock']
+        sqliteTables ['file_cursors', 'composer_cursors', 'fact_cursors', 'file_parser_versions', 'quarantined_units', 'cursor_meta', 'session_git']
+        files ['connection.json', 'settings.json (Desktop)', 'service-state.json (CLI)', 'cursors-{org}.sqlite3', 'cursor-gate-{org}.lock']
       }
     }
 
@@ -123,6 +134,7 @@ model {
     collectorCreds = keyValue 'COLLECTOR_CREDS' {
       #agent-analytics
       summary 'collector:<sha256> records with organization, user, collector, status and expiry. Never the plaintext secret'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/collector-auth.ts 'Collector credential record'
       metadata {
         keyFormats ['collector:{sha256}']
       }
@@ -131,6 +143,7 @@ model {
     agentDeliveries = bucket 'Agent deliveries bucket' {
       #agent-analytics
       summary 'trace-flow-agent-deliveries: encrypted delivery envelopes, retry manifests and priced row copies'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/agent-delivery.ts 'Staged envelope schema'
       metadata {
         keyPrefixes ['agent-deliveries/{orgId}/{deliveryId}', 'agent-deliveries/{orgId}/requests/{requestId}', 'agent-delivery-rows/{orgId}/{deliveryId}']
       }
@@ -139,17 +152,20 @@ model {
     agentQueue = queue 'agent-ingest queue' {
       #agent-analytics
       summary 'AgentDeliveryReference messages (R2 key, org, SHA-256, revision). Five retries, then the dead-letter queue'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/agent-delivery.ts 'Delivery reference schema'
     }
 
     agentDlq = queue 'agent-ingest dead-letter queue' {
       #agent-analytics
       summary 'References that failed five deliveries. The Agent Consumer preserves each one in AgentDeadLetters before acknowledging it'
       link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/wrangler.jsonc 'Consumer config'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/agent-delivery.ts 'Delivery reference schema'
     }
 
     snapshotQueue = queue 'agent-snapshot queue' {
       #agent-analytics
       summary 'One agent-snapshot message per organization after the coordinator debounce'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/agent-delivery.ts 'Snapshot message schema'
     }
 
     agentIngest = worker 'Agent Ingest' {
@@ -157,6 +173,11 @@ model {
       summary 'Public Collector intake at collector.trace-flow.dev. Authenticates Collector Credentials, validates and re-redacts facts, claims Agent Session ownership and submits validated delivery groups'
       technology 'Cloudflare Workers, Hono, TypeScript'
       link https://github.com/zaks-io/trace-flow/tree/main/apps/agent-ingest 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/components/agent-ingest.md 'Ingest Worker spec'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0012-agent-conversation-analytics.md 'ADR 0012 · Agent conversation analytics'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0025-remove-conversation-archive.md 'ADR 0025 · Removal of transcript archives'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/ROADMAP.md 'Production readiness gates'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/agent-ingest-schema.ts 'Upload schema'
 
       routes = component 'Routes' {
         summary 'GET /healthz, POST /v1/ingest and POST /internal/organization-erasure'
@@ -221,6 +242,9 @@ model {
       summary 'Resolves encrypted delivery references, prices facts once, writes versioned canonical facts and publishes bounded snapshots'
       technology 'Cloudflare Workers, Queues consumer, Durable Objects, TypeScript'
       link https://github.com/zaks-io/trace-flow/tree/main/apps/agent-consumer 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/components/agent-consumer.md 'Consumer Worker spec'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/runbook.md 'Ingestion and snapshot runbook'
 
       queueRouter = component 'Queue router' {
         summary 'Routes delivery references, snapshot requests, off-contract messages and dead letters'
@@ -321,12 +345,12 @@ model {
     technology 'terminal'
   }
 
-  traceflow.desktop.engine -> codingAgents 'discovers and reads transcript stores read-only' {
-    technology 'local files, SQLite snapshot'
-  }
-  traceflow.cli.watch -> codingAgents 'discovers and reads transcript stores read-only' {
-    technology 'local files, SQLite snapshot'
-  }
+  traceflow.desktop.engine -> codingAgents.claudeCode 'reads local JSONL sessions'
+  traceflow.desktop.engine -> codingAgents.codex 'reads local JSONL rollouts'
+  traceflow.desktop.engine -> codingAgents.cursor 'reads a SQLite snapshot on macOS'
+  traceflow.cli.watch -> codingAgents.claudeCode 'scans configured Claude Code inputs'
+  traceflow.cli.watch -> codingAgents.codex 'scans configured Codex inputs'
+  traceflow.cli.watch -> codingAgents.cursor 'reads supported Cursor inputs on macOS'
   traceflow.desktop.engine -> traceflow.collectorState 'reads and advances cursors after 2xx'
   traceflow.cli.watch -> traceflow.collectorState 'reads and advances cursors after 2xx'
   traceflow.desktop.connector -> osCredentialStore 'stores the Collector Credential'
@@ -412,7 +436,7 @@ model {
   // Externals used only by the Collector
 
   osCredentialStore = external 'OS credential store' {
-    summary 'macOS Keychain or Windows Credential Manager; an owner-only file on headless Linux'
+    summary 'macOS Keychain, Windows Credential Manager, or an owner-only credential file on Linux with optional Secret Service keyring'
   }
 
   downloads = external 'downloads.zaks.sh' {

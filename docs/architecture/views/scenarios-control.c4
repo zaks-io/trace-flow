@@ -44,6 +44,8 @@ views 'Scenarios' {
     user -> traceflow.web.analystSidebar 'asks a question'
     traceflow.web.analystSidebar -> traceflow.convex.analyst 'sendMessage'
     traceflow.convex.analyst -> traceflow.convex.identity 'checks membership and the Pro entitlement'
+    traceflow.convex.analyst -> traceflow.convexDb.analystTables 'binds the thread to its creator and organization'
+    traceflow.convex.analyst -> traceflow.convexDb.componentTables 'saves conversation messages in the Agent component'
     traceflow.convex.analyst -> providers.openrouter 'streams the prompt'
     loop 'while the model calls Analyst Tools' {
       traceflow.convex.analyst -> traceflow.convex.readGrants 'mints a row-filtered token'

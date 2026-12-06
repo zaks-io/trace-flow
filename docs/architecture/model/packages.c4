@@ -85,6 +85,7 @@ model {
         summary 'Parses Claude, Codex and Cursor transcript stores into redacted typed facts'
         technology 'Rust'
         link https://github.com/zaks-io/trace-flow/tree/main/packages/collector-parser 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0017-otto-extraction-reference.md 'ADR 0017 · Otto extraction reference'
       }
 
       collectorApiClient = library 'collector-api-client' {
@@ -106,7 +107,7 @@ model {
       }
 
       collectorCommon = library 'collector-common' {
-        summary 'Path discovery helpers for the Collector'
+        summary 'Path discovery helpers. No workspace crate currently depends on collector-common.'
         technology 'Rust'
         link https://github.com/zaks-io/trace-flow/tree/main/packages/collector-common 'Source'
       }

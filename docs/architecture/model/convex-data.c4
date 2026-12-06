@@ -15,6 +15,7 @@ model {
       identityTables = tables 'Identity and membership' {
         summary 'Users keyed by Auth0 token identifier, organizations, memberships with status, and email invitations'
         technology 'Convex tables'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
           tables ['users', 'organizations', 'organizationMembers', 'invites']
         }
@@ -23,6 +24,8 @@ model {
       deletionTables = tables 'Organization deletion progress' {
         summary 'One progress record per organization. An attempt claims a lease before work starts, records each confirmation, and holds Stripe subscription IDs until cancellation is confirmed'
         technology 'Convex table'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/orgDeletionState.ts 'Progress and lease fields'
         metadata {
           tables ['orgDeletions']
         }
@@ -31,6 +34,7 @@ model {
       billingTables = tables 'Billing and usage' {
         summary 'One subscription per organization with its Stripe IDs, Monthly Units per billing period, add-on purchases and processed Stripe events'
         technology 'Convex tables'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
           tables ['subscriptions', 'usage', 'addonPurchases', 'stripeEvents']
         }
@@ -39,6 +43,8 @@ model {
       pricingTables = tables 'Model prices' {
         summary 'Imported per-model token prices, indexed by Provider and model'
         technology 'Convex table'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/pricingSchema.ts 'Price fields'
         metadata {
           tables ['modelPricing']
         }
@@ -47,6 +53,7 @@ model {
       apiKeyTables = tables 'API keys' {
         summary 'Proxy API Keys with their owner, organization and permissions'
         technology 'Convex table'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
           tables ['apiKeys']
         }
@@ -56,6 +63,7 @@ model {
         #agent-analytics
         summary 'Collector Credentials by hashed secret, hashed browser sign-in codes, Agent Session owners and the compatibility policy'
         technology 'Convex tables'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
           tables ['collectorCredentials', 'collectorLoginCodes', 'agentSessionOwners', 'collectorCompatibilityPolicy']
         }
@@ -64,6 +72,7 @@ model {
       mcpTables = tables 'MCP authorization' {
         summary 'Dynamically registered OAuth clients, authorization codes and hashed refresh tokens'
         technology 'Convex tables'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
           tables ['mcpClients', 'mcpAuthCodes', 'mcpRefreshTokens']
         }
@@ -72,6 +81,7 @@ model {
       analystTables = tables 'Analyst' {
         summary 'Analyst thread metadata linked to Agent component threads, and token and cost totals per thread'
         technology 'Convex tables'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
           tables ['analystThreads', 'analystUsageLedger']
         }
@@ -80,6 +90,7 @@ model {
       alertTables = tables 'Alerts' {
         summary 'Per-user trace alert rules, and organization cost alerts with their channels, evaluation schedule, state and delivery attempts'
         technology 'Convex tables'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
           tables ['alerts', 'costAlerts', 'costAlertChannels', 'costAlertMonitors', 'costAlertStates', 'costAlertDeliveries']
         }
@@ -88,6 +99,7 @@ model {
       engagementTables = tables 'Waitlist and feedback' {
         summary 'Waitlist entries with confirmation tokens, and in-app feedback'
         technology 'Convex tables'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
           tables ['waitlist', 'feedback']
         }
@@ -98,6 +110,7 @@ model {
         summary 'Kept until an approved production cleanup. Nothing writes them; only organization deletion removes their rows'
         technology 'Convex tables'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/analystSandboxSchema.ts 'Sandbox run fields'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
           tables ['analystSandboxRuns', 'analystSandboxRunEvents', 'mcpSessions']
         }
@@ -111,6 +124,18 @@ model {
           components ['@convex-dev/agent', '@convex-dev/rate-limiter', '@splitch/convex']
         }
       }
+
+      deletionTables -[references]-> identityTables 'orgDeletions.orgId'
+      billingTables -[references]-> identityTables 'orgId on subscriptions, usage and purchases, plus triggeredByUserId on purchases'
+      apiKeyTables -[references]-> identityTables 'apiKeys.userId and orgId'
+      collectorTables -[references]-> identityTables 'credentials and session owners reference the user and organization'
+      mcpTables -[references]-> identityTables 'codes and refresh tokens reference the user'
+      analystTables -[references]-> identityTables 'threads and usage reference the creator and organization'
+      alertTables -[references]-> identityTables 'trace rule owners, cost monitor organizations, and users who create or update alert settings'
+      alertTables -[references]-> apiKeyTables 'costAlerts.apiKeyIds'
+      engagementTables -[references]-> identityTables 'feedback.userId'
+      legacyTables -[references]-> identityTables 'sandbox runs and events retain org and creator IDs, and MCP sessions retain user IDs'
+      legacyTables -[references]-> analystTables 'retired runs and events reference analyst threads'
     }
   }
 

@@ -45,6 +45,23 @@ views 'Scenarios' {
     }
   }
 
+  dynamic view importExecution {
+    title 'LLM capture / Import a CLIProxyAPI execution'
+    description 'CLIProxyAPI exports one metadata-only OTLP root span per execution attempt. Exact replays retain the same identity.'
+    variant sequence
+    clientApp -> traceflow.proxy.router 'POST /v1/traces'
+    traceflow.proxy.router -> traceflow.proxy.otlpIngest 'decodes and validates the v2 export'
+    traceflow.proxy.otlpIngest -> traceflow.proxy.recordingPolicy 'checks recording eligibility'
+    traceflow.proxy.otlpIngest -> traceflow.proxy.delivery 'stages the validated spans'
+    traceflow.proxy.delivery -> traceflow.storage 'persists the envelope'
+    clientApp <- traceflow.proxy.router '200 with contract marker, recording true and no rejected spans' {
+      notes 'Only this acknowledgement permits the exporter to clear its outbox. Missing markers or persistence failures leave the record pending.'
+    }
+    traceflow.proxy.delivery -> traceflow.requestQueue 'publishes the envelope reference' {
+      navigateTo spanHandoff
+    }
+  }
+
   dynamic view spanHandoff {
     title 'LLM capture / Hand off spans and the Body Object'
     description '''

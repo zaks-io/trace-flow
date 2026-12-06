@@ -11,6 +11,10 @@ model {
       summary 'LLM gateway. Forwards provider calls, applies the Recording Policy and persists a Trace Delivery Envelope, with its body payload encrypted per tenant, before terminal EOF'
       technology 'Cloudflare Workers, Hono, TypeScript'
       link https://github.com/zaks-io/trace-flow/tree/main/apps/proxy 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0001-cloudflare-workers.md 'ADR 0001 · Cloudflare Workers'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/workers.md 'Worker architecture spec'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/components/proxy.md 'Proxy spec'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/costs/cloudflare-pricing.md 'Cloudflare pricing reference'
 
       router = component 'HTTP router' {
         summary 'GET /healthz and /openapi.json, POST /v1/traces, ALL /{provider}/*, and the cron handler. Rejects every request when the body encryption key is invalid'
@@ -28,6 +32,9 @@ model {
         summary 'Decides record or skip from the subscription snapshot and metered usage; skips suspended, canceled and unsubscribed tenants. Snapshots are cached for 60 seconds in isolate memory and the Cache API, and an exceeded quota is cached in the isolate'
         technology 'Two-layer cache over Workers KV'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/recordingPolicy.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0006-proxy-kv-caching.md 'ADR 0006 · KV caching rationale'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0013-r2-storage-caps.md 'ADR 0013 · R2 storage caps'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0014-storage-quotas.md 'ADR 0014 · Storage quotas (superseded)'
       }
 
       usageTracker = durableObject 'UsageTracker' {
@@ -54,6 +61,7 @@ model {
       transaction = component 'Transaction builder' {
         summary 'Parses tokens, messages and errors with the Provider adapter, redacts PII and credentials, and writes one analytics datapoint'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/transaction.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0011-proxy-transaction-module.md 'ADR 0011 · Proxy transaction and pipeline'
       }
 
       delivery = component 'Delivery writer' {
@@ -66,12 +74,14 @@ model {
         summary 'Decodes OTLP JSON or protobuf, optionally compressed, into prebuilt spans that cross the same recording and delivery boundary'
         technology 'OTLP/HTTP'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/otlp/index.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI execution contract'
       }
 
       deliverySweep = durableObject 'TraceDeliverySweep' {
         #scheduled
         summary 'Singleton that pages through envelopes with a stored cursor and republishes those older than five minutes'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/trace-delivery-sweep.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
         metadata {
           storageKeys ['position']
         }
@@ -97,6 +107,7 @@ model {
       summary 'Consumes delivery references, copies Body Objects, builds and prices spans, and writes them to Tinybird through sharded TraceBatchers'
       technology 'Cloudflare Workers, Queues consumer, Durable Objects, TypeScript'
       link https://github.com/zaks-io/trace-flow/tree/main/apps/proxy-consumer 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/components/consumer.md 'Proxy Consumer spec'
 
       queueRouter = component 'Queue dispatcher' {
         summary 'Validates delivery, legacy LLM and OTLP messages, routes the main queue and its dead-letter queue, and acknowledges only after durable handoff'
@@ -111,6 +122,8 @@ model {
       spanBuilder = component 'Span builder' {
         summary 'Builds Root, Response, Content Block and Tool Execution spans and picks a shard by API Key analytics ID, or by org for imports'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/spans.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0005-otel-semantic-conventions.md 'ADR 0005 · GenAI span attributes'
+        link https://github.com/zaks-io/trace-flow/blob/main/specs/providers/token-semantics.md 'Provider token semantics'
       }
 
       pricing = component 'Pricing resolver' {
@@ -157,18 +170,25 @@ model {
       #llm-capture
       summary 'Small Trace Delivery references, never bodies. Five retries, then the dead-letter queue'
       link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/wrangler.toml 'Consumer config'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/queue.ts 'Trace Delivery Message schema'
     }
 
     requestDlq = queue 'trace-flow-requests dead-letter queue' {
       #llm-capture
       summary 'References that failed five deliveries. The Proxy Consumer preserves each one as a TraceBatcher recovery record before acknowledging it'
       link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/wrangler.toml 'Consumer config'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/queue.ts 'Trace Delivery Message schema'
     }
 
     storage = bucket 'Trace storage bucket' {
       #llm-capture
       summary 'trace-deliveries/ envelopes awaiting handoff, and canonical encrypted Body Objects at bodies/{requestId}'
       link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Proxy config'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/storage.ts 'Body Object schema'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/queue.ts 'Trace Delivery Envelope schema'
       metadata {
         keyPrefixes ['trace-deliveries/{namespace}-{uuid}', 'bodies/{requestId}']
       }
@@ -177,6 +197,7 @@ model {
     apiKeysKv = keyValue 'API_KEYS' {
       summary 'Despite the name, holds only sub:{orgId} subscription snapshots written by Convex. API Keys are authorized in Convex'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/cloudflare.ts 'Writer'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/billing.ts 'Subscription snapshot schema'
       metadata {
         keyFormats ['sub:{orgId}']
       }
@@ -185,6 +206,7 @@ model {
     modelPricing = keyValue 'MODEL_PRICING' {
       summary 'pricing:{provider}:{model} rates and the OpenRouter fallback catalog published by Convex'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/pricing/src/pricing.ts 'Reader'
+      link https://github.com/zaks-io/trace-flow/blob/main/packages/pricing/src/catalog.ts 'Fallback catalog'
       metadata {
         keyFormats ['pricing:{provider}:{model}', 'catalog:openrouter:v1']
       }

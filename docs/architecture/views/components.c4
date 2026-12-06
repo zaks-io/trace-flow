@@ -38,6 +38,12 @@ views 'Components' {
 
   view webComponents of traceflow.web {
     title 'Web'
+    description '''
+      Start at [[view:firstTrace]], [[view:inviteJourney]] or [[view:manageKeys]]. Trace a dashboard read in
+      [[view:dashboardQuery]], [[view:bodyRetrieval]], [[view:exploreUsage]] or [[view:exploreAgentSessions]].
+      For account changes, open [[view:billingCheckout]], [[view:configureAlerts]] or [[view:adminOperations]].
+      [[view:analystQuestion]] follows a question through the Analyst Runtime.
+    '''
     include *
     global predicate runtimeOnly
   }

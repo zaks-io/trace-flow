@@ -11,12 +11,18 @@ model {
       technology 'Tinybird, ClickHouse'
       link https://github.com/zaks-io/trace-flow/tree/main/datasources 'Datasources'
       link https://github.com/zaks-io/trace-flow/tree/main/pipes 'Pipes'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0009-tinybird-analytics.md 'ADR 0009 · Tinybird analytics'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/tinybird.md 'Tinybird integration spec'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
+      link https://github.com/zaks-io/trace-flow/blob/main/specs/costs/tinybird-pricing.md 'Tinybird pricing reference'
 
       spans = tables 'Trace spans' {
         #llm-capture
         summary 'otel_trace_spans as written by the Proxy Consumer, with GenAI spans and filter options materialized from it'
         technology 'Tinybird datasources'
         link https://github.com/zaks-io/trace-flow/blob/main/datasources/otel_trace_spans.datasource 'otel_trace_spans'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/otel_genai_spans.datasource 'otel_genai_spans'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/trace_filter_options.datasource 'trace_filter_options'
         metadata {
           tables ['otel_trace_spans', 'otel_genai_spans', 'trace_filter_options']
         }
@@ -27,6 +33,11 @@ model {
         summary 'One fact row per LLM Request materialized from spans, its hourly, daily and monthly rollups, and the upstream accounts and plans of imported CLIProxyAPI executions'
         technology 'Tinybird datasources'
         link https://github.com/zaks-io/trace-flow/blob/main/datasources/llm_request_facts.datasource 'llm_request_facts'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/llm_usage_hourly.datasource 'llm_usage_hourly'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/llm_usage_daily.datasource 'llm_usage_daily'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/llm_usage_monthly.datasource 'llm_usage_monthly'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/llm_execution_accounts.datasource 'llm_execution_accounts'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/llm_execution_account_plans.datasource 'llm_execution_account_plans'
         metadata {
           tables ['llm_request_facts', 'llm_usage_hourly', 'llm_usage_daily', 'llm_usage_monthly', 'llm_execution_accounts', 'llm_execution_account_plans']
         }
@@ -37,6 +48,12 @@ model {
         summary 'The six canonical fact datasources, versioned by DeliverySequence so a later delivery replaces or deletes a fact'
         technology 'Tinybird datasources'
         link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_message_fact_versions.datasource 'agent_message_fact_versions'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0018-project-claim-attribution.md 'ADR 0018 · Project claim attribution design'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_tool_event_fact_versions.datasource 'agent_tool_event_fact_versions'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_file_event_fact_versions.datasource 'agent_file_event_fact_versions'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_capability_snapshot_fact_versions.datasource 'agent_capability_snapshot_fact_versions'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_pull_request_fact_versions.datasource 'agent_pull_request_fact_versions'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_review_unit_attribution_versions.datasource 'agent_review_unit_attribution_versions'
         metadata {
           tables ['agent_message_fact_versions', 'agent_tool_event_fact_versions', 'agent_file_event_fact_versions', 'agent_capability_snapshot_fact_versions', 'agent_pull_request_fact_versions', 'agent_review_unit_attribution_versions']
         }
@@ -47,6 +64,7 @@ model {
         summary 'Short-lived per-delivery receipts that resolve ambiguous writes, and the current event day of each live fact identity, materialized from every fact datasource'
         technology 'Tinybird datasources'
         link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_delivery_receipts.datasource 'agent_delivery_receipts'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_fact_identity_days.datasource 'agent_fact_identity_days'
         metadata {
           tables ['agent_delivery_receipts', 'agent_fact_identity_days']
         }
@@ -57,6 +75,16 @@ model {
         summary 'Generations of the nine hourly and daily snapshot datasources, and agent_snapshot_manifest, which publishes a generation for an organization\'s rebuilt days'
         technology 'Tinybird datasources'
         link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_snapshot_manifest.datasource 'agent_snapshot_manifest'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_usage_hourly_snapshots.datasource 'agent_usage_hourly_snapshots'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_usage_daily_snapshots.datasource 'agent_usage_daily_snapshots'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_tool_usage_hourly_snapshots.datasource 'agent_tool_usage_hourly_snapshots'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_tool_usage_daily_snapshots.datasource 'agent_tool_usage_daily_snapshots'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_session_summaries_snapshots.datasource 'agent_session_summaries_snapshots'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_repositories_snapshots.datasource 'agent_repositories_snapshots'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_context_call_buckets_hourly_snapshots.datasource 'agent_context_call_buckets_hourly_snapshots'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_session_signals_snapshots.datasource 'agent_session_signals_snapshots'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_session_file_signals_snapshots.datasource 'agent_session_file_signals_snapshots'
         metadata {
           tables ['agent_usage_hourly_snapshots', 'agent_usage_daily_snapshots', 'agent_tool_usage_hourly_snapshots', 'agent_tool_usage_daily_snapshots', 'agent_session_summaries_snapshots', 'agent_repositories_snapshots', 'agent_context_call_buckets_hourly_snapshots', 'agent_session_signals_snapshots', 'agent_session_file_signals_snapshots', 'agent_snapshot_manifest']
         }
@@ -67,6 +95,7 @@ model {
         summary 'Incremental signal tables that the signal snapshots replaced. Nothing writes or reads them; only organization deletion removes their rows'
         technology 'Tinybird datasources'
         link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_session_signals.datasource 'agent_session_signals'
+        link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_session_file_signals.datasource 'agent_session_file_signals'
         metadata {
           tables ['agent_session_signals', 'agent_session_file_signals']
         }
@@ -116,6 +145,7 @@ model {
     #control-plane
     technology 'Tinybird SQL and Datasources API'
   }
+  traceflow.convex.readGrants -> traceflow.tinybird.legacySignals 'removes retired signal rows during organization deletion'
   traceflow.convex.analyst -> traceflow.tinybird.endpoints 'runs Analyst Tool queries with row-filtered tokens' {
     technology 'Tinybird Pipes API over HTTPS'
   }

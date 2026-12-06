@@ -1,8 +1,9 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { LikeC4 } from 'likec4';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { convexTables, crossGroupReferences } from './convex-schema';
 import { repoProgram } from './repo-program';
 import {
   filesCreatingTables,
@@ -90,13 +91,6 @@ function metadataList(
   return [element.getMetadata(key) ?? []].flat();
 }
 
-async function convexTables(): Promise<string[]> {
-  // A computed specifier keeps tsc from type-checking the Convex package as part of this one.
-  const schemaUrl = pathToFileURL(join(repoRoot, 'packages/convex/schema.ts')).href;
-  const schema = (await import(schemaUrl)) as { default: { tables: Record<string, unknown> } };
-  return Object.keys(schema.default.tables);
-}
-
 function tinybirdDatasources(): string[] {
   return readdirSync(join(repoRoot, 'datasources'))
     .filter((file) => file.endsWith('.datasource'))
@@ -149,6 +143,47 @@ describe('architecture model', () => {
       'Remove tables that no longer exist',
     ).toEqual([]);
     expect(duplicated, 'Each table belongs to one group').toEqual([]);
+  });
+
+  it('links the field definitions of each Tinybird datasource from its own table group', () => {
+    for (const group of model.elements()) {
+      if (group.kind !== 'tables' || !group.id.startsWith('traceflow.tinybird.')) continue;
+      const schemas = linkedPaths([group]).map(({ path }) => path);
+      for (const table of metadataList(group, 'tables')) {
+        expect(schemas, group.id).toContain(`datasources/${table}.datasource`);
+      }
+    }
+  });
+
+  it('models typed Convex document IDs that cross table groups', async () => {
+    const groups = new Map<string, string>();
+    for (const group of model.elements()) {
+      if (!group.id.startsWith('traceflow.convexDb.')) continue;
+      for (const table of metadataList(group, 'tables')) groups.set(table, group.id);
+    }
+    const actual = [...model.relationships()]
+      .filter(({ kind }) => kind === 'references')
+      .map(({ source, target }) => `${source.id} -> ${target.id}`);
+    expect(new Set(actual)).toEqual(await crossGroupReferences(groups));
+  });
+
+  it.each([
+    ['docs/adr', /\.md$/, 'decisions'],
+    ['specs', /\.md$/, 'specs'],
+    ['apps/web/src/app', /(?:^|\/)page\.(?:[jt]sx?|mdx)$/, 'pages'],
+  ] as const)('links %s files from their logical owners', (directory, name, category) => {
+    const elements = logicalElements().filter(
+      ({ id }) => category !== 'pages' || id.startsWith('traceflow.web.'),
+    );
+    const linked = new Set(linkedPaths(elements).map(({ path }) => path));
+    const files = readdirSync(join(repoRoot, directory), { recursive: true, encoding: 'utf8' })
+      .filter((file) => name.test(file))
+      .map((file) => `${directory}/${file}`);
+    expect(files.length).toBeGreaterThan(0);
+    expect(
+      files.filter((file) => !linked.has(file)),
+      'Link new files from their owning element',
+    ).toEqual([]);
   });
 
   it('maps each Durable Object class to one element that links its schema and lists its tables', () => {
