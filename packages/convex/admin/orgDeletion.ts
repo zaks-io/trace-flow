@@ -18,24 +18,29 @@ import {
   type DeletionStatus,
 } from './orgDeletionState';
 
-// Convex actions can run for at most 30 minutes. A replacement can acquire the lease only after
-// that limit, so it cannot start an external delete while the previous action is still running.
-const LEASE_MS = 31 * 60_000;
 const RUN_BUDGET_MS = 20 * 60_000;
+// An external Convex action started just before the deadline has its own 30-minute runtime.
+const LEASE_MS = RUN_BUDGET_MS + 31 * 60_000;
 const ERASURE_ATTEMPTS = 5;
 const ERASURE_RETRY_BASE_MS = 60_000;
 
 export const claimOrgDeletion = internalMutation({
-  args: deletionRunArgs,
+  args: {
+    ...deletionRunArgs,
+    adminRetry: v.optional(v.boolean()),
+    scheduledFor: v.optional(v.number()),
+  },
   returns: v.boolean(),
-  handler: async (ctx, { orgId, runId }) => {
+  handler: async (ctx, { orgId, runId, adminRetry, scheduledFor }) => {
     const org = await ctx.db.get(orgId);
     if (!org || org.deletedAt !== undefined) return false;
     const deletion = await getDeletion(ctx, orgId);
+    if (scheduledFor !== undefined && deletion?.nextRunAt !== scheduledFor) return false;
     const now = Date.now();
     const run = { id: runId, expiresAt: now + LEASE_MS };
     if (deletion) {
-      if ((deletion.run?.expiresAt ?? 0) > now || (deletion.nextRunAt ?? 0) > now) return false;
+      if ((deletion.run?.expiresAt ?? 0) > now) return false;
+      if ((deletion.nextRunAt ?? 0) > now && !(adminRetry && deletion.failed)) return false;
       await ctx.db.patch(deletion._id, {
         run,
         nextRunAt: undefined,
@@ -91,6 +96,7 @@ export const confirmExternalErasure = internalMutation({
     if (deletion.step !== args.step) throw new Error('Unexpected organization deletion step');
     await ctx.db.patch(deletion._id, {
       step: args.step === 'agentIngestion' ? 'tinybird' : 'convexRecords',
+      retryCount: 0,
       tinybirdDatasources: args.datasources,
     });
     return null;
@@ -115,6 +121,7 @@ export const confirmBillingErasure = internalMutation({
     const pendingStripeId = unconfirmedStripeId({ confirmedStripeIds }, subscription);
     await ctx.db.patch(deletion._id, {
       pendingStripeId,
+      retryCount: 0,
       confirmedStripeIds,
       stripeCanceled: confirmedStripeIds.length > 0,
       step:
@@ -141,12 +148,9 @@ export const failOrgDeletion = internalMutation({
     const active = await getDeletionRun(ctx, args);
     if (!active) return null;
     const { deletion } = active;
-    const retryErasure =
-      (deletion.step === 'analyst' || deletion.step === 'finalSweep') &&
-      deletion.pendingStripeId === undefined;
-    const retryCount = retryErasure ? deletion.retryCount + 1 : 0;
+    const retryCount = deletion.retryCount + 1;
     await ctx.db.patch(deletion._id, { failed: true, retryCount, run: undefined });
-    if (retryErasure && retryCount < ERASURE_ATTEMPTS) {
+    if (retryCount < ERASURE_ATTEMPTS) {
       const retryAt = Date.now() + ERASURE_RETRY_BASE_MS * 2 ** (retryCount - 1);
       await scheduleDeletionRun(ctx, deletion, retryAt);
     }
@@ -170,14 +174,15 @@ async function cancelStripeSubscription(subscriptionId: string) {
 export async function runOrgDeletion(
   ctx: ActionCtx,
   orgId: Id<'organizations'>,
+  options: { adminRetry?: boolean; scheduledFor?: number } = {},
 ): Promise<DeletionStatus | null> {
   const flow = internal.admin.orgDeletion;
   const args = { orgId, runId: crypto.randomUUID() };
-  if (!(await ctx.runMutation(flow.claimOrgDeletion, args))) {
+  const deadline = Date.now() + RUN_BUDGET_MS;
+  if (!(await ctx.runMutation(flow.claimOrgDeletion, { ...args, ...options }))) {
     return ctx.runQuery(flow.getOrgDeletionStatus, { orgId });
   }
 
-  const deadline = Date.now() + RUN_BUDGET_MS;
   let step: DeletionStatus['step'] | undefined;
   try {
     for (;;) {
@@ -234,5 +239,9 @@ export async function runOrgDeletion(
     console.error('Organization deletion step failed', { orgId, step });
     await ctx.runMutation(flow.failOrgDeletion, args);
   }
-  return ctx.runQuery(flow.getOrgDeletionStatus, { orgId });
+  const status = await ctx.runQuery(flow.getOrgDeletionStatus, { orgId });
+  if (!options.adminRetry && status?.failed && status.nextRunAt === undefined) {
+    throw new Error(`Organization deletion needs administrator attention at ${status.step}`);
+  }
+  return status;
 }

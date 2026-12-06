@@ -288,14 +288,15 @@ export const deleteOrgData = action({
   returns: v.union(deletionStatusValidator, previousDeletionResult),
   handler: async (ctx, { orgId, reportProgress }) => {
     await requireAdminAction(ctx);
-    const result = await runOrgDeletion(ctx, orgId);
+    const result = await runOrgDeletion(ctx, orgId, { adminRetry: true });
     if (result === null) throw new Error('Organization not found');
     return reportProgress ? result : deletionResultForDashboard(result);
   },
 });
 
 export const deleteOrgDataScheduled = internalAction({
-  args: { orgId: v.id('organizations') },
+  args: { orgId: v.id('organizations'), scheduledFor: v.optional(v.number()) },
   returns: v.union(v.null(), deletionStatusValidator),
-  handler: async (ctx, { orgId }) => await runOrgDeletion(ctx, orgId),
+  handler: async (ctx, { orgId, scheduledFor }) =>
+    await runOrgDeletion(ctx, orgId, { scheduledFor }),
 });

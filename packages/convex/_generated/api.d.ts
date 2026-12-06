@@ -1340,7 +1340,7 @@ export declare const internal: {
       deleteOrgDataScheduled: FunctionReference<
         "action",
         "internal",
-        { orgId: Id<"organizations"> },
+        { orgId: Id<"organizations">; scheduledFor?: number },
         null | {
           convexDeleted: {
             addonPurchases: number;
@@ -1411,7 +1411,12 @@ export declare const internal: {
       claimOrgDeletion: FunctionReference<
         "mutation",
         "internal",
-        { orgId: Id<"organizations">; runId: string },
+        {
+          adminRetry?: boolean;
+          orgId: Id<"organizations">;
+          runId: string;
+          scheduledFor?: number;
+        },
         boolean
       >;
       confirmBillingErasure: FunctionReference<

@@ -120,6 +120,7 @@ export async function scheduleDeletionRun(
 ) {
   await ctx.scheduler.runAt(nextRunAt, internal.admin.admin.deleteOrgDataScheduled, {
     orgId: deletion.orgId,
+    scheduledFor: nextRunAt,
   });
   await ctx.db.patch(deletion._id, { nextRunAt, run: undefined });
 }

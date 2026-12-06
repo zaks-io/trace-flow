@@ -275,5 +275,8 @@ not a measured production latency improvement.
 Deploy the Agent Consumer before Agent Ingest. Its `acceptDeliveries` RPC accepts up to ten validated
 deliveries and returns after registration and queue publication. The original receipt RPCs support
 older Ingest deployments during rollout. Ingest persists the retry manifest before claiming sessions.
-After the rollback window, remove any previously provisioned encryption secret from Agent Ingest.
-The Consumer continues to need the key to process outstanding encrypted deliveries.
+Wrangler preserves secrets omitted from a deployment. After the rollback window for each
+environment, remove `BODY_ENCRYPTION_ROOT_KEY` from the Agent Ingest Worker and confirm with
+`wrangler secret list` from `apps/agent-ingest`. Dev uses the default config. Production uses
+`--env production` and requires owner approval. Keep the Agent Consumer's key for outstanding
+encrypted deliveries.

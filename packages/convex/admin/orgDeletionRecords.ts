@@ -224,7 +224,7 @@ export const deleteOrgRecordsBatch = internalMutation({
     await ctx.db.patch(deletion._id, { convexDeleted });
     if (hasMore) return { counts, hasMore };
     if (deletion.step === 'convexRecords') {
-      await ctx.db.patch(deletion._id, { step: 'billing' });
+      await ctx.db.patch(deletion._id, { step: 'billing', retryCount: 0 });
       return { counts, hasMore };
     }
 

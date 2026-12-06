@@ -299,7 +299,10 @@ describe('admin.deleteOrgData', () => {
     providers.ingest.mockReturnValueOnce(new Response(null, { status: 503 }));
     await run();
     expect(await status()).toMatchObject({ step: 'agentIngestion', failed: true });
-    expect((await status())?.nextRunAt).toBeUndefined();
+    expect((await status())?.nextRunAt).toBe(Date.now() + 60_000);
+    await run();
+    expect(providers.ingest).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 60_000);
     await run();
     for (const minutes of [1, 2, 4, 8]) {
       expect(await status()).toMatchObject({
@@ -309,13 +312,24 @@ describe('admin.deleteOrgData', () => {
       });
       // Run the scheduled handler at its due time without advancing other test scheduler jobs.
       vi.setSystemTime(Date.now() + minutes * 60_000);
-      await run();
+      if (minutes === 8) {
+        await expect(run()).rejects.toThrow('needs administrator attention at analyst');
+      } else {
+        await run();
+      }
     }
     expect(await status()).toMatchObject({ step: 'analyst', failed: true });
     expect((await status())?.nextRunAt).toBeUndefined();
     expect(await t.run((ctx) => ctx.db.query('analystThreads').collect())).toHaveLength(1);
     expect((await t.run((ctx) => ctx.db.get(orgId)))?.deletedAt).toBeUndefined();
     expect(providers.ingest).toHaveBeenCalledTimes(2);
+
+    // A late scheduled retry cannot start a new chain after the previous one was exhausted.
+    await t.action(internal.admin.admin.deleteOrgDataScheduled, {
+      orgId,
+      scheduledFor: Date.now(),
+    });
+    expect((await status())?.nextRunAt).toBeUndefined();
 
     // An administrator or an older scheduled entrypoint can start a fresh retry chain.
     await run();
@@ -612,6 +626,7 @@ describe('admin.deleteOrgData', () => {
 
     stripe.retrieve.mockResolvedValueOnce({ id: 'sub_late', status: 'active' });
     stripe.cancel.mockResolvedValueOnce({ id: 'sub_late', status: 'canceled' });
+    vi.setSystemTime(Date.now() + 60_000);
     expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toMatchObject({
       step: 'complete',
       stripe: 'canceled',
@@ -678,19 +693,28 @@ describe('admin.deleteOrgData', () => {
     expect(providers.ingest).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps later phases pending when ingestion is still writing', async () => {
+  it('keeps later phases pending and automatically resumes after an ingestion outage', async () => {
+    vi.useFakeTimers();
     const t = initConvexTest();
-    const { orgId, admin } = await seedOrg(t);
+    const { orgId } = await seedOrg(t);
     providers.ingest.mockReturnValueOnce(new Response(null, { status: 503 }));
-    expect(
-      await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true }),
-    ).toMatchObject({
+    expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toMatchObject({
       step: 'agentIngestion',
       failed: true,
+      nextRunAt: Date.now() + 60_000,
     });
     expect(providers.tinybird).not.toHaveBeenCalled();
     expect(stripe.retrieve).not.toHaveBeenCalled();
     expect((await t.run((ctx) => ctx.db.get(orgId)))?.deletedAt).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(await t.query(internal.admin.orgDeletion.getOrgDeletionStatus, { orgId })).toMatchObject(
+      {
+        step: 'complete',
+        failed: false,
+      },
+    );
+    expect(providers.ingest).toHaveBeenCalledTimes(2);
   });
 
   it("deletes all of a member's alerts before marking it removed, across batches", async () => {
