@@ -4,7 +4,8 @@ A [LikeC4](https://likec4.dev) model of the whole of Trace Flow: every app and p
 client, application and data layers, the Convex control plane, the Tinybird data plane, every data
 store with its tables, keys and message shapes, external systems, user journeys and failure paths
 as sequence diagrams, scheduled work, every ADR and spec mapped to what it governs, and the
-Production, Preview, Development and Self-Contained Local environments.
+Production, Preview, Development and Self-Contained Local environments. Browse it at
+[specs.trace-flow.dev](https://specs.trace-flow.dev).
 
 The model is code. CI validates it on every change to this folder and runs its coverage test on
 every pull request, so a new, renamed or removed app, package, Convex table, Tinybird datasource

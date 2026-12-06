@@ -116,8 +116,10 @@ model usage and costs remain tracked.
 
 ## Architecture
 
-Explore the client, application and data layers, user journeys, and linked decisions in the
-[interactive architecture map](./docs/architecture/README.md).
+Explore the client, application and data layers, user journeys, data schemas, and linked
+decisions and specs in the interactive architecture map at
+[specs.trace-flow.dev](https://specs.trace-flow.dev). Its source and update guide are in
+[docs/architecture](./docs/architecture/README.md).
 
 Two inputs feed one control plane and one data plane. Convex owns users and organizations (signed in
 through Auth0), API keys, Collector Credentials, Stripe subscriptions, session ownership, cost
@@ -173,6 +175,7 @@ tests/                Tinybird data-project tests
 fixtures/             Sample facts and spans for seeding and tests
 skills/               Public Trace Flow agent skill served by Web
 docs/adr/             Architecture decisions
+docs/architecture/    LikeC4 architecture map, published at specs.trace-flow.dev
 docs/guides/          Operational and feature guides
 docs/agents/          Coding-agent workflow and navigation docs
 scripts/dev/          Reproducible local environment and verification commands
