@@ -218,12 +218,14 @@ views 'User journeys' {
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/feedback.ts 'feedback.submit'
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/rateLimits.ts 'Rate limits'
     variant sequence
-    user -> traceflow.web.feedback 'opens Feedback and submits a message'
+    user -> traceflow.web.feedback 'opens Feedback and submits a message' {
+      notes 'The dialog disables sending an empty message or one over 3,000 characters, so only valid text reaches Convex.'
+    }
     traceflow.web.feedback -> traceflow.convex.waitlist 'feedback.submit'
     traceflow.convex.waitlist -> traceflow.convexDb.componentTables 'checks 5 submissions an hour per user'
     alt {
-      when 'rate-limited, empty or longer than 3,000 characters' {
-        traceflow.web.feedback <- traceflow.convex.waitlist 'ConvexError shown in the dialog'
+      when 'over the rate limit, or another server error' {
+        traceflow.web.feedback <- traceflow.convex.waitlist 'ConvexError, shown in the dialog as Too many submissions or a generic error'
       }
       else 'accepted' {
         traceflow.convex.waitlist -> traceflow.convexDb.engagementTables 'inserts the trimmed message with the user ID'
@@ -235,9 +237,10 @@ views 'User journeys' {
   dynamic view publicMarkdown {
     title 'Read the public site as an AI agent'
     description '''
-      Public pages (/, /docs, /privacy, /security and /terms) answer in Markdown when the request
-      accepts text/markdown, and every public response varies on Accept. Workers AI converts the
-      rendered HTML; a conversion error fails the request with no HTML fallback. The homepage
+      GET requests for public pages (/, /docs and every page under it, /privacy, /security and
+      /terms) answer in Markdown when the request accepts text/markdown. Their HTML responses vary
+      on Accept; other methods, paths and content types pass through unchanged. Workers AI converts
+      the rendered HTML; a conversion error fails the request with no HTML fallback. The homepage
       advertises the discovery documents in Link headers, including the MCP server card for
       [[view:mcpToolCall]].
     '''

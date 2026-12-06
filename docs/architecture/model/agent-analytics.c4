@@ -241,6 +241,8 @@ model {
         summary 'Enforces retention and timestamp bounds, re-redacts free text and assembles trusted identities and tenancy'
         technology 'TypeScript'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/fact-retention.ts 'Retention and timestamp bounds'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/fact-identity-conflicts.ts 'Identity conflicts'
       }
 
       ownership = component 'Session ownership client' {
@@ -250,8 +252,9 @@ model {
       }
 
       stager = component 'Delivery submission' {
-        summary 'Checks admission, records the retry manifest before session claims, then submits bounded delivery groups to Agent Consumer'
+        summary 'Splits facts into queue-sized messages, checks admission, records the retry manifest before session claims, then submits bounded delivery groups to Agent Consumer'
         technology 'R2, Workers RPC'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/chunker.ts 'Queue message chunking'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/retry-request.ts 'Retry manifest'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/__tests__/handler-retries.test.ts 'Upload retry contract'
       }

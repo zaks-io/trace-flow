@@ -77,7 +77,7 @@ views 'Decisions and specs' {
       | [Earlier user-level onboarding design](https://github.com/zaks-io/trace-flow/blob/main/specs/features/signup-onboarding.md) | [[traceflow.web.usageViews]] | [[view:firstTrace]] |
       | [Organization billing spec](https://github.com/zaks-io/trace-flow/blob/main/specs/features/stripe-billing.md) | [[traceflow.convex.billing]] | [[view:controlPlane]], [[view:subscriptionChange]], [[view:billingCheckout]] |
       | [Identity integration spec](https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/auth0.md) | [[auth0]] | [[view:controlPlane]], [[view:webSession]] |
-      | [Provider integration spec](https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/providers.md) | [[providers]] |   |
+      | [Provider integration spec](https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/providers.md) | [[providers]] | [[view:providerDetail]], [[view:llmRequestCapture]] |
       | [Tinybird integration spec](https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/tinybird.md) | [[traceflow.tinybird]] | [[view:tinybirdComponents]], [[view:dashboardQuery]] |
       | [Earlier API key sanitization design](https://github.com/zaks-io/trace-flow/blob/main/specs/security/api-key-sanitization.md) | [[traceflow.convex.readGrants]] | [[view:dashboardQuery]] |
       | [Encryption at rest](https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md) | [[traceflow.storage]] | [[view:dataStores]], [[view:messageSchemas]], [[view:llmDataLineage]], [[view:dataLayer]], [[view:llmRequestCapture]], [[view:bodyRetrieval]] |

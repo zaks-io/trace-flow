@@ -82,6 +82,22 @@ function linkedViews(): Linked[] {
   }));
 }
 
+const indexRow =
+  /^\|\s*\[[^\]]+\]\((https:\/\/github\.com\/zaks-io\/trace-flow\/[^)\s]+)\)\s*\|([^|]*)\|([^|]*)\|$/;
+const reference = /\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g;
+
+// The decision and spec indexes are three-column tables: document link, governed elements, views.
+function indexRows(viewId: string): Array<{ path: string; governs: string[]; views: string[] }> {
+  const refs = (cell: string) => [...cell.matchAll(reference)].map(([, ref]) => ref!.trim());
+  return (model.view(viewId).description.md ?? '').split('\n').flatMap((line) => {
+    const [, url, governs, views] = indexRow.exec(line.trim()) ?? [];
+    const path = url && sourceLink.exec(url)?.[1];
+    return path
+      ? [{ path: decodeURIComponent(path), governs: refs(governs!), views: refs(views!) }]
+      : [];
+  });
+}
+
 // Deployment instances inherit their element's links, so they only add links to check.
 function allLinkedElements(): Linked[] {
   return [
@@ -232,17 +248,28 @@ describe('architecture model', () => {
     ['docs/adr', 'decisionRecords'],
     ['specs', 'specIndex'],
   ] as const)('indexes every %s file in the %s view', (directory, viewId) => {
-    const indexed = new Set(
-      linkedPaths(linkedViews().filter(({ id }) => id === `view:${viewId}`)).map(
-        ({ path }) => path,
-      ),
-    );
+    const rows = indexRows(viewId);
     const files = readdirSync(join(repoRoot, directory), { recursive: true, encoding: 'utf8' })
       .filter((file) => file.endsWith('.md'))
       .map((file) => `${directory}/${file}`);
     expect(
-      files.filter((file) => !indexed.has(file)),
+      files.filter((file) => !rows.some(({ path }) => path === file)),
       `Add a row to ${viewId} in views/decisions.c4`,
+    ).toEqual([]);
+
+    const elementIds = new Set<string>([...model.elements()].map(({ id }) => id));
+    const viewIds = new Set<string>([...model.views()].map(({ id }) => id));
+    expect(
+      rows.flatMap(({ path, governs, views }) => [
+        ...(governs.length === 0 ? [`${path}: names no element`] : []),
+        ...governs
+          .filter((ref) => !elementIds.has(ref))
+          .map((ref) => `${path}: ${ref} is not an element`),
+        ...views
+          .filter((ref) => !ref.startsWith('view:') || !viewIds.has(ref.slice('view:'.length)))
+          .map((ref) => `${path}: ${ref} is not a view`),
+      ]),
+      'Each row links a document, names the elements it governs, then lists only views',
     ).toEqual([]);
   });
 

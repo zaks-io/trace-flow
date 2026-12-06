@@ -74,7 +74,7 @@ views 'Data' {
       | [[traceflow.collectorCreds]] | `collector:{sha256}` | `orgId`, `userId`, `collectorId`, `status`, `createdAt`, optional `expiresAt`; never the secret | [[traceflow.convex.kvSync]] | [[traceflow.agentIngest.credentialGate]] |
       | [[traceflow.agentDeliveries]] | `agent-deliveries/{orgId}/{deliveryId}` | AgentDeliveryEnvelope: `version`, `created_at`, `expires_at`, `sha256`, encrypted payload | [[traceflow.agentConsumer.ingestionRpc]] | [[traceflow.agentConsumer.delivery]] |
       | [[traceflow.agentDeliveries]] | `agent-deliveries/{orgId}/requests/{requestId}` | retry manifest binding a batch ID to its digest | [[traceflow.agentIngest.stager]] | [[traceflow.agentIngest.stager]] |
-      | [[traceflow.agentDeliveries]] | `agent-delivery-rows/{orgId}/{deliveryId}` | priced fact rows | [[traceflow.agentConsumer.delivery]] | [[traceflow.agentConsumer.delivery]] |
+      | [[traceflow.agentDeliveries]] | `agent-delivery-rows/{orgId}/{deliveryId}` | AES-GCM payload of the priced fact rows, with `expiresAt` in custom metadata | [[traceflow.agentConsumer.delivery]] | [[traceflow.agentConsumer.delivery]] |
       | [[traceflow.agentQueue]] | AgentDeliveryReference | `type: agent-delivery`, `version`, `key`, `org_id`, `sha256`, `created_at`, `expires_at`, `delivery_revision` | [[traceflow.agentConsumer.ingestionRpc]] | [[traceflow.agentConsumer.queueRouter]] |
       | [[traceflow.agentDlq]] | the same reference after five retries | unchanged | Cloudflare Queues | [[traceflow.agentConsumer.deadLetters]] |
       | [[traceflow.snapshotQueue]] | AgentSnapshotQueueMessage | `type: agent-snapshot`, `org_id`, optional `sentry_trace_context` | [[traceflow.agentConsumer.coordinator]] | [[traceflow.agentConsumer.snapshotRunner]] |
@@ -122,15 +122,16 @@ views 'Data' {
     traceflow.proxyConsumer -> traceflow.tinybird.spans 'priced Root and child spans'
     traceflow.tinybird.spans -> traceflow.tinybird.materializations 'new span rows'
     traceflow.tinybird.materializations -> traceflow.tinybird.llmUsage 'request facts and usage rollups'
-    traceflow.tinybird.llmUsage -> traceflow.tinybird.endpoints 'row-filtered usage and trace pipes'
+    traceflow.tinybird.llmUsage -> traceflow.tinybird.endpoints 'row-filtered usage pipes'
+    traceflow.tinybird.spans -> traceflow.tinybird.endpoints 'trace list and trace detail pipes read span rows directly'
     traceflow.tinybird.endpoints -> traceflow.pipesApi 'JSON rows'
     traceflow.pipesApi -> traceflow.web 'cached query results' {
       navigateTo dashboardQuery
     }
-    traceflow.storage -> traceflow.rawApi 'decrypted Body Object' {
+    traceflow.storage -> traceflow.rawApi 'encrypted Body Object' {
       navigateTo bodyRetrieval
     }
-    traceflow.rawApi -> traceflow.web 'request and response JSON'
+    traceflow.rawApi -> traceflow.web 'request and response JSON, decrypted after checking the organization'
     traceflow.proxy -> traceflow.convex 'Monthly Units from the UsageTracker outbox' {
       navigateTo subscriptionChange
     }

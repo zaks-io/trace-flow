@@ -5,9 +5,10 @@ views 'Scenarios' {
   dynamic view mcpToolCall {
     title 'Reading data / Call a Trace Flow Tool over MCP'
     description '''
-      The MCP server names MCP Connect in Convex as its authorization server, so clients register,
-      authorize and get tokens there. It then queries Tinybird directly with a scoped token minted
-      by the MCP backend, not through the Pipes API.
+      The MCP server names MCP Connect in Convex as its authorization server, so OAuth clients
+      register, authorize and get tokens there. Clients that send a Trace Flow API key as the bearer
+      skip those steps. The server then queries Tinybird directly with a scoped token minted by the
+      MCP backend, not through the Pipes API.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/README.md 'MCP server guide'
     variant sequence
@@ -27,7 +28,16 @@ views 'Scenarios' {
 
     mcpClient -> traceflow.mcp.routes 'POST /mcp tools/call get_trace'
     traceflow.mcp.routes -> traceflow.mcp.authenticator 'authenticates the bearer token'
-    traceflow.mcp.authenticator -> traceflow.convex.mcpConnect 'verifies against the Connect JWKS'
+    alt {
+      when 'the bearer is a Trace Flow API key, a UUID' {
+        traceflow.mcp.authenticator -> traceflow.convex.mcpBackend 'POST /mcp-backend/authorize-api-key' {
+          notes 'A grant is cached for 30 seconds. 401 for an invalid or expired key, 403 without MCP read access, 503 when Convex cannot answer.'
+        }
+      }
+      else 'an OAuth access token' {
+        traceflow.mcp.authenticator -> traceflow.convex.mcpConnect 'verifies the RS256 token against the Connect JWKS'
+      }
+    }
     traceflow.mcp.routes -> traceflow.mcp.rpcDispatcher 'dispatches the JSON-RPC call'
     traceflow.mcp.rpcDispatcher -> traceflow.mcp.backendAdapter 'needs user context and a token'
     traceflow.mcp.backendAdapter -> traceflow.convex.mcpBackend 'POST /mcp-backend/context and /mcp-backend/mint'
@@ -100,8 +110,9 @@ views 'Scenarios' {
     description '''
       Convex authenticates the browser with the Auth0 ID token held in the encrypted session
       cookie. The Convex client fetches it from /api/token and refreshes it 60 seconds before it
-      expires, after the tab was hidden for five minutes, and after the computer wakes. Only a
-      repeated 401 sends the user back to sign in; other failures keep the current session.
+      expires, after the tab was hidden for five minutes, and after the computer wakes. A 401 sends
+      the user back to sign in unless a retry two seconds later succeeds; any other first failure
+      keeps the current session.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/hooks/useConvexAuthSession.ts 'Session refresh hook'
     link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts '/api/token'
@@ -128,7 +139,7 @@ views 'Scenarios' {
       traceflow.web.convexClient -> auth0 'runs the refresh-token grant when the ID token expires within 60 seconds'
       traceflow.web.convexClient -> traceflow.convex.identity 'hands Convex the new ID token'
     }
-    opt '/api/token answers 401 twice, two seconds apart' {
+    opt '/api/token answers 401, and the retry two seconds later fails with any status' {
       user <- traceflow.web.convexClient 'clears cached data and redirects to /auth/login with returnTo'
     }
   }

@@ -250,8 +250,12 @@ views 'Scenarios' {
     traceflow.proxy.validateRequest -> traceflow.proxy.recordingPolicy 'starts the recording decision' {
       notes 'Runs only after the size and route checks, so rejected requests never consume Monthly Units.'
     }
-    traceflow.proxy.recordingPolicy -> traceflow.proxy.usageTracker 'checks and charges one unit'
-    traceflow.proxy.validateRequest -> traceflow.proxy.forwarder 'hands off the buffered request'
+    opt 'the subscription is active or in grace' {
+      traceflow.proxy.recordingPolicy -> traceflow.proxy.usageTracker 'checks and charges one unit'
+    }
+    traceflow.proxy.validateRequest -> traceflow.proxy.forwarder 'hands off the buffered request' {
+      notes 'Forwarding never waits for the usage decision, so the charge overlaps the upstream call. Suspended, canceled and missing subscriptions skip the usage check entirely.'
+    }
     traceflow.proxy.forwarder -> providers.openai 'forwards with the caller\'s Provider key'
     opt 'the Provider cannot be reached' {
       traceflow.proxy.transaction -> traceflow.proxy.delivery 'persists a failure Transaction when recording is on'

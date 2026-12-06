@@ -10,9 +10,11 @@ views 'Scenarios' {
       retry resumes at the first unconfirmed one. Failed steps retry after 1, 2, 4 and 8 minutes,
       then wait for an administrator in the admin console.
 
-      **Not deleted:** Proxy R2 objects under `bodies/` and `trace-deliveries/`, which expire only
-      under the bucket\'s lifecycle rule; the `sub:{orgId}` record in API_KEYS; Workers Analytics
-      Engine datapoints; and user accounts, which lose their organization but keep their feedback.
+      **Not deleted:** Proxy R2 `bodies/` objects, which expire only under the bucket\'s 30-day
+      lifecycle rule (the setup script ensures it only for preview); `trace-deliveries/` envelopes,
+      which no lifecycle rule may delete and which stay until the Proxy Consumer completes their
+      handoff; the `sub:{orgId}` record in API_KEYS; Workers Analytics Engine datapoints; and user
+      accounts, which lose their organization but keep their feedback.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/orgDeletion.ts 'Deletion workflow'
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/orgDeletionRecords.ts 'Convex record sweep'
@@ -81,7 +83,7 @@ views 'Scenarios' {
       | --- | --- | --- |
       | [[traceflow.proxy.deliverySweep]] | Proxy cron | Every 5 minutes in every environment. See [[view:staleDeliveryRecovery]] |
       | [[traceflow.proxyConsumer.healthMonitor]] | Proxy Consumer cron | Every 5 minutes in production, hourly in development and preview |
-      | [[traceflow.convex.kvSync]] | Convex cron | Every 5 minutes for the OpenRouter fallback catalog; failed syncs retry every 30 seconds, up to three times |
+      | [[traceflow.convex.kvSync]] | Convex cron and scheduler | Every 5 minutes, one attempt to publish the OpenRouter fallback catalog. Separately, a failed credential or subscription sync retries every 30 seconds, up to three times |
       | [[traceflow.convex.costAlerts]] | Convex scheduler and cron | Hourly per enabled monitor; at :05 each hour, reschedules up to 50 overdue monitors |
       | [[traceflow.convex.snapshotCleanup]] | Convex cron | Hourly at :20 |
       | [[traceflow.convex.pricingCatalog]] | Convex cron | Daily at 06:30 UTC from models.dev and 06:45 UTC from OpenRouter |
