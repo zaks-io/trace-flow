@@ -124,7 +124,8 @@ The tests fail when:
 
 - an `apps/*` or `packages/*` directory with a `package.json` or `Cargo.toml` does not map to
   exactly one element of the expected kind (a container for an app; a library, or the backend for
-  `packages/convex`). This map's own workspace, `docs/architecture`, is not an element;
+  `packages/convex`). This map's own workspace, `docs/architecture`, and the
+  `trace-flow-specs` Worker that serves it are not elements;
 - a table defined in `packages/convex/schema.ts` or a file in `datasources/` is not listed in
   exactly one table group, or a group lists one that no longer exists;
 - a Durable Object class that an app's Wrangler config binds does not map to exactly one element
