@@ -64,6 +64,15 @@ the skill's checklist when reviewing Trace Flow diffs or PRs.
 
 - Log errors before returning HTTP error responses — never return errors silently.
 
+## Architecture map
+
+- A change to an app, binding, store, table, cross-service call, route behavior, schedule, user
+  flow, ADR or spec updates `docs/architecture` in the same PR, and the PR description names the
+  views it updated or says none are affected
+  ([CONTRIBUTING](../../CONTRIBUTING.md#keep-the-architecture-map-current)). The map's tests catch
+  structural drift only. Flag scenario steps, status codes, retries, limits and schedules the diff
+  makes wrong, and diffs that change behavior a view shows without touching the map.
+
 ## CodeRabbit escalation rubric
 
 CodeRabbit is on-demand only (auto + incremental disabled in `.coderabbit.yaml`). Default to

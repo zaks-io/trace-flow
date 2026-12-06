@@ -137,8 +137,10 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 
 ## Update it
 
-When you add, rename or remove an app, package, table, Worker binding or cross-service call,
-change the model in the same pull request. Then run:
+When you add, rename or remove an app, package, table, Worker binding or cross-service call, or
+change behavior a scenario view states, change the model in the same pull request
+([CONTRIBUTING](../../CONTRIBUTING.md#keep-the-architecture-map-current) lists what counts). Then
+run:
 
 ```bash
 bun run --filter @trace-flow/architecture format
