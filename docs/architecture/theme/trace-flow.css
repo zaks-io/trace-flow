@@ -76,3 +76,11 @@
 .likec4-navigation-panel__logo {
   width: auto;
 }
+
+/*
+ * LikeC4 dims resting technology labels to 0.92, which drops every theme color below 4.5:1 on
+ * its fill. The palette is tuned for full opacity, as hover already renders it.
+ */
+.likec4-element-node-data [data-likec4-node-technology] {
+  opacity: 1;
+}

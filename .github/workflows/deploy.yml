@@ -487,7 +487,8 @@ jobs:
         run: |
           entry=$(grep -o -m1 'src="/assets/[^"]*\.js"' dist/index.html)
           for _ in $(seq 1 12); do
-            if page=$(curl --fail --silent --show-error https://specs.trace-flow.dev/view/index/) &&
+            if page=$(curl --fail --silent --show-error --connect-timeout 5 --max-time 10 \
+              https://specs.trace-flow.dev/view/index/) &&
               [[ "$page" == *"$entry"* ]]; then
               exit 0
             fi
