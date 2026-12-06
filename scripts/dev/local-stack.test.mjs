@@ -204,7 +204,8 @@ test('Local Workers load an existing dev.env and the optional Wrangler env file'
   const { scripts, bin, env, root } = fixture(t);
   const state = path.join(root, 'state');
   mkdirSync(state);
-  writeFileSync(path.join(state, 'dev.env'), 'WORKERS_FIXTURE_VALUE=loaded\n');
+  // The dev bootstrap prepends the user's Bun installation before sourcing this fixture.
+  writeFileSync(path.join(state, 'dev.env'), `PATH="${bin}:$PATH"\nWORKERS_FIXTURE_VALUE=loaded\n`);
   const argsFile = path.join(root, 'worker-args');
   writeFileSync(
     path.join(bin, 'bunx'),

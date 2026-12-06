@@ -23,6 +23,7 @@
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
     "SENTRY_ENVIRONMENT": "development",
+    "BODY_ENCRYPTION_KEY_ID": "v1",
     "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
   },
   // CI provisions append-only TINYBIRD_TOKEN, scoped delivery/snapshot tokens, a separate
@@ -113,6 +114,7 @@
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": {
         "SENTRY_ENVIRONMENT": "preview",
+        "BODY_ENCRYPTION_KEY_ID": "v1",
         "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
       },
       "kv_namespaces": [{ "binding": "MODEL_PRICING" }],
@@ -179,6 +181,7 @@
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": {
         "SENTRY_ENVIRONMENT": "prod",
+        "BODY_ENCRYPTION_KEY_ID": "v1",
         "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
       },
       "kv_namespaces": [{ "binding": "MODEL_PRICING", "id": "45dd0d5e619d44fc831ccab01ed428a4" }],

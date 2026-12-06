@@ -331,8 +331,11 @@ describe('admin.deleteOrgData', () => {
     });
     expect((await status())?.nextRunAt).toBeUndefined();
 
-    // An administrator or an older scheduled entrypoint can start a fresh retry chain.
+    // Only an explicit administrator retry can start a fresh chain.
     await run();
+    expect((await status())?.nextRunAt).toBeUndefined();
+    const { admin } = await seedOrg(t);
+    await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true });
     expect((await status())?.nextRunAt).toBe(Date.now() + 60_000);
   });
 
@@ -649,11 +652,16 @@ describe('admin.deleteOrgData', () => {
     });
     const pending = await admin.query(api.admin.admin.orgDeletionStatus, { orgId });
     expect(pending?.step).toBe('tinybird');
-    vi.setSystemTime(pending!.leaseExpiresAt!);
-
-    expect(
-      await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true }),
-    ).toMatchObject({
+    await vi.advanceTimersByTimeAsync(pending!.leaseExpiresAt! - Date.now());
+    await t.finishInProgressScheduledFunctions();
+    expect(await admin.query(api.admin.admin.orgDeletionStatus, { orgId })).toMatchObject({
+      step: 'tinybird',
+      failed: true,
+      nextRunAt: Date.now() + 60_000,
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(await admin.query(api.admin.admin.orgDeletionStatus, { orgId })).toMatchObject({
       step: 'complete',
       stripe: 'no_subscription',
     });

@@ -70,7 +70,7 @@ export const previewWorkers = {
       AGENT_DELIVERY_COORDINATOR: 'AgentDeliveryCoordinator',
       AGENT_SNAPSHOT_CAPACITY: 'SnapshotCapacity',
     },
-    vars: { TINYBIRD_HOST },
+    vars: { TINYBIRD_HOST, BODY_ENCRYPTION_KEY_ID: 'v1' },
   },
   api: {
     name: 'trace-flow-raw-api-preview',

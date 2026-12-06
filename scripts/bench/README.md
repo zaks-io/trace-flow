@@ -127,8 +127,8 @@ bash scripts/bench/run-agent-snapshot-benchmark.sh \
 ```
 
 The dev command sends read-only calls through `sbx-tinybird` for `benchmark-org`.
-It measures the nine existing endpoints and the generated usage-summary query
-through the SQL API. It records client wall time, database time, scan volume and
+It reads the nine published endpoints through the endpoint API and runs the generated
+usage-summary query through the SQL API. Client timings include the cost of each transport. It records client wall time, database time, scan volume and
 exact result hashes. With zero published messages, treat the run as a connectivity
 check. Setup and fixture loading stay local.
 

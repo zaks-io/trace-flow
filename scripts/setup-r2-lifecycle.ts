@@ -40,7 +40,9 @@ for (const bucket of buckets) {
   const agentDeliveryBucket = bucket.startsWith('trace-flow-agent-deliveries-');
   const rules = agentDeliveryBucket
     ? agentDeliveryRetentionRules(current?.rules)
-    : bodyRetentionRules(current?.rules);
+    : bodyRetentionRules(current?.rules, {
+        ensureBodyExpiration: bucket === 'trace-flow-storage-preview',
+      });
   if (!isDeepStrictEqual(current?.rules, rules)) {
     await lifecycle(bucket, JSON.stringify({ rules }));
   }

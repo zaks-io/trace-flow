@@ -73,3 +73,18 @@ test('does not introduce expiration where none existed and rejects missing polic
   assert.deepEqual(bodyRetentionRules([]), []);
   assert.throws(() => bodyRetentionRules(undefined), /missing rules/);
 });
+
+test('an empty Preview bucket gets a verified 30-day rule exclusively for bodies', () => {
+  const options = { ensureBodyExpiration: true };
+  const expected = [
+    {
+      id: 'auto-expire-30d',
+      enabled: true,
+      conditions: { prefix: 'bodies/' },
+      deleteObjectsTransition: { condition: { type: 'Age', maxAge: 2592000 } },
+    },
+  ];
+  assert.deepEqual(bodyRetentionRules([], options), expected);
+  assert.deepEqual(bodyRetentionRules([{ ...expected[0], enabled: false }], options), expected);
+  assert.deepEqual(bodyRetentionRules(expected, options), expected);
+});

@@ -8,7 +8,10 @@ Agent analytics is still not production-ready until the gates in
 
 The `AgentIngestion.acceptDeliveries` RPC reuses or stages encrypted R2 objects, registers
 their receipts and sends compact queue references before acknowledging the group to Agent Ingest.
-A retry preserves the original revision, ciphertext and expiry.
+While a receipt is live, a retry reuses its revision and expiry. Completion removes the
+ciphertext, and the receipt expires on its original deadline. A submission after expiry can
+create a new delivery. If only some members of a group register, each receipt alarm recovers
+its own delivery. Reserved members can reach the queue while other members wait for capacity.
 
 ## What it does
 

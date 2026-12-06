@@ -1449,7 +1449,7 @@ export declare const internal: {
       failOrgDeletion: FunctionReference<
         "mutation",
         "internal",
-        { orgId: Id<"organizations">; runId: string },
+        { onlyIfExpired?: boolean; orgId: Id<"organizations">; runId: string },
         null
       >;
       getOrgDeletionStatus: FunctionReference<

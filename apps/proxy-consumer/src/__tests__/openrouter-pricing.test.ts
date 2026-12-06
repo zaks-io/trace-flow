@@ -50,4 +50,15 @@ describe('published OpenRouter prices', () => {
   it('leaves unknown prices unset when the publication expires', async () => {
     await expect(openRouterPricingReader({ get: async () => null })(jev.id)).resolves.toBeNull();
   });
+  it('keeps capture available through a fallback outage and retries on the next batch', async () => {
+    const kv = {
+      get: vi.fn().mockRejectedValueOnce(new Error('KV unavailable')).mockResolvedValue(catalog),
+    };
+    const read = openRouterPricingReader(kv);
+    await expect(Promise.all([read(jev.id), read('jev-latest')])).resolves.toEqual([null, null]);
+    expect(kv.get).toHaveBeenCalledTimes(1);
+    await expect(openRouterPricingReader(kv)(jev.id)).resolves.toMatchObject({
+      source: 'openrouter',
+    });
+  });
 });

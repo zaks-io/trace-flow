@@ -90,7 +90,8 @@ Costs are stored in microdollars (1/1,000,000 of a dollar) for precision, then c
 Convex publishes the validated OpenRouter catalog to `catalog:openrouter:v1` every five minutes.
 The Proxy Consumer reads the catalog on an exact and family price miss. Qualified IDs, canonical slugs
 and unique bare names resolve on the first request after publication. Unknown or ambiguous names
-remain unpriced. The last successful publication expires after 24 hours. Direct TypeSafe requests
+remain unpriced. If the catalog read fails, the batch still stages its spans with unknown fallback
+prices. The next batch reads KV again. The last successful publication expires after 24 hours. Direct TypeSafe requests
 use the official TypeSafe rate. Agent Consumer uses first-party model rates for agent authoring cost.
 
 ## Tinybird Integration

@@ -125,6 +125,7 @@ export function makeEnv(over: EnvOverrides = {}): {
             AGENT_DELIVERIES: deliveries,
             AGENT_QUEUE: { sendBatch: queueSend } as unknown as Queue<AgentDeliveryReference>,
             BODY_ENCRYPTION_ROOT_KEY: ROOT_KEY,
+            BODY_ENCRYPTION_KEY_ID: 'v1',
           },
           this,
           messages,

@@ -20,7 +20,7 @@ interface AcceptanceStorage {
   AGENT_DELIVERIES: R2Bucket;
   AGENT_QUEUE: Queue<AgentDeliveryReference>;
   BODY_ENCRYPTION_ROOT_KEY: string;
-  BODY_ENCRYPTION_KEY_ID?: string;
+  BODY_ENCRYPTION_KEY_ID: string;
 }
 
 /** Consumer-owned handoff. A lost reply can repeat any group without extending its retention. */
@@ -30,6 +30,8 @@ export async function acceptAgentDeliveryGroup(
   messages: AgentIngestQueueMessage[],
   now = Date.now(),
 ): Promise<boolean> {
+  if (!env.BODY_ENCRYPTION_KEY_ID?.trim())
+    throw new Error('Agent delivery encryption key ID is required');
   if (
     !Array.isArray(messages) ||
     messages.length === 0 ||

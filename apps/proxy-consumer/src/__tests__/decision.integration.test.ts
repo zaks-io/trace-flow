@@ -202,6 +202,12 @@ describe('Jev accounting through the consumer queue and durable staging', () => 
     expect(root.SpanAttributes[GEN_AI_COST.UPSTREAM]).toBeUndefined();
   });
 
+  it('acknowledges and stages a gateway span when KV cannot decode the fallback catalog', async () => {
+    await env.MODEL_PRICING.put(OPENROUTER_CATALOG_KEY, 'unreadable publication');
+    const root = await deliver(decision('openrouter', 'typesafe/jev-1.13'));
+    expect(root.SpanAttributes[GEN_AI_COST.TOTAL]).toBeUndefined();
+  });
+
   it('leaves an unknown direct TypeSafe version unpriced despite a gateway catalog match', async () => {
     const root = await deliver(decision('typesafe', 'jev-9.99.0'));
     expect(root.SpanAttributes[GEN_AI_COST.TOTAL]).toBeUndefined();

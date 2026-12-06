@@ -50,6 +50,16 @@ describe('AgentIngestion delivery admission', () => {
   });
 });
 
+it('refuses delivery acceptance when the encryption key ID is missing', async () => {
+  const entrypoint = new AgentIngestion(createExecutionContext(), {
+    ...env,
+    BODY_ENCRYPTION_KEY_ID: '',
+  });
+  await expect(entrypoint.acceptDeliveries([queueMessage()])).rejects.toThrow(
+    'encryption key ID is required',
+  );
+});
+
 it('reuses the registered revision and original ciphertext after a lost publication response', async () => {
   const batches: AgentDeliveryReference[][] = [];
   const entrypoint = new AgentIngestion(createExecutionContext(), {

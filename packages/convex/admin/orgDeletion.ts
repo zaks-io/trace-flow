@@ -40,6 +40,7 @@ export const claimOrgDeletion = internalMutation({
     const run = { id: runId, expiresAt: now + LEASE_MS };
     if (deletion) {
       if ((deletion.run?.expiresAt ?? 0) > now) return false;
+      if (deletion.retryCount >= ERASURE_ATTEMPTS && !adminRetry) return false;
       if ((deletion.nextRunAt ?? 0) > now && !(adminRetry && deletion.failed)) return false;
       await ctx.db.patch(deletion._id, {
         run,
@@ -64,6 +65,12 @@ export const claimOrgDeletion = internalMutation({
         run,
       });
     }
+    // This wake-up commits with the lease. Only its original owner can still be marked failed.
+    await ctx.scheduler.runAt(run.expiresAt, internal.admin.orgDeletion.failOrgDeletion, {
+      orgId,
+      runId,
+      onlyIfExpired: true,
+    });
     return true;
   },
 });
@@ -142,17 +149,22 @@ export const deferOrgDeletion = internalMutation({
 });
 
 export const failOrgDeletion = internalMutation({
-  args: deletionRunArgs,
+  args: { ...deletionRunArgs, onlyIfExpired: v.optional(v.boolean()) },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    const active = await getDeletionRun(ctx, args);
-    if (!active) return null;
-    const { deletion } = active;
+  handler: async (ctx, { orgId, runId, onlyIfExpired }) => {
+    const deletion = await getDeletion(ctx, orgId);
+    if (deletion?.run?.id !== runId) return null;
+    if (onlyIfExpired && deletion.run.expiresAt > Date.now()) return null;
     const retryCount = deletion.retryCount + 1;
     await ctx.db.patch(deletion._id, { failed: true, retryCount, run: undefined });
     if (retryCount < ERASURE_ATTEMPTS) {
       const retryAt = Date.now() + ERASURE_RETRY_BASE_MS * 2 ** (retryCount - 1);
       await scheduleDeletionRun(ctx, deletion, retryAt);
+    } else if (onlyIfExpired) {
+      console.error('Organization deletion lease expired and exhausted its retries', {
+        orgId,
+        step: deletion.step,
+      });
     }
     return null;
   },

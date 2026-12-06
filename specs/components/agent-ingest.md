@@ -17,7 +17,11 @@ Agent analytics is still not production-ready until the gates in `docs/guides/ag
 9. Checks Consumer admission and persists the immutable batch identity in R2.
 10. Claims first-writer session ownership through Convex.
 11. Splits owned facts into bounded groups and calls `AGENT_CONSUMER.acceptDeliveries`.
-12. Returns HTTP 202 with session counts after all groups have been accepted.
+12. Returns HTTP 202 with the accepted session count after Consumer accepts all submitted groups.
+
+When retention excludes every fact, Ingest returns 202 before admission, with `sessions: 0`
+and `excluded_by_retention`. When every remaining session conflicts, it returns 202 with
+`sessions: 0`, `skipped_conflict`, and `excluded_by_retention`. Neither path submits a group.
 
 ## What It Does Not Do
 
