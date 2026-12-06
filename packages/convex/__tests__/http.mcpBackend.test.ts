@@ -184,7 +184,7 @@ describe('convex/http.ts MCP backend routes', () => {
       const json = await res.json();
       expect(json.enabled).toBe(true);
       expect(json.retentionDays).toBe(30);
-      expect(json.agentVisibilityDays).toBe(365);
+      expect(json.agentVisibilityDays).toBe(366);
       expect(json.apiKeys).toEqual([
         { id: 'k1', name: 'prod', expiresAt: Number.MAX_SAFE_INTEGER },
       ]);

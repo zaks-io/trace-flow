@@ -468,13 +468,48 @@ describe('queryAgentAnalytics', () => {
       mockCtx,
       [],
       { view: 'summary', hours: 90 * 24 },
-      { retentionDays: 30, agentVisibilityDays: 365 },
+      { retentionDays: 30, agentVisibilityDays: 366 },
     );
     const payload = JSON.parse(result.content[0]!.text!);
 
     expect(payload.window.hours).toBe(90 * 24);
-    expect(payload.window.retention_days).toBe(365);
+    expect(payload.window.retention_days).toBe(366);
     expect(payload.window.start_time_ms).toBe(Date.parse('2026-03-13T00:00:00Z'));
+  });
+
+  it('honors a short explicit range older than the 180-day span cap but inside visibility', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-11T00:00:00Z'));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ data: [] }));
+
+    const result = await queryAgentAnalytics(
+      mockCtx,
+      [],
+      { view: 'summary', start_time: '2025-10-03T00:00:00Z', end_time: '2025-10-04T00:00:00Z' },
+      { retentionDays: 30, agentVisibilityDays: 366 },
+    );
+    const payload = JSON.parse(result.content[0]!.text!);
+
+    expect(payload.window.start_time_ms).toBe(Date.parse('2025-10-03T00:00:00Z'));
+    expect(payload.window.end_time_ms).toBe(Date.parse('2025-10-04T00:00:00Z'));
+  });
+
+  it('never reports a start older than the visibility window', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-11T00:00:00Z'));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ data: [] }));
+
+    const result = await queryAgentAnalytics(
+      mockCtx,
+      [],
+      { view: 'summary', end_time: '2026-06-05T00:00:00Z', hours: 168 },
+      visibility(7),
+    );
+    const payload = JSON.parse(result.content[0]!.text!);
+
+    expect(payload.window.start_time_ms).toBe(Date.parse('2026-06-04T00:00:00Z'));
+    expect(payload.window.end_time_ms).toBe(Date.parse('2026-06-05T00:00:00Z'));
+    expect(payload.window.hours).toBe(24);
   });
 
   it('returns a tool error for invalid ISO date ranges', async () => {

@@ -25,7 +25,7 @@ describe('createWorkerBackend', () => {
       jsonResponse({
         enabled: true,
         retentionDays: 30,
-        agentVisibilityDays: 365,
+        agentVisibilityDays: 366,
         apiKeys: [{ id: 'k1', name: 'prod', expiresAt: Number.MAX_SAFE_INTEGER }],
       }),
     );
@@ -39,7 +39,7 @@ describe('createWorkerBackend', () => {
 
     expect(keys).toEqual([{ id: 'k1', name: 'prod', expiresAt: Number.MAX_SAFE_INTEGER }]);
     expect(resolved).toEqual({ ok: true, keyIds: ['k1'] });
-    expect(ctx).toEqual({ enabled: true, retentionDays: 30, agentVisibilityDays: 365 });
+    expect(ctx).toEqual({ enabled: true, retentionDays: 30, agentVisibilityDays: 366 });
     // Single /context call despite three consumers.
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/mcp-backend/context');
@@ -50,7 +50,7 @@ describe('createWorkerBackend', () => {
       jsonResponse({
         enabled: true,
         retentionDays: 30,
-        agentVisibilityDays: 365,
+        agentVisibilityDays: 366,
         apiKeys: [{ id: 'k1', name: null, expiresAt: Number.MAX_SAFE_INTEGER }],
       }),
     );

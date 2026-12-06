@@ -137,12 +137,12 @@ describe('Tinybird web read token scopes', () => {
     expect(() => buildWebReadScopes('not_allowlisted')).toThrow(/not allowed/);
   });
 
-  it.each([
-    ['hobby', 7, 7],
-    ['pro', 30, 365],
-  ] as const)(
+  it.each(['hobby', 'pro'] as const)(
     'stamps the %s visibility window that matches the data each web pipe reads',
-    (tier, proxyDays, agentDays) => {
+    (tier) => {
+      const proxyDays = RETENTION_DAYS[tier];
+      const agentDays = AGENT_VISIBILITY_DAYS[tier];
+      expect(agentDays).toBeGreaterThanOrEqual(proxyDays);
       const scopes = withRowSecurityParams(buildWebReadScopes(), {
         apiKeyString: 'key-a,key-b',
         orgId: 'org_123',

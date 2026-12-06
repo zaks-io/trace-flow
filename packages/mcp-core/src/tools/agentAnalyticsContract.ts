@@ -167,15 +167,18 @@ export function buildWindowParams(
   visibilityDays: number,
 ): AgentWindow {
   const nowMs = Date.now();
-  const maxHours = Math.min(MAX_AGENT_HOURS, Math.max(1, visibilityDays * 24));
-  const minAllowedMs = nowMs - maxHours * 3_600_000;
+  // The tier's visibility window bounds how far back a query may reach; MAX_AGENT_HOURS bounds
+  // only how long one query's span may be.
+  const visibleHours = Math.max(1, visibilityDays * 24);
+  const maxSpanHours = Math.min(MAX_AGENT_HOURS, visibleHours);
+  const minAllowedMs = nowMs - visibleHours * 3_600_000;
   const parsedEndMs = parseTimeParam(params.end_time_ms, params.end_time);
   const endMs = inRetentionWindow(parsedEndMs, minAllowedMs, nowMs) ?? nowMs;
-  const requestedHours = clampNumber(params.hours, DEFAULT_AGENT_HOURS, maxHours);
+  const requestedHours = clampNumber(params.hours, DEFAULT_AGENT_HOURS, maxSpanHours);
   const earliestStartMs = endMs - requestedHours * 3_600_000;
   const parsedStartMs = parseTimeParam(params.start_time_ms, params.start_time);
   const startMs = inRetentionWindow(parsedStartMs, minAllowedMs, nowMs) ?? earliestStartMs;
-  const boundedStartMs = Math.max(startMs, endMs - maxHours * 3_600_000);
+  const boundedStartMs = Math.max(startMs, endMs - maxSpanHours * 3_600_000, minAllowedMs);
   const resolvedStartMs = Math.min(boundedStartMs, endMs);
   const resolvedEndMs = Math.max(boundedStartMs, endMs);
 

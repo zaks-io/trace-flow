@@ -394,7 +394,7 @@ export function withRowSecurityParams(
 The sentinels `__NO_KEYS__` and `__NO_ORG__` keep an empty value from matching rows when a caller
 has no API keys or organization. `retention_days` caps reads at the Subscription Tier's Visibility
 Window for the data the pipe reads: proxy pipes get the Span retention (Hobby 7 days, Pro 30), and
-`agent_*` pipes get the agent window (Hobby 7 days, Pro 365, the agent fact TTL). Convex derives
+`agent_*` pipes get the agent window (Hobby 7 days, Pro 366, covering the one-calendar-year agent fact TTL). Convex derives
 both from the organization's tier; neither the Web nor the MCP worker can choose the value.
 
 Agent pipes also receive `org_id` as a fixed parameter. Agent rows are scoped by organization rather than by user-facing API key because Collector Credentials are not API keys and never appear in API-key filters.

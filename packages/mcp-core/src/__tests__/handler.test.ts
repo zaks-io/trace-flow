@@ -260,7 +260,7 @@ describe('dispatchToolCall', () => {
       getUserContext: vi.fn(async () => ({
         enabled: true,
         retentionDays: 30,
-        agentVisibilityDays: 365,
+        agentVisibilityDays: 366,
       })),
       ...overrides,
     };
@@ -275,7 +275,7 @@ describe('dispatchToolCall', () => {
       getUserContext: vi.fn(async () => ({
         enabled: false,
         retentionDays: 30,
-        agentVisibilityDays: 365,
+        agentVisibilityDays: 366,
       })),
     });
 

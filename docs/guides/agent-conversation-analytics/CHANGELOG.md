@@ -23,9 +23,9 @@ so agent pipes hid everything older than 30 days from Pro orgs. The 30d and 90d 
 showed identical totals, the prior-period comparison was always empty, and the 90d projection
 divided 30 days of cost by 91 calendar days. ADR 0012 gives Pro the full one-year fact window.
 Convex now stamps each scope from the org's tier: `agent_*` pipes get `AGENT_VISIBILITY_DAYS`
-(Hobby 7, Pro 365), other pipes keep `RETENTION_DAYS`. The MCP token minter no longer accepts a day
-count from callers, and the MCP agent tools clamp windows to the agent window (still capped at 180
-days).
+(Hobby 7, Pro 366 so a leap-spanning year of the fact TTL stays visible), other pipes keep `RETENTION_DAYS`. The MCP token minter no longer accepts a day
+count from callers. The MCP agent tools may reach back across the whole agent window; 180 days
+now caps only one query's span, and a derived start never predates the window.
 **Verified:** `bun run type-check`; mcp-core, mcp, convex and web test suites; new tests tie each
 allowlisted pipe's window to whether its source is org-scoped and drive a Pro 90-day agent query
 through the real Convex backend.

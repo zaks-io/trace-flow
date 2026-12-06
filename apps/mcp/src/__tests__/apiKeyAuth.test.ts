@@ -45,7 +45,7 @@ describe('MCP API key authentication', () => {
       return Response.json({
         enabled: true,
         retentionDays: 30,
-        agentVisibilityDays: 365,
+        agentVisibilityDays: 366,
         apiKeys: [{ id: 'k1', name: 'App', expiresAt: Date.now() + 60_000 }],
       });
     });
