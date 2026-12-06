@@ -3,13 +3,10 @@
 import type { FileUIPart, SourceDocumentUIPart, SourceUrlUIPart } from 'ai';
 import { useSmoothText } from '@convex-dev/agent/react';
 import { CircleAlert, FileText, LinkIcon } from 'lucide-react';
-import type { AnalystMessage } from './analystMessageModel';
+import type { AnalystDataPart, AnalystMessagePart } from './analystMessageModel';
 import { AnalystMarkdown } from './analystMarkdown';
 import { StructuredValueBlock } from './StructuredValueBlock';
 import { AnalystMessageToolPart } from './AnalystMessageToolPart';
-
-export type AnalystMessagePart = AnalystMessage['parts'][number];
-export type AnalystDataPart = Extract<AnalystMessagePart, { type: `data-${string}` }>;
 
 /** URLs in source/file parts come from agent/tool output, so only http(s) may become a clickable link (no javascript:/data:). */
 export function isSafeHttpUrl(url: string): boolean {

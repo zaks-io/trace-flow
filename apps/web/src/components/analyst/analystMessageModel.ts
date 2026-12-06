@@ -1,6 +1,8 @@
 import type { UIMessage } from '@convex-dev/agent/react';
 
 export type AnalystMessage = UIMessage;
+export type AnalystMessagePart = AnalystMessage['parts'][number];
+export type AnalystDataPart = Extract<AnalystMessagePart, { type: `data-${string}` }>;
 
 export function hasAnalystMessageContent(message: AnalystMessage): boolean {
   if (message.text.trim()) return true;

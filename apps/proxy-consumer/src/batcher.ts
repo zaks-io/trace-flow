@@ -26,9 +26,22 @@ import {
   type RecoveryPageOptions,
   type RecoveryRecord,
 } from '@trace-flow/tinybird-client';
-import type { Env } from './index';
 import { insertIntoTinybirdWithRetry } from './tinybird';
 import { traceLedgerEntry } from './ledger';
+
+export interface TraceBatcherEnv {
+  TINYBIRD_TOKEN: string;
+  TINYBIRD_HOST?: string;
+  TINYBIRD_DATASOURCE?: string;
+  TINYBIRD_LEGACY_DATASOURCE?: string;
+  TINYBIRD_TRACE_WRITE_MODE?: string;
+  AXIOM_TOKEN?: string;
+  AXIOM_DATASET?: string;
+  AXIOM_DOMAIN?: string;
+  SENTRY_DSN?: string;
+  SENTRY_ENVIRONMENT?: string;
+  CF_VERSION_METADATA?: { id: string };
+}
 
 const BATCH_SIZE = 10_000;
 const MAX_NDJSON_BYTES = 900_000;
@@ -96,7 +109,7 @@ export interface TraceBatcherStats {
   lastFlushTime: number;
 }
 
-class TraceBatcherBase extends DurableObject<Env> {
+class TraceBatcherBase extends DurableObject<TraceBatcherEnv> {
   private lastFlushTime: number = Date.now();
   private lastSuccessfulFlushTime: number = Date.now();
   private flushAlarmScheduled = false;
@@ -113,7 +126,7 @@ class TraceBatcherBase extends DurableObject<Env> {
     },
   });
 
-  constructor(state: DurableObjectState, env: Env) {
+  constructor(state: DurableObjectState, env: TraceBatcherEnv) {
     super(state, env);
     this.durableState = state;
     this.recovery = new TinybirdRecoveryStore(state.storage);
@@ -956,7 +969,7 @@ export function tinybirdWriteTargets(env: TinybirdTraceWriteEnv): TinybirdTraceT
 }
 
 export const TraceBatcher = Sentry.instrumentDurableObjectWithSentry(
-  (env: Env) => ({
+  (env: TraceBatcherEnv) => ({
     dsn: env.SENTRY_DSN,
     release: env.CF_VERSION_METADATA?.id,
     environment: env.SENTRY_ENVIRONMENT ?? 'development',

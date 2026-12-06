@@ -11,7 +11,7 @@ export default {
     {
       name: 'no-type-cycle',
       comment:
-        'Type-only cycles are harmless at runtime but tangle modules together. Move the shared type into a module both import. The known-violations file lists the cycles that predate this rule; after fixing one, remove it with `bunx depcruise apps packages --baseline`.',
+        'Type-only cycles are harmless at runtime but tangle modules together. Move the shared type into a module both import.',
       severity: 'error',
       from: {},
       to: { circular: true, via: { dependencyTypes: ['type-only'] } },
@@ -66,7 +66,5 @@ export default {
       conditionNames: ['import', 'require', 'node', 'default', 'types'],
       mainFields: ['module', 'main', 'types', 'typings'],
     },
-    // A fixed cycle must leave the baseline, or the same cycle could return unnoticed.
-    baseline: { mode: 'shrink-only', staleEntriesSeverity: 'error' },
   },
 };

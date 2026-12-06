@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LLMTokenUsage } from '@trace-flow/types';
-import { calculateCost, type ModelPricing } from '../pricing';
+import { calculateCost } from '../pricing';
+import type { ModelPricing } from '../model-pricing';
 import { priceCanonicalUsage, type CanonicalUsage } from '../canonical';
 
 // $3/M in, $15/M out; reasoning falls back to the completion rate unless a test overrides it.

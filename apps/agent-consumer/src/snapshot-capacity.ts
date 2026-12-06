@@ -5,9 +5,16 @@ import {
 import * as Sentry from '@sentry/cloudflare';
 import { TRACE_FLOW_PROPAGATION_TARGETS } from '@trace-flow/utils/sentry-tracing';
 import { DurableObject } from 'cloudflare:workers';
-import type { AgentConsumerEnv } from './context';
+import type { AgentDeliveryCoordinatorInstance } from './agent-delivery-coordinator';
 import { traceSnapshotRpc } from './snapshot-tracing';
 import { sentryTracesSampleRate } from '@trace-flow/utils';
+
+export interface SnapshotCapacityEnv {
+  AGENT_DELIVERY_COORDINATOR: DurableObjectNamespace<AgentDeliveryCoordinatorInstance>;
+  SENTRY_DSN?: string;
+  SENTRY_ENVIRONMENT?: string;
+  CF_VERSION_METADATA?: { id: string };
+}
 
 interface SnapshotKey {
   orgId: string;
@@ -40,8 +47,8 @@ function validateKey(input: SnapshotKey): SnapshotKey {
   return input;
 }
 
-class SnapshotCapacityBase extends DurableObject<AgentConsumerEnv> {
-  constructor(state: DurableObjectState, env: AgentConsumerEnv) {
+class SnapshotCapacityBase extends DurableObject<SnapshotCapacityEnv> {
+  constructor(state: DurableObjectState, env: SnapshotCapacityEnv) {
     super(state, env);
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS snapshot_capacity_slots (
@@ -151,7 +158,7 @@ class SnapshotCapacityBase extends DurableObject<AgentConsumerEnv> {
 }
 
 export const SnapshotCapacity = Sentry.instrumentDurableObjectWithSentry(
-  (env: AgentConsumerEnv) => ({
+  (env: SnapshotCapacityEnv) => ({
     dsn: env.SENTRY_DSN,
     release: env.CF_VERSION_METADATA?.id,
     environment: env.SENTRY_ENVIRONMENT ?? 'development',

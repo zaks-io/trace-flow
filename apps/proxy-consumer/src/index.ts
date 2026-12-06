@@ -28,6 +28,7 @@ import { axiomConfigFromEnv, createLogger } from '@trace-flow/logging';
 import {
   TraceBatcher,
   TRACE_BATCHER_BATCH_SIZE,
+  type TraceBatcherEnv,
   type TraceBatcherInstance,
   type TraceBatcherStats,
 } from './batcher';
@@ -82,7 +83,7 @@ interface TraceBatcherHealthSnapshot {
 
 export { TraceBatcher };
 
-export interface Env {
+export interface Env extends TraceBatcherEnv {
   STORAGE: R2Bucket;
   TINYBIRD_TOKEN: string;
   TINYBIRD_DATASOURCE?: string;

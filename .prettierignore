@@ -18,6 +18,3 @@ apps/desktop/src-tauri/gen/
 # Stray copies dropped by the skills installer (gitignored, never validated)
 agent/
 skills/ziw-*/
-
-# Written by depcruise-baseline
-.dependency-cruiser-known-violations.json

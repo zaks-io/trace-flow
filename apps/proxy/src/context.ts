@@ -1,7 +1,7 @@
 import type { QueueMessageUnion, SubscriptionTier } from '@trace-flow/types';
-import type { TraceDeliverySweep } from './trace-delivery-sweep';
+import type { TraceDeliverySweep, TraceDeliverySweepEnv } from './trace-delivery-sweep';
 
-export interface ProxyEnv {
+export interface ProxyEnv extends TraceDeliverySweepEnv {
   REQUEST_QUEUE: Queue<QueueMessageUnion>;
   STORAGE: R2Bucket;
   API_KEYS: KVNamespace;

@@ -1,11 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {
-  getPricing,
-  calculateCost,
-  microdollarsToDollars,
-  formatCostAsString,
-  type ModelPricing,
-} from '../pricing';
+import { getPricing, calculateCost, microdollarsToDollars, formatCostAsString } from '../pricing';
+import type { ModelPricing } from '../model-pricing';
 import { TYPESAFE_JEV_PRICING } from '../typesafe';
 import type { LLMTokenUsage } from '@trace-flow/types';
 

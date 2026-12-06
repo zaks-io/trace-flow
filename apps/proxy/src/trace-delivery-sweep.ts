@@ -6,10 +6,22 @@ import {
   sentryRequestPrivacy,
   TRACE_FLOW_PROPAGATION_TARGETS,
 } from '@trace-flow/utils/sentry-tracing';
-import type { ProxyEnv } from './context';
+import type { QueueMessageUnion } from '@trace-flow/types';
 import { validateNamespace } from './delivery';
 import { TRACE_DELIVERY_PREFIX, sentryTracesSampleRate } from '@trace-flow/utils';
 import { createSweepMetrics, sweepTraceDeliveries } from './delivery-sweep';
+
+export interface TraceDeliverySweepEnv {
+  REQUEST_QUEUE: Queue<QueueMessageUnion>;
+  STORAGE: R2Bucket;
+  TRACE_DELIVERY_NAMESPACE: string;
+  AXIOM_TOKEN?: string;
+  AXIOM_DATASET?: string;
+  AXIOM_DOMAIN?: string;
+  SENTRY_DSN?: string;
+  SENTRY_ENVIRONMENT?: string;
+  CF_VERSION_METADATA?: { id: string };
+}
 
 interface SweepPosition {
   namespace: string;
@@ -17,7 +29,7 @@ interface SweepPosition {
   passStartedAt: number;
 }
 
-class TraceDeliverySweepBase extends DurableObject<ProxyEnv> {
+class TraceDeliverySweepBase extends DurableObject<TraceDeliverySweepEnv> {
   private running = false;
 
   async run(cron: string): Promise<void> {
@@ -79,7 +91,7 @@ class TraceDeliverySweepBase extends DurableObject<ProxyEnv> {
 }
 
 export const TraceDeliverySweep = Sentry.instrumentDurableObjectWithSentry(
-  (env: ProxyEnv) => ({
+  (env: TraceDeliverySweepEnv) => ({
     dsn: env.SENTRY_DSN,
     release: env.CF_VERSION_METADATA?.id,
     environment: env.SENTRY_ENVIRONMENT ?? 'development',
