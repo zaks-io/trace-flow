@@ -23,7 +23,7 @@ import {
   validateAgentDeliveryStagedReference,
   sentryTracesSampleRate,
 } from '@trace-flow/utils';
-import type { AgentConsumerEnv } from './context';
+import type { AgentDeliveryCoordinatorInstance } from './agent-delivery-coordinator';
 import { CATEGORIES, factPartitionKey, type Category } from './facts';
 import {
   loadDeliveryRows,
@@ -33,6 +33,20 @@ import {
 } from './delivery-rows';
 import { deliveryCategoryIsPresent, writeDeliveryCategory } from './delivery-write';
 import { deliveryPartitionLinks, prepareDeliveryPartitions } from './delivery-partitions';
+
+export interface AgentDeliveryEnv {
+  AGENT_QUEUE: Queue<AgentDeliveryReference>;
+  AGENT_DELIVERIES: R2Bucket;
+  BODY_ENCRYPTION_ROOT_KEY: string;
+  AGENT_DELIVERY_COORDINATOR: DurableObjectNamespace<AgentDeliveryCoordinatorInstance>;
+  MODEL_PRICING: KVNamespace;
+  TINYBIRD_TOKEN: string;
+  TINYBIRD_AGENT_DELIVERY_READ_TOKEN: string;
+  TINYBIRD_HOST: string;
+  SENTRY_DSN?: string;
+  SENTRY_ENVIRONMENT?: string;
+  CF_VERSION_METADATA?: { id: string };
+}
 
 type DeliveryProcessResult = 'complete' | 'waiting' | 'retry';
 
@@ -49,7 +63,7 @@ interface DeliveryState {
 }
 
 /** One bounded receipt per delivery. Fact bodies exist only in encrypted, expiring R2 objects. */
-class AgentDeliveryBase extends DurableObject<AgentConsumerEnv> {
+class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
   private tail: Promise<unknown> = Promise.resolve();
 
   private exclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -476,7 +490,7 @@ class AgentDeliveryBase extends DurableObject<AgentConsumerEnv> {
 }
 
 export const AgentDelivery = Sentry.instrumentDurableObjectWithSentry(
-  (env: AgentConsumerEnv) => ({
+  (env: AgentDeliveryEnv) => ({
     dsn: env.SENTRY_DSN,
     release: env.CF_VERSION_METADATA?.id,
     environment: env.SENTRY_ENVIRONMENT ?? 'development',

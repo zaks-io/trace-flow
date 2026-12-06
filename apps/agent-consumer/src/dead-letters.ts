@@ -10,16 +10,21 @@ import {
   type RecoveryPageOptions,
   type RecoveryRecord,
 } from '@trace-flow/tinybird-client';
-import type { AgentConsumerEnv } from './context';
 import { DlqCleanup } from './dlq-cleanup';
 import { sentryTracesSampleRate } from '@trace-flow/utils';
 
+export interface AgentDeadLettersEnv {
+  SENTRY_DSN?: string;
+  SENTRY_ENVIRONMENT?: string;
+  CF_VERSION_METADATA?: { id: string };
+}
+
 export const AGENT_DEAD_LETTERS_INSTANCE_NAME = '__dlq__';
 
-class AgentDeadLettersBase extends DurableObject<AgentConsumerEnv> {
+class AgentDeadLettersBase extends DurableObject<AgentDeadLettersEnv> {
   private readonly recovery: TinybirdRecoveryStore;
 
-  constructor(state: DurableObjectState, env: AgentConsumerEnv) {
+  constructor(state: DurableObjectState, env: AgentDeadLettersEnv) {
     super(state, env);
     this.recovery = new TinybirdRecoveryStore(state.storage);
     void this.ctx.blockConcurrencyWhile(() => Promise.resolve(this.recovery.initialize()));
@@ -56,7 +61,7 @@ class AgentDeadLettersBase extends DurableObject<AgentConsumerEnv> {
 }
 
 export const AgentDeadLetters = Sentry.instrumentDurableObjectWithSentry(
-  (env: AgentConsumerEnv) => ({
+  (env: AgentDeadLettersEnv) => ({
     dsn: env.SENTRY_DSN,
     release: env.CF_VERSION_METADATA?.id,
     environment: env.SENTRY_ENVIRONMENT ?? 'development',

@@ -21,7 +21,7 @@ import * as Sentry from '@sentry/cloudflare';
 import { recordSnapshotProducer, snapshotProducerHeaders } from './snapshot-tracing';
 import { TRACE_FLOW_PROPAGATION_TARGETS } from '@trace-flow/utils/sentry-tracing';
 import { DurableObject } from 'cloudflare:workers';
-import type { AgentConsumerEnv } from './context';
+import type { AgentSnapshotQueueMessage } from '@trace-flow/types';
 import {
   publishAgentSnapshot,
   readSnapshotSchedule,
@@ -105,8 +105,15 @@ import { sentryTracesSampleRate } from '@trace-flow/utils';
 export * from './agent-delivery-coordinator-contract';
 export * from './agent-ingestion-erasure';
 
-class AgentDeliveryCoordinatorBase extends DurableObject<AgentConsumerEnv> {
-  constructor(state: DurableObjectState, env: AgentConsumerEnv) {
+export interface AgentDeliveryCoordinatorEnv {
+  AGENT_SNAPSHOT_QUEUE: Queue<AgentSnapshotQueueMessage>;
+  SENTRY_DSN?: string;
+  SENTRY_ENVIRONMENT?: string;
+  CF_VERSION_METADATA?: { id: string };
+}
+
+class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinatorEnv> {
+  constructor(state: DurableObjectState, env: AgentDeliveryCoordinatorEnv) {
     super(state, env);
     initializeCoordinatorSchema(this.ctx.storage);
     initializeAgentIngestionErasure(this.ctx.storage);
@@ -737,7 +744,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentConsumerEnv> {
 }
 
 export const AgentDeliveryCoordinator = Sentry.instrumentDurableObjectWithSentry(
-  (env: AgentConsumerEnv) => ({
+  (env: AgentDeliveryCoordinatorEnv) => ({
     dsn: env.SENTRY_DSN,
     release: env.CF_VERSION_METADATA?.id,
     environment: env.SENTRY_ENVIRONMENT ?? 'development',

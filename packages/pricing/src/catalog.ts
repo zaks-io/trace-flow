@@ -1,4 +1,4 @@
-import type { ModelPricing, ModelRates, ServiceTierPricing } from './pricing';
+import type { ModelPricing, ModelRates, ServiceTierPricing } from './model-pricing';
 
 export const SERVICE_TIERS = ['flex', 'priority', 'batch'] as const;
 

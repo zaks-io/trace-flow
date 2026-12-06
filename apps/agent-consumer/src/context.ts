@@ -1,8 +1,11 @@
 import type { AgentDeliveryReference, AgentSnapshotQueueMessage } from '@trace-flow/types';
-import type { AgentDeadLettersInstance } from './dead-letters';
-import type { AgentDeliveryInstance } from './agent-delivery';
-import type { AgentDeliveryCoordinatorInstance } from './agent-delivery-coordinator';
-import type { SnapshotCapacityInstance } from './snapshot-capacity';
+import type { AgentDeadLettersEnv, AgentDeadLettersInstance } from './dead-letters';
+import type { AgentDeliveryEnv, AgentDeliveryInstance } from './agent-delivery';
+import type {
+  AgentDeliveryCoordinatorEnv,
+  AgentDeliveryCoordinatorInstance,
+} from './agent-delivery-coordinator';
+import type { SnapshotCapacityEnv, SnapshotCapacityInstance } from './snapshot-capacity';
 
 /**
  * Bindings for the agent-consumer Worker. All bindings are required; a misconfigured deploy must
@@ -10,7 +13,8 @@ import type { SnapshotCapacityInstance } from './snapshot-capacity';
  * and the Axiom vars are the only optionals: Sentry/Axiom are absent in local/dev and the version
  * binding is injected by the platform.
  */
-export interface AgentConsumerEnv {
+export interface AgentConsumerEnv
+  extends AgentDeadLettersEnv, AgentDeliveryEnv, AgentDeliveryCoordinatorEnv, SnapshotCapacityEnv {
   /** The agent ingest queue the worker (2b) produces to; this consumer prices + writes its facts. */
   AGENT_QUEUE: Queue<AgentDeliveryReference>;
   AGENT_SNAPSHOT_QUEUE: Queue<AgentSnapshotQueueMessage>;

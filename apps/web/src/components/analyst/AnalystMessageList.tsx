@@ -2,8 +2,12 @@
 
 import { Loader2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { hasAnalystMessageContent, type AnalystMessage } from './analystMessageModel';
-import { AnalystMessagePartView, type AnalystMessagePart } from './AnalystMessagePartView';
+import {
+  hasAnalystMessageContent,
+  type AnalystMessage,
+  type AnalystMessagePart,
+} from './analystMessageModel';
+import { AnalystMessagePartView } from './AnalystMessagePartView';
 
 export type { AnalystMessage } from './analystMessageModel';
 

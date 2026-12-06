@@ -1,4 +1,4 @@
-import type { ModelPricing } from './pricing';
+import type { ModelPricing } from './model-pricing';
 
 // https://docs.typesafe.ai/models, checked October 5, 2026. Aliases can move to new rates.
 export const TYPESAFE_JEV_PRICING = {

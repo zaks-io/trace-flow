@@ -1,4 +1,4 @@
-import type { ModelPricing } from './pricing';
+import type { ModelPricing } from './model-pricing';
 
 const OPENROUTER_PRICE_MULTIPLIER = 1_000_000_000_000;
 export const OPENROUTER_MODELS_URL =

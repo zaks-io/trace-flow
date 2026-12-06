@@ -38,7 +38,7 @@
     "check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,css,md}\" && turbo run lint type-check test build --concurrency=2 --summarize",
     "ci:check": "bash scripts/ci-check.sh",
     "duplicates:check": "jscpd --config .jscpd.json apps packages scripts",
-    "imports:check": "depcruise apps packages --ignore-known --output-type err-long && depcruise apps packages --config .dependency-cruiser.runtime.js --output-type err-long",
+    "imports:check": "depcruise apps packages --output-type err-long && depcruise apps packages --config .dependency-cruiser.runtime.js --output-type err-long",
     "knip": "knip",
     "prepare": "node scripts/dev/prepare-hooks.mjs"
   },

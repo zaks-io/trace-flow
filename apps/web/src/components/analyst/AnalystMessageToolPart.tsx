@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { DynamicToolUIPart, ToolUIPart } from 'ai';
 import { AlertCircle, Brain, CheckCircle2, ChevronRight, Loader2, Wrench } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { AnalystMessagePart } from './AnalystMessagePartView';
+import type { AnalystMessagePart } from './analystMessageModel';
 import { StructuredValueBlock } from './StructuredValueBlock';
 
 export function AnalystMessageToolPart({ part }: { part: AnalystMessagePart }) {

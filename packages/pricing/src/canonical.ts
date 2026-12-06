@@ -1,4 +1,5 @@
-import type { CostBreakdown, ModelRates, ResolvedPricing } from './pricing';
+import type { ModelRates } from './model-pricing';
+import type { CostBreakdown, ResolvedPricing } from './pricing';
 
 export interface CanonicalUsage {
   inputUncached: number;
