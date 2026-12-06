@@ -8,7 +8,7 @@ import {
   type McpBackend,
   type McpUserContext,
 } from '@trace-flow/mcp-core';
-import { RETENTION_DAYS } from '@trace-flow/types';
+import { AGENT_VISIBILITY_DAYS, RETENTION_DAYS, type SubscriptionTier } from '@trace-flow/types';
 import { analyticsKeyId } from '@trace-flow/utils';
 import type { Scope } from '@sentry/core';
 import { serializeConvexTraceContext } from '../convexTracing';
@@ -36,6 +36,11 @@ export function createMcpBackend(
     return expectedOrgId ? keys.filter((key) => !key.orgId || key.orgId === expectedOrgId) : keys;
   };
   const getKeys = () => (keysPromise ??= loadKeys());
+  const loadTier = async (orgId: Id<'organizations'> | undefined): Promise<SubscriptionTier> => {
+    if (!orgId) return 'hobby';
+    const subscription = await ctx.runQuery(internal.billing.subscriptions.getByOrgId, { orgId });
+    return subscription?.tier ?? 'hobby';
+  };
 
   const unexpiredMeta = async (): Promise<McpApiKeyMeta[]> => {
     const now = Date.now();
@@ -45,7 +50,7 @@ export function createMcpBackend(
   };
 
   return {
-    mintToken: async (scopes, apiKeyIds, retentionDays) => {
+    mintToken: async (scopes, apiKeyIds) => {
       const activeMembership = await ctx.runQuery(
         internal.auth.users.hasActiveOrganizationMembership,
         { userId },
@@ -65,11 +70,12 @@ export function createMcpBackend(
       if (expectedOrgId && (!user?.enabled || user.orgId !== expectedOrgId)) {
         throw new Error('Active organization membership required');
       }
+      const orgId = expectedOrgId ?? user?.orgId;
       return ctx.runAction(internal.integrations.tinybird.generateTokenInternal, {
         scopes,
         analyticsKeyIds,
-        retentionDays,
-        orgId: expectedOrgId ?? user?.orgId,
+        tier: await loadTier(orgId),
+        orgId,
         traceContext: serializeConvexTraceContext(sentryScope),
       });
     },
@@ -84,14 +90,11 @@ export function createMcpBackend(
       ) {
         return null;
       }
-      const orgId = expectedOrgId ?? user.orgId;
-      const subscription = orgId
-        ? await ctx.runQuery(internal.billing.subscriptions.getByOrgId, { orgId })
-        : null;
-      const tier = subscription?.tier ?? 'hobby';
+      const tier = await loadTier(expectedOrgId ?? user.orgId);
       return {
         enabled: user.enabled,
-        retentionDays: RETENTION_DAYS[tier] ?? RETENTION_DAYS.hobby,
+        retentionDays: RETENTION_DAYS[tier],
+        agentVisibilityDays: AGENT_VISIBILITY_DAYS[tier],
       };
     },
   };

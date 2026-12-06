@@ -48,6 +48,7 @@ describe('MCP 2026-07-28 stateless requests', () => {
       return Response.json({
         enabled: true,
         retentionDays: 30,
+        agentVisibilityDays: 365,
         apiKeys: [{ id: 'k1', name: 'App', expiresAt: Date.now() + 60_000 }],
       });
     });

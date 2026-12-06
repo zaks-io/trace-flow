@@ -257,7 +257,11 @@ describe('dispatchToolCall', () => {
       mintToken: vi.fn(async () => 'tb-token'),
       listApiKeys: vi.fn(async () => []),
       resolveKeyIds: vi.fn(async () => ({ ok: true as const, keyIds: [] })),
-      getUserContext: vi.fn(async () => ({ enabled: true, retentionDays: 30 })),
+      getUserContext: vi.fn(async () => ({
+        enabled: true,
+        retentionDays: 30,
+        agentVisibilityDays: 365,
+      })),
       ...overrides,
     };
   }
@@ -268,7 +272,11 @@ describe('dispatchToolCall', () => {
     ]);
     const backend = createBackend({
       listApiKeys,
-      getUserContext: vi.fn(async () => ({ enabled: false, retentionDays: 30 })),
+      getUserContext: vi.fn(async () => ({
+        enabled: false,
+        retentionDays: 30,
+        agentVisibilityDays: 365,
+      })),
     });
 
     const response = await dispatchToolCall(backend, 'https://api.tinybird.test', 1, {
@@ -402,7 +410,6 @@ describe('dispatchToolCall', () => {
     expect(mintToken).toHaveBeenCalledWith(
       [{ type: 'PIPES:READ', resource: 'mcp_traces_list' }],
       ['key-1'],
-      30,
     );
   });
 
@@ -448,7 +455,6 @@ describe('dispatchToolCall', () => {
     expect(mintToken).toHaveBeenCalledWith(
       [{ type: 'PIPES:READ', resource: 'agent_usage_summary' }],
       [],
-      30,
     );
   });
 

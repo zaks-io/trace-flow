@@ -7,6 +7,9 @@ const mockCtx: ToolCtx = {
   tinybirdBaseUrl: 'https://api.tinybird.co',
 };
 
+// Proxy retention stays 7 days so a window that honored it instead of the agent window would fail.
+const visibility = (agentVisibilityDays: number) => ({ retentionDays: 7, agentVisibilityDays });
+
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     headers: { 'Content-Type': 'application/json' },
@@ -83,7 +86,7 @@ describe('queryAgentAnalytics', () => {
         end_time: '2026-06-11T00:00:00Z',
         filters: { sources: ['codex'] },
       },
-      30,
+      visibility(30),
     );
     const payload = JSON.parse(result.content[0]!.text!);
 
@@ -106,7 +109,6 @@ describe('queryAgentAnalytics', () => {
         { type: 'PIPES:READ', resource: 'agent_repo_directory' },
       ],
       [],
-      30,
     );
     expect(fetchSpy).toHaveBeenCalledTimes(4);
     const directoryCall = fetchSpy.mock.calls[3]![0] as string;
@@ -124,7 +126,7 @@ describe('queryAgentAnalytics', () => {
       {
         include_values: false,
       },
-      30,
+      visibility(30),
     );
     const payload = JSON.parse(result.content[0]!.text!);
 
@@ -153,7 +155,7 @@ describe('queryAgentAnalytics', () => {
       )
       .mockResolvedValueOnce(jsonResponse({ data: [] }));
 
-    const result = await describeAgentAnalytics(mockCtx, [], { limit: 1 }, 30);
+    const result = await describeAgentAnalytics(mockCtx, [], { limit: 1 }, visibility(30));
     const payload = JSON.parse(result.content[0]!.text!);
 
     expect(payload.discovered_values_may_have_more.repo_fingerprints).toBe(true);
@@ -187,7 +189,7 @@ describe('queryAgentAnalytics', () => {
           repo_fingerprints: ['repo_123'],
         },
       },
-      30,
+      visibility(30),
     );
     const payload = JSON.parse(result.content[0]!.text!);
 
@@ -196,7 +198,6 @@ describe('queryAgentAnalytics', () => {
     expect(mockCtx.mintToken).toHaveBeenCalledWith(
       [{ type: 'PIPES:READ', resource: 'agent_usage_summary' }],
       [],
-      30,
     );
 
     const call = fetchSpy.mock.calls[0]![0] as string;
@@ -228,7 +229,7 @@ describe('queryAgentAnalytics', () => {
         group_by: 'repo',
         granularity: 'day',
       },
-      7,
+      visibility(7),
     );
     const payload = JSON.parse(result.content[0]!.text!);
 
@@ -272,7 +273,7 @@ describe('queryAgentAnalytics', () => {
         filters: { models: ['gpt-5.5'], repo_fingerprints: ['repo_123'] },
         limit: 10,
       },
-      30,
+      visibility(30),
     );
     const payload = JSON.parse(result.content[0]!.text!);
 
@@ -285,7 +286,6 @@ describe('queryAgentAnalytics', () => {
     expect(mockCtx.mintToken).toHaveBeenCalledWith(
       [{ type: 'PIPES:READ', resource: 'agent_context_health' }],
       [],
-      30,
     );
 
     const call = fetchSpy.mock.calls[0]![0] as string;
@@ -317,7 +317,7 @@ describe('queryAgentAnalytics', () => {
         limit: 5,
         offset: 10,
       },
-      30,
+      visibility(30),
     );
     const payload = JSON.parse(result.content[0]!.text!);
 
@@ -358,7 +358,7 @@ describe('queryAgentAnalytics', () => {
         limit: 5,
         offset: 10,
       },
-      30,
+      visibility(30),
     );
     const payload = JSON.parse(result.content[0]!.text!);
 
@@ -367,7 +367,6 @@ describe('queryAgentAnalytics', () => {
     expect(mockCtx.mintToken).toHaveBeenCalledWith(
       [{ type: 'PIPES:READ', resource: 'agent_review_unit_costs' }],
       ['key-1'],
-      30,
     );
 
     const call = fetchSpy.mock.calls[0]![0] as string;
@@ -393,7 +392,7 @@ describe('queryAgentAnalytics', () => {
         view: 'timeseries',
         limit: 250,
       },
-      30,
+      visibility(30),
     );
     const payload = JSON.parse(result.content[0]!.text!);
 
@@ -419,7 +418,7 @@ describe('queryAgentAnalytics', () => {
         start_time: '2026-06-04T00:00:00Z',
         end_time: '2026-06-11T00:00:00Z',
       },
-      30,
+      visibility(30),
     );
     const payload = JSON.parse(result.content[0]!.text!);
     const startMs = Date.parse('2026-06-04T00:00:00Z');
@@ -446,7 +445,7 @@ describe('queryAgentAnalytics', () => {
         start_time: '1960-01-01T00:00:00Z',
         end_time: '2099-01-01T00:00:00Z',
       },
-      7,
+      visibility(7),
     );
     const payload = JSON.parse(result.content[0]!.text!);
     const endMs = Date.parse('2026-06-11T00:00:00Z');
@@ -460,6 +459,24 @@ describe('queryAgentAnalytics', () => {
     expect(call).toContain(`end_time_ms=${endMs}`);
   });
 
+  it('clamps to the agent visibility window, not the shorter proxy retention', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-11T00:00:00Z'));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ data: [] }));
+
+    const result = await queryAgentAnalytics(
+      mockCtx,
+      [],
+      { view: 'summary', hours: 90 * 24 },
+      { retentionDays: 30, agentVisibilityDays: 365 },
+    );
+    const payload = JSON.parse(result.content[0]!.text!);
+
+    expect(payload.window.hours).toBe(90 * 24);
+    expect(payload.window.retention_days).toBe(365);
+    expect(payload.window.start_time_ms).toBe(Date.parse('2026-03-13T00:00:00Z'));
+  });
+
   it('returns a tool error for invalid ISO date ranges', async () => {
     const result = await queryAgentAnalytics(
       mockCtx,
@@ -468,7 +485,7 @@ describe('queryAgentAnalytics', () => {
         view: 'summary',
         start_time: 'last thursday-ish',
       },
-      30,
+      visibility(30),
     );
 
     expect(result.isError).toBe(true);
@@ -476,14 +493,14 @@ describe('queryAgentAnalytics', () => {
   });
 
   it('returns a tool error for unknown views', async () => {
-    const result = await queryAgentAnalytics(mockCtx, [], { view: 'raw_sql' }, 7);
+    const result = await queryAgentAnalytics(mockCtx, [], { view: 'raw_sql' }, visibility(7));
 
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toContain('view must be one of');
   });
 
   it('does not expose generic session browsing through MCP', async () => {
-    const result = await queryAgentAnalytics(mockCtx, [], { view: 'sessions' }, 7);
+    const result = await queryAgentAnalytics(mockCtx, [], { view: 'sessions' }, visibility(7));
 
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toContain('context_health');

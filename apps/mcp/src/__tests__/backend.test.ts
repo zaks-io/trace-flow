@@ -24,7 +24,8 @@ describe('createWorkerBackend', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse({
         enabled: true,
-        retentionDays: 90,
+        retentionDays: 30,
+        agentVisibilityDays: 365,
         apiKeys: [{ id: 'k1', name: 'prod', expiresAt: Number.MAX_SAFE_INTEGER }],
       }),
     );
@@ -38,7 +39,7 @@ describe('createWorkerBackend', () => {
 
     expect(keys).toEqual([{ id: 'k1', name: 'prod', expiresAt: Number.MAX_SAFE_INTEGER }]);
     expect(resolved).toEqual({ ok: true, keyIds: ['k1'] });
-    expect(ctx).toEqual({ enabled: true, retentionDays: 90 });
+    expect(ctx).toEqual({ enabled: true, retentionDays: 30, agentVisibilityDays: 365 });
     // Single /context call despite three consumers.
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/mcp-backend/context');
@@ -49,6 +50,7 @@ describe('createWorkerBackend', () => {
       jsonResponse({
         enabled: true,
         retentionDays: 30,
+        agentVisibilityDays: 365,
         apiKeys: [{ id: 'k1', name: null, expiresAt: Number.MAX_SAFE_INTEGER }],
       }),
     );
@@ -69,25 +71,36 @@ describe('createWorkerBackend', () => {
     const token = await backend.mintToken(
       [{ type: 'PIPES:READ', resource: 'mcp_traces_list' }],
       ['k1'],
-      90,
     );
     expect(token).toBe('tb-jwt');
     const sentBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
     expect(sentBody).toMatchObject({ userId: 'u-1', apiKeyIds: ['k1'] });
-    // worker is untrusted: it does not get to dictate retentionDays
+    // worker is untrusted: Convex derives every visibility window from the org's tier
     expect(sentBody).not.toHaveProperty('retentionDays');
+    expect(sentBody).not.toHaveProperty('agentVisibilityDays');
   });
 
   it('maps a backend 5xx to McpBackendError (-> InternalError upstream)', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ error: 'boom' }, 500));
     const backend = createWorkerBackend('u-1', CONFIG);
     await expect(
-      backend.mintToken([{ type: 'PIPES:READ', resource: 'x' }], ['k1'], 90),
+      backend.mintToken([{ type: 'PIPES:READ', resource: 'x' }], ['k1']),
     ).rejects.toBeInstanceOf(McpBackendError);
   });
 
   it('rejects malformed context responses', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ enabled: 'yes' }));
+    const backend = createWorkerBackend('u-1', CONFIG);
+    await expect(backend.getUserContext()).rejects.toMatchObject({
+      name: 'McpBackendError',
+      status: 502,
+    });
+  });
+
+  it('rejects context responses without the agent visibility window', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse({ enabled: true, retentionDays: 30, apiKeys: [] }),
+    );
     const backend = createWorkerBackend('u-1', CONFIG);
     await expect(backend.getUserContext()).rejects.toMatchObject({
       name: 'McpBackendError',
@@ -109,7 +122,7 @@ describe('createWorkerBackend', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ token: 123 }));
     const backend = createWorkerBackend('u-1', CONFIG);
     await expect(
-      backend.mintToken([{ type: 'PIPES:READ', resource: 'x' }], ['k1'], 90),
+      backend.mintToken([{ type: 'PIPES:READ', resource: 'x' }], ['k1']),
     ).rejects.toMatchObject({
       name: 'McpBackendError',
       status: 502,
@@ -120,7 +133,7 @@ describe('createWorkerBackend', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(badJsonResponse());
     const backend = createWorkerBackend('u-1', CONFIG);
     await expect(
-      backend.mintToken([{ type: 'PIPES:READ', resource: 'x' }], ['k1'], 90),
+      backend.mintToken([{ type: 'PIPES:READ', resource: 'x' }], ['k1']),
     ).rejects.toMatchObject({
       name: 'McpBackendError',
       message: 'mint response malformed',

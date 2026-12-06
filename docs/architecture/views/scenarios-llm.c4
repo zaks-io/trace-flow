@@ -150,7 +150,7 @@ views 'Scenarios' {
     traceflow.web.pipeClient -> traceflow.pipesApi.router 'GET /v0/pipes/{pipe}.json with the grant'
     traceflow.pipesApi.router -> traceflow.pipesApi.grantAuthorizer 'exchanges the grant'
     traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants 'POST /worker/authorize-pipes-query'
-    traceflow.pipesApi.grantAuthorizer <- traceflow.convex.readGrants 'Tinybird JWT fixed to org, API Keys and retention'
+    traceflow.pipesApi.grantAuthorizer <- traceflow.convex.readGrants 'Tinybird JWT fixed to org, API Keys and the tier visibility window'
     alt {
       when 'live poll with after_received_at or since_timestamp' {
         traceflow.pipesApi.router -> traceflow.pipesApi.tinybirdAdapter 'forwards the query uncached'

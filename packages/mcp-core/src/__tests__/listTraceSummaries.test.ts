@@ -47,16 +47,11 @@ describe('listTraceSummaries', () => {
       ],
     });
 
-    const result = await listTraceSummaries(
-      mockCtx,
-      ['raw-key'],
-      {
-        limit: 1,
-        hours: 24,
-        sort_by: 'cost_usd',
-      },
-      7,
-    );
+    const result = await listTraceSummaries(mockCtx, ['raw-key'], {
+      limit: 1,
+      hours: 24,
+      sort_by: 'cost_usd',
+    });
 
     const payload = JSON.parse(result.content[0]!.text!);
     expect(payload.traces).toEqual([
@@ -89,15 +84,10 @@ describe('listTraceSummaries', () => {
   it('queries the dedicated MCP trace summaries pipe', async () => {
     mockFetchJson({ data: [] });
 
-    await listTraceSummaries(
-      mockCtx,
-      ['raw-key'],
-      {
-        operation: 'key-art',
-        trace_id: 'abcdef0123456789abcdef0123456789',
-      },
-      7,
-    );
+    await listTraceSummaries(mockCtx, ['raw-key'], {
+      operation: 'key-art',
+      trace_id: 'abcdef0123456789abcdef0123456789',
+    });
 
     const call = vi.mocked(globalThis.fetch).mock.calls[0]![0] as string;
     expect(call).toContain('/v0/pipes/mcp_trace_summaries.json');

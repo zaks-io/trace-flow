@@ -79,13 +79,12 @@ export async function listTraceSummaries(
   ctx: ToolCtx,
   apiKeyIds: string[],
   params: ListTraceSummariesParams,
-  retentionDays: number,
 ): Promise<ToolCallResult> {
   if (apiKeyIds.length === 0) {
     return noApiKeysError();
   }
 
-  const token = await mintPipeReadToken(ctx, apiKeyIds, retentionDays, 'mcp_trace_summaries');
+  const token = await mintPipeReadToken(ctx, apiKeyIds, 'mcp_trace_summaries');
   const pagination = resolveOffsetPagination(
     params.limit,
     params.cursor,

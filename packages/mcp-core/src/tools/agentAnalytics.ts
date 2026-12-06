@@ -1,5 +1,6 @@
 import type { ToolCallResult } from '../protocol';
 import { queryPipe, type ToolCtx } from '../tinybird';
+import type { McpVisibility } from '../backend';
 import {
   AGENT_VIEWS,
   agentPageLimit,
@@ -21,14 +22,14 @@ export async function describeAgentAnalytics(
   ctx: ToolCtx,
   apiKeyIds: string[],
   params: AgentAnalyticsDescribeParams,
-  retentionDays: number,
+  { agentVisibilityDays }: McpVisibility,
 ): Promise<ToolCallResult> {
   const invalidTime = invalidTimeParam(params);
   if (invalidTime) {
     return toolError(`${invalidTime} must be an ISO date/time string`);
   }
 
-  const window = buildWindowParams(params, retentionDays);
+  const window = buildWindowParams(params, agentVisibilityDays);
   const contract = buildStaticContract(window);
   if (params.include_values === false) {
     return jsonToolResult(contract);
@@ -40,7 +41,6 @@ export async function describeAgentAnalytics(
       { type: 'PIPES:READ', resource: 'agent_repo_directory' },
     ],
     apiKeyIds,
-    retentionDays,
   );
   const baseParams = buildDiscoveryParams(params, window);
   const [sourceRows, modelRows, repoBreakdownRows] = await Promise.all([
@@ -91,7 +91,7 @@ export async function queryAgentAnalytics(
   ctx: ToolCtx,
   apiKeyIds: string[],
   params: AgentAnalyticsParams,
-  retentionDays: number,
+  { agentVisibilityDays }: McpVisibility,
 ): Promise<ToolCallResult> {
   if (!isAgentView(params.view)) {
     return toolError(`view must be one of: ${Object.keys(AGENT_VIEWS).join(', ')}`);
@@ -103,12 +103,8 @@ export async function queryAgentAnalytics(
 
   const view = params.view;
   const pipe = AGENT_VIEWS[view];
-  const token = await ctx.mintToken(
-    [{ type: 'PIPES:READ', resource: pipe }],
-    apiKeyIds,
-    retentionDays,
-  );
-  const window = buildWindowParams(params, retentionDays);
+  const token = await ctx.mintToken([{ type: 'PIPES:READ', resource: pipe }], apiKeyIds);
+  const window = buildWindowParams(params, agentVisibilityDays);
   const pipeParams = buildPipeParams(view, params, window);
   const data = await queryPipe(ctx, token, pipe, pipeParams);
   const pageLimit = agentPageLimit(params, view);

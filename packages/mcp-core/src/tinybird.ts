@@ -12,13 +12,10 @@ export interface TinybirdScope {
  * shared-secret backend that resolves and signs server-side. Tools pass through
  * the opaque id list dispatch hands them, never raw keys. Ids are pre-validated
  * as owned (see {@link McpBackend.resolveKeyIds}), so this throws only on infra
- * failure.
+ * failure. The backend stamps each pipe's Visibility Window from the org's tier, so
+ * callers never choose how far back a token can read.
  */
-export type TokenMinter = (
-  scopes: TinybirdScope[],
-  apiKeyIds: string[],
-  retentionDays: number,
-) => Promise<string>;
+export type TokenMinter = (scopes: TinybirdScope[], apiKeyIds: string[]) => Promise<string>;
 
 /**
  * Everything a tool needs that isn't pure: minting a scoped token and the

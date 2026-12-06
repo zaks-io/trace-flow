@@ -83,7 +83,7 @@ model {
       }
 
       grantAuthorizer = component 'Grant authorizer' {
-        summary 'Sends the grant and pipe name to Convex and receives a Tinybird JWT fixed to the org, its API Key analytics IDs and retention days'
+        summary 'Sends the grant and pipe name to Convex and receives a Tinybird JWT fixed to the org, its API Key analytics IDs and the tier visibility window for that pipe'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/pipes-api/src/authorization.ts 'Source'
       }
 

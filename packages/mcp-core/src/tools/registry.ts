@@ -1,6 +1,7 @@
 import type { ToolCallResult } from '../protocol';
 import type { ToolDefinition } from '../protocol';
 import type { ToolCtx } from '../tinybird';
+import type { McpVisibility } from '../backend';
 import { TOOL_DEFINITIONS } from './definitions';
 import { listTraces } from './listTracesAction';
 import { getTrace } from './getTraceAction';
@@ -18,7 +19,7 @@ export type ToolHandler = (
   ctx: ToolCtx,
   keys: string[],
   args: Record<string, unknown>,
-  retentionDays: number,
+  visibility: McpVisibility,
 ) => Promise<ToolCallResult>;
 
 const BOTH_SURFACES = ['mcp', 'analyst'] as const;

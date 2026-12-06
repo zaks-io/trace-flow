@@ -59,7 +59,7 @@ describe('tinybird withRowSecurityParams', () => {
   it('always emits org_id on the agent-pipe scope shape (no fixed_params)', () => {
     const [scope] = withRowSecurityParams([{ type: 'PIPES:READ', resource: 'agent_x' }], {
       apiKeyString: '',
-      retentionDays: 7,
+      tier: 'hobby',
       orgId: 'org_123',
     });
     expect(scope.fixed_params?.org_id).toBe('org_123');
@@ -70,22 +70,22 @@ describe('tinybird withRowSecurityParams', () => {
   it('falls back to the org sentinel when orgId is empty', () => {
     const [scope] = withRowSecurityParams([{ type: 'PIPES:READ', resource: 'agent_x' }], {
       apiKeyString: 'key',
-      retentionDays: 30,
+      tier: 'pro',
       orgId: '',
     });
     expect(scope.fixed_params?.org_id).toBe('__NO_ORG__');
   });
 
   it('returns an empty array for empty scopes', () => {
-    expect(
-      withRowSecurityParams([], { apiKeyString: '', retentionDays: 7, orgId: 'org_1' }),
-    ).toEqual([]);
+    expect(withRowSecurityParams([], { apiKeyString: '', tier: 'hobby', orgId: 'org_1' })).toEqual(
+      [],
+    );
   });
 
   it('preserves pre-existing fixed_params while adding org_id', () => {
     const [scope] = withRowSecurityParams(
       [{ type: 'PIPES:READ', resource: 'llm', fixed_params: { extra: 'keep' } }],
-      { apiKeyString: 'key', retentionDays: 30, orgId: 'org_9' },
+      { apiKeyString: 'key', tier: 'pro', orgId: 'org_9' },
     );
     expect(scope.fixed_params?.extra).toBe('keep');
     expect(scope.fixed_params?.org_id).toBe('org_9');

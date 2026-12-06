@@ -14,6 +14,7 @@ import {
   tokenSummary,
 } from './shared';
 import { queryPipe, type ToolCtx } from '../tinybird';
+import type { McpVisibility } from '../backend';
 
 export interface TraceRow {
   trace_id: string;
@@ -68,13 +69,13 @@ export async function listTraces(
   ctx: ToolCtx,
   apiKeyIds: string[],
   params: ListTracesParams,
-  retentionDays: number,
+  { retentionDays }: McpVisibility,
 ): Promise<ToolCallResult> {
   if (apiKeyIds.length === 0) {
     return noApiKeysError();
   }
 
-  const token = await mintPipeReadToken(ctx, apiKeyIds, retentionDays, 'mcp_traces_list');
+  const token = await mintPipeReadToken(ctx, apiKeyIds, 'mcp_traces_list');
   const pagination = resolveOffsetPagination(params.limit, params.cursor, DEFAULT_LIMIT, MAX_LIMIT);
   const { startTimeNs } = buildTimeRangeNs(params.hours, DEFAULT_HOURS, retentionDays * 24);
 

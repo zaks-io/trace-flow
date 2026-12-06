@@ -130,7 +130,10 @@ export async function dispatchToolCall(
     }
     const keyIds = resolved.keyIds;
 
-    const { retentionDays } = userContext;
+    const visibility = {
+      retentionDays: userContext.retentionDays,
+      agentVisibilityDays: userContext.agentVisibilityDays,
+    };
 
     const ctx: ToolCtx = {
       mintToken: backend.mintToken,
@@ -139,7 +142,7 @@ export async function dispatchToolCall(
       sentryScope,
     };
     const args = params.arguments ?? {};
-    const result = await handler(ctx, keyIds, args, retentionDays);
+    const result = await handler(ctx, keyIds, args, visibility);
     return createSuccessResponse(id, result);
   } catch {
     // Upstream failures may contain private query data in their messages or causes.

@@ -12,12 +12,20 @@ export interface McpApiKeyMeta {
 }
 
 /**
- * Per-user org context the dispatch core needs to scope queries: whether the
- * user is still enabled, and the retention window their plan allows.
+ * How far back the org's tier may read, in days: proxy Spans use the tier's retention,
+ * agent facts their own longer window.
  */
-export interface McpUserContext {
-  enabled: boolean;
+export interface McpVisibility {
   retentionDays: number;
+  agentVisibilityDays: number;
+}
+
+/**
+ * Per-user org context the dispatch core needs to scope queries: whether the
+ * user is still enabled, and the visibility windows their plan allows.
+ */
+export interface McpUserContext extends McpVisibility {
+  enabled: boolean;
 }
 
 /**

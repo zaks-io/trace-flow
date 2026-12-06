@@ -164,10 +164,10 @@ function addListParam(
 
 export function buildWindowParams(
   params: AgentAnalyticsParams,
-  retentionDays: number,
+  visibilityDays: number,
 ): AgentWindow {
   const nowMs = Date.now();
-  const maxHours = Math.min(MAX_AGENT_HOURS, Math.max(1, retentionDays * 24));
+  const maxHours = Math.min(MAX_AGENT_HOURS, Math.max(1, visibilityDays * 24));
   const minAllowedMs = nowMs - maxHours * 3_600_000;
   const parsedEndMs = parseTimeParam(params.end_time_ms, params.end_time);
   const endMs = inRetentionWindow(parsedEndMs, minAllowedMs, nowMs) ?? nowMs;
@@ -183,7 +183,7 @@ export function buildWindowParams(
     start_time_ms: resolvedStartMs,
     end_time_ms: resolvedEndMs,
     hours: Math.max(1, Math.ceil((resolvedEndMs - resolvedStartMs) / 3_600_000)),
-    retention_days: retentionDays,
+    retention_days: visibilityDays,
   };
 }
 

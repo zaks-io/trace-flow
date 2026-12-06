@@ -13,6 +13,15 @@ export const RETENTION_DAYS = {
   pro: 30,
 } as const;
 
+/**
+ * How far back each tier may read agent facts. Agent facts keep a one-year TTL whatever the
+ * tier, so Pro sees all of it and Hobby only its last week (ADR 0012, Retention and visibility).
+ */
+export const AGENT_VISIBILITY_DAYS = {
+  hobby: 7,
+  pro: 365,
+} as const;
+
 export interface SubscriptionKVData {
   tier: SubscriptionTier;
   status: BillingStatus;

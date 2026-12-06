@@ -100,7 +100,6 @@ export async function getTraceEvents(
   ctx: ToolCtx,
   apiKeyIds: string[],
   params: GetTraceEventsParams,
-  retentionDays: number,
 ): Promise<ToolCallResult> {
   if (apiKeyIds.length === 0) {
     return noApiKeysError();
@@ -111,7 +110,7 @@ export async function getTraceEvents(
     return invalidTraceIdError();
   }
 
-  const token = await mintPipeReadToken(ctx, apiKeyIds, retentionDays, 'mcp_trace_events');
+  const token = await mintPipeReadToken(ctx, apiKeyIds, 'mcp_trace_events');
   const pagination = resolveOffsetPagination(
     params.limit,
     params.cursor,

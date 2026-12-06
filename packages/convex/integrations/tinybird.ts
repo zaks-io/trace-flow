@@ -7,7 +7,7 @@ import { requireEnabledActionUser } from '../auth/actionUser';
 import type { Doc } from '../_generated/dataModel';
 import { internal } from '../_generated/api';
 import type { Id } from '../_generated/dataModel';
-import { RETENTION_DAYS } from '@trace-flow/types';
+import { AGENT_VISIBILITY_DAYS, RETENTION_DAYS, type SubscriptionTier } from '@trace-flow/types';
 import { analyticsKeyId } from '@trace-flow/utils';
 import { rateLimiter } from '../rateLimits';
 import { NORMALIZED_API_KEY_SQL, sanitizeAnalyticsKeyIds, sqlStringLiteral } from '../tinybirdSql';
@@ -103,23 +103,38 @@ const MCP_TINYBIRD_PIPE_SET = new Set<string>(MCP_TINYBIRD_PIPES);
 const NO_KEYS_SENTINEL = '__NO_KEYS__';
 const NO_ORG_SENTINEL = '__NO_ORG__';
 
+interface RowSecurityParams {
+  apiKeyString: string;
+  tier: SubscriptionTier;
+  orgId: string;
+}
+
+/**
+ * The tier's Visibility Window for the data a pipe reads, in days. Agent pipes read
+ * one-year agent facts; every other pipe reads proxy Spans kept for the tier's retention.
+ */
+export function visibilityDaysForPipe(resource: string, tier: SubscriptionTier): number {
+  return resource.startsWith('agent_') ? AGENT_VISIBILITY_DAYS[tier] : RETENTION_DAYS[tier];
+}
+
 /**
  * Stamp the row-security fixed_params onto every scope. `api_keys` +
- * `retention_days` gate the `llm_request_facts` pipes; `org_id` gates the agent
- * pipes (which deliberately do NOT use `api_keys`). Both token-minting paths
- * (`generateWebReadToken` and the MCP `generateTokenInternal`) build their
- * fixed_params here so neither can silently issue a token missing `org_id`.
+ * `retention_days` gate the `llm_request_facts` pipes; `org_id` + `retention_days`
+ * gate the agent pipes (which deliberately do NOT use `api_keys`). Both
+ * token-minting paths (`generateWebReadToken` and the MCP `generateTokenInternal`)
+ * build their fixed_params here so neither can silently issue a token missing
+ * `org_id` or a caller-chosen visibility window.
  */
 export function withRowSecurityParams(
   scopes: TinybirdScope[],
-  params: { apiKeyString: string; retentionDays: number; orgId: string },
+  params: RowSecurityParams,
 ): TinybirdScope[] {
   return scopes.map((scope) => ({
     ...scope,
     fixed_params: {
       ...scope.fixed_params,
       api_keys: params.apiKeyString || NO_KEYS_SENTINEL,
-      retention_days: params.retentionDays,
+      retention_days: visibilityDaysForPipe(scope.resource, params.tier),
       org_id: params.orgId || NO_ORG_SENTINEL,
     },
   }));
@@ -179,18 +194,17 @@ async function signTinybirdToken(
 async function getUserRowSecurityParams(
   ctx: ActionCtx,
   user: Doc<'users'>,
-): Promise<{ apiKeyString: string; retentionDays: number; orgId: string }> {
+): Promise<RowSecurityParams> {
   if (!user.orgId) throw new Error('Active organization membership required');
 
   const apiKeyString = await getApiKeyString(ctx, user._id);
   const subscription = await ctx.runQuery(internal.billing.subscriptions.getByOrgId, {
     orgId: user.orgId,
   });
-  const tier = subscription?.tier ?? 'hobby';
 
   return {
     apiKeyString,
-    retentionDays: RETENTION_DAYS[tier],
+    tier: subscription?.tier ?? 'hobby',
     orgId: user.orgId,
   };
 }
@@ -352,7 +366,7 @@ export const generateTokenInternal = internalAction({
   args: {
     scopes: v.array(v.object({ type: v.string(), resource: v.string() })),
     analyticsKeyIds: v.array(v.string()),
-    retentionDays: v.optional(v.number()),
+    tier: v.union(v.literal('hobby'), v.literal('pro')),
     orgId: v.optional(v.string()),
     traceContext: v.optional(convexTraceContextValidator),
   },
@@ -366,7 +380,7 @@ export const generateTokenInternal = internalAction({
       // that is unscoped on org_id.
       const scopesWithApiKeys = withRowSecurityParams(validateMcpTinybirdScopes(args.scopes), {
         apiKeyString: analyticsKeyIds.join(','),
-        retentionDays: args.retentionDays ?? RETENTION_DAYS.hobby,
+        tier: args.tier,
         orgId: args.orgId ?? '',
       });
 

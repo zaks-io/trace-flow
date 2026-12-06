@@ -129,7 +129,7 @@ describe('Convex HTTP to internal action trace continuity', () => {
     } as unknown as ActionCtx;
     await withTinybirdTracing(async (scope) => {
       const backend = createMcpBackend(ctx, userId, scope);
-      await backend.mintToken([{ type: 'PIPES:READ', resource: 'llm_usage_summary' }], [], 7);
+      await backend.mintToken([{ type: 'PIPES:READ', resource: 'llm_usage_summary' }], []);
     });
     const analyst = events.find((event) => event.transaction === 'convex.tinybird')!;
     const mint = events.find((event) => event.transaction === 'convex.generateTokenInternal')!;
@@ -143,6 +143,7 @@ describe('Convex HTTP to internal action trace continuity', () => {
       t.action(internal.integrations.tinybird.generateTokenInternal, {
         analyticsKeyIds: [],
         scopes: [{ type: 'PIPES:READ', resource: 'llm_usage_summary' }],
+        tier: 'hobby',
         traceContext: { traceId: 'invalid', spanId: PARENT, sampled: true },
       }),
     ).rejects.toThrow('Invalid Convex trace context');
