@@ -202,7 +202,7 @@ model {
 
     requestDlq = queue 'trace-flow-requests dead-letter queue' {
       #llm-capture
-      summary 'References that failed five deliveries. The Proxy Consumer preserves each one as a TraceBatcher recovery record before acknowledging it'
+      summary 'References still failing after five retries. The Proxy Consumer preserves each one as a TraceBatcher recovery record before acknowledging it'
       link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/wrangler.toml 'Consumer config'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/queue.ts 'Trace Delivery Message schema'
     }
@@ -300,7 +300,7 @@ model {
   // Handoff to Tinybird
 
   traceflow.requestQueue -[async]-> traceflow.proxyConsumer.queueRouter 'delivers references'
-  traceflow.requestQueue -[async]-> traceflow.requestDlq 'dead-letters after five failed deliveries'
+  traceflow.requestQueue -[async]-> traceflow.requestDlq 'dead-letters after five retries'
   traceflow.requestDlq -[async]-> traceflow.proxyConsumer.queueRouter 'delivers dead letters for preservation'
   traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads envelopes, writes bodies/{requestId}, deletes envelopes'
   traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads published model prices'

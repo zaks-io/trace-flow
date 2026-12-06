@@ -173,7 +173,7 @@ model {
       settingsViews -> convexClient 'manages keys, alerts and billing'
       adminViews -> convexClient 'manages users and invitations'
       analystSidebar -> convexClient 'sends messages and streams replies'
-      convexClient -> tokenRefreshLimiter 'checks the client IP on each /api/token refresh'
+      convexClient -> tokenRefreshLimiter 'checks the client IP on each /api/token request'
       pipeClient -> convexClient 'requests read grants'
       bodyClient -> convexClient 'requests Body Access Tokens'
     }

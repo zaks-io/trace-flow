@@ -157,7 +157,7 @@ model {
 
     agentDlq = queue 'agent-ingest dead-letter queue' {
       #agent-analytics
-      summary 'References that failed five deliveries. The Agent Consumer preserves each one in AgentDeadLetters before acknowledging it'
+      summary 'References still failing after five retries. The Agent Consumer preserves each one in AgentDeadLetters before acknowledging it'
       link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/wrangler.jsonc 'Consumer config'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/agent-delivery.ts 'Delivery reference schema'
     }
@@ -186,13 +186,14 @@ model {
       }
 
       credentialGate = component 'Credential and rate gate' {
-        summary 'Hashes X-Trace-Flow-Collector-Secret, looks it up in COLLECTOR_CREDS and applies the per-org AGENT_INGEST_LIMITER'
+        summary 'Hashes X-Trace-Flow-Collector-Secret, looks it up in COLLECTOR_CREDS, then the handler applies the per-org AGENT_INGEST_LIMITER once authentication succeeds'
         technology 'Workers KV, rate limiting binding'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/auth.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Rate limit check'
       }
 
       agentIngestLimiter = rateLimiter 'AGENT_INGEST_LIMITER' {
-        summary '600 requests per 60 seconds per organization in each Cloudflare location. Each upload carries up to about 200 sessions'
+        summary '600 requests per 60 seconds per organization in each Cloudflare location. The Collector sends up to 10 sessions or 256 KiB per upload by default'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/wrangler.jsonc 'Binding'
         metadata {
           limit '600'
@@ -419,7 +420,7 @@ model {
   }
 
   traceflow.agentQueue -[async]-> traceflow.agentConsumer.queueRouter 'delivers batches'
-  traceflow.agentQueue -[async]-> traceflow.agentDlq 'dead-letters after five failed deliveries'
+  traceflow.agentQueue -[async]-> traceflow.agentDlq 'dead-letters after five retries'
   traceflow.agentDlq -[async]-> traceflow.agentConsumer.queueRouter 'delivers dead letters for preservation'
   traceflow.agentConsumer.delivery -[async]-> traceflow.agentQueue 'requeues itself on recovery and wakes the next pending delivery'
   traceflow.agentConsumer.coordinator -[async]-> traceflow.snapshotQueue 'publishes a snapshot request after the debounce'

@@ -98,8 +98,15 @@ function tinybirdDatasources(): string[] {
     .map((file) => file.replace(/\.datasource$/, ''));
 }
 
-// Views whose queue-to-consumer edges state the consumer's Wrangler settings.
-const limitViews = ['cloudflareLimits', 'llmCaptureLimits', 'agentAnalyticsLimits'] as const;
+// Limits views and the consumer Workers each must show with every queue they consume. Listed
+// explicitly so excluding a queue from a view fails instead of shrinking what the test checks.
+const limitViews: [string, string[]][] = [
+  ['cloudflareLimits', ['traceflow.proxyConsumer', 'traceflow.agentConsumer']],
+  ['llmCaptureLimits', ['traceflow.proxyConsumer']],
+  ['agentAnalyticsLimits', ['traceflow.agentConsumer']],
+];
+
+const consumerLabel = /^batches of (\d+), (\d+) s wait, (\d+) concurrent consumers(?: of 250)?$/;
 
 /** Resolves a production Worker or queue name to the logical element it deploys. */
 function productionElementFor(): (name: string) => string {
@@ -325,41 +332,62 @@ describe('architecture model', () => {
     expect(misdescribed, 'Start each summary with its limit and period').toEqual([]);
   });
 
-  it.each(limitViews)('labels %s queue consumers with their production settings', (viewId) => {
-    const elementFor = productionElementFor();
-    const expected = new Map<string, string>(
-      runtimeWorkerConfigs('production').flatMap(({ name, section }) =>
-        (section.queues?.consumers ?? []).map((consumer) => {
-          const { max_batch_size, max_batch_timeout, max_concurrency } = consumer;
-          if ([max_batch_size, max_batch_timeout, max_concurrency].includes(undefined)) {
-            throw new Error(`${name} must set every consumer setting for ${consumer.queue}`);
-          }
-          return [
-            `${elementFor(consumer.queue)} -> ${elementFor(name)}`,
-            `batches of ${max_batch_size}, ${max_batch_timeout} s wait, ${max_concurrency} concurrent consumers`,
-          ] as const;
-        }),
-      ),
-    );
-    const view = model.view(viewId);
-    const consumerEdges = [...view.edges()].flatMap((edge) => {
-      const source = edge.source.element;
-      const target = edge.target.element;
-      if (source?.kind !== 'queue' || !target) return [];
-      const key = `${source.id} -> ${target.id.split('.').slice(0, 2).join('.')}`;
-      return expected.has(key) ? [{ key, label: edge.label ?? '' }] : [];
-    });
-    const queuesShown = [...expected.keys()].filter((key) =>
-      [...view.nodes()].some((node) => node.id === key.split(' -> ')[0]),
-    );
+  it('repeats each rate limit in its Worker summary on the overview', () => {
+    const nodes = [...model.view('cloudflareLimits').nodes()];
+    const stale = [...model.elements()]
+      .filter((element) => element.kind === 'rateLimiter')
+      .filter((limiter) => {
+        const summary = nodes.find((node) => node.id === limiter.parent?.id)?.description.text;
+        const period = limiter.getMetadata('period');
+        const per = period === '60' ? 'a minute' : `per ${period} seconds`;
+        return !new RegExp(`\\b${limiter.getMetadata('limit')} [^.;,]*?${per}`).test(summary ?? '');
+      })
+      .map((limiter) => limiter.id);
 
-    expect(consumerEdges.map(({ key }) => key).sort(), 'Show each consumer edge').toEqual(
-      queuesShown.sort(),
-    );
-    for (const { key, label } of consumerEdges) {
-      expect(label.startsWith(expected.get(key)!), `${key}: ${label}`).toBe(true);
-    }
+    expect(stale, 'State each limit and period in its Worker summary').toEqual([]);
   });
+
+  it.each(limitViews)(
+    'labels every %s queue consumer with its production settings',
+    (viewId, consumers) => {
+      const elementFor = productionElementFor();
+      const expected = new Map<string, string>(
+        runtimeWorkerConfigs('production')
+          .filter(({ name }) => consumers.includes(elementFor(name)))
+          .flatMap(({ name, section }) =>
+            (section.queues?.consumers ?? []).map((consumer) => {
+              const { max_batch_size, max_batch_timeout, max_concurrency } = consumer;
+              // Cloudflare's defaults would make a label state a number nobody chose.
+              if ([max_batch_size, max_batch_timeout, max_concurrency].includes(undefined)) {
+                throw new Error(
+                  `${name}: set max_batch_size, max_batch_timeout and max_concurrency for ${consumer.queue}`,
+                );
+              }
+              return [
+                `${elementFor(consumer.queue)} -> ${elementFor(name)}`,
+                `${max_batch_size} ${max_batch_timeout} ${max_concurrency}`,
+              ] as const;
+            }),
+          ),
+      );
+      const shown = new Map<string, string>(
+        [...model.view(viewId).edges()].flatMap((edge) => {
+          const source = edge.source.element;
+          const target = edge.target.element;
+          if (source?.kind !== 'queue' || !target) return [];
+          const key = `${source.id} -> ${target.id.split('.').slice(0, 2).join('.')}`;
+          if (!expected.has(key)) return [];
+          const [, size, timeout, concurrency] = consumerLabel.exec(edge.label ?? '') ?? [];
+          return [[key, `${size} ${timeout} ${concurrency}`] as const];
+        }),
+      );
+
+      expect(
+        Object.fromEntries(shown),
+        'Label each consumer edge "batches of N, N s wait, N concurrent consumers"',
+      ).toEqual(Object.fromEntries(expected));
+    },
+  );
 
   it('links only to repository paths that exist on disk', () => {
     const repoLinks = allLinkedElements().flatMap((element) =>
