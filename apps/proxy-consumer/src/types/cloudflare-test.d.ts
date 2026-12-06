@@ -27,7 +27,8 @@ declare global {
 }
 
 declare module 'cloudflare:test' {
-  // A local stub can point to a Durable Object that uses a subset of the Worker's bindings.
+  // Durable Objects declare narrow env interfaces, which the default `DurableObject<Cloudflare.Env>`
+  // constraint rejects because `env` is protected. The stub still types the instance.
   function runInDurableObject<O extends DurableObject | RpcDurableObject<unknown>, R>(
     stub: DurableObjectStub<O>,
     callback: (instance: O, state: DurableObjectState) => R | Promise<R>,
