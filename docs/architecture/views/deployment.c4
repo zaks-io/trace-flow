@@ -5,7 +5,12 @@ views 'Deployment' {
 
   deployment view production {
     title 'Production'
-    description 'Deployed only by GitHub Actions, on merge to main or a manual workflow dispatch.'
+    description '''
+      Deployed only by GitHub Actions, on merge to main or a manual workflow dispatch. The same
+      Workers run in [[view:preview]] and [[view:development]], and in the self-contained [[view:local]] stack.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/CONTEXT.md 'Endpoint reference'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/provisioned-resources.md 'Provisioned agent analytics resources'
     order 1
 
     include production.**
@@ -18,6 +23,7 @@ views 'Deployment' {
       The owner dispatches one reviewed commit into a serialized preview slot. Consumers deploy before
       their publishers. The workflow verifies the active version and commit SHA for every Worker.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/agents/preview-environment.md 'Preview environment guide'
     order 2
 
     include preview.**
@@ -27,6 +33,8 @@ views 'Deployment' {
   deployment view development {
     title 'Development'
     description 'Everyday development: cloud *-dev Workers, Convex dev and Tinybird dev, with only Web running locally.'
+    link https://github.com/zaks-io/trace-flow/blob/main/SETUP.md 'Setup guide'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/provisioned-resources.md 'Provisioned agent analytics resources'
     order 3
 
     include development.**
@@ -36,6 +44,7 @@ views 'Deployment' {
   deployment view local {
     title 'Self-contained local stack'
     description 'Disposable stack with mock sign-in. Starting it requires approval.'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/agents/local-environment.md 'Local environment guide'
     order 4
 
     include local.**

@@ -5,6 +5,8 @@ views 'User journeys' {
       Self-serve signup is the default. [[view:inviteJourney]] covers the optional waitlist and invitations.
       The dashboard checks for an actual visible trace before marking the organization as onboarded.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/invite-system.md 'Invitations and self-serve signup'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/signup-onboarding.md 'Earlier user-level onboarding design'
     variant sequence
     user -> traceflow.web.publicSite 'selects Start free'
     traceflow.web.publicSite -> traceflow.web.authGate 'opens /auth/login with the signup hint'
@@ -32,6 +34,7 @@ views 'User journeys' {
 
   dynamic view inviteJourney {
     title 'Join the waitlist or accept an invitation'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/invite-system.md 'Invitations and self-serve signup'
     variant sequence
     opt 'waitlist mode on the home page' {
       user -> traceflow.web.publicSite 'submits an email'
@@ -86,6 +89,7 @@ views 'User journeys' {
 
   dynamic view configureAlerts {
     title 'Highlight a trace or deliver a cost alert'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/cost-alert-webhooks.md 'Webhook payload and delivery'
     variant sequence
     user -> traceflow.web.settingsViews 'opens /app/alerts'
     alt {
@@ -117,6 +121,7 @@ views 'User journeys' {
 
   dynamic view billingCheckout {
     title 'Change a subscription or buy add-on units'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/stripe-billing.md 'Organization billing spec'
     variant sequence
     user -> traceflow.web.settingsViews 'opens /app/settings/billing'
     traceflow.web.settingsViews -> traceflow.convex.billing 'loads billing summary and requests checkout or portal'
@@ -132,6 +137,7 @@ views 'User journeys' {
 
   dynamic view adminOperations {
     title 'Inspect platform health and manage model prices'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/multi-org-rbac.md 'Admin authorization today and the RBAC proposal'
     variant sequence
     operator -> traceflow.web.adminViews 'opens the admin console'
     alt {
@@ -145,7 +151,9 @@ views 'User journeys' {
       }
       when 'organization deletion' {
         traceflow.web.adminViews -> traceflow.convex.erasure 'submits confirmed deletion and reads progress'
-        traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'records the lease and each confirmed step'
+        traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'records the lease and each confirmed step' {
+          navigateTo organizationDeletion
+        }
       }
       else 'model prices' {
         operator -> traceflow.web.pricingView 'opens /app/pricing'
@@ -159,6 +167,7 @@ views 'User journeys' {
 
   dynamic view exploreUsage {
     title 'Inspect LLM spend and operations'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/llm-usage-reporting.md 'Separate usage page (proposal)'
     variant sequence
     user -> traceflow.web.usageViews 'selects a time range and filters on /app or /app/operations'
     traceflow.web.usageViews -> traceflow.web.pipeClient 'requests usage, model breakdowns or the operations leaderboard'
@@ -173,6 +182,12 @@ views 'User journeys' {
   dynamic view exploreAgentSessions {
     #gated
     title 'Inspect agent sessions, cost and signals'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0021-agent-analytics-statistical-methods.md 'ADR 0021 · Statistical methods catalog'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/signal-catalog.md 'Signal definitions'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/session-signals-query-performance.md 'Session signal query performance'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/codex-usage-verification.md 'Codex usage reconciliation, May 2026'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/agent-analytics-query-engine.md 'Statistical query engine (proposal)'
     variant sequence
     user -> traceflow.web.agentViews 'opens /app/agents and selects filters'
     traceflow.web.agentViews -> traceflow.web.pipeClient 'requests session summaries, usage and drill-downs'
@@ -191,5 +206,60 @@ views 'User journeys' {
       }
     }
     traceflow.web.agentViews <- traceflow.web.pipeClient 'renders sessions and metrics for the selected window'
+  }
+
+  dynamic view sendFeedback {
+    title 'Send product feedback'
+    description '''
+      Signed-in users send free-text feedback from the sidebar. Convex stores it against the user;
+      no Web screen lists it, so the team reads it in the Convex dashboard.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/components/FeedbackDialog.tsx 'Feedback dialog'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/feedback.ts 'feedback.submit'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/rateLimits.ts 'Rate limits'
+    variant sequence
+    user -> traceflow.web.feedback 'opens Feedback and submits a message'
+    traceflow.web.feedback -> traceflow.convex.waitlist 'feedback.submit'
+    traceflow.convex.waitlist -> traceflow.convexDb.componentTables 'checks 5 submissions an hour per user'
+    alt {
+      when 'rate-limited, empty or longer than 3,000 characters' {
+        traceflow.web.feedback <- traceflow.convex.waitlist 'ConvexError shown in the dialog'
+      }
+      else 'accepted' {
+        traceflow.convex.waitlist -> traceflow.convexDb.engagementTables 'inserts the trimmed message with the user ID'
+        traceflow.web.feedback <- traceflow.convex.waitlist 'clears and closes the dialog'
+      }
+    }
+  }
+
+  dynamic view publicMarkdown {
+    title 'Read the public site as an AI agent'
+    description '''
+      Public pages (/, /docs, /privacy, /security and /terms) answer in Markdown when the request
+      accepts text/markdown, and every public response varies on Accept. Workers AI converts the
+      rendered HTML; a conversion error fails the request with no HTML fallback. The homepage
+      advertises the discovery documents in Link headers, including the MCP server card for
+      [[view:mcpToolCall]].
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/markdown-negotiation.ts 'Markdown negotiation'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/worker-entry.ts 'Worker entry'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/homepage-discovery.ts 'Homepage Link headers'
+    variant sequence
+    webAgent -> traceflow.web.workerEntry 'GET / with Accept: text/markdown'
+    traceflow.web.workerEntry -> traceflow.web.authGate 'runs middleware'
+    traceflow.web.authGate -> traceflow.web.publicSite 'renders the page as HTML'
+    traceflow.web.workerEntry -> workersAi 'toMarkdown(page.html)'
+    alt {
+      when 'conversion succeeds' {
+        webAgent <- traceflow.web.workerEntry 'text/markdown with x-markdown-tokens, Vary: Accept and the discovery Link header'
+      }
+      else 'conversion returns an error' {
+        webAgent <- traceflow.web.workerEntry 'an error response' {
+          notes 'Logged as web.request_failed and reported to Sentry.'
+        }
+      }
+    }
+    webAgent -> traceflow.web.workerEntry 'GET /llms.txt, /auth.md or a /.well-known document'
+    traceflow.web.workerEntry -> traceflow.web.agentDiscovery 'serves the discovery document'
   }
 }

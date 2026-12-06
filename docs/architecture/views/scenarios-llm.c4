@@ -10,6 +10,13 @@ views 'Scenarios' {
       the envelope, with its body payload encrypted, is durable in R2, then queues a reference for
       [[view:spanHandoff|the Proxy Consumer]].
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/proxy.md 'Proxy spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0011-proxy-transaction-module.md 'ADR 0011 · Proxy transaction and pipeline'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0006-proxy-kv-caching.md 'ADR 0006 · KV caching rationale'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0013-r2-storage-caps.md 'ADR 0013 · R2 storage caps'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/analytics-credentials.md 'Analytics identifiers for API keys'
     variant sequence
     order 1
 
@@ -48,6 +55,7 @@ views 'Scenarios' {
   dynamic view importExecution {
     title 'LLM capture / Import a CLIProxyAPI execution'
     description 'CLIProxyAPI exports one metadata-only OTLP root span per execution attempt. Exact replays retain the same identity.'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI execution contract'
     variant sequence
     clientApp -> traceflow.proxy.router 'POST /v1/traces'
     traceflow.proxy.router -> traceflow.proxy.otlpIngest 'decodes and validates the v2 export'
@@ -68,6 +76,10 @@ views 'Scenarios' {
       The Proxy Consumer turns one delivery reference into a canonical Body Object and staged spans,
       and acknowledges only after both are durable. A full shard flushes inline; otherwise its alarm flushes later.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/consumer.md 'Proxy Consumer spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0005-otel-semantic-conventions.md 'ADR 0005 · GenAI span attributes'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/providers/token-semantics.md 'Provider token semantics'
     variant sequence
     order 2
 
@@ -101,6 +113,8 @@ views 'Scenarios' {
       If a delivery reference is lost after the envelope is durable, the sweep republishes it.
       TraceBatcher deduplication makes the second delivery safe.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
     variant sequence
     order 3
 
@@ -122,6 +136,10 @@ views 'Scenarios' {
       Web never holds a Tinybird token. Convex signs a five-minute Pipe Access Grant and exchanges it
       for a 60-second Tinybird JWT. Cached responses never outlive either.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/tinybird.md 'Tinybird integration spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0002-jwt-tinybird-auth.md 'ADR 0002 · Original direct-query design'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/api-key-sanitization.md 'Earlier API key sanitization design'
     variant sequence
     order 4
 
@@ -156,6 +174,10 @@ views 'Scenarios' {
   dynamic view bodyRetrieval {
     title 'Reading data / Open a request and response body'
     description 'The Raw API rechecks access with Convex on every request and enforces the tier retention window.'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/api.md 'Raw API spec (earlier body-read design)'
     variant sequence
     order 5
 
@@ -177,6 +199,81 @@ views 'Scenarios' {
       }
       else 'outside the retention window' {
         traceflow.web.bodyClient <- traceflow.rawApi.router '410 Gone'
+      }
+    }
+  }
+
+  dynamic view captureRejections {
+    title 'LLM capture / Reject, limit or skip recording a request'
+    description '''
+      Every way an LLM Request ends without a recorded trace, in the order the Proxy checks.
+      Compare with the recorded path in [[view:llmRequestCapture]]. A lost queue message is
+      recovered by [[view:staleDeliveryRecovery]].
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/pipeline/validateRequest.ts 'Validation order'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/auth.ts 'API Key authorization responses'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/recordingPolicy.ts 'Recording decision'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/index.ts 'Upstream and persistence failures'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
+    variant sequence
+
+    clientApp -> traceflow.proxy.router 'POST /{provider}/... with X-Trace-Flow-Api-Key'
+    traceflow.proxy.router -> traceflow.proxy.validateRequest 'runs the Pipeline Stages'
+    traceflow.proxy.validateRequest -> traceflow.proxy.ipLimiter 'checks cf-connecting-ip before authorization'
+    opt 'over 600 requests a minute from this IP in this location' {
+      clientApp <- traceflow.proxy.router '429 Too many requests, Retry-After 60'
+    }
+    traceflow.proxy.validateRequest -> traceflow.convex.apiKeys 'POST /worker/authorize-api-key'
+    alt {
+      when 'no key, an unknown key or an expired key' {
+        clientApp <- traceflow.proxy.router '401 Missing, Invalid or Expired API key'
+      }
+      when 'the key cannot send traces, or has no organization' {
+        clientApp <- traceflow.proxy.router '403 Insufficient API key permissions, or Misconfigured API key'
+      }
+      when 'Convex is unreachable and no grant is cached' {
+        clientApp <- traceflow.proxy.router '503 Authentication unavailable'
+      }
+    }
+    alt {
+      when 'Content-Length or the streamed body exceeds 10 MB' {
+        clientApp <- traceflow.proxy.router '413 Request too large'
+      }
+      when 'the path names no supported Provider' {
+        clientApp <- traceflow.proxy.router '404 Invalid route'
+      }
+    }
+    traceflow.proxy.validateRequest -> traceflow.proxy.orgLimiter 'checks the organization'
+    opt 'over 300 requests a minute for this organization in this location' {
+      clientApp <- traceflow.proxy.router '429 Rate limit exceeded, Retry-After 60'
+    }
+    traceflow.proxy.validateRequest -> traceflow.proxy.recordingPolicy 'starts the recording decision' {
+      notes 'Runs only after the size and route checks, so rejected requests never consume Monthly Units.'
+    }
+    traceflow.proxy.recordingPolicy -> traceflow.proxy.usageTracker 'checks and charges one unit'
+    traceflow.proxy.validateRequest -> traceflow.proxy.forwarder 'hands off the buffered request'
+    traceflow.proxy.forwarder -> providers.openai 'forwards with the caller\'s Provider key'
+    opt 'the Provider cannot be reached' {
+      traceflow.proxy.transaction -> traceflow.proxy.delivery 'persists a failure Transaction when recording is on'
+      clientApp <- traceflow.proxy.router '502 Upstream request failed, Retry-After 1'
+    }
+    opt 'suspended, canceled, unsubscribed, over quota, or the decision failed' {
+      clientApp <- traceflow.proxy.capture 'streams the response with X-Trace-Flow-Recording false and the reason' {
+        notes 'Nothing reaches R2 or the queue. An exceeded quota also sends X-Trace-Flow-Period-Reset.'
+      }
+      traceflow.proxy.transaction -> traceflow.workersAnalytics 'writes the skipped datapoint'
+    }
+    traceflow.proxy.delivery -> traceflow.storage 'puts the envelope'
+    opt 'the R2 put fails' {
+      clientApp <- traceflow.proxy.capture 'errors the stream before the terminal byte, or 503 Trace persistence failed when there is no body' {
+        notes 'The durability gate holds: a response never completes unless its envelope is durable.'
+      }
+    }
+    traceflow.proxy.delivery -> traceflow.requestQueue 'publishes the delivery reference in waitUntil'
+    opt 'the queue send fails' {
+      clientApp <- traceflow.proxy.capture 'the response has already completed'
+      traceflow.proxy.deliverySweep -> traceflow.storage 'finds the envelope after five minutes and republishes it' {
+        navigateTo staleDeliveryRecovery
       }
     }
   }

@@ -87,6 +87,10 @@ views 'Components' {
   view tinybirdComponents of traceflow.tinybird {
     title 'Tinybird workspace'
     description 'Datasource groups and pipes, with every container that writes or reads them. Open a group for its datasources.'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/tinybird.md 'Tinybird integration spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
     include *
     global predicate runtimeOnly
   }

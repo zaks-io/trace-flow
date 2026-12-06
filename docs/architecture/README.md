@@ -1,9 +1,10 @@
 # Architecture map
 
 A [LikeC4](https://likec4.dev) model of the whole of Trace Flow: every app and package, the
-Convex control plane, the Tinybird data plane, every data store and its tables, external systems,
-the main scenarios as sequence diagrams, and the Production, Preview, Development and
-Self-Contained Local environments.
+client, application and data layers, the Convex control plane, the Tinybird data plane, every data
+store with its tables, keys and message shapes, external systems, user journeys and failure paths
+as sequence diagrams, scheduled work, every ADR and spec mapped to what it governs, and the
+Production, Preview, Development and Self-Contained Local environments.
 
 The model is code. CI validates it on every change to this folder and runs its coverage test on
 every pull request, so a new, renamed or removed app, package, Convex table, Tinybird datasource
@@ -23,22 +24,32 @@ Every merge to `main` publishes the site at [specs.trace-flow.dev](https://specs
 through the Deploy workflow. `wrangler.jsonc` serves `dist` as static assets with no
 authentication, because the site shows only what this public repository already contains.
 
-The site opens at **System context**. Click the view title and choose **Layers** for the client or application layer,
-or **Data** for stores and schemas. Search (Ctrl/Cmd+K) opens a diagram by name. On a node, **Open details** shows its source, specs and ADRs.
-**Browse relationships** includes callers and dependencies from across the model. Select an
-edge to inspect the underlying calls.
+The site opens at **System context**, whose description lists every view by area. Every view
+can be reached from there by clicking. Select a node to open its components, and select an edge
+to open the scenario that walks it. Search (Ctrl/Cmd+K) opens a diagram by name. On a node,
+**Open details** shows its source, specs, ADRs and schedule. **Browse relationships** includes
+callers and dependencies from across the model.
 
-| When investigating…            | Start here                                                                                                                                                                            |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A new workspace with no traces | **Sign up and record the first trace**. Follow the capture step to the R2 envelope, then **Hand off spans and the Body Object** for the queue and Tinybird write.                     |
-| A trace with a missing body    | **Open a request and response body**. Check the Body Access Token, the Raw API authorization recheck, the R2 key and the retention result.                                            |
-| Stale agent metrics            | **Inspect agent sessions, cost and signals**. For a snapshot-backed metric, follow the publication step to the generation manifest. For a fact-backed metric, inspect its datasource. |
-| An alert that never arrived    | **Highlight a trace or deliver a cost alert**. Trace rules highlight rows in the browser. Cost monitors query Tinybird and record channel deliveries in Convex.                       |
-| A failing client or Worker     | Open its **Components** view, then **Observability** for telemetry destinations and **Deployment** for the environment-specific Worker, queue and store names.                        |
-| A throughput ceiling           | **Cloudflare limits**. Red marks a single object, fixed shard count, platform-wide queue or account-wide quota. Open a Worker for its Durable Objects and rate limiters.              |
+| When investigating…                         | Start here                                                                                                                                                                            |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A new workspace with no traces              | **Sign up and record the first trace**. Follow the capture step to the R2 envelope, then **Hand off spans and the Body Object** for the queue and Tinybird write.                     |
+| A trace with a missing body                 | **Open a request and response body**. Check the Body Access Token, the Raw API authorization recheck, the R2 key and the retention result.                                            |
+| Stale agent metrics                         | **Inspect agent sessions, cost and signals**. For a snapshot-backed metric, follow the publication step to the generation manifest. For a fact-backed metric, inspect its datasource. |
+| An alert that never arrived                 | **Highlight a trace or deliver a cost alert**. Trace rules highlight rows in the browser. Cost monitors query Tinybird and record channel deliveries in Convex.                       |
+| A rejected or unrecorded LLM Request        | **Reject, limit or skip recording a request**. Each status code is placed where the Proxy returns it, followed by the recording skip and the R2 and queue failures.                   |
+| A Collector that stopped uploading          | **Reject or throttle a Collector upload** for each Agent Ingest status and the Collector's reaction. **Use the Desktop tray and disconnect** covers pause, reconnect and disconnect.  |
+| A dashboard that signs users out            | **Keep a dashboard session signed in**. Check /api/token, its rate limiter and the refresh-token grant.                                                                               |
+| Data left after an organization was deleted | **Delete an organization** lists each step in order and what deletion does not remove.                                                                                                |
+| Work that should have run on its own        | **Scheduled work** lists every cron, Convex schedule and Durable Object alarm with its timing.                                                                                        |
+| Where a field, key or message lives         | **Queues, objects and keys** for formats and their writers and readers, then the LLM or agent **data lineage** view.                                                                  |
+| Why a component works the way it does       | **Architecture decision records** or **Specs** maps each document to the elements it governs.                                                                                         |
+| A failing client or Worker                  | Open its **Components** view, then **Observability** for telemetry destinations and **Deployment** for the environment-specific Worker, queue and store names.                        |
+| A throughput ceiling                        | **Cloudflare limits**. Red marks a single object, fixed shard count, platform-wide queue or account-wide quota. Open a Worker for its Durable Objects and rate limiters.              |
 
-**User journeys** covers actions in Web. **Scenarios** covers Desktop and CLI sync, MCP,
-the Analyst, LLM capture and operational recovery. **Data stores** shows readers and writers.
+**User journeys** covers actions in Web and agent access to the public site. **Scenarios**
+covers Desktop and CLI sync, MCP, the Analyst, LLM capture, failure paths, sessions, organization
+deletion and operational recovery. **Layers** opens with **All layers**. **Data stores** shows
+readers and writers; **Data layer** opens each store to its table groups.
 **Convex schema references** shows typed document IDs between table groups. Each group links to
 field and index definitions. **Tinybird workspace** connects read endpoints, materializations
 and copy pipes to their datasource schemas. Local SQLite, Durable Objects, KV, queue messages
@@ -55,25 +66,25 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 
 ## Layout
 
-| Path                          | Contents                                                                                             |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `likec4.config.json`          | Project settings and the theme colors behind every kind's `color`                                    |
-| `likec4.app.config.ts`        | Site title, dark default, the logo customization and the favicon directory                           |
-| `wrangler.jsonc`              | The public static-assets Worker that serves the built site at `specs.trace-flow.dev`                 |
-| `theme/`                      | Fonts and app chrome tokens (`trace-flow.css`), the Trace Flow logo, and a link to the Web favicon   |
-| `specification.c4`            | Element, relationship, tag and deployment node kinds, each with a notation                           |
-| `model/landscape.c4`          | People, the Trace Flow system and external systems                                                   |
-| `model/llm-capture.c4`        | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine                                 |
-| `model/read-apis.c4`          | Raw API and Pipes API                                                                                |
-| `model/web.c4`, `mcp.c4`      | Web and the MCP server                                                                               |
-| `model/control-plane.c4`      | Convex components and the services only Convex calls                                                 |
-| `model/convex-data.c4`        | Convex table groups and what each Convex component reads or writes                                   |
-| `model/data-plane.c4`         | Tinybird datasource groups and pipes                                                                 |
-| `model/agent-analytics.c4`    | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                                          |
-| `model/packages.c4`           | Workspace packages and `imports` edges mirroring package.json and Cargo.toml                         |
-| `deployment/environments.c4`  | Worker names, routes, queues, buckets and Convex and Tinybird deployments                            |
-| `views/`                      | System context, layers, containers, components, data, code, journeys, scenarios, limits, deployments |
-| `test/model-coverage.test.ts` | Rules that tie the model to the repository                                                           |
+| Path                          | Contents                                                                                                                                |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `likec4.config.json`          | Project settings and the theme colors behind every kind's `color`                                                                       |
+| `likec4.app.config.ts`        | Site title, dark default, the logo customization and the favicon directory                                                              |
+| `wrangler.jsonc`              | The public static-assets Worker that serves the built site at `specs.trace-flow.dev`                                                    |
+| `theme/`                      | Fonts and app chrome tokens (`trace-flow.css`), the Trace Flow logo, and a link to the Web favicon                                      |
+| `specification.c4`            | Element, relationship, tag and deployment node kinds, each with a notation                                                              |
+| `model/landscape.c4`          | People, the Trace Flow system and external systems                                                                                      |
+| `model/llm-capture.c4`        | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine                                                                    |
+| `model/read-apis.c4`          | Raw API and Pipes API                                                                                                                   |
+| `model/web.c4`, `mcp.c4`      | Web and the MCP server                                                                                                                  |
+| `model/control-plane.c4`      | Convex components and the services only Convex calls                                                                                    |
+| `model/convex-data.c4`        | Convex table groups and what each Convex component reads or writes                                                                      |
+| `model/data-plane.c4`         | Tinybird datasource groups and pipes                                                                                                    |
+| `model/agent-analytics.c4`    | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                                                                             |
+| `model/packages.c4`           | Workspace packages and `imports` edges mirroring package.json and Cargo.toml                                                            |
+| `deployment/environments.c4`  | Worker names, routes, queues, buckets and Convex and Tinybird deployments                                                               |
+| `views/`                      | System context, layers, containers, components, data and lineage, code, journeys, scenarios, operations, limits, deployments, decisions |
+| `test/model-coverage.test.ts` | Rules that tie the model to the repository                                                                                              |
 
 ## Conventions
 
@@ -106,6 +117,14 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 - Use the same element IDs across views. Use Markdown descriptions for clickable references such as
   `[[view:bodyRetrieval]]` and `navigateTo` on the step that hands work to another flow.
   See the [LikeC4 reference](https://likec4.dev/llms-full.txt).
+- Give every relationship a scenario walks `navigateTo` that scenario, so selecting its edge in
+  any view opens the flow. A relationship takes one target; choose the scenario that best explains
+  the call. Add each new view to the System context table; the reachability test fails otherwise.
+- Scheduled elements carry `#scheduled`, list their timing in `metadata { schedule [...] }` and
+  link the cron or Wrangler file that triggers them as `'Schedule'`. Add a row to **Scheduled
+  work** for each new cron, Convex schedule or Durable Object alarm.
+- Each new ADR or spec gets a row in `views/decisions.c4` naming the elements it governs and the
+  views that walk it, besides the link on its owning element.
 - Sequence views accept only leaf elements, so scenarios use components and stores, not
   containers.
 - Data stores are containers. Tables are grouped by domain into `tables` elements inside their
@@ -151,7 +170,11 @@ The tests fail when:
   differs from production Wrangler;
 - a spec, ADR or Web page has no link from the model, a Tinybird table group omits a datasource
   schema link, or a typed Convex document ID crosses groups without a matching schema relationship;
-- a GitHub link on an element or deployment node points at a path that no longer exists;
+- a GitHub link on an element, deployment node or view, or in a view description's Markdown, points
+  at a path that no longer exists;
+- an ADR or spec has no row in **Architecture decision records** or **Specs**;
+- a view cannot be reached from **System context** through descriptions, node and edge
+  navigation, or scenario steps;
 - a container, store, table group, Durable Object, rate limiter or package lacks a summary, or a technology
   from itself or its kind;
 - a container or store has no production instance, or an element appears in no view.

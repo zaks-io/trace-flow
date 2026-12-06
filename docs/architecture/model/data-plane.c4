@@ -144,13 +144,18 @@ model {
   traceflow.convex.readGrants -> traceflow.tinybird 'runs admin SQL and deletes organization and removed-key data' {
     #control-plane
     technology 'Tinybird SQL and Datasources API'
+    navigateTo organizationDeletion
   }
-  traceflow.convex.readGrants -> traceflow.tinybird.legacySignals 'removes retired signal rows during organization deletion'
+  traceflow.convex.readGrants -> traceflow.tinybird.legacySignals 'removes retired signal rows during organization deletion' {
+    navigateTo organizationDeletion
+  }
   traceflow.convex.analyst -> traceflow.tinybird.endpoints 'runs Analyst Tool queries with row-filtered tokens' {
     technology 'Tinybird Pipes API over HTTPS'
+    navigateTo analystQuestion
   }
   traceflow.convex.costAlerts -> traceflow.tinybird.endpoints 'reads cost metrics for monitors' {
     technology 'Tinybird Pipes API over HTTPS'
+    navigateTo configureAlerts
   }
   traceflow.convex.snapshotCleanup -> traceflow.tinybird.endpoints 'reads published days from agent_snapshot_manifest_latest' {
     technology 'Tinybird Pipes API, snapshot token'

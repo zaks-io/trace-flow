@@ -20,6 +20,16 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/worker-entry.ts 'Source'
       }
 
+      agentDiscovery = component 'Agent discovery' {
+        summary 'Machine-readable entry points for AI agents: /llms.txt, /auth.md, the API catalog, AI catalog, agent skills, MCP server card and OAuth protected-resource metadata. The homepage advertises them in Link headers'
+        description '''See [[view:publicMarkdown]].'''
+        technology 'Next.js route handlers'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/llms.txt/route.ts '/llms.txt'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/auth.md/route.ts '/auth.md'
+        link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/.well-known '/.well-known'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/homepage-discovery.ts 'Homepage Link headers'
+      }
+
       authGate = component 'Auth gate' {
         summary 'Middleware that sets security headers and requires an Auth0 session with a usable ID token for /app routes'
         technology 'Next.js middleware, Auth0 Next.js SDK'
@@ -155,6 +165,9 @@ model {
       }
 
       workerEntry -> authGate 'runs middleware'
+      workerEntry -> agentDiscovery 'serves discovery documents' {
+        navigateTo publicMarkdown
+      }
       authGate -> publicSite 'serves public routes'
       authGate -> traceViews 'serves signed-in routes'
       authGate -> usageViews 'serves signed-in routes'
@@ -163,19 +176,45 @@ model {
       authGate -> adminViews 'serves admin routes'
       authGate -> inviteView 'serves the authenticated invitation'
       authGate -> pricingView 'serves the pricing catalog'
-      publicSite -> authGate 'starts signup or continues an invitation'
-      usageViews -> convexClient 'loads session context and accessible keys'
-      traceViews -> pipeClient 'queries trace pipes'
-      traceViews -> bodyClient 'loads request and response bodies'
-      usageViews -> pipeClient 'queries usage pipes'
-      agentViews -> pipeClient 'queries agent pipes'
-      traceViews -> convexClient 'reads alerts and API key metadata'
-      settingsViews -> convexClient 'manages keys, alerts and billing'
-      adminViews -> convexClient 'manages users and invitations'
-      analystSidebar -> convexClient 'sends messages and streams replies'
-      convexClient -> tokenRefreshLimiter 'checks the client IP on each /api/token request'
-      pipeClient -> convexClient 'requests read grants'
-      bodyClient -> convexClient 'requests Body Access Tokens'
+      publicSite -> authGate 'starts signup or continues an invitation' {
+        navigateTo firstTrace
+      }
+      usageViews -> convexClient 'loads session context and accessible keys' {
+        navigateTo firstTrace
+      }
+      traceViews -> pipeClient 'queries trace pipes' {
+        navigateTo dashboardQuery
+      }
+      traceViews -> bodyClient 'loads request and response bodies' {
+        navigateTo bodyRetrieval
+      }
+      usageViews -> pipeClient 'queries usage pipes' {
+        navigateTo exploreUsage
+      }
+      agentViews -> pipeClient 'queries agent pipes' {
+        navigateTo exploreAgentSessions
+      }
+      traceViews -> convexClient 'reads alerts and API key metadata' {
+        navigateTo configureAlerts
+      }
+      settingsViews -> convexClient 'manages keys, alerts and billing' {
+        navigateTo manageKeys
+      }
+      adminViews -> convexClient 'manages users and invitations' {
+        navigateTo adminOperations
+      }
+      analystSidebar -> convexClient 'sends messages and streams replies' {
+        navigateTo analystQuestion
+      }
+      convexClient -> tokenRefreshLimiter 'checks the client IP on each /api/token request' {
+        navigateTo webSession
+      }
+      pipeClient -> convexClient 'requests read grants' {
+        navigateTo dashboardQuery
+      }
+      bodyClient -> convexClient 'requests Body Access Tokens' {
+        navigateTo bodyRetrieval
+      }
     }
   }
 
@@ -184,47 +223,109 @@ model {
   }
   traceflow.web.authGate -> auth0 'signs users in and refreshes sessions' {
     technology 'OIDC'
+    navigateTo webSession
+  }
+  traceflow.web.convexClient -> auth0 'refreshes the ID token with the refresh-token grant' {
+    technology 'OIDC over HTTPS'
+    navigateTo webSession
   }
   traceflow.web.convexClient -> traceflow.convex 'runs authenticated queries, mutations and actions' {
     technology 'Convex client over WebSocket and HTTPS'
   }
   operator -> traceflow.web.adminViews 'uses the platform admin console'
-  traceflow.web.publicSite -> traceflow.convex.waitlist 'submits and confirms a waitlist entry'
-  traceflow.web.publicSite -> traceflow.convex.identity 'checks an invitation token'
-  traceflow.web.inviteView -> traceflow.convex.identity 'accepts the invitation and initializes membership'
-  traceflow.web.convexClient -> traceflow.convex.identity 'initializes the signed-in account'
-  traceflow.web.usageViews -> traceflow.convex.apiKeys 'creates a default key when needed'
-  traceflow.web.usageViews -> traceflow.convex.identity 'marks onboarding complete after the first visible trace'
-  traceflow.web.settingsViews -> traceflow.convex.apiKeys 'creates, edits and removes Proxy API Keys'
-  traceflow.web.settingsViews -> traceflow.convex.traceAlerts 'configures trace highlighting rules'
-  traceflow.web.traceViews -> traceflow.convex.traceAlerts 'loads rules to evaluate against visible requests'
-  traceflow.web.settingsViews -> traceflow.convex.costAlerts 'configures monitors and channels and reads delivery history'
-  traceflow.web.feedback -> traceflow.convex.waitlist 'submits feedback'
-  user -> traceflow.web.feedback 'opens the feedback dialog'
-  traceflow.web.adminViews -> traceflow.convex.adminConsole 'reads platform analytics and subscription health'
-  traceflow.web.adminViews -> traceflow.convex.waitlist 'lists waitlist entries and sends invitations'
-  traceflow.web.adminViews -> traceflow.convex.identity 'creates or revokes invitations'
-  traceflow.web.adminViews -> traceflow.convex.erasure 'starts organization deletion and queries progress'
-  traceflow.web.adminViews -> traceflow.convex.pricingCatalog 'imports model prices'
-  traceflow.web.pricingView -> traceflow.convex.pricingCatalog 'reads the catalog and runs authorized pricing changes'
-  traceflow.web.analystSidebar -> traceflow.convex.analyst 'asks the Analyst'
-  traceflow.web.settingsViews -> stripe 'redirects the browser to the checkout or portal session URL'
-  traceflow.web.settingsViews -> traceflow.convex.billing 'opens Stripe checkout and billing portal'
-  traceflow.web.pipeClient -> traceflow.convex.readGrants 'obtains a scoped Pipes grant'
-  traceflow.web.bodyClient -> traceflow.convex.bodyAccess 'obtains a Body Access Token'
+  traceflow.web.publicSite -> traceflow.convex.waitlist 'submits and confirms a waitlist entry' {
+    navigateTo inviteJourney
+  }
+  traceflow.web.publicSite -> traceflow.convex.identity 'checks an invitation token' {
+    navigateTo inviteJourney
+  }
+  traceflow.web.inviteView -> traceflow.convex.identity 'accepts the invitation and initializes membership' {
+    navigateTo inviteJourney
+  }
+  traceflow.web.convexClient -> traceflow.convex.identity 'initializes the signed-in account' {
+    navigateTo firstTrace
+  }
+  traceflow.web.usageViews -> traceflow.convex.apiKeys 'creates a default key when needed' {
+    navigateTo firstTrace
+  }
+  traceflow.web.usageViews -> traceflow.convex.identity 'marks onboarding complete after the first visible trace' {
+    navigateTo firstTrace
+  }
+  traceflow.web.settingsViews -> traceflow.convex.apiKeys 'creates, edits and removes Proxy API Keys' {
+    navigateTo manageKeys
+  }
+  traceflow.web.settingsViews -> traceflow.convex.traceAlerts 'configures trace highlighting rules' {
+    navigateTo configureAlerts
+  }
+  traceflow.web.traceViews -> traceflow.convex.traceAlerts 'loads rules to evaluate against visible requests' {
+    navigateTo configureAlerts
+  }
+  traceflow.web.settingsViews -> traceflow.convex.costAlerts 'configures monitors and channels and reads delivery history' {
+    navigateTo configureAlerts
+  }
+  traceflow.web.feedback -> traceflow.convex.waitlist 'submits feedback' {
+    navigateTo sendFeedback
+  }
+  user -> traceflow.web.feedback 'opens the feedback dialog' {
+    navigateTo sendFeedback
+  }
+  traceflow.web.adminViews -> traceflow.convex.adminConsole 'reads platform analytics and subscription health' {
+    navigateTo adminOperations
+  }
+  traceflow.web.adminViews -> traceflow.convex.waitlist 'lists waitlist entries and sends invitations' {
+    navigateTo inviteJourney
+  }
+  traceflow.web.adminViews -> traceflow.convex.identity 'creates or revokes invitations' {
+    navigateTo inviteJourney
+  }
+  traceflow.web.adminViews -> traceflow.convex.erasure 'starts organization deletion and queries progress' {
+    navigateTo organizationDeletion
+  }
+  traceflow.web.adminViews -> traceflow.convex.pricingCatalog 'imports model prices' {
+    navigateTo adminOperations
+  }
+  traceflow.web.pricingView -> traceflow.convex.pricingCatalog 'reads the catalog and runs authorized pricing changes' {
+    navigateTo adminOperations
+  }
+  traceflow.web.analystSidebar -> traceflow.convex.analyst 'asks the Analyst' {
+    navigateTo analystQuestion
+  }
+  traceflow.web.settingsViews -> stripe 'redirects the browser to the checkout or portal session URL' {
+    navigateTo billingCheckout
+  }
+  traceflow.web.settingsViews -> traceflow.convex.billing 'opens Stripe checkout and billing portal' {
+    navigateTo billingCheckout
+  }
+  traceflow.web.pipeClient -> traceflow.convex.readGrants 'obtains a scoped Pipes grant' {
+    navigateTo dashboardQuery
+  }
+  traceflow.web.bodyClient -> traceflow.convex.bodyAccess 'obtains a Body Access Token' {
+    navigateTo bodyRetrieval
+  }
   traceflow.web.pipeClient -> traceflow.pipesApi.router 'runs Tinybird Pipe queries with the grant' {
     #read-path
     technology 'HTTPS GET /v0/pipes/*'
+    navigateTo dashboardQuery
   }
   traceflow.web.bodyClient -> traceflow.rawApi.router 'fetches a Body Object' {
     #read-path
     technology 'HTTPS GET /bodies/:requestId'
+    navigateTo bodyRetrieval
   }
   traceflow.web.workerEntry -> workersAi 'converts public HTML to Markdown for agents' {
     technology 'Workers AI binding'
+    navigateTo publicMarkdown
+  }
+  webAgent -> traceflow.web.workerEntry 'reads public pages as Markdown and the discovery documents' {
+    technology 'HTTPS, Accept: text/markdown'
+    navigateTo publicMarkdown
   }
   traceflow.web.workerEntry -> sentry 'reports errors and traces'
   traceflow.web.workerEntry -> axiom 'ships logs and traces'
+
+  webAgent = external 'AI agent or crawler' {
+    summary 'Software that reads the public site and docs, preferring Markdown, and discovers the API, MCP server and sign-in flow'
+  }
 
   workersAi = external 'Workers AI' {
     summary 'Cloudflare inference binding used by Web for HTML-to-Markdown responses'

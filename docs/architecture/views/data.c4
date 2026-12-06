@@ -10,6 +10,11 @@ views 'Data' {
       Every store Trace Flow keeps data in, with the containers that read or write it. Queues are
       left out; they carry references, never data of record. Open [[view:convexData]] for table owners, [[view:convexReferences]] for document IDs or [[view:tinybirdComponents]] for analytical schemas.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0009-tinybird-analytics.md 'ADR 0009 · Tinybird analytics'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0013-r2-storage-caps.md 'ADR 0013 · R2 storage caps'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
     order 1
 
     include * where kind is database or kind is bucket or kind is keyValue
@@ -27,6 +32,8 @@ views 'Data' {
       Table groups from packages/convex/schema.ts and the Convex components that read or write
       each one. Open a group for its tables.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Convex schema'
     order 2
 
     include *
@@ -43,8 +50,129 @@ views 'Data' {
       narrows a monitor to particular API keys. Open a group for field validators and indexes.
       [[view:convexData]] shows the application components that read and write these tables.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Convex schema'
     order 3
     include traceflow.convexDb.* -> traceflow.convexDb.* where kind is references
     autoLayout LeftRight
+  }
+
+  view messageSchemas of traceflow {
+    title 'Queues, objects and keys'
+    description '''
+      Every format that crosses a queue, an R2 bucket or a KV namespace, with its writer and reader.
+      Queues carry small references; the data of record waits in R2 until a consumer hands it off.
+
+      | Store | Key or message | Shape | Written by | Read by |
+      | --- | --- | --- | --- | --- |
+      | [[traceflow.requestQueue]] | Trace Delivery Message | `type: delivery`, `key`, optional `sentry_trace_context` | [[traceflow.proxy.delivery]], [[traceflow.proxy.deliverySweep]] | [[traceflow.proxyConsumer.queueRouter]] |
+      | [[traceflow.requestDlq]] | the same message after five retries | unchanged | Cloudflare Queues | [[traceflow.proxyConsumer.queueRouter]], kept as a recovery record |
+      | [[traceflow.storage]] | `trace-deliveries/{namespace}-{uuid}` | Trace Delivery Envelope: `version`, span `message`, optional encrypted `body` | [[traceflow.proxy.delivery]] | [[traceflow.proxyConsumer.envelopeResolver]], which deletes it after staging |
+      | [[traceflow.storage]] | `bodies/{requestId}` | Body Object: AES-GCM payload of the redacted request and response | [[traceflow.proxyConsumer.envelopeResolver]] | [[traceflow.rawApi.bodyLoader]] |
+      | [[traceflow.apiKeysKv]] | `sub:{orgId}` | tier, status, Monthly Units, add-on units, period and overage settings | [[traceflow.convex.kvSync]] | [[traceflow.proxy.recordingPolicy]] |
+      | [[traceflow.modelPricing]] | `pricing:{provider}:{model}`, `catalog:openrouter:v1` | per-token rates and the OpenRouter fallback catalog | [[traceflow.convex.kvSync]] | [[traceflow.proxyConsumer.pricing]], [[traceflow.agentConsumer.pricing]] |
+      | [[traceflow.collectorCreds]] | `collector:{sha256}` | `orgId`, `userId`, `collectorId`, `status`, `createdAt`, optional `expiresAt`; never the secret | [[traceflow.convex.kvSync]] | [[traceflow.agentIngest.credentialGate]] |
+      | [[traceflow.agentDeliveries]] | `agent-deliveries/{orgId}/{deliveryId}` | AgentDeliveryEnvelope: `version`, `created_at`, `expires_at`, `sha256`, encrypted payload | [[traceflow.agentConsumer.ingestionRpc]] | [[traceflow.agentConsumer.delivery]] |
+      | [[traceflow.agentDeliveries]] | `agent-deliveries/{orgId}/requests/{requestId}` | retry manifest binding a batch ID to its digest | [[traceflow.agentIngest.stager]] | [[traceflow.agentIngest.stager]] |
+      | [[traceflow.agentDeliveries]] | `agent-delivery-rows/{orgId}/{deliveryId}` | priced fact rows | [[traceflow.agentConsumer.delivery]] | [[traceflow.agentConsumer.delivery]] |
+      | [[traceflow.agentQueue]] | AgentDeliveryReference | `type: agent-delivery`, `version`, `key`, `org_id`, `sha256`, `created_at`, `expires_at`, `delivery_revision` | [[traceflow.agentConsumer.ingestionRpc]] | [[traceflow.agentConsumer.queueRouter]] |
+      | [[traceflow.agentDlq]] | the same reference after five retries | unchanged | Cloudflare Queues | [[traceflow.agentConsumer.deadLetters]] |
+      | [[traceflow.snapshotQueue]] | AgentSnapshotQueueMessage | `type: agent-snapshot`, `org_id`, optional `sentry_trace_context` | [[traceflow.agentConsumer.coordinator]] | [[traceflow.agentConsumer.snapshotRunner]] |
+
+      Durable Objects keep their own SQLite or key-value storage; each element lists its keys in metadata.
+      Table schemas live in [[view:convexData]] and [[view:tinybirdComponents]].
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/queue.ts 'Trace Delivery schemas'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/storage.ts 'Body Object schema'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/agent-delivery.ts 'Agent delivery schemas'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/billing.ts 'Subscription snapshot schema'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/collector-auth.ts 'Collector Credential record'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
+    order 4
+
+    include requestQueue, requestDlq, agentQueue, agentDlq, snapshotQueue
+    include storage, agentDeliveries, apiKeysKv, modelPricing, collectorCreds
+    include proxy, proxyConsumer, rawApi, convex, agentIngest, agentConsumer
+    exclude * -> * where target.kind is not queue and target.kind is not bucket and target.kind is not keyValue and source.kind is not queue
+    global predicate runtimeOnly
+    autoLayout LeftRight
+  }
+
+  dynamic view llmDataLineage {
+    #llm-capture
+    title 'LLM request data lineage'
+    description '''
+      Where one LLM Request\'s data goes, from the request to every store and back to the screens
+      that read it. Select a step to open its sequence. Compare [[view:agentDataLineage]].
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
+    order 5
+
+    clientApp -> traceflow.proxy 'LLM Request and the streamed response'
+    traceflow.proxy -> traceflow.workersAnalytics 'request datapoint: latency, tokens and bytes'
+    traceflow.proxy -> traceflow.storage 'Trace Delivery Envelope with encrypted bodies' {
+      navigateTo llmRequestCapture
+    }
+    traceflow.proxy -> traceflow.requestQueue 'Trace Delivery Message'
+    traceflow.requestQueue -> traceflow.proxyConsumer 'delivery reference' {
+      navigateTo spanHandoff
+    }
+    traceflow.proxyConsumer -> traceflow.storage 'copies bodies/{requestId} and deletes the envelope'
+    traceflow.proxyConsumer -> traceflow.tinybird.spans 'priced Root and child spans'
+    traceflow.tinybird.spans -> traceflow.tinybird.materializations 'new span rows'
+    traceflow.tinybird.materializations -> traceflow.tinybird.llmUsage 'request facts and usage rollups'
+    traceflow.tinybird.llmUsage -> traceflow.tinybird.endpoints 'row-filtered usage and trace pipes'
+    traceflow.tinybird.endpoints -> traceflow.pipesApi 'JSON rows'
+    traceflow.pipesApi -> traceflow.web 'cached query results' {
+      navigateTo dashboardQuery
+    }
+    traceflow.storage -> traceflow.rawApi 'decrypted Body Object' {
+      navigateTo bodyRetrieval
+    }
+    traceflow.rawApi -> traceflow.web 'request and response JSON'
+    traceflow.proxy -> traceflow.convex 'Monthly Units from the UsageTracker outbox' {
+      navigateTo subscriptionChange
+    }
+    traceflow.convex -> traceflow.convexDb.billingTables 'usage against the subscription'
+  }
+
+  dynamic view agentDataLineage {
+    #agent-analytics #gated
+    title 'Agent session data lineage'
+    description '''
+      Where coding-agent data goes. Transcripts stay on the user\'s machine; only redacted, typed
+      facts leave it. Select a step to open its sequence. Compare [[view:llmDataLineage]].
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/README.md 'Agent Conversation Analytics guide'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
+    order 6
+
+    codingAgents -> traceflow.desktop 'transcript files, parsed locally'
+    traceflow.desktop -> traceflow.collectorState 'cursors and quarantined units'
+    traceflow.desktop -> traceflow.agentIngest 'redacted, typed facts in a gzip envelope' {
+      navigateTo agentUpload
+    }
+    traceflow.agentIngest -> traceflow.convex 'Agent Session ownership claims'
+    traceflow.convex -> traceflow.convexDb.collectorTables 'agentSessionOwners'
+    traceflow.agentIngest -> traceflow.agentConsumer 'validated delivery groups'
+    traceflow.agentConsumer -> traceflow.agentDeliveries 'encrypted envelopes'
+    traceflow.agentConsumer -> traceflow.agentQueue 'AgentDeliveryReference'
+    traceflow.agentQueue -> traceflow.agentConsumer 'delivery reference' {
+      navigateTo agentSnapshotPublish
+    }
+    traceflow.agentConsumer -> traceflow.tinybird.agentFacts 'priced, versioned facts'
+    traceflow.tinybird.agentFacts -> traceflow.tinybird.materializations 'new fact rows'
+    traceflow.tinybird.materializations -> traceflow.tinybird.agentReceipts 'receipts and identity days'
+    traceflow.agentConsumer -> traceflow.snapshotQueue 'snapshot request after the debounce'
+    traceflow.snapshotQueue -> traceflow.agentConsumer 'snapshot request'
+    traceflow.agentConsumer -> traceflow.tinybird.copies 'Copy jobs for the dirty days'
+    traceflow.tinybird.agentFacts -> traceflow.tinybird.copies 'facts for those days'
+    traceflow.tinybird.copies -> traceflow.tinybird.agentSnapshots 'a snapshot generation'
+    traceflow.tinybird.agentSnapshots -> traceflow.tinybird.endpoints 'published generations'
+    traceflow.tinybird.endpoints -> traceflow.pipesApi 'JSON rows'
+    traceflow.pipesApi -> traceflow.web 'agent dashboard data' {
+      navigateTo exploreAgentSessions
+    }
   }
 }

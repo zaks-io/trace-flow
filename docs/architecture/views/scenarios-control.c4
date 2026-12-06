@@ -9,6 +9,7 @@ views 'Scenarios' {
       authorize and get tokens there. It then queries Tinybird directly with a scoped token minted
       by the MCP backend, not through the Pipes API.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/README.md 'MCP server guide'
     variant sequence
     order 10
 
@@ -38,6 +39,8 @@ views 'Scenarios' {
   dynamic view analystQuestion {
     title 'Reading data / Ask the Analyst'
     description 'A Pro feature. The Analyst runs in Convex and uses the same Trace Flow Tools as the MCP server.'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0022-trace-flow-analyst-convex-runtime.md 'ADR 0022 · Convex runtime (October decision update)'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0023-analyst-page-context-references.md 'ADR 0023 · Page context references'
     variant sequence
     order 11
 
@@ -62,6 +65,9 @@ views 'Scenarios' {
       Proxy\'s Recording Policy sees it once its isolate and Cache API copies expire, so a change
       can take a few minutes to apply. Usage flows back through the UsageTracker.
     '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/stripe-billing.md 'Organization billing spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0006-proxy-kv-caching.md 'ADR 0006 · KV caching rationale'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/refactoring/subscriptions-test-plan.md 'Subscription test plan'
     variant sequence
     order 12
 
@@ -87,5 +93,43 @@ views 'Scenarios' {
     }
     traceflow.proxy.usageTracker -> traceflow.convex.usage 'alarm posts the outbox to /usage/record'
     traceflow.convex.usage -> traceflow.convex.billing 'records usage against Monthly Units and add-ons'
+  }
+
+  dynamic view webSession {
+    title 'Control plane / Keep a dashboard session signed in'
+    description '''
+      Convex authenticates the browser with the Auth0 ID token held in the encrypted session
+      cookie. The Convex client fetches it from /api/token and refreshes it 60 seconds before it
+      expires, after the tab was hidden for five minutes, and after the computer wakes. Only a
+      repeated 401 sends the user back to sign in; other failures keep the current session.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/hooks/useConvexAuthSession.ts 'Session refresh hook'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts '/api/token'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/middleware.ts 'Auth gate'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/auth0.md 'Identity integration spec'
+    variant sequence
+
+    user -> traceflow.web.authGate 'opens /app with the session cookie'
+    opt 'no session, or the ID token has expired' {
+      user <- traceflow.web.authGate 'redirects to /auth/login'
+      traceflow.web.authGate -> auth0 'signs the user in and sets the session cookie' {
+        navigateTo firstTrace
+      }
+    }
+    traceflow.web.convexClient -> traceflow.convex.identity 'connects with the ID token'
+    traceflow.convex.identity -> auth0 'verifies the token against the Auth0 JWKS'
+    loop '60 seconds before expiry, after a hidden tab or after waking' {
+      traceflow.web.convexClient -> traceflow.web.tokenRefreshLimiter 'GET /api/token checks the client IP'
+      opt 'over 30 requests a minute from this IP in this location' {
+        traceflow.web.convexClient <- traceflow.web.tokenRefreshLimiter '429, Retry-After 60' {
+          notes 'Treated like a 500 or a network error: the client keeps its session and tries again later.'
+        }
+      }
+      traceflow.web.convexClient -> auth0 'runs the refresh-token grant when the ID token expires within 60 seconds'
+      traceflow.web.convexClient -> traceflow.convex.identity 'hands Convex the new ID token'
+    }
+    opt '/api/token answers 401 twice, two seconds apart' {
+      user <- traceflow.web.convexClient 'clears cached data and redirects to /auth/login with returnTo'
+    }
   }
 }

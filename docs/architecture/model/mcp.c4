@@ -10,6 +10,7 @@ model {
       description '''See [[view:mcpToolCall]].'''
       technology 'Cloudflare Workers, Hono, TypeScript'
       link https://github.com/zaks-io/trace-flow/tree/main/apps/mcp 'Source'
+      link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/README.md 'MCP server guide'
 
       routes = component 'HTTP routes' {
         summary 'Health, protected-resource metadata, server card, OAuth routes and GET|POST|DELETE /mcp; per-IP and registration rate limits'
@@ -63,28 +64,44 @@ model {
 
       routes -> mcpLimiter 'checks the client IP on /mcp'
       routes -> registrationLimiter 'checks the client IP on client registration'
-      routes -> oauthFacade 'serves OAuth routes'
-      routes -> authenticator 'authenticates /mcp requests'
-      routes -> rpcDispatcher 'dispatches JSON-RPC'
-      rpcDispatcher -> backendAdapter 'gets user context and a scoped token'
+      routes -> oauthFacade 'serves OAuth routes' {
+        navigateTo mcpToolCall
+      }
+      routes -> authenticator 'authenticates /mcp requests' {
+        navigateTo mcpToolCall
+      }
+      routes -> rpcDispatcher 'dispatches JSON-RPC' {
+        navigateTo mcpToolCall
+      }
+      rpcDispatcher -> backendAdapter 'gets user context and a scoped token' {
+        navigateTo mcpToolCall
+      }
       rpcDispatcher .imports traceflow.packages.mcpCore 'runs shared Trace Flow Tools'
     }
   }
 
   mcpClient -> traceflow.mcp.routes 'connects and calls tools' {
     technology 'MCP Streamable HTTP, OAuth 2.1 with PKCE'
+    navigateTo mcpToolCall
   }
   traceflow.mcp.oauthFacade -> traceflow.convex.mcpConnect 'forwards discovery, registration and token exchange' {
     technology 'HTTPS to connect.trace-flow.dev'
+    navigateTo mcpToolCall
   }
-  traceflow.mcp.authenticator -> traceflow.convex.mcpConnect 'fetches JWKS'
-  traceflow.mcp.authenticator -> traceflow.convex.mcpBackend 'authorizes API-key bearer tokens'
+  traceflow.mcp.authenticator -> traceflow.convex.mcpConnect 'fetches JWKS' {
+    navigateTo mcpToolCall
+  }
+  traceflow.mcp.authenticator -> traceflow.convex.mcpBackend 'authorizes API-key bearer tokens' {
+    navigateTo mcpToolCall
+  }
   traceflow.mcp.backendAdapter -> traceflow.convex.mcpBackend 'requests context and Tinybird tokens' {
     technology 'HTTPS POST /mcp-backend/*'
+    navigateTo mcpToolCall
   }
   traceflow.mcp.rpcDispatcher -> traceflow.tinybird.endpoints 'runs tool queries with the scoped token' {
     #read-path
     technology 'Tinybird Pipes API over HTTPS'
+    navigateTo mcpToolCall
   }
   traceflow.mcp -> sentry 'reports errors'
   traceflow.mcp -> axiom 'ships logs and traces'
