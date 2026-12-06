@@ -3,6 +3,10 @@
 Architectural decisions, technology choices, and contextual information for Trace Flow's model API
 and coding-agent observability tooling.
 
+The [architecture map](https://specs.trace-flow.dev/view/specIndex/) maps every spec here to the
+components it describes and the flows that walk it; its
+[decision records view](https://specs.trace-flow.dev/view/decisionRecords/) does the same for ADRs.
+
 ## Quick Reference
 
 **What is Trace Flow?** One team's tooling, in private alpha, for proxied model API requests and
