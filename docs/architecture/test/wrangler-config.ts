@@ -4,6 +4,14 @@ import { parse as parseJsonc, printParseErrorCode, type ParseError } from 'jsonc
 import { parse as parseToml } from 'smol-toml';
 import { repoRoot, workspaceDirectories } from './source-scan';
 
+export interface QueueConsumer {
+  queue: string;
+  dead_letter_queue?: string;
+  max_batch_size?: number;
+  max_batch_timeout?: number;
+  max_concurrency?: number;
+}
+
 interface WorkerSection {
   name?: string;
   services?: { binding: string; service: string; entrypoint?: string }[];
@@ -11,8 +19,9 @@ interface WorkerSection {
   kv_namespaces?: { binding: string; id?: string }[];
   queues?: {
     producers?: { queue: string }[];
-    consumers?: { queue: string; dead_letter_queue?: string }[];
+    consumers?: QueueConsumer[];
   };
+  ratelimits?: { name: string; simple: { limit: number; period: number } }[];
   main?: string;
   durable_objects?: { bindings?: { class_name: string; script_name?: string }[] };
 }

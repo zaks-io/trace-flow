@@ -1,0 +1,538 @@
+// Where Cloudflare caps Trace Flow's throughput. Node and edge text in these views states the limit
+// at that point instead of the behavior. Red marks a single object, fixed shard count, global queue
+// or account-wide quota: raising it takes sharding, batching or a new partition key, not a
+// configuration change. Platform limits come from the Cloudflare pages linked on each view.
+// Configured limits come from Wrangler and the code; the coverage test checks the Wrangler ones.
+
+// Stores are amber elsewhere, which reads as red at a glance; here red means only a bottleneck.
+global {
+  styleGroup limitColors {
+    style element.kind = queue, element.kind = bucket, element.kind = keyValue, element.kind = database {
+      color slate
+    }
+    style element.tag = #bottleneck {
+      color red
+    }
+  }
+}
+
+views 'Cloudflare limits' {
+  global style limitColors
+
+  view cloudflareLimits {
+    title 'Cloudflare limits'
+    description '''
+      Every Cloudflare resource Trace Flow runs on, labeled with the limit that caps it. Red marks a
+      single Durable Object, fixed shard count, platform-wide queue or account-wide quota; growing past
+      it takes sharding, batching or a new partition key. Open a Worker for the objects and rate
+      limiters inside it: [[view:llmCaptureLimits]], [[view:agentAnalyticsLimits]] or
+      [[view:readPathLimits]].
+
+      Each isolate has 128 MB of memory, shared by the requests it runs at once. Each invocation gets
+      30 seconds of CPU by default (up to 5 minutes), 6 connections waiting on response headers and,
+      on the paid plan, 10,000 subrequests by default. Rate Limiting counters are approximate and
+      count separately in each Cloudflare location, so each limit is an approximate threshold per
+      location, not a global cap. Convex and Tinybird sit outside Cloudflare; their plan limits are
+      not modeled here.
+    '''
+    link https://developers.cloudflare.com/workers/platform/limits/ 'Workers limits'
+    link https://developers.cloudflare.com/durable-objects/platform/limits/ 'Durable Objects limits'
+    link https://developers.cloudflare.com/queues/platform/limits/ 'Queues limits'
+    link https://developers.cloudflare.com/kv/platform/limits/ 'Workers KV limits'
+    link https://developers.cloudflare.com/r2/platform/limits/ 'R2 limits'
+    link https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/ 'Rate Limiting binding'
+    link https://developers.cloudflare.com/fundamentals/api/reference/limits/ 'Cloudflare API limits'
+    link https://developers.cloudflare.com/analytics/analytics-engine/limits/ 'Analytics Engine limits'
+    order 1
+
+    group 'Cloudflare' {
+      group 'LLM capture' {
+        include
+          traceflow.proxy with {
+            summary 'One UsageTracker per organization takes every recorded request. One TraceDeliverySweep republishes stalled envelopes. 600 requests a minute per client IP and 300 a minute per organization in each location'
+            color red
+            navigateTo llmCaptureLimits
+          }
+        include
+          traceflow.proxyConsumer with {
+            summary 'Ten fixed TraceBatcher shards, picked by API Key, buffer spans in SQLite and flush to Tinybird. Loads envelopes six at a time within a 24 MiB budget, which still admits one larger envelope when nothing else is held'
+            color red
+            navigateTo llmCaptureLimits
+          }
+        include
+          traceflow.requestQueue with {
+            summary 'One message per recorded request for the whole platform. Sends above 5,000 messages a second fail'
+          }
+        include
+          traceflow.requestDlq with {
+            summary 'References still failing after five retries'
+          }
+        include
+          traceflow.storage with {
+            summary 'No documented per-bucket request limit. 100 Gbps up and 100 Gbps down per account, shared by every bucket. 1 write a second per key, and every key is unique per request'
+          }
+        include
+          traceflow.apiKeysKv with {
+            summary 'Read on every request behind a 60-second cache; reads are unlimited. 1 write a second per key'
+          }
+        include
+          traceflow.workersAnalytics with {
+            summary '250 data points per invocation. The Proxy writes one per request'
+          }
+      }
+      group 'Agent analytics' {
+        include
+          traceflow.agentIngest with {
+            summary '600 uploads a minute per organization in each location. The Collector sends up to 10 sessions or 256 KiB per upload by default'
+            navigateTo agentAnalyticsLimits
+          }
+        include
+          traceflow.agentConsumer with {
+            summary 'One AgentDeliveryCoordinator per organization runs its deliveries one at a time, at most 64 admitted. One SnapshotCapacity allows two snapshot runs across all organizations'
+            color red
+            navigateTo agentAnalyticsLimits
+          }
+        include
+          traceflow.agentQueue with {
+            summary 'One message per staged delivery, plus wake-ups and recovery. 5,000 messages a second, 128 KB each'
+          }
+        include
+          traceflow.agentDlq with {
+            summary 'References still failing after five retries'
+          }
+        include
+          traceflow.snapshotQueue with {
+            summary 'One message per organization after the debounce'
+          }
+        include
+          traceflow.agentDeliveries with {
+            summary 'No documented per-bucket request limit. 100 Gbps up and 100 Gbps down per account, shared by every bucket. 1 write a second per key, and every key is unique per delivery'
+          }
+        include
+          traceflow.collectorCreds with {
+            summary 'Read on every upload; reads are unlimited. 1 write a second per key'
+          }
+      }
+      group 'Read surfaces' {
+        include
+          traceflow.web with {
+            summary '30 /api/token requests a minute per client IP in each location, whether or not they refresh; users behind one NAT address share it'
+            navigateTo readPathLimits
+          }
+        include
+          traceflow.rawApi with {
+            summary '120 body reads a minute per user in each location'
+            navigateTo readPathLimits
+          }
+        include
+          traceflow.pipesApi with {
+            summary '240 queries a minute per grant in each location, cache hits included. Cache entries are kept per location'
+            navigateTo readPathLimits
+          }
+        include
+          traceflow.mcp with {
+            summary '120 requests a minute per client IP on /mcp and 10 client registrations a minute per client IP, in each location'
+            navigateTo readPathLimits
+          }
+        include
+          workersAi with {
+            summary 'toMarkdown is free for HTML and has no documented rate limit'
+          }
+      }
+      include
+        traceflow.modelPricing with {
+          summary 'Read by both consumers; reads are unlimited. 1,000 KV operations per invocation'
+        }
+    }
+
+    group 'Outside Cloudflare' {
+      include
+        traceflow.convex with {
+          summary 'Writes every KV record through the Cloudflare API, one call per key. The API allows 1,200 calls per 5 minutes per user, across all of that user\'s tokens, or per account-owned token. Admin analytics queries spend the quota of whichever token they use. Over it, every call on that quota fails for 5 minutes, revocation writes included'
+          color red
+        }
+      include
+        traceflow.tinybird with {
+          summary 'Receives span and fact inserts and serves pipe queries. Its Events API and Copy job limits depend on the plan'
+        }
+    }
+
+    // Only edges that spend a limit; the path views show every call.
+    exclude * -> *
+
+    include
+      traceflow.proxy -> traceflow.requestQueue with {
+        title 'one message per recorded request, plus sweep republishes'
+        color red
+      }
+    include
+      traceflow.requestQueue -> traceflow.proxyConsumer with {
+        title 'batches of 100, 5 s wait, 20 concurrent consumers of 250'
+      }
+    include traceflow.requestQueue -> traceflow.requestDlq
+    include
+      traceflow.requestDlq -> traceflow.proxyConsumer with {
+        title 'batches of 10, 5 s wait, 2 concurrent consumers'
+      }
+    include
+      traceflow.proxy -> traceflow.storage with {
+        title 'one envelope put per recorded request'
+      }
+    include
+      traceflow.proxyConsumer -> traceflow.storage with {
+        title 'one envelope get and delete per request, plus a body put when it carries one'
+      }
+    include
+      traceflow.proxy -> traceflow.apiKeysKv with {
+        title 'reads through a 60-second cache'
+      }
+    include
+      traceflow.proxyConsumer -> traceflow.tinybird with {
+        title 'inserts split so each batch\'s JSON stays under 900,000 bytes'
+      }
+
+    include
+      traceflow.agentIngest -> traceflow.collectorCreds with {
+        title 'one read per upload'
+      }
+    include
+      traceflow.agentIngest -> traceflow.agentConsumer with {
+        title 'service binding sharing Agent Ingest\'s connection limit'
+      }
+    include
+      traceflow.agentConsumer -> traceflow.agentQueue with {
+        title 'one message per staged delivery, plus wake-ups and recovery'
+      }
+    include
+      traceflow.agentQueue -> traceflow.agentConsumer with {
+        title 'batches of 100, 0 s wait, 6 concurrent consumers of 250'
+      }
+    include traceflow.agentQueue -> traceflow.agentDlq
+    include
+      traceflow.agentDlq -> traceflow.agentConsumer with {
+        title 'batches of 10, 5 s wait, 2 concurrent consumers'
+      }
+    include traceflow.agentConsumer -> traceflow.snapshotQueue
+    include
+      traceflow.snapshotQueue -> traceflow.agentConsumer with {
+        title 'batches of 1, 1 s wait, 2 concurrent consumers'
+      }
+    include
+      traceflow.agentConsumer -> traceflow.agentDeliveries with {
+        title 'stages envelopes and priced rows under unique keys'
+      }
+    include
+      traceflow.agentConsumer -> traceflow.tinybird with {
+        title 'inserts facts and runs Copy jobs, two snapshots at a time'
+      }
+
+    include
+      traceflow.rawApi -> traceflow.storage with {
+        title 'one get per body read'
+      }
+    include
+      traceflow.pipesApi -> traceflow.tinybird with {
+        title 'cache misses only'
+      }
+    include traceflow.web -> workersAi
+
+    include
+      traceflow.convex -> traceflow.apiKeysKv with {
+        title 'one Cloudflare API call per key'
+        color red
+      }
+    include
+      traceflow.convex -> traceflow.collectorCreds with {
+        title 'one Cloudflare API call per key'
+        color red
+      }
+    include
+      traceflow.convex -> traceflow.modelPricing with {
+        title 'one Cloudflare API call per key'
+        color red
+      }
+    include
+      traceflow.convex -> traceflow.workersAnalytics with {
+        title 'one Cloudflare API call per admin analytics query'
+      }
+
+    exclude traceflow
+    global predicate runtimeOnly
+  }
+
+  view llmCaptureLimits {
+    title 'LLM capture limits'
+    description '''
+      Where a recorded LLM request meets a Cloudflare limit, from the Proxy\'s rate limiters to the
+      TraceBatcher shards that write to Tinybird. A request costs one UsageTracker call, one R2
+      envelope put, one queue message and, in the Proxy Consumer, an envelope get, a body put when
+      the envelope carries a body, and an envelope delete. Red objects cap throughput for one
+      organization, one API Key or the whole platform. Back to [[view:cloudflareLimits]].
+    '''
+    link https://developers.cloudflare.com/durable-objects/platform/limits/ 'Durable Objects limits'
+    link https://developers.cloudflare.com/queues/platform/limits/ 'Queues limits'
+    link https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/ 'Rate Limiting binding'
+    order 2
+
+    include clientApp
+    group 'Cloudflare' {
+      include traceflow.proxy, traceflow.proxy.router
+      include
+        traceflow.proxy.validateRequest with {
+          summary 'Checks IP_LIMITER, authorizes the API Key behind a 30-second isolate cache, then checks ORG_LIMITER. Refuses bodies over 10 MiB'
+        }
+      include
+        traceflow.proxy.otlpIngest with {
+          summary 'One OTLP export is one request against both limiters, however many spans it carries'
+        }
+      include traceflow.proxy.ipLimiter, traceflow.proxy.orgLimiter, traceflow.proxy.recordingPolicy
+      include
+        traceflow.proxy.usageTracker with {
+          summary 'One object per organization. Every recorded request makes one call here: a provider request charges one unit and an OTLP export one per trace. One organization tops out near the 1,000 requests a second soft limit of a single object. Only an exceeded quota is cached'
+        }
+      include
+        traceflow.proxy.delivery with {
+          summary 'One R2 put per request before terminal EOF, then one queue send in waitUntil. A failed send leaves the envelope for the sweep'
+        }
+      include
+        traceflow.proxy.deliverySweep with {
+          summary 'One object. Each 5-minute tick lists at most 10 pages of 1,000 envelopes and starts no new page after 30 seconds, so it republishes at most about 33 envelopes a second averaged across ticks'
+        }
+
+      include traceflow.proxyConsumer
+      include
+        traceflow.proxyConsumer.queueRouter with {
+          summary 'Up to 100 messages per invocation. Loads and processes envelopes in six lanes within a 24 MiB budget, which still admits one larger envelope when nothing else is held. Envelope deletes then run up to six at a time per shard, all sharing the runtime\'s 6 connections and 128 MB per isolate'
+        }
+      include traceflow.proxyConsumer.envelopeResolver
+      include
+        traceflow.proxyConsumer.batcher with {
+          summary 'Ten fixed shards. One API Key, or one organization\'s imports, always lands on one shard, so a hot key is capped by one object. Each shard buffers up to 10 GB of SQLite while Tinybird is unavailable, stages 30 rows per statement under the 100-parameter limit, and flushes at 10,000 traces or 60 seconds, splitting each flush into inserts whose JSON stays under 900,000 bytes'
+        }
+      include traceflow.proxyConsumer.tinybirdWriter
+
+      include
+        traceflow.requestQueue with {
+          summary 'One message per recorded request for the whole platform. Sends above 5,000 messages a second fail; 25 GB backlog'
+        }
+      include traceflow.requestDlq
+      include
+        traceflow.storage with {
+          summary 'No documented per-bucket request limit. 100 Gbps up and 100 Gbps down per account, shared by every bucket. 1 write a second per key, and every key is unique per request'
+        }
+      include
+        traceflow.apiKeysKv with {
+          summary 'Read on every request behind a 60-second cache; reads are unlimited. 1 write a second per key'
+        }
+      include
+        traceflow.modelPricing with {
+          summary 'Reads are unlimited. 1,000 KV operations per invocation'
+        }
+      include
+        traceflow.workersAnalytics with {
+          summary '250 data points per invocation. The Proxy writes one per request'
+        }
+    }
+    group 'Outside Cloudflare' {
+      include traceflow.convex, traceflow.tinybird
+    }
+
+    include
+      clientApp -> traceflow.proxy.router with {
+        title 'sends LLM Requests and OTLP exports'
+      }
+    include
+      traceflow.proxy.recordingPolicy -> traceflow.proxy.usageTracker with {
+        title 'one call per recorded request'
+        color red
+      }
+    include
+      traceflow.proxy.deliverySweep -> traceflow.requestQueue with {
+        title 'at most 10,000 envelopes per 5-minute tick'
+        color red
+      }
+    include
+      traceflow.requestQueue -> traceflow.proxyConsumer.queueRouter with {
+        title 'batches of 100, 5 s wait, 20 concurrent consumers of 250'
+      }
+    include
+      traceflow.requestDlq -> traceflow.proxyConsumer.queueRouter with {
+        title 'batches of 10, 5 s wait, 2 concurrent consumers'
+      }
+    include
+      traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher with {
+        title 'one RPC per shard per batch'
+      }
+    include
+      traceflow.convex -> traceflow.apiKeysKv with {
+        title 'one Cloudflare API call per key'
+        color red
+      }
+    include
+      traceflow.convex -> traceflow.modelPricing with {
+        title 'one Cloudflare API call per key'
+        color red
+      }
+    include
+      traceflow.convex -> traceflow.workersAnalytics with {
+        title 'one Cloudflare API call per admin analytics query'
+      }
+
+    exclude traceflow.convex -> traceflow.tinybird
+    exclude traceflow
+    global predicate runtimeOnly
+  }
+
+  view agentAnalyticsLimits {
+    #gated
+    title 'Agent analytics limits'
+    description '''
+      Where a Collector upload meets a Cloudflare limit, from the per-organization rate limiter to
+      the coordinator and snapshot objects that serialize work. AgentDelivery spreads across one
+      object per delivery; the red objects do not. Back to [[view:cloudflareLimits]].
+    '''
+    link https://developers.cloudflare.com/durable-objects/platform/limits/ 'Durable Objects limits'
+    link https://developers.cloudflare.com/queues/platform/limits/ 'Queues limits'
+    order 3
+
+    include traceflow.desktop, traceflow.cli
+    group 'Cloudflare' {
+      include traceflow.agentIngest, traceflow.agentIngest.routes
+      include traceflow.agentIngest.credentialGate, traceflow.agentIngest.agentIngestLimiter, traceflow.agentIngest.stager
+
+      include traceflow.agentConsumer
+      include
+        traceflow.agentConsumer.ingestionRpc with {
+          summary 'Called through a service binding, which shares Agent Ingest\'s connection limit. Stages each group in R2 and queues a small reference'
+        }
+      include traceflow.agentConsumer.queueRouter
+      include
+        traceflow.agentConsumer.delivery with {
+          summary 'One object per delivery, so deliveries spread across objects'
+        }
+      include
+        traceflow.agentConsumer.coordinator with {
+          summary 'One object per organization. Runs that organization\'s deliveries one at a time and closes admission at 64 active deliveries, so a large backfill drains serially'
+        }
+      include
+        traceflow.agentConsumer.capacity with {
+          summary 'One object shared by all organizations: at most two snapshot runs at once across the platform, so snapshot latency grows with the number of organizations waiting'
+        }
+      include
+        traceflow.agentConsumer.deadLetters with {
+          summary 'One shared object holds every dead-lettered payload, up to the 10 GB one object can store'
+        }
+      include traceflow.agentConsumer.snapshotRunner, traceflow.agentConsumer.factWriter
+
+      include
+        traceflow.agentQueue with {
+          summary 'One message per staged delivery, plus wake-ups and recovery. 5,000 messages a second, 128 KB each'
+        }
+      include traceflow.agentDlq, traceflow.snapshotQueue
+      include
+        traceflow.agentDeliveries with {
+          summary 'No documented per-bucket request limit. 100 Gbps up and 100 Gbps down per account, shared by every bucket. 1 write a second per key, and every key is unique per delivery'
+        }
+      include
+        traceflow.collectorCreds with {
+          summary 'Read on every upload; reads are unlimited. 1 write a second per key'
+        }
+      include
+        traceflow.modelPricing with {
+          summary 'Reads are unlimited. 1,000 KV operations per invocation'
+        }
+    }
+    group 'Outside Cloudflare' {
+      include traceflow.convex, traceflow.tinybird
+    }
+
+    include
+      traceflow.agentQueue -> traceflow.agentConsumer.queueRouter with {
+        title 'batches of 100, 0 s wait, 6 concurrent consumers of 250'
+      }
+    include
+      traceflow.agentDlq -> traceflow.agentConsumer.queueRouter with {
+        title 'batches of 10, 5 s wait, 2 concurrent consumers'
+      }
+    include
+      traceflow.snapshotQueue -> traceflow.agentConsumer.queueRouter with {
+        title 'batches of 1, 1 s wait, 2 concurrent consumers'
+      }
+    include
+      traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator with {
+        title 'every delivery serializes through its organization'
+        color red
+      }
+    include
+      traceflow.agentConsumer.snapshotRunner -> traceflow.agentConsumer.capacity with {
+        title 'two slots shared by all organizations'
+        color red
+      }
+    include
+      traceflow.convex -> traceflow.collectorCreds with {
+        title 'one Cloudflare API call per key'
+        color red
+      }
+    include
+      traceflow.convex -> traceflow.modelPricing with {
+        title 'one Cloudflare API call per key'
+        color red
+      }
+    include
+      traceflow.agentConsumer.factWriter -> traceflow.tinybird with {
+        title 'inserts versioned facts and reads receipts'
+      }
+    include
+      traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird with {
+        title 'runs Copy jobs and inserts the manifest'
+      }
+
+    exclude traceflow.convex -> traceflow.tinybird
+    exclude traceflow
+    global predicate runtimeOnly
+  }
+
+  view readPathLimits {
+    title 'Read path limits'
+    description '''
+      Rate limiters and caches on the Workers the browser and MCP clients call. These Workers hold no
+      single-object state, so they scale with Cloudflare; the per-IP limiters are the ones a large
+      customer behind one NAT address reaches first. Back to [[view:cloudflareLimits]].
+    '''
+    link https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/ 'Rate Limiting binding'
+    link https://developers.cloudflare.com/workers/platform/limits/ 'Workers limits'
+    order 4
+
+    include user, mcpClient
+    group 'Cloudflare' {
+      include traceflow.web
+      include traceflow.web.workerEntry, traceflow.web.convexClient, traceflow.web.tokenRefreshLimiter
+      include traceflow.web.pipeClient, traceflow.web.bodyClient
+
+      include traceflow.rawApi
+      include traceflow.rawApi.router, traceflow.rawApi.bodiesLimiter, traceflow.rawApi.bodyLoader
+
+      include traceflow.pipesApi
+      include traceflow.pipesApi.router, traceflow.pipesApi.pipesLimiter
+      include
+        traceflow.pipesApi.cache with {
+          summary 'Cache API entries live in each location, so a grant\'s hit rate falls as its traffic spreads. 1,000 cache calls per request'
+        }
+
+      include traceflow.mcp
+      include traceflow.mcp.routes, traceflow.mcp.mcpLimiter, traceflow.mcp.registrationLimiter
+
+      include
+        traceflow.storage with {
+          summary 'No documented per-bucket request limit. 100 Gbps up and 100 Gbps down per account, shared by every bucket. Body reads are one get each'
+        }
+      include
+        workersAi with {
+          summary 'toMarkdown is free for HTML and has no documented rate limit'
+        }
+    }
+
+    exclude traceflow
+    global predicate runtimeOnly
+  }
+}

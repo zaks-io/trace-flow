@@ -152,6 +152,17 @@ specification {
     }
   }
 
+  // A Wrangler ratelimits binding, titled with its binding name. Metadata limit, period and key
+  // record what it counts; the coverage test checks limit and period against Wrangler.
+  element rateLimiter {
+    notation 'Workers Rate Limiting binding'
+    technology 'Workers Rate Limiting'
+    style {
+      color muted
+      size small
+    }
+  }
+
   // Relationship kinds
 
   relationship rpc {
@@ -208,6 +219,12 @@ specification {
   // Tables kept in the schema that nothing writes any more.
   tag legacy {
     color gray
+  }
+
+  // A single object, fixed shard count or account-wide quota that caps throughput. Growing past it
+  // takes sharding, batching or a new partition key, not a configuration change.
+  tag bottleneck {
+    color red
   }
 
   // Deployment nodes

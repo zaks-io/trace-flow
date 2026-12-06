@@ -132,6 +132,16 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts '/api/token'
       }
 
+      tokenRefreshLimiter = rateLimiter 'TOKEN_REFRESH_LIMITER' {
+        summary '30 requests per 60 seconds per client IP in each Cloudflare location, on /api/token. Users behind one NAT address share it'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/wrangler.jsonc 'Binding'
+        metadata {
+          limit '30'
+          period '60'
+          keyedBy 'client IP'
+        }
+      }
+
       pipeClient = component 'Pipe query client' {
         summary 'Caches Convex-issued read grants and calls Tinybird Pipes through the Pipes API Worker'
         technology 'TypeScript'
@@ -163,6 +173,7 @@ model {
       settingsViews -> convexClient 'manages keys, alerts and billing'
       adminViews -> convexClient 'manages users and invitations'
       analystSidebar -> convexClient 'sends messages and streams replies'
+      convexClient -> tokenRefreshLimiter 'checks the client IP on each /api/token request'
       pipeClient -> convexClient 'requests read grants'
       bodyClient -> convexClient 'requests Body Access Tokens'
     }

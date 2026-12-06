@@ -14,9 +14,19 @@ model {
       link https://github.com/zaks-io/trace-flow/blob/main/specs/components/api.md 'Earlier body-read design'
 
       router = component 'HTTP router' {
-        summary 'GET /healthz and GET /bodies/:requestId with a GET-only browser CORS policy; everything else is a JSON 404'
+        summary 'GET /healthz and GET /bodies/:requestId with a GET-only browser CORS policy; everything else is a JSON 404. Rate-limits body reads by token subject after the access recheck'
         technology 'Hono'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/api/src/index.ts 'Source'
+      }
+
+      bodiesLimiter = rateLimiter 'BODIES_LIMITER' {
+        summary '120 requests per 60 seconds per user in each Cloudflare location. Guards against body enumeration'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/api/wrangler.toml 'Binding'
+        metadata {
+          limit '120'
+          period '60'
+          keyedBy 'Body Access Token subject'
+        }
       }
 
       tokenVerifier = component 'Body Access Token verifier' {
@@ -32,12 +42,13 @@ model {
       }
 
       bodyLoader = component 'Body loader' {
-        summary 'Rate-limits by subject, reads and decrypts the Body Object, checks its org against the token and enforces the tier retention window (410 when expired)'
+        summary 'Reads and decrypts the Body Object, checks its org against the token and enforces the tier retention window (410 when expired)'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/api/src/bodies.ts 'Source'
       }
 
       router -> tokenVerifier 'verifies the bearer token'
       router -> authorizationClient 'rechecks access'
+      router -> bodiesLimiter 'checks the token subject'
       router -> bodyLoader 'loads the Body Object'
     }
 
@@ -52,6 +63,16 @@ model {
         summary 'GET /healthz and GET /v0/pipes/{pipe}[.json] with pipe-name validation, Web-origin CORS and a per-token rate limit'
         technology 'Hono'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/pipes-api/src/index.ts 'Source'
+      }
+
+      pipesLimiter = rateLimiter 'PIPES_LIMITER' {
+        summary '240 requests per 60 seconds per Pipe Access Grant in each Cloudflare location, cache hits included'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/pipes-api/wrangler.toml 'Binding'
+        metadata {
+          limit '240'
+          period '60'
+          keyedBy 'grant token hash'
+        }
       }
 
       grantAuthorizer = component 'Grant authorizer' {
@@ -70,6 +91,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/pipes-api/src/tinybird.ts 'Source'
       }
 
+      router -> pipesLimiter 'checks the grant'
       router -> grantAuthorizer 'exchanges the grant for a Tinybird JWT'
       router -> cache 'serves cached results'
       router -> tinybirdAdapter 'forwards cache misses'

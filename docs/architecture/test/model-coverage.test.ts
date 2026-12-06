@@ -39,6 +39,7 @@ const describedKinds = new Set([
   'library',
   'tables',
   'durableObject',
+  'rateLimiter',
 ]);
 
 type ComputedModel = Awaited<ReturnType<LikeC4['computedModel']>>;
@@ -95,6 +96,30 @@ function tinybirdDatasources(): string[] {
   return readdirSync(join(repoRoot, 'datasources'))
     .filter((file) => file.endsWith('.datasource'))
     .map((file) => file.replace(/\.datasource$/, ''));
+}
+
+// Limits views and the consumer Workers each must show with every queue they consume. Listed
+// explicitly so excluding a queue from a view fails instead of shrinking what the test checks.
+const limitViews: [string, string[]][] = [
+  ['cloudflareLimits', ['traceflow.proxyConsumer', 'traceflow.agentConsumer']],
+  ['llmCaptureLimits', ['traceflow.proxyConsumer']],
+  ['agentAnalyticsLimits', ['traceflow.agentConsumer']],
+];
+
+const consumerLabel = /^batches of (\d+), (\d+) s wait, (\d+) concurrent consumers(?: of 250)?$/;
+
+/** Resolves a production Worker or queue name to the logical element it deploys. */
+function productionElementFor(): (name: string) => string {
+  const elements = new Map(
+    [...model.deployment.instances()]
+      .filter((instance) => instance.id.startsWith('production.cloudflare.'))
+      .map((instance) => [instance.title, instance.element.id]),
+  );
+  return (name) => {
+    const element = elements.get(name);
+    if (!element) throw new Error(`No production instance is titled ${name}`);
+    return element;
+  };
 }
 
 function tableGroupListing(store: string): string[] {
@@ -274,6 +299,95 @@ describe('architecture model', () => {
       production: runtimeWorkerConfigs('production'),
     });
   });
+
+  it('models every production rate-limit binding with its limit and period', () => {
+    const elementFor = productionElementFor();
+    const expected = runtimeWorkerConfigs('production')
+      .flatMap(({ name, section }) =>
+        (section.ratelimits ?? []).map(
+          ({ name: binding, simple }) =>
+            `${elementFor(name)} ${binding}: ${simple.limit} per ${simple.period}`,
+        ),
+      )
+      .sort();
+    const limiters = [...model.elements()].filter((element) => element.kind === 'rateLimiter');
+    const actual = limiters
+      .map(
+        (element) =>
+          `${element.parent?.id} ${element.title}: ${element.getMetadata('limit')} per ${element.getMetadata('period')}`,
+      )
+      .sort();
+    const misdescribed = limiters
+      .filter(
+        (element) =>
+          !(element.summary.text ?? '').startsWith(
+            `${element.getMetadata('limit')} requests per ${element.getMetadata('period')} seconds`,
+          ),
+      )
+      .map((element) => element.id);
+
+    expect(actual, 'Add a rateLimiter element under its Worker, titled with the binding').toEqual(
+      expected,
+    );
+    expect(misdescribed, 'Start each summary with its limit and period').toEqual([]);
+  });
+
+  it('repeats each rate limit in its Worker summary on the overview', () => {
+    const nodes = [...model.view('cloudflareLimits').nodes()];
+    const stale = [...model.elements()]
+      .filter((element) => element.kind === 'rateLimiter')
+      .filter((limiter) => {
+        const summary = nodes.find((node) => node.id === limiter.parent?.id)?.description.text;
+        const period = limiter.getMetadata('period');
+        const per = period === '60' ? 'a minute' : `per ${period} seconds`;
+        return !new RegExp(`\\b${limiter.getMetadata('limit')} [^.;,]*?${per}`).test(summary ?? '');
+      })
+      .map((limiter) => limiter.id);
+
+    expect(stale, 'State each limit and period in its Worker summary').toEqual([]);
+  });
+
+  it.each(limitViews)(
+    'labels every %s queue consumer with its production settings',
+    (viewId, consumers) => {
+      const elementFor = productionElementFor();
+      const expected = new Map<string, string>(
+        runtimeWorkerConfigs('production')
+          .filter(({ name }) => consumers.includes(elementFor(name)))
+          .flatMap(({ name, section }) =>
+            (section.queues?.consumers ?? []).map((consumer) => {
+              const { max_batch_size, max_batch_timeout, max_concurrency } = consumer;
+              // Cloudflare's defaults would make a label state a number nobody chose.
+              if ([max_batch_size, max_batch_timeout, max_concurrency].includes(undefined)) {
+                throw new Error(
+                  `${name}: set max_batch_size, max_batch_timeout and max_concurrency for ${consumer.queue}`,
+                );
+              }
+              return [
+                `${elementFor(consumer.queue)} -> ${elementFor(name)}`,
+                `${max_batch_size} ${max_batch_timeout} ${max_concurrency}`,
+              ] as const;
+            }),
+          ),
+      );
+      const shown = new Map<string, string>(
+        [...model.view(viewId).edges()].flatMap((edge) => {
+          const source = edge.source.element;
+          const target = edge.target.element;
+          if (source?.kind !== 'queue' || !target) return [];
+          const key = `${source.id} -> ${target.id.split('.').slice(0, 2).join('.')}`;
+          if (!expected.has(key)) return [];
+          const [, size, timeout, concurrency] = consumerLabel.exec(edge.label ?? '') ?? [];
+          return [[key, `${size} ${timeout} ${concurrency}`] as const];
+        }),
+      );
+
+      expect(
+        Object.fromEntries(shown),
+        'Label each consumer edge "batches of N, N s wait, N concurrent consumers"',
+      ).toEqual(Object.fromEntries(expected));
+    },
+  );
 
   it('links only to repository paths that exist on disk', () => {
     const repoLinks = allLinkedElements().flatMap((element) =>
