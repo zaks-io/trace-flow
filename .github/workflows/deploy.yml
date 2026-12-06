@@ -451,6 +451,52 @@ jobs:
           command: deploy --env production
           packageManager: bun
 
+  # The architecture map is public: it shows only what this repository already contains.
+  deploy-specs:
+    name: Deploy Specs Worker
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: [ci]
+    environment: Production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+
+      - name: Build architecture site
+        run: bun run build
+        working-directory: docs/architecture
+
+      - name: Deploy Specs Worker
+        uses: cloudflare/wrangler-action@ebbaa1584979971c8614a24965b4405ff95890e0 # v4.0.0
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: docs/architecture
+          command: deploy --env production
+          packageManager: bun
+
+      # Wait for the page to load this build's hashed entry script, so a redirect or the previous
+      # version fails. The first deploy creates the custom domain, which takes a minute to answer.
+      - name: Verify Specs Worker
+        working-directory: docs/architecture
+        run: |
+          entry=$(grep -o -m1 'src="/assets/[^"]*\.js"' dist/index.html)
+          for _ in $(seq 1 12); do
+            if page=$(curl --fail --silent --show-error --connect-timeout 5 --max-time 10 \
+              https://specs.trace-flow.dev/view/index/) &&
+              [[ "$page" == *"$entry"* ]]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::specs.trace-flow.dev did not serve this build's $entry"
+          exit 1
+
   switch-agent-tinybird:
     name: Verify Agent Tinybird Resources
     runs-on: blacksmith-2vcpu-ubuntu-2404
@@ -490,6 +536,7 @@ jobs:
       - deploy-proxy-consumer
       - deploy-api
       - deploy-mcp
+      - deploy-specs
       - deploy-agent-ingest
       - deploy-agent-consumer
       - prepare-agent-delivery
@@ -524,4 +571,4 @@ jobs:
         uses: linear/linear-release-action@c0cb8354a362c24c6d3e0948f37fd66d07588e3f # v0.14.5
         with:
           access_key: ${{ secrets.LINEAR_ACCESS_KEY }}
-          include_paths: apps/web/**,apps/proxy/**,apps/proxy-consumer/**,apps/api/**,apps/pipes-api/**,apps/mcp/**,apps/agent-ingest/**,apps/agent-consumer/**,packages/convex/**,packages/emails/**,packages/mcp-core/**,packages/types/**,packages/utils/**,packages/tinybird-client/**,packages/otel-conventions/**,packages/spans/**,packages/llm-providers/**,packages/pricing/**,packages/logging/**,datasources/**,pipes/**,scripts/assert-agent-prod-resources.sh,scripts/deploy-agent-tinybird.sh,scripts/ci/**,.github/workflows/deploy.yml,package.json,bun.lock,turbo.json
+          include_paths: apps/web/**,apps/proxy/**,apps/proxy-consumer/**,apps/api/**,apps/pipes-api/**,apps/mcp/**,apps/agent-ingest/**,apps/agent-consumer/**,docs/architecture/**,packages/convex/**,packages/emails/**,packages/mcp-core/**,packages/types/**,packages/utils/**,packages/tinybird-client/**,packages/otel-conventions/**,packages/spans/**,packages/llm-providers/**,packages/pricing/**,packages/logging/**,datasources/**,pipes/**,scripts/assert-agent-prod-resources.sh,scripts/deploy-agent-tinybird.sh,scripts/ci/**,.github/workflows/deploy.yml,package.json,bun.lock,turbo.json

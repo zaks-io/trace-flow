@@ -1,0 +1,20 @@
+// The architecture map as a static site. It holds only what this public repository already
+// contains, so it serves without authentication.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "trace-flow-specs-dev",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    // LikeC4 routes views in the browser, so every unknown path loads the app.
+    "not_found_handling": "single-page-application",
+  },
+  "env": {
+    "production": {
+      "name": "trace-flow-specs",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "specs.trace-flow.dev", "custom_domain": true }],
+    },
+  },
+}

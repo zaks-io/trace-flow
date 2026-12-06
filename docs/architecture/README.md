@@ -15,8 +15,13 @@ formats and scenario steps when their contracts change.
 
 ```bash
 bun run dev:architecture        # live diagrams at http://localhost:5173, reloads on save
-bun run --filter @trace-flow/architecture build:site   # static site in docs/architecture/dist
+bun run --filter @trace-flow/architecture build   # static site in docs/architecture/dist
+bun run --filter @trace-flow/architecture preview # serve dist the way the Worker does
 ```
+
+Every merge to `main` publishes the site at [specs.trace-flow.dev](https://specs.trace-flow.dev)
+through the Deploy workflow. `wrangler.jsonc` serves `dist` as static assets with no
+authentication, because the site shows only what this public repository already contains.
 
 The site opens at **System context**. Click the view title and choose **Layers** for the client or application layer,
 or **Data** for stores and schemas. Search (Ctrl/Cmd+K) opens a diagram by name. On a node, **Open details** shows its source, specs and ADRs.
@@ -51,6 +56,10 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 
 | Path                          | Contents                                                                                             |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `likec4.config.json`          | Project settings and the theme colors behind every kind's `color`                                    |
+| `likec4.app.config.ts`        | Site title, dark default, the logo customization and the favicon directory                           |
+| `wrangler.jsonc`              | The public static-assets Worker that serves the built site at `specs.trace-flow.dev`                 |
+| `theme/`                      | Fonts and app chrome tokens (`trace-flow.css`), the Trace Flow logo, and a link to the Web favicon   |
 | `specification.c4`            | Element, relationship, tag and deployment node kinds, each with a notation                           |
 | `model/landscape.c4`          | People, the Trace Flow system and external systems                                                   |
 | `model/llm-capture.c4`        | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine                                 |
@@ -73,6 +82,11 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 - Use plain arrows for runtime calls, `-[rpc]->` for Workers RPC and service bindings,
   `-[async]->` for Cloudflare Queues and `.imports` for code dependencies. Runtime views drop
   `imports` with `global predicate runtimeOnly`.
+- Style with the theme color names already in `specification.c4`; never put hex values on elements.
+  `likec4.config.json` maps each name to the Web palette: `primary` is the terracotta brand
+  accent, kept for the Trace Flow system itself, and the others use the dark-theme chart tokens from
+  [ADR 0010](../adr/0010-ui-redesign.md). Node text is whichever Web ink reaches 4.5:1 on its fill.
+  `theme/trace-flow.css` carries the Web fonts and surfaces into the LikeC4 app.
 - Tags mark the product path (`#llm-capture`, `#agent-analytics`, `#read-path`,
   `#control-plane`), cron-driven work (`#scheduled`) and Agent Conversation Analytics, which is not
   production-ready (`#gated`).
@@ -110,7 +124,8 @@ The tests fail when:
 
 - an `apps/*` or `packages/*` directory with a `package.json` or `Cargo.toml` does not map to
   exactly one element of the expected kind (a container for an app; a library, or the backend for
-  `packages/convex`). This map's own workspace, `docs/architecture`, is not an element;
+  `packages/convex`). This map's own workspace, `docs/architecture`, and the
+  `trace-flow-specs` Worker that serves it are not elements;
 - a table defined in `packages/convex/schema.ts` or a file in `datasources/` is not listed in
   exactly one table group, or a group lists one that no longer exists;
 - a Durable Object class that an app's Wrangler config binds does not map to exactly one element

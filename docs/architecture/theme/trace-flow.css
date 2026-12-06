@@ -1,0 +1,86 @@
+/*
+ * Trace Flow theme for the LikeC4 app. Values mirror apps/web/src/app/globals.css and
+ * docs/adr/0010-ui-redesign.md. LikeC4 keeps its own tokens in a cascade layer, so these
+ * unlayered declarations win without !important.
+ */
+
+/* Same self-hosted Fontsource builds LikeC4 uses for its default font, pinned. */
+@font-face {
+  font-family: 'Plus Jakarta Sans Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url(https://cdn.jsdelivr.net/fontsource/fonts/plus-jakarta-sans:vf@5.3.1/latin-wght-normal.woff2)
+    format('woff2-variations');
+}
+
+@font-face {
+  font-family: 'Fira Code Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 700;
+  src: url(https://cdn.jsdelivr.net/fontsource/fonts/fira-code:vf@5.3.1/latin-wght-normal.woff2)
+    format('woff2-variations');
+}
+
+:root,
+:host {
+  --trace-flow-primary: oklch(0.65 0.2 35);
+
+  --likec4-app-font: 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --fonts-mono: 'Fira Code Variable', ui-monospace, monospace;
+
+  /* Terracotta ramp for LikeC4's accent; step 6 is the Web --primary. */
+  --colors-likec4-accent-0: oklch(0.97 0.02 35);
+  --colors-likec4-accent-1: oklch(0.93 0.045 35);
+  --colors-likec4-accent-2: oklch(0.87 0.08 35);
+  --colors-likec4-accent-3: oklch(0.8 0.12 35);
+  --colors-likec4-accent-4: oklch(0.73 0.16 35);
+  --colors-likec4-accent-5: oklch(0.69 0.18 35);
+  --colors-likec4-accent-6: var(--trace-flow-primary);
+  --colors-likec4-accent-7: oklch(0.58 0.19 35);
+  --colors-likec4-accent-8: oklch(0.5 0.17 35);
+  --colors-likec4-accent-9: oklch(0.42 0.14 35);
+  --colors-likec4-accent: var(--trace-flow-primary);
+
+  /* Light theme: soft, warm off-white. */
+  --colors-surface-canvas: oklch(0.99 0.005 90);
+  --colors-surface-default: oklch(0.99 0.005 90);
+  --colors-surface-sunken: oklch(0.97 0.005 90);
+  --colors-surface-sunken-hover: oklch(0.95 0.005 90);
+  --colors-surface-hover: oklch(0.95 0.005 90);
+  --colors-surface-field: oklch(0.95 0.005 90);
+  --colors-surface-code: oklch(0.95 0.005 90);
+  --colors-text: oklch(0.2 0.01 270);
+  --colors-text-dimmed: oklch(0.55 0.01 270);
+  --colors-border-default: oklch(0.92 0.005 90);
+  --colors-diagram-background-pattern: oklch(0.2 0.01 270 / 0.14);
+}
+
+/* Dark theme: neutral charcoal, the Web app's only theme today. */
+[data-mantine-color-scheme='dark'] {
+  --colors-surface-canvas: oklch(0.16 0.005 270);
+  --colors-surface-default: oklch(0.18 0.005 270);
+  --colors-surface-sunken: oklch(0.14 0.005 270);
+  --colors-surface-sunken-hover: oklch(0.2 0.005 270);
+  --colors-surface-hover: oklch(0.24 0.005 270);
+  --colors-surface-field: oklch(0.22 0.005 270);
+  --colors-surface-code: oklch(0.22 0.005 270);
+  --colors-text: oklch(0.95 0.005 90);
+  --colors-text-dimmed: oklch(0.65 0.005 90);
+  --colors-border-default: oklch(0.24 0.005 270);
+  --colors-diagram-background-pattern: oklch(0.95 0.005 90 / 0.12);
+}
+
+/* LikeC4 sizes the logo button for its own wordmark; ours keeps its natural width. */
+.likec4-navigation-panel__logo {
+  width: auto;
+}
+
+/*
+ * LikeC4 dims resting technology labels to 0.92, which drops every theme color below 4.5:1 on
+ * its fill. The palette is tuned for full opacity, as hover already renders it.
+ */
+.likec4-element-node-data [data-likec4-node-technology] {
+  opacity: 1;
+}
