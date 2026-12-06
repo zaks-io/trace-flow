@@ -117,7 +117,8 @@ workflow logic lives in the centrally managed org skills pinned by
 - Production deploy path: `.github/workflows/deploy.yml` on push to `main`.
   Convex deploys first and exports `.convex.cloud` and `.convex.site` URLs;
   Web consumes `.cloud`; Proxy/Agent Ingest/MCP consume `.site`;
-  Tinybird schema deploys before proxy/agent consumers
+  Tinybird schema deploys before proxy/agent consumers; the architecture map
+  builds and deploys to `specs.trace-flow.dev` after CI alone
 - Production deploy status check: `Deployment Status` on the default-branch HEAD
   after merge
 - Production approval required: yes

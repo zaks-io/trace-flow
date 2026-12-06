@@ -13,7 +13,13 @@
       "project": ["**/*.ts"]
     },
     "docs/architecture": {
-      "entry": ["test/**/*.test.ts", "test/fixtures/**/*.ts"]
+      "entry": [
+        "test/**/*.test.ts",
+        "test/fixtures/**/*.ts",
+        "likec4.app.config.ts",
+        "theme/customization.tsx",
+        "theme/trace-flow.css"
+      ]
     },
     "packages/sdk-tests": {
       "entry": ["src/**/*.ts"]

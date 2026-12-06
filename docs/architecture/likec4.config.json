@@ -10,5 +10,161 @@
     "relationshipsBrowser": {
       "defaultScope": "global"
     }
+  },
+  "styles": {
+    "theme": {
+      "colors": {
+        "primary": {
+          "elements": {
+            "fill": "#f0532b",
+            "stroke": "#cc2e00",
+            "hiContrast": "#0c0d0f",
+            "loContrast": "#2d1f1b"
+          },
+          "relationships": {
+            "line": "#f0532b",
+            "label": "#f1d8d1",
+            "labelBg": "#1e1310"
+          }
+        },
+        "blue": {
+          "elements": {
+            "fill": "#3987e5",
+            "stroke": "#1468c3",
+            "hiContrast": "#0c0d0f",
+            "loContrast": "#192028"
+          },
+          "relationships": {
+            "line": "#3987e5",
+            "label": "#d1dff2",
+            "labelBg": "#10171f"
+          }
+        },
+        "indigo": {
+          "elements": {
+            "fill": "#9085e9",
+            "stroke": "#7366c7",
+            "hiContrast": "#0c0d0f",
+            "loContrast": "#2a293a"
+          },
+          "relationships": {
+            "line": "#9085e9",
+            "label": "#dcdbf2",
+            "labelBg": "#15151f"
+          }
+        },
+        "sky": {
+          "elements": {
+            "fill": "#199e70",
+            "stroke": "#007f53",
+            "hiContrast": "#0c0d0f",
+            "loContrast": "#192821"
+          },
+          "relationships": {
+            "line": "#199e70",
+            "label": "#cde5d8",
+            "labelBg": "#0d1913"
+          }
+        },
+        "green": {
+          "elements": {
+            "fill": "#008300",
+            "stroke": "#006500",
+            "hiContrast": "#fdfcf8",
+            "loContrast": "#f3f6f2"
+          },
+          "relationships": {
+            "line": "#008300",
+            "label": "#d3e3d1",
+            "labelBg": "#111810"
+          }
+        },
+        "amber": {
+          "elements": {
+            "fill": "#c98500",
+            "stroke": "#a86700",
+            "hiContrast": "#0c0d0f",
+            "loContrast": "#362a1a"
+          },
+          "relationships": {
+            "line": "#c98500",
+            "label": "#ebdbc9",
+            "labelBg": "#1c150c"
+          }
+        },
+        "secondary": {
+          "elements": {
+            "fill": "#d55181",
+            "stroke": "#b23064",
+            "hiContrast": "#0c0d0f",
+            "loContrast": "#1d1618"
+          },
+          "relationships": {
+            "line": "#d55181",
+            "label": "#f0d6dd",
+            "labelBg": "#1e1215"
+          }
+        },
+        "red": {
+          "elements": {
+            "fill": "#e66767",
+            "stroke": "#c3474a",
+            "hiContrast": "#0c0d0f",
+            "loContrast": "#362322"
+          },
+          "relationships": {
+            "line": "#e66767",
+            "label": "#f2d7d5",
+            "labelBg": "#1e1212"
+          }
+        },
+        "gray": {
+          "elements": {
+            "fill": "#6f7178",
+            "stroke": "#53555b",
+            "hiContrast": "#fdfcf8",
+            "loContrast": "#f6f6f7"
+          },
+          "relationships": {
+            "line": "#7e8086",
+            "label": "#dfdeda",
+            "labelBg": "#151618"
+          }
+        },
+        "slate": {
+          "elements": {
+            "fill": "#4a4d56",
+            "stroke": "#30333b",
+            "hiContrast": "#fdfcf8",
+            "loContrast": "#c5c8d1"
+          },
+          "relationships": {
+            "line": "#6d717e",
+            "label": "#dfdeda",
+            "labelBg": "#151618"
+          }
+        },
+        "muted": {
+          "elements": {
+            "fill": "#908f8c",
+            "stroke": "#72716f",
+            "hiContrast": "#0c0d0f",
+            "loContrast": "#292928"
+          },
+          "relationships": {
+            "line": "#7e8086",
+            "label": "#dfdeda",
+            "labelBg": "#151618"
+          }
+        }
+      }
+    },
+    "defaults": {
+      "opacity": 10,
+      "group": {
+        "color": "muted"
+      }
+    },
+    "customCss": ["./theme/trace-flow.css"]
   }
 }

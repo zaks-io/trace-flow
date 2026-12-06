@@ -451,6 +451,42 @@ jobs:
           command: deploy --env production
           packageManager: bun
 
+  # The architecture map is public: it shows only what this repository already contains.
+  deploy-specs:
+    name: Deploy Specs Worker
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: [ci]
+    environment: Production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+
+      - name: Build architecture site
+        run: bun run build
+        working-directory: docs/architecture
+
+      - name: Deploy Specs Worker
+        uses: cloudflare/wrangler-action@ebbaa1584979971c8614a24965b4405ff95890e0 # v4.0.0
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: docs/architecture
+          command: deploy --env production
+          packageManager: bun
+
+      # The first deploy creates the custom domain, which can take a minute to start answering.
+      - name: Verify Specs Worker
+        run: |
+          curl --fail --silent --show-error --output /dev/null \
+            --retry 12 --retry-delay 10 --retry-all-errors \
+            https://specs.trace-flow.dev/view/index/
+
   switch-agent-tinybird:
     name: Verify Agent Tinybird Resources
     runs-on: blacksmith-2vcpu-ubuntu-2404
@@ -490,6 +526,7 @@ jobs:
       - deploy-proxy-consumer
       - deploy-api
       - deploy-mcp
+      - deploy-specs
       - deploy-agent-ingest
       - deploy-agent-consumer
       - prepare-agent-delivery
