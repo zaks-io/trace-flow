@@ -3,10 +3,44 @@
 
 views 'Code' {
 
+  view typescriptPackages {
+    title 'TypeScript packages'
+    description '''
+      Which shared TypeScript packages each app and Worker imports, from package.json. Every one
+      also imports logging and utils, which are left out so the other imports stay readable.
+      [[view:packageDependencies]] shows imports between the packages themselves.
+    '''
+    order 1
+
+    include
+      traceflow.proxy,
+      traceflow.proxyConsumer,
+      traceflow.rawApi,
+      traceflow.pipesApi,
+      traceflow.mcp,
+      traceflow.agentIngest,
+      traceflow.agentConsumer,
+      traceflow.web,
+      traceflow.convex
+    include traceflow.packages.*
+    exclude
+      traceflow.packages.collectorContracts,
+      traceflow.packages.collectorParser,
+      traceflow.packages.collectorApiClient,
+      traceflow.packages.collectorSync,
+      traceflow.packages.collectorEmbedder,
+      traceflow.packages.collectorCommon
+    exclude traceflow.packages, traceflow.packages.logging, traceflow.packages.utils
+    exclude * -> * where kind is not imports
+    // Package-to-package imports live in packageDependencies; here they only cross the app edges.
+    exclude traceflow.packages.* -> traceflow.packages.*
+  }
+
   view collectorCrates {
     #gated
     title 'Collector crates'
     description 'Cargo workspace dependencies between the Desktop app, the CLI and the shared Collector crates.'
+    order 2
 
     include traceflow.desktop, traceflow.cli
     include
@@ -23,6 +57,7 @@ views 'Code' {
   view packageDependencies of traceflow.packages {
     title 'Package dependencies'
     description 'How the shared TypeScript packages and Collector crates depend on each other.'
+    order 3
 
     include traceflow.packages, traceflow.packages.*
     exclude * -> * where kind is not imports

@@ -28,7 +28,7 @@ views {
       | Scenarios: Reading data | [[view:dashboardQuery]], [[view:bodyRetrieval]], [[view:exploreUsage]], [[view:exploreAgentSessions]], [[view:mcpToolCall]], [[view:analystQuestion]], [[view:publicMarkdown]] |
       | Scenarios: Operations | [[view:adminOperations]], [[view:organizationDeletion]], [[view:deadLetterRecovery]], [[view:traceCorrelation]], [[view:scheduledWork]] |
       | Cloudflare limits | [[view:cloudflareLimits]], [[view:llmCaptureLimits]], [[view:agentAnalyticsLimits]], [[view:readPathLimits]] |
-      | Code | [[view:packageDependencies]], [[view:collectorCrates]] |
+      | Code | [[view:typescriptPackages]], [[view:collectorCrates]], [[view:packageDependencies]] |
       | Deployment | [[view:deployPipeline]], [[view:production]], [[view:preview]], [[view:development]], [[view:local]] |
       | Decisions and specs | [[view:decisionRecords]], [[view:specIndex]] |
     '''

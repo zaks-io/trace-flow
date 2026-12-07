@@ -48,8 +48,9 @@ callers and dependencies from across the model.
 | A throughput ceiling                        | **Cloudflare limits**. Red marks a single object, fixed shard count, platform-wide queue or account-wide quota. Open a Worker for its Durable Objects and rate limiters.              |
 | A deploy that failed partway                | **Deploy a merge to production** shows which job waits on which, and why.                                                                                                             |
 
-**All containers** shows every app, Worker and queue by layer; the **LLM capture path**,
-**Agent analytics path**, **Read path** and **Control plane** views each follow one product path.
+**All containers** shows every app, Worker and queue except dead-letter queues, by layer; the
+**LLM capture path**, **Agent analytics path**, **Read path** and **Control plane** views each
+follow one product path.
 **Scenarios** holds every sequence diagram, in five folders: Accounts and settings, LLM capture,
 Agent analytics, Reading data and Operations. **Deploy a merge to production** walks the Deploy
 workflow's job order. **Data stores** shows readers and writers; **Convex data model** shows which

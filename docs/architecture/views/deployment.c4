@@ -7,35 +7,43 @@ views 'Deployment' {
     title 'Deploy a merge to production'
     description '''
       The Deploy workflow runs on every merge to main, after CI passes again on the merged commit.
-      Each job waits for the jobs it needs: the Tinybird schema lands before any consumer writes rows
-      in a new shape, Convex deploys before anything that asks it for tokens, and each consumer
-      deploys before the Worker that publishes to it. A failed job skips only the jobs that wait on
-      it. Desktop builds in its own release workflow and the CLI on a manual dispatch.
-      [[view:production]] names what each step deploys; [[view:preview]] follows the same order in one serialized job.
+      Jobs form a graph: each step starts once the jobs its label names finish, so steps in one
+      parallel box can run together, and a later box does not wait for every earlier step. The
+      Tinybird schema lands before any consumer writes rows in a new shape, Convex deploys before
+      the Workers that call it, and each consumer deploys before the Worker that publishes to it. A
+      failed job skips only the jobs that wait on it; Deployment Status then fails the run, and
+      only a fully successful run syncs the release to Linear. The Specs Worker that serves this
+      map deploys after CI alone. Desktop builds in its own release workflow and the CLI on a
+      manual dispatch. [[view:production]] names what each step deploys. [[view:preview]] deploys
+      the same Workers one at a time in one job, every consumer before its publishers and Web last.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/deploy.yml 'Deploy workflow'
     link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/preview.yml 'Preview workflow'
+    link https://github.com/zaks-io/trace-flow/blob/main/scripts/ci/preview-workers.mjs 'Preview Worker order'
     link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/desktop-release.yml 'Desktop release workflow'
     link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/cli-release.yml 'CLI release workflow'
+    variant sequence
     order 1
 
     operator -> github 'merges a pull request to main'
     github -> traceflow.tinybird 'checks, then deploys the schema, so no consumer writes rows the live workspace would quarantine'
     par {
-      github -> traceflow.convex 'deploys functions once readers understand the new analytics identifiers'
-      github -> traceflow.agentDeliveries 'provisions the delivery bucket and snapshot queue, then sets the Agent Consumer secrets'
+      github -> traceflow.convex 'after the schema, deploys functions that read the new analytics identifiers'
+      github -> traceflow.agentDeliveries 'after the schema, provisions the delivery bucket and snapshot queue, then sets the Agent Consumer secrets'
     }
     par {
-      github -> traceflow.web 'deploys Web'
-      github -> traceflow.rawApi 'deploys the Raw API'
-      github -> traceflow.pipesApi 'deploys the Pipes API'
-      github -> traceflow.mcp 'deploys the MCP server, which verifies tokens against Convex'
-      github -> traceflow.proxyConsumer 'deploys the Proxy Consumer after the schema and Convex'
-      github -> traceflow.agentConsumer 'deploys the Agent Consumer after its storage and secrets'
+      github -> traceflow.web 'after Convex, deploys Web'
+      github -> traceflow.rawApi 'after Convex, deploys the Raw API'
+      github -> traceflow.mcp 'after Convex, deploys the MCP server, which verifies tokens against it'
+      github -> traceflow.proxyConsumer 'after the schema and Convex, deploys the Proxy Consumer'
+      github -> traceflow.agentConsumer 'after its storage and secrets, deploys the Agent Consumer without waiting for Convex'
     }
-    github -> traceflow.proxy 'deploys the Proxy after its consumer, then checks /healthz'
-    github -> traceflow.tinybird 'verifies the live agent Tinybird resources'
-    github -> traceflow.agentIngest 'deploys Agent Ingest last, after asserting its config binds no dev resources'
+    par {
+      github -> traceflow.pipesApi 'after the Raw API, in the same job, deploys the Pipes API'
+      github -> traceflow.proxy 'after Convex and the Proxy Consumer, deploys the Proxy and checks /healthz'
+      github -> traceflow.tinybird 'after the Agent Consumer, verifies the live agent Tinybird resources'
+    }
+    github -> traceflow.agentIngest 'after Convex, the Agent Consumer and that check, asserts its config binds no dev resources, then deploys Agent Ingest'
   }
 
   deployment view production {

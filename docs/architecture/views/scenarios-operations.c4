@@ -138,8 +138,9 @@ views 'Scenarios' {
       One Sentry trace ID follows an LLM Request from the caller through the Proxy, the queue and
       the Proxy Consumer. Automatic propagation reaches only Workers we own. Authenticated Convex
       endpoints get minimal sentry-trace and traceparent headers with no baggage, and providers and
-      Tinybird get none. A TraceBatcher flush writes rows from many requests, so it links up to 32
-      producer traces instead of joining one. [[view:observability]] shows where telemetry goes.
+      Tinybird get none. A TraceBatcher flush writes rows from many requests, so each write batch
+      links up to 32 producer traces instead of joining one. The usage alarm posts to Convex in a
+      trace of its own. [[view:observability]] shows where telemetry goes.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-correlation-audit.md 'Trace correlation audit'
     link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/sentry-tracing.ts 'Propagation targets and helpers'
@@ -148,19 +149,20 @@ views 'Scenarios' {
     order 4
 
     clientApp -> traceflow.proxy.router 'LLM Request, optionally with sentry-trace or traceparent'
-    traceflow.proxy.router -> traceflow.proxy.validateRequest 'normalizes the trace headers, keeping a valid incoming trace ID' {
-      notes 'A valid sentry-trace wins over a conflicting traceparent. Malformed or all-zero IDs are dropped, and a new trace starts.'
+    traceflow.proxy.router -> traceflow.proxy.router 'normalizes the trace headers at Worker entry, before the Sentry request span starts' {
+      notes 'A valid sentry-trace wins over a conflicting traceparent, and a valid traceparent alone supplies the trace ID. When neither is valid, both are dropped and a new trace starts.'
     }
-    traceflow.proxy.validateRequest -> traceflow.convex.apiKeys 'authorizes the key with minimal trace headers and no baggage'
+    traceflow.proxy.router -> traceflow.proxy.validateRequest 'validates the request in the continued trace'
+    traceflow.proxy.validateRequest -> traceflow.convex.apiKeys 'on a grant cache miss, authorizes the key with minimal trace headers and no baggage'
     traceflow.proxy.forwarder -> providers.openai 'forwards with trace context stripped'
     traceflow.proxy.delivery -> traceflow.storage 'the envelope records the trace context'
     traceflow.proxy.delivery -> traceflow.requestQueue 'the message carries sentry_trace_context'
-    traceflow.proxy.usageTracker -> traceflow.convex.usage 'the alarm posts usage with minimal trace headers'
     traceflow.requestQueue -> traceflow.proxyConsumer.queueRouter 'delivers a batch'
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.queueRouter 'continues each producer trace in one queue.process transaction'
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher 'stages spans over traced RPC, keeping each row\'s producer trace'
-    traceflow.proxyConsumer.batcher -> traceflow.proxyConsumer.tinybirdWriter 'flushes in a span linked to up to 32 producer traces, counting the rest'
+    traceflow.proxyConsumer.batcher -> traceflow.proxyConsumer.tinybirdWriter 'flushes in write batches, each in a span linked to up to 32 of its producer traces, counting the rest'
     traceflow.proxyConsumer.tinybirdWriter -> traceflow.tinybird.spans 'writes without trace headers'
+    traceflow.proxy.usageTracker -> traceflow.convex.usage 'later, in its own alarm trace, posts usage with minimal trace headers'
   }
 
   view scheduledWork {

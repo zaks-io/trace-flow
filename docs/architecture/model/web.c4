@@ -124,8 +124,9 @@ model {
       feedback = component 'Feedback dialog' {
         summary 'Submits signed-in user feedback from the sidebar'
         description '''
-          Sends 1 to 3,000 characters to feedback.submit, which allows 5 submissions an hour per
-          user. No Web screen lists feedback, so the team reads it in the Convex dashboard.
+          Sends the message to feedback.submit, which stores 1 to 3,000 characters after trimming
+          and allows 5 submissions an hour per user. No Web screen lists feedback, so the team reads
+          it in the Convex dashboard.
         '''
         technology 'React, Convex React'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/components/FeedbackDialog.tsx 'Source'
