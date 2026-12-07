@@ -28,6 +28,14 @@ model {
         technology 'Convex HTTP action'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/apiKeys.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/workerAuthorization.ts 'Worker routes'
+
+        authorizeApiKey = route 'POST /worker/authorize-api-key' {
+          summary 'Authorizes a Proxy API Key and its permissions for the Proxy. Bearer shared secret'
+          metadata {
+            methods ['POST']
+            path '/worker/authorize-api-key'
+          }
+        }
       }
 
       billing = component 'Billing and subscriptions' {
@@ -42,12 +50,28 @@ model {
         metadata {
           schedule ['Sundays 04:00 UTC: deletes up to 500 processed and 500 failed Stripe events older than 90 days']
         }
+
+        stripeWebhook = route 'POST /stripe/webhook' {
+          summary 'Verifies the Stripe signature and records subscription and add-on events'
+          metadata {
+            methods ['POST']
+            path '/stripe/webhook'
+          }
+        }
       }
 
       usage = component 'Usage metering' {
         summary 'Records Proxy usage snapshots from /usage/record and triggers auto top-up'
         technology 'Convex HTTP action'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/usage.ts 'Source'
+
+        record = route 'POST /usage/record' {
+          summary 'Records a usage snapshot from a UsageTracker outbox. Bearer shared secret'
+          metadata {
+            methods ['POST']
+            path '/usage/record'
+          }
+        }
       }
 
       pricingCatalog = component 'Model pricing catalog' {
@@ -68,6 +92,15 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0002-jwt-tinybird-auth.md 'ADR 0002 · Original direct-query design'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/security/api-key-sanitization.md 'Earlier API key sanitization design'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
+
+        authorizePipesQuery = route 'POST /worker/authorize-pipes-query' {
+          summary 'Verifies a Pipe Access Grant for one pipe and returns a Tinybird JWT. Bearer shared secret'
+          link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/workerAuthorization.ts 'Handler'
+          metadata {
+            methods ['POST']
+            path '/worker/authorize-pipes-query'
+          }
+        }
       }
 
       bodyAccess = component 'Body access' {
@@ -75,6 +108,15 @@ model {
         technology 'Convex actions, JWT'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/bodyAccess.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
+
+        authorizeBodyAccess = route 'POST /worker/authorize-body-access' {
+          summary 'Rechecks the Body Access Token subject and returns current retention days. Bearer shared secret'
+          link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/workerAuthorization.ts 'Handler'
+          metadata {
+            methods ['POST']
+            path '/worker/authorize-body-access'
+          }
+        }
       }
 
       kvSync = component 'Cloudflare KV sync' {
@@ -96,18 +138,131 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorCredentials.ts 'Credentials'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorLogin.ts 'Login'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/agentIngest.ts 'Agent Ingest routes'
+
+        authorize = route 'GET /collector/authorize' {
+          summary 'Browser consent page for Collector sign-in. Checks the loopback or out-of-band redirect and the PKCE challenge, then sends the user to Auth0'
+          link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/collectorAuthorize.ts 'Handler'
+          metadata {
+            methods ['GET']
+            path '/collector/authorize'
+          }
+        }
+
+        token = route 'POST /collector/token' {
+          summary 'Redeems the one-time sign-in code and PKCE verifier for a Collector Credential'
+          link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/collectorToken.ts 'Handler'
+          metadata {
+            methods ['POST']
+            path '/collector/token'
+          }
+        }
+
+        compatibilityPolicy = route 'GET /agent-ingest/compatibility-policy' {
+          summary 'Minimum Collector and schema versions for Agent Ingest. Bearer shared secret'
+          metadata {
+            methods ['GET']
+            path '/agent-ingest/compatibility-policy'
+          }
+        }
+
+        claimSessions = route 'POST /agent-ingest/claim-sessions' {
+          summary 'Claims first-writer Agent Session ownership per organization and reports conflicts. Bearer shared secret'
+          metadata {
+            methods ['POST']
+            path '/agent-ingest/claim-sessions'
+          }
+        }
       }
 
       mcpConnect = component 'MCP Connect' {
         summary 'OAuth authorization server for MCP: discovery, dynamic client registration, PKCE, consent, RS256 tokens and JWKS'
         technology 'Convex HTTP actions, OAuth 2.1'
         link https://github.com/zaks-io/trace-flow/tree/main/packages/convex/mcp 'Source'
+
+        discovery = route 'GET /.well-known/oauth-authorization-server' {
+          summary 'Authorization-server metadata for the MCP OAuth host'
+          link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/mcpDiscovery.ts 'Handler'
+          metadata {
+            methods ['GET']
+            path '/.well-known/oauth-authorization-server'
+          }
+        }
+
+        jwks = route 'GET /.well-known/jwks.json' {
+          summary 'Public RS256 keys that verify MCP access tokens'
+          link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/mcpDiscovery.ts 'Handler'
+          metadata {
+            methods ['GET']
+            path '/.well-known/jwks.json'
+            registeredAs 'JWKS_PATH'
+          }
+        }
+
+        register = route 'POST /mcp/register' {
+          summary 'Dynamic client registration'
+          link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/mcpDiscovery.ts 'Handler'
+          metadata {
+            methods ['POST']
+            path '/mcp/register'
+          }
+        }
+
+        authorize = route 'GET /mcp/authorize' {
+          summary 'Checks the client, redirect URI and PKCE S256 challenge, shows consent and sends the user to Auth0'
+          link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/mcpAuthorize.ts 'Handler'
+          metadata {
+            methods ['GET']
+            path '/mcp/authorize'
+          }
+        }
+
+        callback = route 'GET /mcp/callback' {
+          summary 'Auth0 callback for both MCP and Collector sign-in. Issues the authorization code or the Collector one-time code'
+          link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/mcpCallback.ts 'Handler'
+          metadata {
+            methods ['GET']
+            path '/mcp/callback'
+          }
+        }
+
+        token = route 'POST /mcp/token' {
+          summary 'Authorization-code and refresh-token grants that return RS256 access tokens'
+          link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/mcpToken.ts 'Handler'
+          metadata {
+            methods ['POST']
+            path '/mcp/token'
+          }
+        }
       }
 
       mcpBackend = component 'MCP backend' {
         summary 'Shared-secret routes that return user and key context and mint scoped Tinybird tokens for the MCP Worker'
         technology 'Convex HTTP actions'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/mcpBackend.ts 'Source'
+
+        authorizeApiKey = route 'POST /mcp-backend/authorize-api-key' {
+          summary 'Authorizes a Trace Flow API key used as an MCP bearer token and checks MCP read access'
+          metadata {
+            methods ['POST']
+            path '/mcp-backend/authorize-api-key'
+          }
+        }
+
+        context = route 'POST /mcp-backend/context' {
+          summary 'Returns the user, organizations and accessible API Keys for a tool call'
+          metadata {
+            methods ['POST']
+            path '/mcp-backend/context'
+          }
+        }
+
+        mint = route 'POST /mcp-backend/mint' {
+          summary 'Mints a scoped Tinybird token for the tool query'
+          metadata {
+            methods ['POST']
+            path '/mcp-backend/mint'
+          }
+        }
       }
 
       analyst = component 'Analyst Runtime' {
@@ -200,10 +355,10 @@ model {
       analyst -> readGrants 'mints row-filtered tokens for Analyst Tools' {
         navigateTo analystQuestion
       }
-      mcpBackend -> readGrants 'mints scoped Tinybird tokens' {
+      mcpBackend.mint -> readGrants 'mints scoped Tinybird tokens' {
         navigateTo mcpToolCall
       }
-      mcpBackend -> apiKeys 'authorizes API-key bearer tokens'
+      mcpBackend.authorizeApiKey -> apiKeys 'authorizes API-key bearer tokens'
       apiKeys -> readGrants 'erases a removed key\'s trace rows now and again an hour later' {
         navigateTo manageKeys
       }
@@ -228,8 +383,12 @@ model {
   traceflow.convex.identity -> auth0 'verifies Auth0 ID tokens' {
     technology 'OIDC JWT'
   }
-  traceflow.convex.mcpConnect -> auth0 'redirects users to sign in and exchanges authorization codes' {
-    technology 'OAuth 2.0 over HTTPS'
+  traceflow.convex.mcpConnect.authorize -> auth0 'sends the user to sign in after consent' {
+    technology 'OIDC authorization code'
+    navigateTo mcpToolCall
+  }
+  traceflow.convex.mcpConnect.callback -> auth0 'exchanges the Auth0 authorization code' {
+    technology 'OIDC over HTTPS'
     navigateTo mcpToolCall
   }
   traceflow.convex.erasure -> stripe 'cancels the organization\'s subscription' {
@@ -240,7 +399,7 @@ model {
     technology 'Stripe SDK over HTTPS'
     navigateTo billingCheckout
   }
-  stripe -> traceflow.convex.billing 'posts signed subscription and add-on events' {
+  stripe -> traceflow.convex.billing.stripeWebhook 'posts signed subscription and add-on events' {
     technology 'Webhook POST /stripe/webhook'
     navigateTo subscriptionChange
   }

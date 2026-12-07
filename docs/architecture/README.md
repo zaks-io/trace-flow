@@ -26,9 +26,10 @@ through the Deploy workflow. `wrangler.jsonc` serves `dist` as static assets wit
 authentication, because the site shows only what this public repository already contains.
 
 The site opens at **System context**, whose description lists every view by area. Every view
-can be reached from there by clicking. Select a node to open its components, and select an edge
-to open the scenario that walks it. Search (Ctrl/Cmd+K) opens a diagram by name. On a node,
-**Open details** shows its source, specs, ADRs and schedule. **Browse relationships** includes
+can be reached from there by clicking. Select a node to open its components, select a component
+that serves routes, such as a Worker's router or a Web page, to open its individual routes and
+what each one calls, and select an edge to open the scenario that walks it. Search (Ctrl/Cmd+K)
+opens a diagram by name. On a node, **Open details** shows its source, specs, ADRs and schedule. **Browse relationships** includes
 callers and dependencies from across the model.
 
 | When investigating…                         | Start here                                                                                                                                                                            |
@@ -67,25 +68,26 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 
 ## Layout
 
-| Path                          | Contents                                                                                                                                |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `likec4.config.json`          | Project settings and the theme colors behind every kind's `color`                                                                       |
-| `likec4.app.config.ts`        | Site title, dark default, the logo customization and the favicon directory                                                              |
-| `wrangler.jsonc`              | The public static-assets Worker that serves the built site at `specs.trace-flow.dev`                                                    |
-| `theme/`                      | Fonts and app chrome tokens (`trace-flow.css`), the Trace Flow logo, and a link to the Web favicon                                      |
-| `specification.c4`            | Element, relationship, tag and deployment node kinds, each with a notation                                                              |
-| `model/landscape.c4`          | People, the Trace Flow system and external systems                                                                                      |
-| `model/llm-capture.c4`        | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine                                                                    |
-| `model/read-apis.c4`          | Raw API and Pipes API                                                                                                                   |
-| `model/web.c4`, `mcp.c4`      | Web and the MCP server                                                                                                                  |
-| `model/control-plane.c4`      | Convex components and the services only Convex calls                                                                                    |
-| `model/convex-data.c4`        | Convex table groups and what each Convex component reads or writes                                                                      |
-| `model/data-plane.c4`         | Tinybird datasource groups and pipes                                                                                                    |
-| `model/agent-analytics.c4`    | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                                                                             |
-| `model/packages.c4`           | Workspace packages and `imports` edges mirroring package.json and Cargo.toml                                                            |
-| `deployment/environments.c4`  | Worker names, routes, queues, buckets and Convex and Tinybird deployments                                                               |
-| `views/`                      | System context, layers, containers, components, data and lineage, code, journeys, scenarios, operations, limits, deployments, decisions |
-| `test/model-coverage.test.ts` | Rules that tie the model to the repository                                                                                              |
+| Path                          | Contents                                                                                                                                        |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `likec4.config.json`          | Project settings and the theme colors behind every kind's `color`                                                                               |
+| `likec4.app.config.ts`        | Site title, dark default, the logo customization and the favicon directory                                                                      |
+| `wrangler.jsonc`              | The public static-assets Worker that serves the built site at `specs.trace-flow.dev`                                                            |
+| `theme/`                      | Fonts and app chrome tokens (`trace-flow.css`), the Trace Flow logo, and a link to the Web favicon                                              |
+| `specification.c4`            | Element, relationship, tag and deployment node kinds, each with a notation                                                                      |
+| `model/landscape.c4`          | People, the Trace Flow system and external systems                                                                                              |
+| `model/llm-capture.c4`        | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine                                                                            |
+| `model/read-apis.c4`          | Raw API and Pipes API                                                                                                                           |
+| `model/web.c4`, `mcp.c4`      | Web and the MCP server                                                                                                                          |
+| `model/control-plane.c4`      | Convex components and the services only Convex calls                                                                                            |
+| `model/convex-data.c4`        | Convex table groups and what each Convex component reads or writes                                                                              |
+| `model/data-plane.c4`         | Tinybird datasource groups and pipes                                                                                                            |
+| `model/agent-analytics.c4`    | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                                                                                     |
+| `model/packages.c4`           | Workspace packages and `imports` edges mirroring package.json and Cargo.toml                                                                    |
+| `deployment/environments.c4`  | Worker names, routes, queues, buckets and Convex and Tinybird deployments                                                                       |
+| `views/`                      | System context, layers, containers, components, routes, data and lineage, code, journeys, scenarios, operations, limits, deployments, decisions |
+| `test/model-coverage.test.ts` | Rules that tie the model to the repository                                                                                                      |
+| `test/http-routes.ts`         | Reads the routes each Hono app, Convex HTTP router and Next.js App Router declares                                                              |
 
 ## Conventions
 
@@ -113,8 +115,15 @@ otherwise enables its AI layout features and installs an adapter package wheneve
   matches a top-level element silently wins there, which is why the providers group is `providers`
   and the KV namespace is `apiKeysKv`.
 - Link specs and ADRs on the element that implements the behavior or owns the design. Mark proposals,
-  historical references and superseded decisions in the link title. Link each Next.js page from its
-  Web component and add a sequence view when it introduces a distinct user journey.
+  historical references and superseded decisions in the link title. Add a sequence view when a
+  Next.js page introduces a distinct user journey.
+- Each HTTP route is a `route` inside the component that serves it, titled with its method and
+  path, with `methods` and `path` metadata. A Hono registration, a Convex HTTP route, a Next.js
+  page and each method a route handler exports all count. Set `registeredAs` when the source
+  registers the path through a constant, and `mountedBy` instead of matching source for routes a
+  library or platform mounts, such as Auth0 SDK routes and the Proxy cron trigger. Draw each
+  caller to the route it calls and each route to the component it hands off to, and give the
+  component a view in `views/routes.c4` so selecting it opens its routes.
 - Use the same element IDs across views. Use Markdown descriptions for clickable references such as
   `[[view:bodyRetrieval]]` and `navigateTo` on the step that hands work to another flow.
   See the [LikeC4 reference](https://likec4.dev/llms-full.txt).
@@ -126,8 +135,8 @@ otherwise enables its AI layout features and installs an adapter package wheneve
   work** for each new cron, Convex schedule or Durable Object alarm.
 - Each new ADR or spec gets a row in `views/decisions.c4` naming the elements it governs and the
   views that walk it, besides the link on its owning element.
-- Sequence views accept only leaf elements, so scenarios use components and stores, not
-  containers.
+- Scenarios use components and stores, not containers. A component that holds routes still
+  takes part as one lifeline; step labels name the route.
 - Data stores are containers. Tables are grouped by domain into `tables` elements inside their
   database, each listing its tables in `metadata { tables [...] }`. A Durable Object is titled with
   its Wrangler `class_name`, lists `sqliteTables` and `storageKeys`, links the file that declares
@@ -171,6 +180,9 @@ The tests fail when:
 - a production rate-limit binding has no matching `rateLimiter`, or its limit or period differs,
   or a queue consumer edge in a Cloudflare limits view states batch size, wait or concurrency that
   differs from production Wrangler;
+- a route that Hono, the Convex HTTP router or the Next.js App Router declares has no `route`
+  element with that method and path in its container, a `route` element names one the source no
+  longer declares, or a component with routes has no view of them;
 - a spec, ADR or Web page has no link from the model, a Tinybird table group omits a datasource
   schema link, or a typed Convex document ID crosses groups without a matching schema relationship;
 - a GitHub link on an element, deployment node or view, or in a view description's Markdown, points

@@ -1,0 +1,250 @@
+// One view per component that serves routes, so selecting that component in any diagram opens
+// its individual routes with each route's callers and the components it hands off to. The
+// coverage test requires a view here for every component with route children. include * shows
+// other containers whole, so each view also includes the components on the far side of each edge.
+
+views 'Routes' {
+
+  view proxyRoutes of traceflow.proxy.router {
+    title 'Proxy / HTTP router'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view rawApiRoutes of traceflow.rawApi.router {
+    title 'Raw API / HTTP router'
+    include *
+    include
+      traceflow.web.* <-> traceflow.rawApi.router.*,
+      traceflow.web.* <-> traceflow.rawApi.router
+    global predicate runtimeOnly
+  }
+
+  view pipesApiRoutes of traceflow.pipesApi.router {
+    title 'Pipes API / Pipe router'
+    include *
+    include
+      traceflow.web.* <-> traceflow.pipesApi.router.*,
+      traceflow.web.* <-> traceflow.pipesApi.router
+    global predicate runtimeOnly
+  }
+
+  view mcpRoutes of traceflow.mcp.routes {
+    title 'MCP server / HTTP routes'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view agentIngestRoutes of traceflow.agentIngest.routes {
+    #gated
+    title 'Agent Ingest / Routes'
+    include *
+    include
+      traceflow.desktop.* <-> traceflow.agentIngest.routes.*,
+      traceflow.desktop.* <-> traceflow.agentIngest.routes,
+      traceflow.cli.* <-> traceflow.agentIngest.routes.*,
+      traceflow.cli.* <-> traceflow.agentIngest.routes,
+      traceflow.convex.* <-> traceflow.agentIngest.routes.*,
+      traceflow.convex.* <-> traceflow.agentIngest.routes
+    global predicate runtimeOnly
+  }
+
+  view webWorkerEntryRoutes of traceflow.web.workerEntry {
+    title 'Web / Worker entry'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view webAgentDiscoveryRoutes of traceflow.web.agentDiscovery {
+    title 'Web / Agent discovery'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view webAuthGateRoutes of traceflow.web.authGate {
+    title 'Web / Auth gate'
+    include *
+    global predicate runtimeOnly
+  }
+
+  view webPublicSiteRoutes of traceflow.web.publicSite {
+    title 'Web / Public site and docs'
+    include *
+    include
+      traceflow.convex.* <-> traceflow.web.publicSite.*,
+      traceflow.convex.* <-> traceflow.web.publicSite
+    global predicate runtimeOnly
+  }
+
+  view webTraceViewsRoutes of traceflow.web.traceViews {
+    title 'Web / Traces and requests'
+    include *
+    include
+      traceflow.convex.* <-> traceflow.web.traceViews.*,
+      traceflow.convex.* <-> traceflow.web.traceViews
+    global predicate runtimeOnly
+  }
+
+  view webUsageViewsRoutes of traceflow.web.usageViews {
+    title 'Web / Usage and operations dashboards'
+    include *
+    include
+      traceflow.convex.* <-> traceflow.web.usageViews.*,
+      traceflow.convex.* <-> traceflow.web.usageViews
+    global predicate runtimeOnly
+  }
+
+  view webAgentViewsRoutes of traceflow.web.agentViews {
+    #gated
+    title 'Web / Agent analytics dashboard'
+    include *
+    include
+      traceflow.desktop.* <-> traceflow.web.agentViews.*,
+      traceflow.desktop.* <-> traceflow.web.agentViews
+    global predicate runtimeOnly
+  }
+
+  view webSettingsViewsRoutes of traceflow.web.settingsViews {
+    title 'Web / Settings and alerts'
+    include *
+    include
+      traceflow.convex.* <-> traceflow.web.settingsViews.*,
+      traceflow.convex.* <-> traceflow.web.settingsViews
+    global predicate runtimeOnly
+  }
+
+  view webAdminViewsRoutes of traceflow.web.adminViews {
+    title 'Web / Admin console'
+    include *
+    include
+      traceflow.convex.* <-> traceflow.web.adminViews.*,
+      traceflow.convex.* <-> traceflow.web.adminViews
+    global predicate runtimeOnly
+  }
+
+  view webPricingViewRoutes of traceflow.web.pricingView {
+    title 'Web / Model pricing'
+    include *
+    include
+      traceflow.convex.* <-> traceflow.web.pricingView.*,
+      traceflow.convex.* <-> traceflow.web.pricingView
+    global predicate runtimeOnly
+  }
+
+  view webInviteViewRoutes of traceflow.web.inviteView {
+    title 'Web / Accept invitation'
+    include *
+    include
+      traceflow.convex.* <-> traceflow.web.inviteView.*,
+      traceflow.convex.* <-> traceflow.web.inviteView
+    global predicate runtimeOnly
+  }
+
+  view webConvexClientRoutes of traceflow.web.convexClient {
+    title 'Web / Convex client session'
+    include *
+    include
+      traceflow.convex.* <-> traceflow.web.convexClient.*,
+      traceflow.convex.* <-> traceflow.web.convexClient
+    global predicate runtimeOnly
+  }
+
+  view convexApiKeysRoutes of traceflow.convex.apiKeys {
+    title 'Convex backend / API keys'
+    include *
+    include
+      traceflow.convexDb.* <-> traceflow.convex.apiKeys.*,
+      traceflow.convexDb.* <-> traceflow.convex.apiKeys,
+      traceflow.proxy.* <-> traceflow.convex.apiKeys.*,
+      traceflow.proxy.* <-> traceflow.convex.apiKeys,
+      traceflow.web.* <-> traceflow.convex.apiKeys.*,
+      traceflow.web.* <-> traceflow.convex.apiKeys
+    global predicate runtimeOnly
+  }
+
+  view convexBillingRoutes of traceflow.convex.billing {
+    title 'Convex backend / Billing and subscriptions'
+    include *
+    include
+      traceflow.convexDb.* <-> traceflow.convex.billing.*,
+      traceflow.convexDb.* <-> traceflow.convex.billing,
+      traceflow.web.* <-> traceflow.convex.billing.*,
+      traceflow.web.* <-> traceflow.convex.billing
+    global predicate runtimeOnly
+  }
+
+  view convexUsageRoutes of traceflow.convex.usage {
+    title 'Convex backend / Usage metering'
+    include *
+    include
+      traceflow.convexDb.* <-> traceflow.convex.usage.*,
+      traceflow.convexDb.* <-> traceflow.convex.usage,
+      traceflow.proxy.* <-> traceflow.convex.usage.*,
+      traceflow.proxy.* <-> traceflow.convex.usage
+    global predicate runtimeOnly
+  }
+
+  view convexReadGrantsRoutes of traceflow.convex.readGrants {
+    title 'Convex backend / Tinybird grants'
+    include *
+    include
+      traceflow.tinybird.* <-> traceflow.convex.readGrants.*,
+      traceflow.tinybird.* <-> traceflow.convex.readGrants,
+      traceflow.pipesApi.* <-> traceflow.convex.readGrants.*,
+      traceflow.pipesApi.* <-> traceflow.convex.readGrants,
+      traceflow.web.* <-> traceflow.convex.readGrants.*,
+      traceflow.web.* <-> traceflow.convex.readGrants
+    global predicate runtimeOnly
+  }
+
+  view convexBodyAccessRoutes of traceflow.convex.bodyAccess {
+    title 'Convex backend / Body access'
+    include *
+    include
+      traceflow.convexDb.* <-> traceflow.convex.bodyAccess.*,
+      traceflow.convexDb.* <-> traceflow.convex.bodyAccess,
+      traceflow.rawApi.* <-> traceflow.convex.bodyAccess.*,
+      traceflow.rawApi.* <-> traceflow.convex.bodyAccess,
+      traceflow.tinybird.* <-> traceflow.convex.bodyAccess.*,
+      traceflow.tinybird.* <-> traceflow.convex.bodyAccess,
+      traceflow.web.* <-> traceflow.convex.bodyAccess.*,
+      traceflow.web.* <-> traceflow.convex.bodyAccess
+    global predicate runtimeOnly
+  }
+
+  view convexCollectorControlRoutes of traceflow.convex.collectorControl {
+    #gated
+    title 'Convex backend / Collector control'
+    include *
+    include
+      traceflow.desktop.* <-> traceflow.convex.collectorControl.*,
+      traceflow.desktop.* <-> traceflow.convex.collectorControl,
+      traceflow.cli.* <-> traceflow.convex.collectorControl.*,
+      traceflow.cli.* <-> traceflow.convex.collectorControl,
+      traceflow.agentIngest.* <-> traceflow.convex.collectorControl.*,
+      traceflow.agentIngest.* <-> traceflow.convex.collectorControl,
+      traceflow.convexDb.* <-> traceflow.convex.collectorControl.*,
+      traceflow.convexDb.* <-> traceflow.convex.collectorControl
+    global predicate runtimeOnly
+  }
+
+  view convexMcpConnectRoutes of traceflow.convex.mcpConnect {
+    title 'Convex backend / MCP Connect'
+    include *
+    include
+      traceflow.convexDb.* <-> traceflow.convex.mcpConnect.*,
+      traceflow.convexDb.* <-> traceflow.convex.mcpConnect,
+      traceflow.mcp.* <-> traceflow.convex.mcpConnect.*,
+      traceflow.mcp.* <-> traceflow.convex.mcpConnect
+    global predicate runtimeOnly
+  }
+
+  view convexMcpBackendRoutes of traceflow.convex.mcpBackend {
+    title 'Convex backend / MCP backend'
+    include *
+    include
+      traceflow.mcp.* <-> traceflow.convex.mcpBackend.*,
+      traceflow.mcp.* <-> traceflow.convex.mcpBackend
+    global predicate runtimeOnly
+  }
+}

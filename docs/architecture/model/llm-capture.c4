@@ -20,6 +20,48 @@ model {
         summary 'GET /healthz and /openapi.json, POST /v1/traces, ALL /{provider}/*, and the cron handler. Rejects every request when the body encryption key is invalid'
         technology 'Hono OpenAPI'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/index.ts 'Source'
+
+        healthz = route 'GET /healthz' {
+          summary 'Liveness check that returns {"status":"ok"}. Fails like every other route when the body encryption key is invalid'
+          metadata {
+            methods ['GET']
+            path '/healthz'
+          }
+        }
+
+        openapi = route 'GET /openapi.json' {
+          summary 'OpenAPI 3.0 document for the OTLP trace ingestion API'
+          metadata {
+            methods ['GET']
+            path '/openapi.json'
+          }
+        }
+
+        traces = route 'POST /v1/traces' {
+          summary 'OTLP/HTTP trace export in JSON or protobuf, authenticated by X-Trace-Flow-Api-Key'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/otlp/routes.ts 'Route contract'
+          metadata {
+            methods ['POST']
+            path '/v1/traces'
+          }
+        }
+
+        provider = route 'ALL /{provider}/*' {
+          summary 'Every other path: an LLM Request for the Provider named by the first path segment, run through the Pipeline Stages'
+          metadata {
+            methods ['ALL']
+            path '*'
+          }
+        }
+
+        cron = route 'Cron trigger' {
+          summary 'The scheduled handler, every five minutes in every environment'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Schedule'
+          metadata {
+            mountedBy 'Wrangler triggers.crons'
+            schedule ['*/5 * * * *']
+          }
+        }
       }
 
       validateRequest = component 'Request validation' {
@@ -110,13 +152,13 @@ model {
         }
       }
 
-      router -> validateRequest 'runs Provider requests through the Pipeline Stages' {
+      router.provider -> validateRequest 'runs Provider requests through the Pipeline Stages' {
         navigateTo llmRequestCapture
       }
-      router -> otlpIngest 'routes POST /v1/traces' {
+      router.traces -> otlpIngest 'decodes the export' {
         navigateTo importExecution
       }
-      router -[rpc]-> deliverySweep 'runs the sweep on each cron tick' {
+      router.cron -[rpc]-> deliverySweep 'runs the sweep on each cron tick' {
         navigateTo staleDeliveryRecovery
       }
       validateRequest -> ipLimiter 'checks the client IP before authorization' {
@@ -300,23 +342,23 @@ model {
 
   // Capture
 
-  clientApp -> traceflow.proxy.router 'sends LLM Requests with X-Trace-Flow-Api-Key' {
+  clientApp -> traceflow.proxy.router.provider 'sends LLM Requests with X-Trace-Flow-Api-Key' {
     #llm-capture
     technology 'HTTPS /{provider}/*'
     navigateTo llmRequestCapture
   }
-  clientApp -> traceflow.proxy.router 'exports OpenTelemetry traces' {
+  clientApp -> traceflow.proxy.router.traces 'exports OpenTelemetry traces' {
     technology 'OTLP/HTTP POST /v1/traces'
     navigateTo importExecution
   }
-  traceflow.proxy.validateRequest -> traceflow.convex.apiKeys 'authorizes the API Key and its ingest permission' {
+  traceflow.proxy.validateRequest -> traceflow.convex.apiKeys.authorizeApiKey 'authorizes the API Key and its ingest permission' {
     technology 'HTTPS POST /worker/authorize-api-key'
     navigateTo llmRequestCapture
   }
   traceflow.proxy.recordingPolicy -> traceflow.apiKeysKv 'reads the sub:{orgId} subscription snapshot' {
     navigateTo subscriptionChange
   }
-  traceflow.proxy.usageTracker -> traceflow.convex.usage 'syncs usage snapshots from its outbox' {
+  traceflow.proxy.usageTracker -> traceflow.convex.usage.record 'syncs usage snapshots from its outbox' {
     technology 'HTTPS POST /usage/record'
     navigateTo subscriptionChange
   }

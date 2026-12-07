@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { LikeC4 } from 'likec4';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { convexTables, crossGroupReferences } from './convex-schema';
+import { declaredRoutes } from './http-routes';
 import { repoProgram } from './repo-program';
 import {
   filesCreatingTables,
@@ -450,6 +451,48 @@ describe('architecture model', () => {
       ).toEqual(Object.fromEntries(expected));
     },
   );
+
+  it('models every HTTP route the source declares as a route of its container', () => {
+    const containers = linkedPaths(logicalElements()).filter(
+      ({ kind, path }) => containerKinds.has(kind) && workspaceDirectories().includes(path),
+    );
+    const declared = containers.flatMap(({ element, path }) =>
+      declaredRoutes(path).map(({ method, path: route }) => `${element} ${method} ${route}`),
+    );
+
+    const routes = [...model.elements()].filter((element) => element.kind === 'route');
+    const incomplete = routes
+      .filter((route) => !route.getMetadata('mountedBy'))
+      .filter((route) => metadataList(route, 'methods').length === 0 || !route.getMetadata('path'))
+      .map((route) => route.id);
+    const modeled = routes
+      .filter((route) => !route.getMetadata('mountedBy'))
+      .flatMap((route) => {
+        const container = route.id.split('.').slice(0, 2).join('.');
+        const path = route.getMetadata('registeredAs') ?? route.getMetadata('path');
+        return metadataList(route, 'methods').map((method) => `${container} ${method} ${path}`);
+      });
+
+    expect(declared.length, 'The route scan found no routes').toBeGreaterThan(0);
+    expect(incomplete, 'Give each route methods and a path, or mountedBy').toEqual([]);
+    expect(
+      declared.filter((route) => !modeled.includes(route)),
+      'Add a route element for each new route',
+    ).toEqual([]);
+    expect(
+      modeled.filter((route) => !declared.includes(route)),
+      'Remove or correct routes the source no longer declares',
+    ).toEqual([]);
+  });
+
+  it('opens every component that serves routes to a view of its routes', () => {
+    const withoutView = [...model.elements()]
+      .filter((element) => [...element.children()].some((child) => child.kind === 'route'))
+      .filter((element) => !element.defaultView)
+      .map((element) => element.id);
+
+    expect(withoutView, 'Add a view of the component to views/routes.c4').toEqual([]);
+  });
 
   it('links only to repository paths that exist on disk', () => {
     const repoLinks = allLinkedElements().flatMap((element) =>
