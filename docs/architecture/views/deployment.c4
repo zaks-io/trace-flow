@@ -3,6 +3,49 @@
 
 views 'Deployment' {
 
+  dynamic view deployPipeline {
+    title 'Deploy a merge to production'
+    description '''
+      The Deploy workflow runs on every merge to main, after CI passes again on the merged commit.
+      Jobs form a graph: each step starts once the jobs its label names finish, so steps in one
+      parallel box can run together, and a later box does not wait for every earlier step. The
+      Tinybird schema lands before any consumer writes rows in a new shape, Convex deploys before
+      the Workers that call it, and each consumer deploys before the Worker that publishes to it. A
+      failed job skips only the jobs that wait on it; Deployment Status then fails the run, and
+      only a fully successful run syncs the release to Linear. The Specs Worker that serves this
+      map deploys after CI alone. Desktop builds in its own release workflow and the CLI on a
+      manual dispatch. [[view:production]] names what each step deploys. [[view:preview]] deploys
+      the same Workers one at a time in one job, every consumer before its publishers and Web last.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/deploy.yml 'Deploy workflow'
+    link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/preview.yml 'Preview workflow'
+    link https://github.com/zaks-io/trace-flow/blob/main/scripts/ci/preview-workers.mjs 'Preview Worker order'
+    link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/desktop-release.yml 'Desktop release workflow'
+    link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/cli-release.yml 'CLI release workflow'
+    variant sequence
+    order 1
+
+    operator -> github 'merges a pull request to main'
+    github -> traceflow.tinybird 'checks, then deploys the schema, so no consumer writes rows the live workspace would quarantine'
+    par {
+      github -> traceflow.convex 'after the schema, deploys functions that read the new analytics identifiers'
+      github -> traceflow.agentDeliveries 'after the schema, provisions the delivery bucket and snapshot queue, then sets the Agent Consumer secrets'
+    }
+    par {
+      github -> traceflow.web 'after Convex, deploys Web'
+      github -> traceflow.rawApi 'after Convex, deploys the Raw API'
+      github -> traceflow.mcp 'after Convex, deploys the MCP server, which verifies tokens against it'
+      github -> traceflow.proxyConsumer 'after the schema and Convex, deploys the Proxy Consumer'
+      github -> traceflow.agentConsumer 'after its storage and secrets, deploys the Agent Consumer without waiting for Convex'
+    }
+    par {
+      github -> traceflow.pipesApi 'after the Raw API, in the same job, deploys the Pipes API'
+      github -> traceflow.proxy 'after Convex and the Proxy Consumer, deploys the Proxy and checks /healthz'
+      github -> traceflow.tinybird 'after the Agent Consumer, verifies the live agent Tinybird resources'
+    }
+    github -> traceflow.agentIngest 'after Convex, the Agent Consumer and that check, asserts its config binds no dev resources, then deploys Agent Ingest'
+  }
+
   deployment view production {
     title 'Production'
     description '''
@@ -11,7 +54,7 @@ views 'Deployment' {
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/CONTEXT.md 'Endpoint reference'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/provisioned-resources.md 'Provisioned agent analytics resources'
-    order 1
+    order 2
 
     include production.**
     exclude * -> * where kind is imports
@@ -24,7 +67,7 @@ views 'Deployment' {
       their publishers. The workflow verifies the active version and commit SHA for every Worker.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/agents/preview-environment.md 'Preview environment guide'
-    order 2
+    order 3
 
     include preview.**
     exclude * -> * where kind is imports
@@ -35,7 +78,7 @@ views 'Deployment' {
     description 'Everyday development: cloud *-dev Workers, Convex dev and Tinybird dev, with only Web running locally.'
     link https://github.com/zaks-io/trace-flow/blob/main/SETUP.md 'Setup guide'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/provisioned-resources.md 'Provisioned agent analytics resources'
-    order 3
+    order 4
 
     include development.**
     exclude * -> * where kind is imports
@@ -45,7 +88,7 @@ views 'Deployment' {
     title 'Self-contained local stack'
     description 'Disposable stack with mock sign-in. Starting it requires approval.'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/agents/local-environment.md 'Local environment guide'
-    order 4
+    order 5
 
     include local.**
     exclude * -> * where kind is imports

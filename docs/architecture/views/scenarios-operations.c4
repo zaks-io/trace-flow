@@ -1,6 +1,37 @@
-// Operational flows: work that runs without a user request, and organization erasure.
+// Operator work, recovery and work that runs without a user request.
 
 views 'Scenarios' {
+
+  dynamic view adminOperations {
+    title 'Operations / Inspect platform health and manage model prices'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/multi-org-rbac.md 'Admin authorization today and the RBAC proposal'
+    order 1
+    variant sequence
+    operator -> traceflow.web.adminViews 'opens the admin console'
+    alt {
+      when 'platform usage' {
+        traceflow.web.adminViews -> traceflow.convex.adminConsole 'requests the analytics dashboard, explorer or CSV'
+        traceflow.convex.adminConsole -> traceflow.workersAnalytics 'runs Analytics Engine SQL'
+      }
+      when 'subscription health' {
+        traceflow.web.adminViews -> traceflow.convex.adminConsole 'lists organization subscription health'
+        traceflow.convex.adminConsole -> traceflow.convexDb.billingTables 'reads subscription status'
+      }
+      when 'organization deletion' {
+        traceflow.web.adminViews -> traceflow.convex.erasure 'submits confirmed deletion and reads progress'
+        traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'records the lease and each confirmed step' {
+          navigateTo organizationDeletion
+        }
+      }
+      else 'model prices' {
+        operator -> traceflow.web.pricingView 'opens /app/pricing'
+        traceflow.web.pricingView -> traceflow.convex.pricingCatalog 'updates prices or starts an import'
+        traceflow.convex.pricingCatalog -> traceflow.convexDb.pricingTables 'writes the catalog'
+        traceflow.convex.pricingCatalog -> traceflow.convex.kvSync 'publishes prices'
+        traceflow.convex.kvSync -> traceflow.modelPricing 'updates provider and model rates'
+      }
+    }
+  }
 
   dynamic view organizationDeletion {
     title 'Operations / Delete an organization'
@@ -23,6 +54,7 @@ views 'Scenarios' {
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/tinybird.ts 'Tinybird erasure datasources'
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/analystErasure.ts 'Analyst erasure'
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/__tests__/admin.deleteOrgData.test.ts 'Deletion and retry contracts'
+    order 2
     variant sequence
 
     alt {
@@ -73,6 +105,66 @@ views 'Scenarios' {
     traceflow.web.adminViews <- traceflow.convex.erasure 'reports complete, or the failed step awaiting a retry'
   }
 
+  dynamic view deadLetterRecovery {
+    title 'Operations / Review dead-lettered deliveries'
+    description '''
+      Both consumers preserve dead letters in Durable Object storage before acknowledging them.
+      The LLM capture pipeline can replay a dead letter; the agent pipeline can only retire one.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/runbook.md 'Ingestion and snapshot runbook'
+    order 3
+    variant sequence
+
+    alt {
+      when 'LLM capture pipeline' {
+        traceflow.requestDlq -> traceflow.proxyConsumer.queueRouter 'delivers a dead letter'
+        traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher 'preserves the payload as a recovery record'
+        operator -> traceflow.proxyConsumer.recoveryRpc 'listRecovery, then replayDlq'
+        traceflow.proxyConsumer.recoveryRpc -> traceflow.proxyConsumer.batcher 'restages the payload and marks it replayed'
+      }
+      else 'Agent pipeline' {
+        traceflow.agentDlq -> traceflow.agentConsumer.queueRouter 'delivers a dead letter'
+        traceflow.agentConsumer.queueRouter -> traceflow.agentConsumer.deadLetters 'preserves the payload under __dlq__'
+        operator -> traceflow.agentConsumer.recoveryRpc 'listRecovery, then reconcileRecovery retire-dead-letter'
+        traceflow.agentConsumer.recoveryRpc -> traceflow.agentConsumer.deadLetters 'marks the record resolved and keeps the payload'
+      }
+    }
+  }
+
+  dynamic view traceCorrelation {
+    title 'Operations / Follow an LLM Request in Sentry'
+    description '''
+      One Sentry trace ID follows an LLM Request from the caller through the Proxy, the queue and
+      the Proxy Consumer. Automatic propagation reaches only Workers we own. Authenticated Convex
+      endpoints get minimal sentry-trace and traceparent headers with no baggage, and providers and
+      Tinybird get none. A TraceBatcher flush writes rows from many requests, so each write batch
+      links up to 32 producer traces instead of joining one. The usage alarm posts to Convex in a
+      trace of its own. [[view:observability]] shows where telemetry goes.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-correlation-audit.md 'Trace correlation audit'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/sentry-tracing.ts 'Propagation targets and helpers'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/ingress-tracing.ts 'Ingress normalization'
+    variant sequence
+    order 4
+
+    clientApp -> traceflow.proxy.router 'LLM Request, optionally with sentry-trace or traceparent'
+    traceflow.proxy.router -> traceflow.proxy.router 'normalizes the trace headers at Worker entry, before the Sentry request span starts' {
+      notes 'A valid sentry-trace wins over a conflicting traceparent, and a valid traceparent alone supplies the trace ID. When neither is valid, both are dropped and a new trace starts.'
+    }
+    traceflow.proxy.router -> traceflow.proxy.validateRequest 'validates the request in the continued trace'
+    traceflow.proxy.validateRequest -> traceflow.convex.apiKeys 'on a grant cache miss, authorizes the key with minimal trace headers and no baggage'
+    traceflow.proxy.forwarder -> providers.openai 'forwards with trace context stripped'
+    traceflow.proxy.delivery -> traceflow.storage 'the envelope records the trace context'
+    traceflow.proxy.delivery -> traceflow.requestQueue 'the message carries sentry_trace_context'
+    traceflow.requestQueue -> traceflow.proxyConsumer.queueRouter 'delivers a batch'
+    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.queueRouter 'continues each producer trace in one queue.process transaction'
+    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher 'stages spans over traced RPC, keeping each row\'s producer trace'
+    traceflow.proxyConsumer.batcher -> traceflow.proxyConsumer.tinybirdWriter 'flushes in write batches, each in a span linked to up to 32 of its producer traces, counting the rest'
+    traceflow.proxyConsumer.tinybirdWriter -> traceflow.tinybird.spans 'writes without trace headers'
+    traceflow.proxy.usageTracker -> traceflow.convex.usage 'later, in its own alarm trace, posts usage with minimal trace headers'
+  }
+
   view scheduledWork {
     title 'Operations / Scheduled work'
     description '''
@@ -98,6 +190,7 @@ views 'Scenarios' {
     link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Proxy cron trigger'
     link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/wrangler.toml 'Proxy Consumer cron trigger'
 
+    order 5
     include
       traceflow.proxy.deliverySweep,
       traceflow.proxyConsumer.healthMonitor,

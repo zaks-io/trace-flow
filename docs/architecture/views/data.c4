@@ -36,10 +36,21 @@ views 'Data' {
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Convex schema'
     order 2
 
-    include *
-    include traceflow.convex.* -> traceflow.convexDb.*
+    include traceflow.convexDb.*
+    group 'Accounts and billing' {
+      include traceflow.convex.identity, traceflow.convex.apiKeys, traceflow.convex.billing, traceflow.convex.usage
+      include traceflow.convex.waitlist, traceflow.convex.notifications, traceflow.convex.adminConsole, traceflow.convex.erasure
+    }
+    group 'Read access and tools' {
+      include traceflow.convex.readGrants, traceflow.convex.bodyAccess, traceflow.convex.mcpConnect
+      include traceflow.convex.mcpBackend, traceflow.convex.analyst, traceflow.convex.collectorControl
+    }
+    group 'Publishing and schedules' {
+      include traceflow.convex.kvSync, traceflow.convex.pricingCatalog, traceflow.convex.costAlerts
+      include traceflow.convex.traceAlerts, traceflow.convex.snapshotCleanup
+    }
     exclude * -> * where kind is references
-    exclude traceflow.convex
+    exclude traceflow.convex.* -> traceflow.convex.*
     autoLayout LeftRight
   }
 
@@ -57,6 +68,18 @@ views 'Data' {
     autoLayout LeftRight
   }
 
+  view tinybirdComponents of traceflow.tinybird {
+    title 'Tinybird workspace'
+    description 'Datasource groups and pipes, with every container that writes or reads them. Open a group for its datasources.'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/tinybird.md 'Tinybird integration spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
+    order 4
+
+    include *
+    global predicate runtimeOnly
+  }
   view messageSchemas of traceflow {
     title 'Queues, objects and keys'
     description '''
@@ -88,7 +111,7 @@ views 'Data' {
     link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/billing.ts 'Subscription snapshot schema'
     link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/collector-auth.ts 'Collector Credential record'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
-    order 4
+    order 5
 
     include requestQueue, requestDlq, agentQueue, agentDlq, snapshotQueue
     include storage, agentDeliveries, apiKeysKv, modelPricing, collectorCreds
@@ -107,7 +130,7 @@ views 'Data' {
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
-    order 5
+    order 6
 
     clientApp -> traceflow.proxy 'LLM Request and the streamed response'
     traceflow.proxy -> traceflow.workersAnalytics 'request datapoint: latency, tokens and bytes'
@@ -147,7 +170,7 @@ views 'Data' {
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/README.md 'Agent Conversation Analytics guide'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
-    order 6
+    order 7
 
     codingAgents -> traceflow.desktop 'transcript files, parsed locally'
     traceflow.desktop -> traceflow.collectorState 'cursors and quarantined units'

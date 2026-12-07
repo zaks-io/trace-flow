@@ -14,10 +14,9 @@ model {
   traceflow = system 'Trace Flow' {
     summary 'Model API and coding-agent observability on Cloudflare Workers'
     description '''
-      Explore [[view:systemLayers|all layers]] or one: the [[view:clientLayer]], [[view:applicationLayer]]
-      and [[view:dataLayer]]. Start a user journey at [[view:webComponents|Web]], inspect
-      [[view:messageSchemas|message schemas]] and [[view:convexReferences|schema references]], check
-      [[view:scheduledWork|scheduled work]], or find a Worker in [[view:production|production]].
+      Open [[view:containers|all containers]] or one product path: [[view:llmCapturePath]],
+      [[view:agentAnalyticsPath]] or [[view:readPath]]. See where data lives in [[view:dataStores]],
+      check [[view:scheduledWork|scheduled work]], or find a Worker in [[view:production|production]].
     '''
     link https://github.com/zaks-io/trace-flow 'Repository'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md 'System architecture spec'
@@ -111,8 +110,11 @@ model {
     }
   }
 
-  operator -> github 'merges to main and dispatches previews'
+  operator -> github 'merges to main and dispatches previews' {
+    navigateTo deployPipeline
+  }
   github -> traceflow 'deploys Workers, Web, Convex and Tinybird on merge to main' {
     technology 'GitHub Actions'
+    navigateTo deployPipeline
   }
 }

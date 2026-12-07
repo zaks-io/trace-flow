@@ -14,10 +14,10 @@ views 'Decisions and specs' {
       | [ADR 0001 · Cloudflare Workers](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0001-cloudflare-workers.md) | [[traceflow.proxy]] | [[view:index]] |
       | [ADR 0002 · Original direct-query design](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0002-jwt-tinybird-auth.md) | [[traceflow.convex.readGrants]] | [[view:readPath]], [[view:dashboardQuery]] |
       | [ADR 0003 · Resource naming](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0003-naming-conventions.md) | [[traceflow]] |   |
-      | [ADR 0004 · Next.js and OpenNext](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0004-nextjs-opennext-frontend.md) | [[traceflow.web]] | [[view:clientLayer]] |
+      | [ADR 0004 · Next.js and OpenNext](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0004-nextjs-opennext-frontend.md) | [[traceflow.web]] | [[view:webComponents]] |
       | [ADR 0005 · GenAI span attributes](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0005-otel-semantic-conventions.md) | [[traceflow.proxyConsumer.spanBuilder]] | [[view:spanHandoff]] |
       | [ADR 0006 · KV caching rationale](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0006-proxy-kv-caching.md) | [[traceflow.proxy.recordingPolicy]] | [[view:controlPlane]], [[view:subscriptionChange]], [[view:llmRequestCapture]] |
-      | [ADR 0007 · Asynchronous capture](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md) | [[traceflow.proxyConsumer]], [[traceflow.requestQueue]] | [[view:llmCapturePath]], [[view:applicationLayer]], [[view:spanHandoff]], [[view:staleDeliveryRecovery]] |
+      | [ADR 0007 · Asynchronous capture](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md) | [[traceflow.proxyConsumer]], [[traceflow.requestQueue]] | [[view:llmCapturePath]], [[view:containers]], [[view:spanHandoff]], [[view:staleDeliveryRecovery]] |
       | [ADR 0008 · R2 body storage](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md) | [[traceflow.storage]], [[traceflow.rawApi]] | [[view:llmCapturePath]], [[view:dataStores]], [[view:llmRequestCapture]], [[view:bodyRetrieval]] |
       | [ADR 0009 · Tinybird analytics](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0009-tinybird-analytics.md) | [[traceflow.tinybird]] | [[view:readPath]], [[view:dataStores]] |
       | [ADR 0010 · Dashboard design](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0010-ui-redesign.md) | [[traceflow.web]] |   |
@@ -25,12 +25,12 @@ views 'Decisions and specs' {
       | [ADR 0012 · Agent conversation analytics](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0012-agent-conversation-analytics.md) | [[traceflow.desktop]], [[traceflow.agentIngest]] | [[view:agentAnalyticsPath]], [[view:agentUpload]] |
       | [ADR 0013 · R2 storage caps](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0013-r2-storage-caps.md) | [[traceflow.storage]], [[traceflow.proxy.recordingPolicy]] | [[view:dataStores]], [[view:llmRequestCapture]] |
       | [ADR 0014 · Storage quotas (superseded)](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0014-storage-quotas.md) | [[traceflow.proxy.recordingPolicy]] |   |
-      | [ADR 0015 · Desktop Collector](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0015-trace-flow-desktop-collector.md) | [[traceflow.desktop]] | [[view:clientLayer]], [[view:collectorSignIn]], [[view:cliSync]] |
+      | [ADR 0015 · Desktop Collector](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0015-trace-flow-desktop-collector.md) | [[traceflow.desktop]] | [[view:desktopComponents]], [[view:collectorSignIn]], [[view:cliSync]] |
       | [ADR 0016 · Provider usage tracking (proposal)](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md) | [[traceflow.desktop]] |   |
       | [ADR 0017 · Otto extraction reference](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0017-otto-extraction-reference.md) | [[traceflow.packages.collectorParser]] |   |
       | [ADR 0018 · Project claim attribution design](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0018-project-claim-attribution.md) | [[traceflow.tinybird.agentFacts]] | [[view:agentUpload]] |
       | [ADR 0019 · Derived signal read models](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md) | [[traceflow.tinybird.agentSnapshots]] | [[view:tinybirdComponents]], [[view:agentSnapshotPublish]], [[view:exploreAgentSessions]] |
-      | [ADR 0020 · Read-side secret boundaries](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md) | [[traceflow.convex.readGrants]], [[traceflow.convex.bodyAccess]], [[traceflow.rawApi]], [[traceflow.pipesApi]] | [[view:readPath]], [[view:applicationLayer]], [[view:dashboardQuery]], [[view:bodyRetrieval]] |
+      | [ADR 0020 · Read-side secret boundaries](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md) | [[traceflow.convex.readGrants]], [[traceflow.convex.bodyAccess]], [[traceflow.rawApi]], [[traceflow.pipesApi]] | [[view:readPath]], [[view:dashboardQuery]], [[view:bodyRetrieval]] |
       | [ADR 0021 · Statistical methods catalog](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0021-agent-analytics-statistical-methods.md) | [[traceflow.web.agentViews]] | [[view:exploreAgentSessions]] |
       | [ADR 0022 · Convex runtime (October decision update)](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0022-trace-flow-analyst-convex-runtime.md) | [[traceflow.convex.analyst]] | [[view:analystQuestion]] |
       | [ADR 0023 · Page context references](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0023-analyst-page-context-references.md) | [[traceflow.web.analystSidebar]] | [[view:analystQuestion]] |
@@ -59,16 +59,16 @@ views 'Decisions and specs' {
       | Spec | Describes | Views |
       | --- | --- | --- |
       | [Spec index](https://github.com/zaks-io/trace-flow/blob/main/specs/README.md) | [[traceflow]] |   |
-      | [Data model spec](https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md) | [[traceflow.tinybird]] | [[view:tinybirdComponents]], [[view:dataStores]], [[view:convexData]], [[view:convexReferences]], [[view:llmDataLineage]], [[view:dataLayer]] |
-      | [System architecture spec](https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md) | [[traceflow]] | [[view:index]], [[view:containers]], [[view:systemLayers]] |
-      | [Worker architecture spec](https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/workers.md) | [[traceflow.proxy]] | [[view:index]], [[view:containers]], [[view:systemLayers]], [[view:applicationLayer]] |
+      | [Data model spec](https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md) | [[traceflow.tinybird]] | [[view:tinybirdComponents]], [[view:dataStores]], [[view:convexData]], [[view:convexReferences]], [[view:llmDataLineage]] |
+      | [System architecture spec](https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md) | [[traceflow]] | [[view:index]], [[view:containers]] |
+      | [Worker architecture spec](https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/workers.md) | [[traceflow.proxy]] | [[view:index]], [[view:containers]] |
       | [Consumer Worker spec](https://github.com/zaks-io/trace-flow/blob/main/specs/components/agent-consumer.md) | [[traceflow.agentConsumer]] | [[view:agentSnapshotPublish]] |
       | [Ingest Worker spec](https://github.com/zaks-io/trace-flow/blob/main/specs/components/agent-ingest.md) | [[traceflow.agentIngest]] | [[view:agentUpload]] |
       | [Earlier body-read design](https://github.com/zaks-io/trace-flow/blob/main/specs/components/api.md) | [[traceflow.rawApi]] | [[view:bodyRetrieval]] |
       | [Proxy Consumer spec](https://github.com/zaks-io/trace-flow/blob/main/specs/components/consumer.md) | [[traceflow.proxyConsumer]] | [[view:llmCapturePath]], [[view:spanHandoff]] |
-      | [Convex backend spec](https://github.com/zaks-io/trace-flow/blob/main/specs/components/convex.md) | [[traceflow.convex]] | [[view:controlPlane]], [[view:applicationLayer]] |
+      | [Convex backend spec](https://github.com/zaks-io/trace-flow/blob/main/specs/components/convex.md) | [[traceflow.convex]] | [[view:controlPlane]], [[view:convexComponents]] |
       | [Proxy spec](https://github.com/zaks-io/trace-flow/blob/main/specs/components/proxy.md) | [[traceflow.proxy]] | [[view:llmCapturePath]], [[view:llmRequestCapture]] |
-      | [Web spec](https://github.com/zaks-io/trace-flow/blob/main/specs/components/web.md) | [[traceflow.web]] | [[view:clientLayer]] |
+      | [Web spec](https://github.com/zaks-io/trace-flow/blob/main/specs/components/web.md) | [[traceflow.web]] | [[view:webComponents]] |
       | [Statistical query engine (proposal)](https://github.com/zaks-io/trace-flow/blob/main/specs/features/agent-analytics-query-engine.md) | [[traceflow.web.agentViews]] | [[view:exploreAgentSessions]] |
       | [Invitations and self-serve signup](https://github.com/zaks-io/trace-flow/blob/main/specs/features/invite-system.md) | [[traceflow.convex.identity]] | [[view:firstTrace]], [[view:inviteJourney]] |
       | [Separate usage page (proposal)](https://github.com/zaks-io/trace-flow/blob/main/specs/features/llm-usage-reporting.md) | [[traceflow.web.usageViews]] | [[view:exploreUsage]] |
@@ -80,7 +80,7 @@ views 'Decisions and specs' {
       | [Provider integration spec](https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/providers.md) | [[providers]] | [[view:providerDetail]], [[view:llmRequestCapture]] |
       | [Tinybird integration spec](https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/tinybird.md) | [[traceflow.tinybird]] | [[view:tinybirdComponents]], [[view:dashboardQuery]] |
       | [Earlier API key sanitization design](https://github.com/zaks-io/trace-flow/blob/main/specs/security/api-key-sanitization.md) | [[traceflow.convex.readGrants]] | [[view:dashboardQuery]] |
-      | [Encryption at rest](https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md) | [[traceflow.storage]] | [[view:dataStores]], [[view:messageSchemas]], [[view:llmDataLineage]], [[view:dataLayer]], [[view:llmRequestCapture]], [[view:bodyRetrieval]] |
+      | [Encryption at rest](https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md) | [[traceflow.storage]] | [[view:dataStores]], [[view:messageSchemas]], [[view:llmDataLineage]], [[view:llmRequestCapture]], [[view:bodyRetrieval]] |
       | [Provider token semantics](https://github.com/zaks-io/trace-flow/blob/main/specs/providers/token-semantics.md) | [[traceflow.proxyConsumer.spanBuilder]] | [[view:spanHandoff]] |
       | [Historical cost audit](https://github.com/zaks-io/trace-flow/blob/main/specs/costs/blind-spots.md) | [[traceflow]] |   |
       | [Cloudflare pricing reference](https://github.com/zaks-io/trace-flow/blob/main/specs/costs/cloudflare-pricing.md) | [[traceflow.proxy]] |   |
