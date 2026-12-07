@@ -1,18 +1,18 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
-import { isSource, repoRoot } from './source-scan';
+import { appRouterRoutes, hasExport } from './app-router-routes';
+import { honoRoutes, type ImportedPath } from './hono-routes';
+import { isSource, repoRoot, workspaceDirectories } from './source-scan';
 
 // Reads the HTTP routes each app and the Convex backend declare, for the route coverage rule.
-// A route's path is the literal it registers, or the constant's name when it registers one.
 
 export interface DeclaredRoute {
   method: string;
   path: string;
 }
 
-const honoMethods = new Set(['get', 'post', 'put', 'patch', 'delete', 'all']);
-const httpMethods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 const skippedDirectories = new Set([
   'node_modules',
   '_generated',
@@ -21,94 +21,6 @@ const skippedDirectories = new Set([
   '.open-next',
   '.wrangler',
 ]);
-
-const isHonoConstructor = (node: ts.Expression | undefined): boolean =>
-  !!node &&
-  ts.isNewExpression(node) &&
-  ts.isIdentifier(node.expression) &&
-  ['Hono', 'OpenAPIHono'].includes(node.expression.text);
-
-const isHonoType = (type: ts.TypeNode | undefined): boolean =>
-  !!type &&
-  ts.isTypeReferenceNode(type) &&
-  ts.isIdentifier(type.typeName) &&
-  ['Hono', 'OpenAPIHono', 'HonoWithConvex'].includes(type.typeName.text);
-
-/** Routes registered on a Hono app the file creates or receives as a parameter. */
-export function honoRoutes(code: string, fileName = 'source.ts'): DeclaredRoute[] {
-  const source = ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest);
-  const apps = new Set<string>();
-  const findApps = (node: ts.Node): void => {
-    if (
-      (ts.isVariableDeclaration(node) || ts.isParameter(node)) &&
-      ts.isIdentifier(node.name) &&
-      (isHonoConstructor(node.initializer) || isHonoType(node.type))
-    ) {
-      apps.add(node.name.text);
-    }
-    ts.forEachChild(node, findApps);
-  };
-  findApps(source);
-
-  const routes: DeclaredRoute[] = [];
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      ts.isIdentifier(node.expression.expression) &&
-      apps.has(node.expression.expression.text)
-    ) {
-      const call = node.expression.name.text;
-      const [target] = node.arguments;
-      // OpenAPIHono.doc serves the generated document on GET.
-      const method = call === 'doc' ? 'GET' : honoMethods.has(call) ? call.toUpperCase() : null;
-      if (method && target && (ts.isStringLiteralLike(target) || ts.isIdentifier(target))) {
-        routes.push({ method, path: target.text });
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return routes;
-}
-
-const hasExport = (node: ts.Node): boolean =>
-  ts.canHaveModifiers(node) &&
-  !!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
-
-/** HTTP methods a Next.js route handler exports, by declaration or re-export. */
-export function routeHandlerMethods(code: string, fileName = 'route.ts'): string[] {
-  const source = ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest);
-  const names = source.statements.flatMap((statement): string[] => {
-    if (ts.isFunctionDeclaration(statement) && hasExport(statement) && statement.name) {
-      return [statement.name.text];
-    }
-    if (ts.isVariableStatement(statement) && hasExport(statement)) {
-      return statement.declarationList.declarations.flatMap((declaration) =>
-        ts.isIdentifier(declaration.name) ? [declaration.name.text] : [],
-      );
-    }
-    if (
-      ts.isExportDeclaration(statement) &&
-      statement.exportClause &&
-      ts.isNamedExports(statement.exportClause)
-    ) {
-      return statement.exportClause.elements.map((element) => element.name.text);
-    }
-    return [];
-  });
-  return names.filter((name) => httpMethods.has(name));
-}
-
-/** The URL path of a Next.js App Router file, without route groups. */
-export function appRouterPath(file: string): string {
-  const segments = file
-    .split('/')
-    .slice(0, -1)
-    .filter((segment) => !/^\(.+\)$/.test(segment));
-  return `/${segments.join('/')}`;
-}
-
 function sourceFilesUnder(dir: string): string[] {
   const root = join(repoRoot, dir);
   const walk = (path: string): string[] =>
@@ -120,24 +32,89 @@ function sourceFilesUnder(dir: string): string[] {
   return existsSync(root) ? walk(root) : [];
 }
 
+function workspaceEntry(specifier: string): string | undefined {
+  const [, name, subpath] = /^(@[^/]+\/[^/]+|[^/]+)(\/.+)?$/.exec(specifier) ?? [];
+  for (const dir of workspaceDirectories()) {
+    const manifest = join(repoRoot, dir, 'package.json');
+    if (!existsSync(manifest)) continue;
+    const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as {
+      name?: string;
+      exports?: Record<string, unknown>;
+    };
+    const target = pkg.name === name ? pkg.exports?.[`.${subpath ?? ''}`] : undefined;
+    if (typeof target === 'string') return resolve(repoRoot, dir, target);
+  }
+  return undefined;
+}
+
+function moduleFile(fromFile: string, specifier: string): string {
+  const base = specifier.startsWith('.') ? resolve(dirname(fromFile), specifier) : undefined;
+  const file = base
+    ? [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find(
+        (candidate) => existsSync(candidate) && statSync(candidate).isFile(),
+      )
+    : workspaceEntry(specifier);
+  if (!file) throw new Error(`${fromFile}: cannot resolve ${specifier}`);
+  return file;
+}
+
+// The file that declares an export, following re-exports, so only that module is imported.
+function declaringFile(file: string, name: string): string | undefined {
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest);
+  for (const statement of source.statements) {
+    if (
+      ts.isVariableStatement(statement) &&
+      hasExport(statement) &&
+      statement.declarationList.declarations.some(
+        (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name,
+      )
+    ) {
+      return file;
+    }
+    if (!ts.isExportDeclaration(statement)) continue;
+    const from =
+      statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)
+        ? moduleFile(file, statement.moduleSpecifier.text)
+        : undefined;
+    if (!statement.exportClause && from) {
+      const found = declaringFile(from, name);
+      if (found) return found;
+    } else if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+      const element = statement.exportClause.elements.find((item) => item.name.text === name);
+      if (element)
+        return from ? declaringFile(from, (element.propertyName ?? element.name).text) : file;
+    }
+  }
+  return undefined;
+}
+
+async function importedValue(fromFile: string, { name, from }: ImportedPath): Promise<string> {
+  const file = declaringFile(moduleFile(fromFile, from), name);
+  const value: unknown = file && (await import(pathToFileURL(file).href))[name];
+  if (typeof value !== 'string')
+    throw new Error(`${fromFile}: ${name} from ${from} is not a string`);
+  return value;
+}
+
 /** Every route a workspace directory declares through Hono or the Next.js App Router. */
-export function declaredRoutes(dir: string): DeclaredRoute[] {
-  const files = sourceFilesUnder(dir).filter(isSource);
-  const read = (file: string) => readFileSync(join(repoRoot, dir, file), 'utf8');
-  const hono = files.flatMap((file) => honoRoutes(read(file), file));
-  const appDir = 'src/app/';
-  const next = files
-    .filter((file) => file.startsWith(appDir))
-    .flatMap((file) => {
-      const name = file.slice(appDir.length);
-      if (/(^|\/)page\.tsx?$/.test(name)) return [{ method: 'GET', path: appRouterPath(name) }];
-      if (/(^|\/)route\.tsx?$/.test(name)) {
-        return routeHandlerMethods(read(file), file).map((method) => ({
+export async function declaredRoutes(dir: string): Promise<DeclaredRoute[]> {
+  const all = sourceFilesUnder(dir);
+  const files = all.filter(isSource);
+  const absolute = (file: string) => join(repoRoot, dir, file);
+  const read = (file: string) => readFileSync(absolute(file), 'utf8');
+  const hono = await Promise.all(
+    files
+      .filter((file) => read(file).includes('Hono'))
+      .flatMap((file) =>
+        honoRoutes(read(file), `${dir}/${file}`).map(async ({ method, path }) => ({
           method,
-          path: appRouterPath(name),
-        }));
-      }
-      return [];
-    });
+          path: typeof path === 'string' ? path : await importedValue(absolute(file), path),
+        })),
+      ),
+  );
+  const appDir = 'src/app/';
+  const next = all
+    .filter((file) => file.startsWith(appDir) && !/(__tests__|\.test\.tsx?$)/.test(file))
+    .flatMap((file) => appRouterRoutes(file.slice(appDir.length), () => read(file)));
   return [...hono, ...next];
 }

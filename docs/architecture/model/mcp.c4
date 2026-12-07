@@ -30,7 +30,6 @@ model {
           metadata {
             methods ['GET']
             path '/.well-known/oauth-protected-resource'
-            registeredAs 'PROTECTED_RESOURCE_METADATA_PATH'
           }
         }
 
@@ -39,7 +38,6 @@ model {
           metadata {
             methods ['GET']
             path '/mcp/server-card'
-            registeredAs 'SERVER_CARD_PATH'
           }
         }
 
@@ -48,7 +46,6 @@ model {
           metadata {
             methods ['GET']
             path '/.well-known/oauth-authorization-server'
-            registeredAs 'OAUTH_METADATA_PATH'
           }
         }
 
@@ -183,6 +180,27 @@ model {
     technology 'MCP Streamable HTTP, OAuth 2.1 with PKCE'
     navigateTo mcpToolCall
   }
+  mcpClient -> traceflow.mcp.routes.mcpStream 'opens the server event stream' {
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.mcp.routes.mcpEnd 'ends the session' {
+    navigateTo mcpToolCall
+  }
+  // Clients that treat the MCP origin as the authorization server use the facade routes instead
+  // of calling MCP Connect directly.
+  mcpClient -> traceflow.mcp.routes.oauthMetadata 'reads authorization-server metadata from the MCP origin' {
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.mcp.routes.register 'registers a client through the MCP origin' {
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.mcp.routes.authorize 'starts authorization through the MCP origin' {
+    technology 'Browser'
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.mcp.routes.token 'exchanges the code through the MCP origin' {
+    navigateTo mcpToolCall
+  }
   mcpClient -> traceflow.convex.mcpConnect.discovery 'reads authorization-server metadata' {
     navigateTo mcpToolCall
   }
@@ -231,4 +249,12 @@ model {
   }
   traceflow.mcp -> sentry 'reports errors'
   traceflow.mcp -> axiom 'ships logs and traces'
+
+  github -> traceflow.mcp.routes.healthz 'checks health after preview deploys' {
+    technology 'curl in GitHub Actions'
+  }
+  github -> traceflow.mcp.routes.oauthMetadata 'checks the issuer after preview deploys' {
+    technology 'curl in GitHub Actions'
+  }
+  mcpClient -> traceflow.mcp.routes.serverCard 'reads the server card before connecting'
 }

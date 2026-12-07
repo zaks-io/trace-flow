@@ -630,4 +630,8 @@ model {
   downloads = external 'downloads.zaks.sh' {
     summary 'Static R2-backed site that serves Desktop installers and the signed latest.json update manifest'
   }
+
+  github -> traceflow.agentIngest.routes.healthz 'checks health after preview deploys' {
+    technology 'curl in GitHub Actions'
+  }
 }

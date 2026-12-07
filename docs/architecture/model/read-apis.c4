@@ -173,4 +173,11 @@ model {
   traceflow.rawApi -> axiom 'ships structured logs'
   traceflow.pipesApi -> sentry 'reports errors and traces'
   traceflow.pipesApi -> axiom 'ships structured logs'
+
+  github -> traceflow.rawApi.router.healthz 'checks health after preview deploys' {
+    technology 'curl in GitHub Actions'
+  }
+  github -> traceflow.pipesApi.router.healthz 'checks health after preview deploys' {
+    technology 'curl in GitHub Actions'
+  }
 }

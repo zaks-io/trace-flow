@@ -194,7 +194,6 @@ model {
           metadata {
             methods ['GET']
             path '/.well-known/jwks.json'
-            registeredAs 'JWKS_PATH'
           }
         }
 
@@ -249,7 +248,7 @@ model {
         }
 
         context = route 'POST /mcp-backend/context' {
-          summary 'Returns the user, organizations and accessible API Keys for a tool call'
+          summary 'Returns whether the account is enabled, its retention and agent visibility days, and metadata for the API Keys it can read, for a tool call'
           metadata {
             methods ['POST']
             path '/mcp-backend/context'

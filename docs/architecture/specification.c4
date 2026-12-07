@@ -123,9 +123,8 @@ specification {
 
   // One route or trigger a component serves, titled with its methods and path, so the component
   // opens to its routes. Metadata methods and path match the Hono registration or Next.js file,
-  // and the coverage test checks them both ways; registeredAs names the constant when the source
-  // registers the path through one. Routes a library or platform mounts, such as Auth0 SDK routes
-  // and cron triggers, set mountedBy and are not checked against source.
+  // and the coverage test checks them both ways. Routes a library or platform mounts, such as
+  // Auth0 SDK routes and cron triggers, set mountedBy and are not checked against source.
   element route {
     notation 'Route or trigger'
     style {

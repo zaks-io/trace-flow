@@ -19,7 +19,7 @@ model {
         technology 'Cloudflare Worker'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/worker-entry.ts 'Source'
 
-        healthz = route 'GET /healthz' {
+        healthz = route 'GET|HEAD /healthz' {
           summary 'Liveness check the Worker answers before OpenNext. The route handler serves the same response under next dev'
           link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/healthz/route.ts 'Source'
           metadata {
@@ -54,6 +54,15 @@ model {
           }
         }
 
+        sitemap = route 'GET /sitemap.xml' {
+          summary 'Sitemap of the public pages and docs, from the Next.js sitemap metadata route'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/sitemap.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/sitemap.xml'
+          }
+        }
+
         robotsTxt = route 'GET /robots.txt' {
           summary 'Crawler rules for the public site'
           link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/robots.txt/route.ts 'Source'
@@ -73,7 +82,7 @@ model {
         }
 
         protectedResource = route 'GET /.well-known/oauth-protected-resource' {
-          summary 'Protected-resource metadata for the production MCP endpoint'
+          summary 'Redirects with 307 to the MCP Worker\'s protected-resource metadata, so clients that start from the site find the MCP authorization server'
           link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/.well-known/oauth-protected-resource/route.ts 'Source'
           metadata {
             methods ['GET']
@@ -120,6 +129,7 @@ model {
 
       authGate = component 'Auth gate' {
         summary 'Middleware that sets security headers and requires an Auth0 session with a usable ID token for /app routes'
+        description '''The Auth0 SDK also mounts MFA, passwordless and passkey endpoints under /auth. Nothing in the app calls them, so they are not modeled.'''
         technology 'Next.js middleware, Auth0 Next.js SDK'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/middleware.ts 'Source'
 
@@ -151,6 +161,33 @@ model {
           }
         }
 
+        profile = route 'GET /auth/profile' {
+          summary 'Returns the signed-in user\'s profile from the session cookie. Nothing in the app calls it'
+          metadata {
+            methods ['GET']
+            path '/auth/profile'
+            mountedBy 'Auth0 Next.js SDK middleware'
+          }
+        }
+
+        accessToken = route 'GET /auth/access-token' {
+          summary 'Returns the session\'s Auth0 access token, refreshing it when expired. Nothing in the app calls it; the Convex client uses /api/token'
+          metadata {
+            methods ['GET']
+            path '/auth/access-token'
+            mountedBy 'Auth0 Next.js SDK middleware'
+          }
+        }
+
+        backchannelLogout = route 'POST /auth/backchannel-logout' {
+          summary 'Answers 500, because sessions live in cookies without the session store back-channel logout needs'
+          metadata {
+            methods ['POST']
+            path '/auth/backchannel-logout'
+            mountedBy 'Auth0 Next.js SDK middleware'
+          }
+        }
+
         authError = route 'GET /auth/error' {
           summary 'Static page shown when sign-in still fails after clearing cookies'
           link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/auth/error/page.tsx 'Source'
@@ -173,6 +210,15 @@ model {
           metadata {
             methods ['GET']
             path '/'
+          }
+        }
+
+        ogImage = route 'GET /opengraph-image.png' {
+          summary 'Preview image that link unfurls show for the site'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/opengraph-image.png 'Source'
+          metadata {
+            methods ['GET']
+            path '/opengraph-image.png'
           }
         }
 
@@ -442,7 +488,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts '/api/token'
 
         apiToken = route 'GET /api/token' {
-          summary 'Returns a fresh Auth0 ID token for the Convex client, refreshing it when it expires within 60 seconds. Rate-limited per client IP'
+          summary 'Returns the session\'s Auth0 ID token for the Convex client. With forceRefresh=1 and the token expiring within 60 seconds, it runs the refresh-token grant first. Same-origin only and rate-limited per client IP'
           link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts 'Source'
           metadata {
             methods ['GET']
@@ -494,15 +540,28 @@ model {
       usageViews -> convexClient 'loads session context and accessible keys' {
         navigateTo firstTrace
       }
-      traceViews -> pipeClient 'queries trace pipes' {
+      traceViews.traces -> pipeClient 'queries trace pipes' {
         navigateTo dashboardQuery
       }
-      traceViews -> bodyClient 'loads request and response bodies' {
+      traceViews.trace -> pipeClient 'queries the trace\'s spans' {
+        navigateTo dashboardQuery
+      }
+      traceViews.requests -> pipeClient 'queries LLM Requests' {
+        navigateTo dashboardQuery
+      }
+      traceViews.trace -> bodyClient 'loads a span\'s request and response bodies' {
         navigateTo bodyRetrieval
       }
-      usageViews -> pipeClient 'queries usage pipes' {
+      traceViews.requests -> bodyClient 'loads a request\'s bodies' {
+        navigateTo bodyRetrieval
+      }
+      usageViews.overview -> pipeClient 'queries usage pipes' {
         navigateTo exploreUsage
       }
+      usageViews.operations -> pipeClient 'queries operation pipes' {
+        navigateTo exploreUsage
+      }
+      authGate.login -> authGate.authError 'falls back when sign-in fails after clearing cookies'
       agentViews -> pipeClient 'queries agent pipes' {
         navigateTo exploreAgentSessions
       }
@@ -548,6 +607,12 @@ model {
   traceflow.web.authGate.logout -> auth0 'ends the Auth0 session' {
     technology 'OIDC logout'
     navigateTo webSession
+  }
+  traceflow.web.authGate.accessToken -> auth0 'refreshes an expired access token' {
+    technology 'OIDC refresh-token grant'
+  }
+  traceflow.web.agentDiscovery.protectedResource -> traceflow.mcp.routes.protectedResource 'redirects to the MCP Worker\'s metadata' {
+    technology 'HTTP 307'
   }
   traceflow.web.convexClient.apiToken -> auth0 'refreshes the ID token with the refresh-token grant' {
     technology 'OIDC over HTTPS'
@@ -596,7 +661,10 @@ model {
   user -> traceflow.web.feedback 'opens the feedback dialog' {
     navigateTo sendFeedback
   }
-  traceflow.web.adminViews -> traceflow.convex.adminConsole 'reads platform analytics and subscription health' {
+  traceflow.web.adminViews.admin -> traceflow.convex.adminConsole 'reads platform stats and subscription health' {
+    navigateTo adminOperations
+  }
+  traceflow.web.adminViews.analytics -> traceflow.convex.adminConsole 'runs platform analytics queries' {
     navigateTo adminOperations
   }
   traceflow.web.adminViews.invites -> traceflow.convex.waitlist 'lists waitlist entries and sends invitations' {
@@ -660,4 +728,24 @@ model {
       icon tech:cloudflare
     }
   }
+
+  github -> traceflow.web.workerEntry.healthz 'checks health after preview deploys' {
+    technology 'curl in GitHub Actions'
+  }
+  webAgent -> traceflow.web.agentDiscovery.llmsTxt 'reads the site index'
+  webAgent -> traceflow.web.agentDiscovery.authMd 'reads how to authenticate'
+  webAgent -> traceflow.web.agentDiscovery.sitemap 'crawls the sitemap'
+  webAgent -> traceflow.web.agentDiscovery.robotsTxt 'reads crawler rules'
+  webAgent -> traceflow.web.agentDiscovery.apiCatalog 'discovers the APIs'
+  webAgent -> traceflow.web.agentDiscovery.aiCatalog 'discovers the MCP server and skills'
+  webAgent -> traceflow.web.agentDiscovery.serverCard 'reads the MCP server card'
+  webAgent -> traceflow.web.agentDiscovery.skillsIndex 'lists agent skills'
+  webAgent -> traceflow.web.agentDiscovery.skill 'reads an agent skill'
+  webAgent -> traceflow.web.agentDiscovery.protectedResource 'discovers the MCP authorization server'
+  webAgent -> traceflow.web.publicSite.ogImage 'fetches the link preview image'
+  user -> traceflow.web.publicSite.docs 'reads the docs'
+  user -> traceflow.web.publicSite.docsPage 'reads a docs page'
+  user -> traceflow.web.publicSite.privacy 'reads the privacy policy'
+  user -> traceflow.web.publicSite.security 'reads the security overview'
+  user -> traceflow.web.publicSite.terms 'reads the terms'
 }

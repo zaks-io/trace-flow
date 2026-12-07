@@ -87,7 +87,7 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 | `deployment/environments.c4`  | Worker names, routes, queues, buckets and Convex and Tinybird deployments                                                                       |
 | `views/`                      | System context, layers, containers, components, routes, data and lineage, code, journeys, scenarios, operations, limits, deployments, decisions |
 | `test/model-coverage.test.ts` | Rules that tie the model to the repository                                                                                                      |
-| `test/http-routes.ts`         | Reads the routes each Hono app, Convex HTTP router and Next.js App Router declares                                                              |
+| `test/http-routes.ts`         | Reads the routes each Hono app, Convex HTTP router and Next.js App Router declares, through `hono-routes.ts` and `app-router-routes.ts`         |
 
 ## Conventions
 
@@ -119,9 +119,10 @@ otherwise enables its AI layout features and installs an adapter package wheneve
   Next.js page introduces a distinct user journey.
 - Each HTTP route is a `route` inside the component that serves it, titled with its method and
   path, with `methods` and `path` metadata. A Hono registration, a Convex HTTP route, a Next.js
-  page and each method a route handler exports all count. Set `registeredAs` when the source
-  registers the path through a constant, and `mountedBy` instead of matching source for routes a
-  library or platform mounts, such as Auth0 SDK routes and the Proxy cron trigger. Draw each
+  page or metadata file and each method a route handler exports all count; a path registered
+  through a constant is checked against the constant's value. Set `mountedBy` instead of matching
+  source for routes a library or platform mounts, such as Auth0 SDK routes and the Proxy cron
+  trigger. Draw each
   caller to the route it calls and each route to the component it hands off to, and give the
   component a view in `views/routes.c4` so selecting it opens its routes.
 - Use the same element IDs across views. Use Markdown descriptions for clickable references such as

@@ -456,4 +456,9 @@ model {
   traceflow.proxy -> axiom 'ships structured logs'
   traceflow.proxyConsumer -> sentry 'reports errors and traces'
   traceflow.proxyConsumer -> axiom 'ships structured logs'
+
+  github -> traceflow.proxy.router.healthz 'checks health after preview and production deploys' {
+    technology 'curl in GitHub Actions'
+  }
+  webAgent -> traceflow.proxy.router.openapi 'reads the OpenAPI description the API catalog lists'
 }
