@@ -206,6 +206,32 @@ model {
         summary 'GET /healthz, POST /v1/ingest and POST /internal/organization-erasure'
         technology 'Workers fetch handler'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/index.ts 'Source'
+
+        healthz = route 'GET /healthz' {
+          summary 'Liveness check that returns {"status":"ok"}'
+          metadata {
+            methods ['GET']
+            path '/healthz'
+          }
+        }
+
+        ingest = route 'POST /v1/ingest' {
+          summary 'Collector uploads: a gzip JSON fact envelope authenticated by X-Trace-Flow-Collector-Secret'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Handler'
+          metadata {
+            methods ['POST']
+            path '/v1/ingest'
+          }
+        }
+
+        erasure = route 'POST /internal/organization-erasure' {
+          summary 'Convex-only organization erasure, authenticated with a shared secret'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/organization-erasure.ts 'Handler'
+          metadata {
+            methods ['POST']
+            path '/internal/organization-erasure'
+          }
+        }
       }
 
       credentialGate = component 'Credential and rate gate' {
@@ -265,7 +291,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/organization-erasure.ts 'Source'
       }
 
-      routes -> credentialGate 'authenticates uploads' {
+      routes.ingest -> credentialGate 'authenticates uploads' {
         navigateTo agentUpload
       }
       credentialGate -> agentIngestLimiter 'checks the organization once per upload' {
@@ -286,7 +312,7 @@ model {
       ownership -> stager 'passes owned sessions' {
         navigateTo agentUpload
       }
-      routes -> erasureRoute 'handles internal erasure' {
+      routes.erasure -> erasureRoute 'validates and runs the erasure' {
         navigateTo organizationDeletion
       }
     }
@@ -462,22 +488,30 @@ model {
     navigateTo cliSync
   }
 
-  traceflow.desktop.engine -> traceflow.agentIngest.routes 'uploads redacted fact envelopes' {
+  traceflow.desktop.engine -> traceflow.agentIngest.routes.ingest 'uploads redacted fact envelopes' {
     #agent-analytics
     technology 'HTTPS POST /v1/ingest, gzip JSON, X-Trace-Flow-Collector-Secret'
     navigateTo agentUpload
   }
-  traceflow.cli.watch -> traceflow.agentIngest.routes 'uploads redacted fact envelopes' {
+  traceflow.cli.watch -> traceflow.agentIngest.routes.ingest 'uploads redacted fact envelopes' {
     #agent-analytics
     technology 'HTTPS POST /v1/ingest, gzip JSON, X-Trace-Flow-Collector-Secret'
     navigateTo agentUpload
   }
-  traceflow.desktop.connector -> traceflow.convex.collectorControl 'signs in with PKCE and redeems a one-time code' {
-    technology 'Browser to /collector/authorize, HTTPS POST /collector/token'
+  traceflow.desktop.connector -> traceflow.convex.collectorControl.authorize 'opens browser sign-in with a PKCE challenge' {
+    technology 'Browser, loopback redirect'
     navigateTo collectorSignIn
   }
-  traceflow.cli.commandRouter -> traceflow.convex.collectorControl 'signs in with PKCE and redeems a one-time code' {
-    technology 'Browser or out-of-band code, HTTPS POST /collector/token'
+  traceflow.desktop.connector -> traceflow.convex.collectorControl.token 'redeems the one-time code with the verifier' {
+    technology 'HTTPS POST, form-encoded'
+    navigateTo collectorSignIn
+  }
+  traceflow.cli.commandRouter -> traceflow.convex.collectorControl.authorize 'opens browser sign-in with a PKCE challenge' {
+    technology 'Browser, loopback or out-of-band redirect'
+    navigateTo cliSync
+  }
+  traceflow.cli.commandRouter -> traceflow.convex.collectorControl.token 'redeems the one-time code with the verifier' {
+    technology 'HTTPS POST, form-encoded'
     navigateTo cliSync
   }
   traceflow.desktop.updater -> downloads 'downloads signed updates from latest.json' {
@@ -490,7 +524,7 @@ model {
   traceflow.desktop.commands -> traceflow.collectorState 'deletes connection.json on disconnect' {
     navigateTo desktopTray
   }
-  traceflow.desktop.tray -> traceflow.web.workerEntry 'opens /app/agents in the browser' {
+  traceflow.desktop.tray -> traceflow.web.agentViews.agents 'opens the dashboard in the browser' {
     technology 'OS URL handler'
     navigateTo desktopTray
   }
@@ -501,18 +535,18 @@ model {
     technology 'Cloudflare KV REST API'
     navigateTo collectorSignIn
   }
-  traceflow.convex.collectorControl -> auth0 'authenticates the user through /mcp/callback' {
+  traceflow.convex.collectorControl.authorize -> auth0 'sends the user to sign in after consent, returning through /mcp/callback' {
     technology 'OIDC'
     navigateTo collectorSignIn
   }
   traceflow.agentIngest.credentialGate -> traceflow.collectorCreds 'looks up the credential hash' {
     navigateTo agentUpload
   }
-  traceflow.agentIngest.policy -> traceflow.convex.collectorControl 'fetches the compatibility policy' {
+  traceflow.agentIngest.policy -> traceflow.convex.collectorControl.compatibilityPolicy 'fetches the compatibility policy' {
     technology 'HTTPS GET /agent-ingest/compatibility-policy, shared secret'
     navigateTo agentUpload
   }
-  traceflow.agentIngest.ownership -> traceflow.convex.collectorControl 'claims Agent Session ownership' {
+  traceflow.agentIngest.ownership -> traceflow.convex.collectorControl.claimSessions 'claims Agent Session ownership' {
     technology 'HTTPS POST /agent-ingest/claim-sessions, shared secret'
     navigateTo agentUpload
   }
@@ -537,7 +571,7 @@ model {
     technology 'Service binding AGENT_CONSUMER'
     navigateTo organizationDeletion
   }
-  traceflow.convex.erasure -> traceflow.agentIngest.erasureRoute 'requests organization erasure' {
+  traceflow.convex.erasure -> traceflow.agentIngest.routes.erasure 'requests organization erasure' {
     technology 'HTTPS POST /internal/organization-erasure, shared secret'
     navigateTo organizationDeletion
   }
@@ -595,5 +629,9 @@ model {
 
   downloads = external 'downloads.zaks.sh' {
     summary 'Static R2-backed site that serves Desktop installers and the signed latest.json update manifest'
+  }
+
+  github -> traceflow.agentIngest.routes.healthz 'checks health after preview deploys' {
+    technology 'curl in GitHub Actions'
   }
 }

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { LikeC4 } from 'likec4';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { convexTables, crossGroupReferences } from './convex-schema';
+import { declaredRoutes } from './http-routes';
 import { repoProgram } from './repo-program';
 import {
   filesCreatingTables,
@@ -450,6 +451,64 @@ describe('architecture model', () => {
       ).toEqual(Object.fromEntries(expected));
     },
   );
+
+  it('models every HTTP route the source declares as a route of its container', async () => {
+    const containers = linkedPaths(logicalElements()).filter(
+      ({ kind, path }) => containerKinds.has(kind) && workspaceDirectories().includes(path),
+    );
+    const declared = (
+      await Promise.all(
+        containers.map(async ({ element, path }) =>
+          (await declaredRoutes(path)).map(
+            ({ method, path: route }) => `${element} ${method} ${route}`,
+          ),
+        ),
+      )
+    ).flat();
+
+    const routes = [...model.elements()].filter((element) => element.kind === 'route');
+    const incomplete = routes
+      .filter((route) => metadataList(route, 'schedule').length === 0)
+      .filter((route) => metadataList(route, 'methods').length === 0 || !route.getMetadata('path'))
+      .map((route) => route.id);
+    const modeled = routes
+      .filter((route) => !route.getMetadata('mountedBy'))
+      .flatMap((route) => {
+        const container = route.id.split('.').slice(0, 2).join('.');
+        const path = route.getMetadata('path');
+        return metadataList(route, 'methods').map((method) => `${container} ${method} ${path}`);
+      });
+
+    expect(declared.length, 'The route scan found no routes').toBeGreaterThan(0);
+    expect(incomplete, 'Give each route methods and a path, or a trigger a schedule').toEqual([]);
+    // Each occurrence counts, so a route modeled twice or registered twice fails too.
+    const missingFrom = (from: string[], remove: string[]) => {
+      const left = [...remove];
+      return from.filter((route) => {
+        const index = left.indexOf(route);
+        if (index !== -1) left.splice(index, 1);
+        return index === -1;
+      });
+    };
+    expect(missingFrom(declared, modeled), 'Add a route element for each new route').toEqual([]);
+    expect(
+      missingFrom(modeled, declared),
+      'Remove duplicates and routes the source no longer declares',
+    ).toEqual([]);
+  });
+
+  it('opens every component that serves routes to a view that shows each route', () => {
+    const missing = [...model.elements()].flatMap((element) => {
+      const routes = [...element.children()].filter((child) => child.kind === 'route');
+      if (routes.length === 0) return [];
+      const shown = new Set(
+        [...(element.defaultView?.nodes() ?? [])].flatMap((node) => node.element?.id ?? []),
+      );
+      return routes.filter((route) => !shown.has(route.id)).map((route) => route.id);
+    });
+
+    expect(missing, "Show each route in its component's view in views/routes.c4").toEqual([]);
+  });
 
   it('links only to repository paths that exist on disk', () => {
     const repoLinks = allLinkedElements().flatMap((element) =>

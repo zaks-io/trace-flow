@@ -18,23 +18,184 @@ model {
         summary 'Wraps the OpenNext handler with Sentry and Axiom logging, CSP protection and Markdown negotiation for public pages'
         technology 'Cloudflare Worker'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/worker-entry.ts 'Source'
+
+        healthz = route 'GET|HEAD /healthz' {
+          summary 'Liveness check the Worker answers before OpenNext. The route handler serves the same response under next dev'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/healthz/route.ts 'Source'
+          metadata {
+            methods ['GET', 'HEAD']
+            path '/healthz'
+          }
+        }
       }
 
       agentDiscovery = component 'Agent discovery' {
         summary 'Machine-readable entry points for AI agents: /llms.txt, /auth.md, the API catalog, AI catalog, agent skills, MCP server card and OAuth protected-resource metadata. The homepage advertises them in Link headers'
         description '''See [[view:publicMarkdown]].'''
         technology 'Next.js route handlers'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/llms.txt/route.ts '/llms.txt'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/auth.md/route.ts '/auth.md'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/.well-known '/.well-known'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/homepage-discovery.ts 'Homepage Link headers'
+
+        llmsTxt = route 'GET /llms.txt' {
+          summary 'Plain-text index of the site and docs for language models'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/llms.txt/route.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/llms.txt'
+          }
+        }
+
+        authMd = route 'GET /auth.md' {
+          summary 'How agents sign in and authenticate to the API and the MCP server'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/auth.md/route.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/auth.md'
+          }
+        }
+
+        sitemap = route 'GET /sitemap.xml' {
+          summary 'Sitemap of the public pages and docs, from the Next.js sitemap metadata route'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/sitemap.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/sitemap.xml'
+          }
+        }
+
+        robotsTxt = route 'GET /robots.txt' {
+          summary 'Crawler rules for the public site'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/robots.txt/route.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/robots.txt'
+          }
+        }
+
+        apiCatalog = route 'GET /.well-known/api-catalog' {
+          summary 'RFC 9727 linkset of the public APIs and their descriptions'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/.well-known/api-catalog/route.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/.well-known/api-catalog'
+          }
+        }
+
+        protectedResource = route 'GET /.well-known/oauth-protected-resource' {
+          summary 'Redirects with 307 to the MCP Worker\'s protected-resource metadata, so clients that start from the site find the MCP authorization server'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/.well-known/oauth-protected-resource/route.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/.well-known/oauth-protected-resource'
+          }
+        }
+
+        aiCatalog = route 'GET /.well-known/ai-catalog.json' {
+          summary 'AI catalog that lists the MCP server and agent skills'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/.well-known/ai-catalog.json/route.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/.well-known/ai-catalog.json'
+          }
+        }
+
+        serverCard = route 'GET /.well-known/mcp/server-card.json' {
+          summary 'MCP server card that always names the production endpoint'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/.well-known/mcp/server-card.json/route.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/.well-known/mcp/server-card.json'
+          }
+        }
+
+        skillsIndex = route 'GET /.well-known/agent-skills/index.json' {
+          summary 'Index of the published agent skills'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/.well-known/agent-skills/index.json/route.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/.well-known/agent-skills/index.json'
+          }
+        }
+
+        skill = route 'GET /.well-known/agent-skills/[skill]/SKILL.md' {
+          summary 'One agent skill as Markdown'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/.well-known/agent-skills/%5Bskill%5D/SKILL.md/route.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/.well-known/agent-skills/[skill]/SKILL.md'
+          }
+        }
       }
 
       authGate = component 'Auth gate' {
         summary 'Middleware that sets security headers and requires an Auth0 session with a usable ID token for /app routes'
+        description '''The Auth0 SDK also mounts MFA, passwordless and passkey endpoints under /auth. Nothing in the app calls them, so they are not modeled.'''
         technology 'Next.js middleware, Auth0 Next.js SDK'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/middleware.ts 'Source'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/auth/error/page.tsx '/auth/error'
+
+        login = route 'GET /auth/login' {
+          summary 'Starts Auth0 sign-in with the returnTo path. The middleware retries once with cleared cookies, then sends the user to /auth/error'
+          metadata {
+            methods ['GET']
+            path '/auth/login'
+            mountedBy 'Auth0 Next.js SDK middleware'
+          }
+        }
+
+        callback = route 'GET /auth/callback' {
+          summary 'Exchanges the authorization code, sets the rolling session cookie and returns to a same-origin path'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/lib/auth-callback.ts 'Callback handler'
+          metadata {
+            methods ['GET']
+            path '/auth/callback'
+            mountedBy 'Auth0 Next.js SDK middleware'
+          }
+        }
+
+        logout = route 'GET /auth/logout' {
+          summary 'Ends the Auth0 session and clears cookies and browser storage'
+          metadata {
+            methods ['GET']
+            path '/auth/logout'
+            mountedBy 'Auth0 Next.js SDK middleware'
+          }
+        }
+
+        profile = route 'GET /auth/profile' {
+          summary 'Returns the signed-in user\'s profile from the session cookie. Nothing in the app calls it'
+          metadata {
+            methods ['GET']
+            path '/auth/profile'
+            mountedBy 'Auth0 Next.js SDK middleware'
+          }
+        }
+
+        accessToken = route 'GET /auth/access-token' {
+          summary 'Returns the session\'s Auth0 access token, refreshing it when expired. Nothing in the app calls it; the Convex client uses /api/token'
+          metadata {
+            methods ['GET']
+            path '/auth/access-token'
+            mountedBy 'Auth0 Next.js SDK middleware'
+          }
+        }
+
+        backchannelLogout = route 'POST /auth/backchannel-logout' {
+          summary 'Answers 500, because sessions live in cookies without the session store back-channel logout needs'
+          metadata {
+            methods ['POST']
+            path '/auth/backchannel-logout'
+            mountedBy 'Auth0 Next.js SDK middleware'
+          }
+        }
+
+        authError = route 'GET /auth/error' {
+          summary 'Static page shown when sign-in still fails after clearing cookies'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/auth/error/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/auth/error'
+          }
+        }
       }
 
       publicSite = component 'Public site and docs' {
@@ -42,14 +203,87 @@ model {
         description '''See [[view:inviteJourney]], [[view:firstTrace]].'''
         technology 'Next.js App Router'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/(public) 'Source'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(public)/page.tsx '/'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(public)/invite/%5Btoken%5D/page.tsx '/invite/[token]'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(public)/waitlist/confirm/%5Btoken%5D/page.tsx '/waitlist/confirm/[token]'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/docs/page.tsx '/docs'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/docs/%5Bslug%5D/page.tsx '/docs/[slug]'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(legal)/privacy/page.tsx '/privacy'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(legal)/security/page.tsx '/security'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(legal)/terms/page.tsx '/terms'
+
+        home = route 'GET /' {
+          summary 'Marketing home and waitlist signup. Signed-in users are redirected to /app'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(public)/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/'
+          }
+        }
+
+        ogImage = route 'GET /opengraph-image.png' {
+          summary 'Preview image that link unfurls show for the site'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/opengraph-image.png 'Source'
+          metadata {
+            methods ['GET']
+            path '/opengraph-image.png'
+          }
+        }
+
+        invite = route 'GET /invite/[token]' {
+          summary 'Checks an invitation token and starts sign-up'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(public)/invite/%5Btoken%5D/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/invite/[token]'
+          }
+        }
+
+        waitlistConfirm = route 'GET /waitlist/confirm/[token]' {
+          summary 'Confirms a waitlist email address'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(public)/waitlist/confirm/%5Btoken%5D/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/waitlist/confirm/[token]'
+          }
+        }
+
+        docs = route 'GET /docs' {
+          summary 'Documentation index'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/docs/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/docs'
+          }
+        }
+
+        docsPage = route 'GET /docs/[slug]' {
+          summary 'One documentation page'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/docs/%5Bslug%5D/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/docs/[slug]'
+          }
+        }
+
+        privacy = route 'GET /privacy' {
+          summary 'Privacy policy'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(legal)/privacy/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/privacy'
+          }
+        }
+
+        security = route 'GET /security' {
+          summary 'Security overview'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(legal)/security/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/security'
+          }
+        }
+
+        terms = route 'GET /terms' {
+          summary 'Terms of service'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/(legal)/terms/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/terms'
+          }
+        }
       }
 
       traceViews = component 'Traces and requests' {
@@ -58,9 +292,33 @@ model {
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/traces 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/bugs/cache-hit-rate-fix.md 'Cache hit rate display'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/traces/page.tsx '/app/traces'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/trace/%5BtraceId%5D/page.tsx '/app/trace/[traceId]'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/requests/page.tsx '/app/requests'
+
+        traces = route 'GET /app/traces' {
+          summary 'Trace list with filters and alert highlighting'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/traces/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/traces'
+          }
+        }
+
+        trace = route 'GET /app/trace/[traceId]' {
+          summary 'One trace as a span tree with request detail and bodies'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/trace/%5BtraceId%5D/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/trace/[traceId]'
+          }
+        }
+
+        requests = route 'GET /app/requests' {
+          summary 'LLM Request list'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/requests/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/requests'
+          }
+        }
       }
 
       usageViews = component 'Usage and operations dashboards' {
@@ -70,8 +328,24 @@ model {
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/operations 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/llm-usage-reporting.md 'Separate usage page (proposal)'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/signup-onboarding.md 'Earlier user-level onboarding design'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/page.tsx '/app'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/operations/page.tsx '/app/operations'
+
+        overview = route 'GET /app' {
+          summary 'First-request onboarding, then cost and token overview'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app'
+          }
+        }
+
+        operations = route 'GET /app/operations' {
+          summary 'Cost and token analytics by operation'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/operations/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/operations'
+          }
+        }
       }
 
       agentViews = component 'Agent analytics dashboard' {
@@ -83,7 +357,15 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/agent-analytics-query-engine.md 'Statistical query engine (proposal)'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0021-agent-analytics-statistical-methods.md 'ADR 0021 · Statistical methods catalog'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/signal-catalog.md 'Signal definitions'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/agents/page.tsx '/app/agents'
+
+        agents = route 'GET /app/agents' {
+          summary 'Agent Session usage, cost, tools, files and signals'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/agents/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/agents'
+          }
+        }
       }
 
       settingsViews = component 'Settings and alerts' {
@@ -91,9 +373,33 @@ model {
         description '''See [[view:manageKeys]], [[view:configureAlerts]], [[view:billingCheckout]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/api-keys 'Source'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/api-keys/page.tsx '/app/api-keys'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/settings/billing/page.tsx '/app/settings/billing'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/alerts/page.tsx '/app/alerts'
+
+        apiKeys = route 'GET /app/api-keys' {
+          summary 'Creates, edits and removes Proxy API Keys'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/api-keys/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/api-keys'
+          }
+        }
+
+        alerts = route 'GET /app/alerts' {
+          summary 'Trace highlighting rules and cost alert monitors'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/alerts/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/alerts'
+          }
+        }
+
+        billing = route 'GET /app/settings/billing' {
+          summary 'Plan, usage, checkout and the billing portal'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/settings/billing/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/settings/billing'
+          }
+        }
       }
 
       adminViews = component 'Admin console' {
@@ -101,9 +407,33 @@ model {
         description '''See [[view:adminOperations]], [[view:inviteJourney]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/admin 'Source'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/admin/page.tsx '/app/admin'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/admin/analytics/page.tsx '/app/admin/analytics'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/admin/invites/page.tsx '/app/admin/invites'
+
+        admin = route 'GET /app/admin' {
+          summary 'Users, organizations and subscription health'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/admin/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/admin'
+          }
+        }
+
+        analytics = route 'GET /app/admin/analytics' {
+          summary 'Platform analytics'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/admin/analytics/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/admin/analytics'
+          }
+        }
+
+        invites = route 'GET /app/admin/invites' {
+          summary 'Waitlist and invitations'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/admin/invites/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/admin/invites'
+          }
+        }
       }
 
       pricingView = component 'Model pricing' {
@@ -111,14 +441,30 @@ model {
         description '''See [[view:adminOperations]].'''
         technology 'React, Convex React'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/components/billing/Pricing.tsx 'Pricing actions'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/pricing/page.tsx '/app/pricing'
+
+        pricing = route 'GET /app/pricing' {
+          summary 'Model price catalog with administrator edits'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/pricing/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/pricing'
+          }
+        }
       }
 
       inviteView = component 'Accept invitation' {
         summary 'Validates the invite against the signed-in email and initializes the account before redirecting to /app'
         description '''See [[view:inviteJourney]].'''
         technology 'Next.js App Router, Convex React'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/invite/%5Btoken%5D/page.tsx '/app/invite/[token]'
+
+        acceptInvite = route 'GET /app/invite/[token]' {
+          summary 'Accepts the invitation for the signed-in email'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/invite/%5Btoken%5D/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/invite/[token]'
+          }
+        }
       }
 
       feedback = component 'Feedback dialog' {
@@ -145,6 +491,15 @@ model {
         technology 'Convex React, Next.js route handler'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/hooks/useConvexAuthSession.ts 'Auth hook'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts '/api/token'
+
+        apiToken = route 'GET /api/token' {
+          summary 'Returns the session\'s Auth0 ID token for the Convex client. With forceRefresh=1 and the token expiring within 60 seconds, it runs the refresh-token grant first. Same-origin only and rate-limited per client IP'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts 'Source'
+          metadata {
+            methods ['GET']
+            path '/api/token'
+          }
+        }
       }
 
       tokenRefreshLimiter = rateLimiter 'TOKEN_REFRESH_LIMITER' {
@@ -181,21 +536,37 @@ model {
       authGate -> adminViews 'serves admin routes'
       authGate -> inviteView 'serves the authenticated invitation'
       authGate -> pricingView 'serves the pricing catalog'
-      publicSite -> authGate 'starts signup or continues an invitation' {
+      publicSite.home -> authGate.login 'starts signup' {
         navigateTo firstTrace
+      }
+      publicSite.invite -> authGate.login 'continues an invitation' {
+        navigateTo inviteJourney
       }
       usageViews -> convexClient 'loads session context and accessible keys' {
         navigateTo firstTrace
       }
-      traceViews -> pipeClient 'queries trace pipes' {
+      traceViews.traces -> pipeClient 'queries trace pipes' {
         navigateTo dashboardQuery
       }
-      traceViews -> bodyClient 'loads request and response bodies' {
+      traceViews.trace -> pipeClient 'queries the trace\'s spans' {
+        navigateTo dashboardQuery
+      }
+      traceViews.requests -> pipeClient 'queries LLM Requests' {
+        navigateTo dashboardQuery
+      }
+      traceViews.trace -> bodyClient 'loads a span\'s request and response bodies' {
         navigateTo bodyRetrieval
       }
-      usageViews -> pipeClient 'queries usage pipes' {
+      traceViews.requests -> bodyClient 'loads a request\'s bodies' {
+        navigateTo bodyRetrieval
+      }
+      usageViews.overview -> pipeClient 'queries usage pipes' {
         navigateTo exploreUsage
       }
+      usageViews.operations -> pipeClient 'queries operation pipes' {
+        navigateTo exploreUsage
+      }
+      authGate.login -> authGate.authError 'falls back when sign-in fails after clearing cookies'
       agentViews -> pipeClient 'queries agent pipes' {
         navigateTo exploreAgentSessions
       }
@@ -211,7 +582,7 @@ model {
       analystSidebar -> convexClient 'sends messages and streams replies' {
         navigateTo analystQuestion
       }
-      convexClient -> tokenRefreshLimiter 'checks the client IP on each /api/token request' {
+      convexClient.apiToken -> tokenRefreshLimiter 'checks the client IP' {
         navigateTo webSession
       }
       pipeClient -> convexClient 'requests read grants' {
@@ -226,11 +597,29 @@ model {
   user -> traceflow.web.workerEntry 'uses the dashboard and docs' {
     technology 'HTTPS, browser'
   }
-  traceflow.web.authGate -> auth0 'signs users in and refreshes sessions' {
+  traceflow.web.authGate -> auth0 'refreshes the session on /app requests' {
     technology 'OIDC'
     navigateTo webSession
   }
-  traceflow.web.convexClient -> auth0 'refreshes the ID token with the refresh-token grant' {
+  traceflow.web.authGate.login -> auth0 'redirects to Universal Login' {
+    technology 'OIDC authorization code'
+    navigateTo webSession
+  }
+  traceflow.web.authGate.callback -> auth0 'exchanges the authorization code for tokens' {
+    technology 'OIDC'
+    navigateTo webSession
+  }
+  traceflow.web.authGate.logout -> auth0 'ends the Auth0 session' {
+    technology 'OIDC logout'
+    navigateTo webSession
+  }
+  traceflow.web.authGate.accessToken -> auth0 'refreshes an expired access token' {
+    technology 'OIDC refresh-token grant'
+  }
+  traceflow.web.agentDiscovery.protectedResource -> traceflow.mcp.routes.protectedResource 'redirects to the MCP Worker\'s metadata' {
+    technology 'HTTP 307'
+  }
+  traceflow.web.convexClient.apiToken -> auth0 'refreshes the ID token with the refresh-token grant' {
     technology 'OIDC over HTTPS'
     navigateTo webSession
   }
@@ -238,63 +627,69 @@ model {
     technology 'Convex client over WebSocket and HTTPS'
   }
   operator -> traceflow.web.adminViews 'uses the platform admin console'
-  traceflow.web.publicSite -> traceflow.convex.waitlist 'submits and confirms a waitlist entry' {
+  traceflow.web.publicSite.home -> traceflow.convex.waitlist 'submits a waitlist entry' {
     navigateTo inviteJourney
   }
-  traceflow.web.publicSite -> traceflow.convex.identity 'checks an invitation token' {
+  traceflow.web.publicSite.waitlistConfirm -> traceflow.convex.waitlist 'confirms a waitlist entry' {
     navigateTo inviteJourney
   }
-  traceflow.web.inviteView -> traceflow.convex.identity 'accepts the invitation and initializes membership' {
+  traceflow.web.publicSite.invite -> traceflow.convex.identity 'checks an invitation token' {
+    navigateTo inviteJourney
+  }
+  traceflow.web.inviteView.acceptInvite -> traceflow.convex.identity 'accepts the invitation and initializes membership' {
     navigateTo inviteJourney
   }
   traceflow.web.convexClient -> traceflow.convex.identity 'initializes the signed-in account' {
     navigateTo firstTrace
   }
-  traceflow.web.usageViews -> traceflow.convex.apiKeys 'creates a default key when needed' {
+  traceflow.web.usageViews.overview -> traceflow.convex.apiKeys 'creates a default key when needed' {
     navigateTo firstTrace
   }
-  traceflow.web.usageViews -> traceflow.convex.identity 'marks onboarding complete after the first visible trace' {
+  traceflow.web.usageViews.overview -> traceflow.convex.identity 'marks onboarding complete after the first visible trace' {
     navigateTo firstTrace
   }
-  traceflow.web.settingsViews -> traceflow.convex.apiKeys 'creates, edits and removes Proxy API Keys' {
+  traceflow.web.settingsViews.apiKeys -> traceflow.convex.apiKeys 'creates, edits and removes Proxy API Keys' {
     navigateTo manageKeys
   }
-  traceflow.web.settingsViews -> traceflow.convex.traceAlerts 'configures trace highlighting rules' {
+  traceflow.web.settingsViews.alerts -> traceflow.convex.traceAlerts 'configures trace highlighting rules' {
     navigateTo configureAlerts
   }
   traceflow.web.traceViews -> traceflow.convex.traceAlerts 'loads rules to evaluate against visible requests' {
     navigateTo configureAlerts
   }
-  traceflow.web.settingsViews -> traceflow.convex.costAlerts 'configures monitors and channels and reads delivery history' {
+  traceflow.web.settingsViews.alerts -> traceflow.convex.costAlerts 'configures monitors and channels and reads delivery history' {
     navigateTo configureAlerts
   }
   traceflow.web.feedback -> traceflow.convex.waitlist 'submits feedback'
   user -> traceflow.web.feedback 'opens the feedback dialog'
-  traceflow.web.adminViews -> traceflow.convex.adminConsole 'reads platform analytics and subscription health' {
+  traceflow.web.adminViews.admin -> traceflow.convex.adminConsole 'reads platform stats and subscription health' {
     navigateTo adminOperations
   }
-  traceflow.web.adminViews -> traceflow.convex.waitlist 'lists waitlist entries and sends invitations' {
+  traceflow.web.adminViews.analytics -> traceflow.convex.adminConsole 'runs platform analytics queries' {
+    navigateTo adminOperations
+  }
+  traceflow.web.adminViews.invites -> traceflow.convex.waitlist 'lists waitlist entries and sends invitations' {
     navigateTo inviteJourney
   }
-  traceflow.web.adminViews -> traceflow.convex.identity 'creates or revokes invitations' {
+  traceflow.web.adminViews.invites -> traceflow.convex.identity 'creates or revokes invitations' {
     navigateTo inviteJourney
   }
-  traceflow.web.adminViews -> traceflow.convex.erasure 'starts organization deletion and queries progress' {
+  traceflow.web.adminViews.admin -> traceflow.convex.erasure 'starts organization deletion and queries progress' {
     navigateTo organizationDeletion
   }
-  traceflow.web.adminViews -> traceflow.convex.pricingCatalog 'imports model prices' {
+  traceflow.web.adminViews.admin -> traceflow.convex.pricingCatalog 'imports model prices' {
     navigateTo adminOperations
   }
-  traceflow.web.pricingView -> traceflow.convex.pricingCatalog 'reads the catalog and runs authorized pricing changes' {
+  traceflow.web.pricingView.pricing -> traceflow.convex.pricingCatalog 'reads the catalog and runs authorized pricing changes' {
     navigateTo adminOperations
   }
   traceflow.web.analystSidebar -> traceflow.convex.analyst 'asks the Analyst' {
     navigateTo analystQuestion
   }
-  traceflow.web.settingsViews -> stripe 'redirects the browser to the checkout or portal session URL' {
+  traceflow.web.settingsViews.billing -> stripe 'redirects the browser to the checkout or portal session URL' {
     navigateTo billingCheckout
   }
-  traceflow.web.settingsViews -> traceflow.convex.billing 'opens Stripe checkout and billing portal' {
+  traceflow.web.settingsViews.billing -> traceflow.convex.billing 'opens Stripe checkout and billing portal' {
     navigateTo billingCheckout
   }
   traceflow.web.pipeClient -> traceflow.convex.readGrants 'obtains a scoped Pipes grant' {
@@ -303,12 +698,12 @@ model {
   traceflow.web.bodyClient -> traceflow.convex.bodyAccess 'obtains a Body Access Token' {
     navigateTo bodyRetrieval
   }
-  traceflow.web.pipeClient -> traceflow.pipesApi.router 'runs Tinybird Pipe queries with the grant' {
+  traceflow.web.pipeClient -> traceflow.pipesApi.router.pipes 'runs Tinybird Pipe queries with the grant' {
     #read-path
     technology 'HTTPS GET /v0/pipes/*'
     navigateTo dashboardQuery
   }
-  traceflow.web.bodyClient -> traceflow.rawApi.router 'fetches a Body Object' {
+  traceflow.web.bodyClient -> traceflow.rawApi.router.bodies 'fetches a Body Object' {
     #read-path
     technology 'HTTPS GET /bodies/:requestId'
     navigateTo bodyRetrieval
@@ -334,4 +729,24 @@ model {
       icon tech:cloudflare
     }
   }
+
+  github -> traceflow.web.workerEntry.healthz 'checks health after preview deploys' {
+    technology 'curl in GitHub Actions'
+  }
+  webAgent -> traceflow.web.agentDiscovery.llmsTxt 'reads the site index'
+  webAgent -> traceflow.web.agentDiscovery.authMd 'reads how to authenticate'
+  webAgent -> traceflow.web.agentDiscovery.sitemap 'crawls the sitemap'
+  webAgent -> traceflow.web.agentDiscovery.robotsTxt 'reads crawler rules'
+  webAgent -> traceflow.web.agentDiscovery.apiCatalog 'discovers the APIs'
+  webAgent -> traceflow.web.agentDiscovery.aiCatalog 'discovers the MCP server and skills'
+  webAgent -> traceflow.web.agentDiscovery.serverCard 'reads the MCP server card'
+  webAgent -> traceflow.web.agentDiscovery.skillsIndex 'lists agent skills'
+  webAgent -> traceflow.web.agentDiscovery.skill 'reads an agent skill'
+  webAgent -> traceflow.web.agentDiscovery.protectedResource 'discovers the MCP authorization server'
+  webAgent -> traceflow.web.publicSite.ogImage 'fetches the link preview image'
+  user -> traceflow.web.publicSite.docs 'reads the docs'
+  user -> traceflow.web.publicSite.docsPage 'reads a docs page'
+  user -> traceflow.web.publicSite.privacy 'reads the privacy policy'
+  user -> traceflow.web.publicSite.security 'reads the security overview'
+  user -> traceflow.web.publicSite.terms 'reads the terms'
 }

@@ -13,7 +13,9 @@ views 'Scenarios' {
     order 1
     variant sequence
     user -> traceflow.web.publicSite 'selects Start free'
-    traceflow.web.publicSite -> traceflow.web.authGate 'opens /auth/login with the signup hint'
+    traceflow.web.publicSite -> traceflow.web.authGate 'opens /auth/login with the signup hint' {
+      navigateTo webSession
+    }
     traceflow.web.authGate -> auth0 'starts sign-in'
     traceflow.web.convexClient -> traceflow.convex.identity 'initializeUser'
     traceflow.convex.identity -> traceflow.convexDb.identityTables 'creates the user, personal organization and membership for a new self-serve account'
@@ -65,7 +67,9 @@ views 'Scenarios' {
     traceflow.convex.notifications -> resend 'delivers the invitation link'
     user -> traceflow.web.publicSite 'opens /invite/[token]'
     traceflow.web.publicSite -> traceflow.convex.identity 'looks up status and expiry'
-    traceflow.web.publicSite -> traceflow.web.authGate 'continues with Auth0'
+    traceflow.web.publicSite -> traceflow.web.authGate 'continues with Auth0' {
+      navigateTo webSession
+    }
     traceflow.web.inviteView -> traceflow.convex.identity 'accepts with the matching verified email and initializes the account'
     traceflow.convex.identity -> traceflow.convexDb.identityTables 'records acceptance and reconciles membership'
   }

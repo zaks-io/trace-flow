@@ -18,6 +18,22 @@ model {
         summary 'GET /healthz and GET /bodies/:requestId with a GET-only browser CORS policy; everything else is a JSON 404. Rate-limits body reads by token subject after the access recheck'
         technology 'Hono'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/api/src/index.ts 'Source'
+
+        healthz = route 'GET /healthz' {
+          summary 'Liveness check that returns {"status":"ok"}'
+          metadata {
+            methods ['GET']
+            path '/healthz'
+          }
+        }
+
+        bodies = route 'GET /bodies/:requestId' {
+          summary 'Returns one decrypted request and response body to Web under a Body Access Token, private and no-store'
+          metadata {
+            methods ['GET']
+            path '/bodies/:requestId'
+          }
+        }
       }
 
       bodiesLimiter = rateLimiter 'BODIES_LIMITER' {
@@ -47,14 +63,14 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/api/src/bodies.ts 'Source'
       }
 
-      router -> tokenVerifier 'verifies the bearer token' {
+      router.bodies -> tokenVerifier 'verifies the bearer token' {
         navigateTo bodyRetrieval
       }
-      router -> authorizationClient 'rechecks access' {
+      router.bodies -> authorizationClient 'rechecks access' {
         navigateTo bodyRetrieval
       }
-      router -> bodiesLimiter 'checks the token subject'
-      router -> bodyLoader 'loads the Body Object' {
+      router.bodies -> bodiesLimiter 'checks the token subject'
+      router.bodies -> bodyLoader 'loads the Body Object' {
         navigateTo bodyRetrieval
       }
     }
@@ -70,6 +86,22 @@ model {
         summary 'GET /healthz and GET /v0/pipes/{pipe}[.json] with pipe-name validation, Web-origin CORS and a per-token rate limit'
         technology 'Hono'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/pipes-api/src/index.ts 'Source'
+
+        healthz = route 'GET /healthz' {
+          summary 'Liveness check that returns {"status":"ok"}'
+          metadata {
+            methods ['GET']
+            path '/healthz'
+          }
+        }
+
+        pipes = route 'GET /v0/pipes/{pipe}' {
+          summary 'Runs one Tinybird endpoint pipe, with or without the .json suffix, under a Pipe Access Grant'
+          metadata {
+            methods ['GET']
+            path '/v0/pipes/*'
+          }
+        }
       }
 
       pipesLimiter = rateLimiter 'PIPES_LIMITER' {
@@ -98,20 +130,20 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/pipes-api/src/tinybird.ts 'Source'
       }
 
-      router -> pipesLimiter 'checks the grant'
-      router -> grantAuthorizer 'exchanges the grant for a Tinybird JWT' {
+      router.pipes -> pipesLimiter 'checks the grant'
+      router.pipes -> grantAuthorizer 'exchanges the grant for a Tinybird JWT' {
         navigateTo dashboardQuery
       }
-      router -> cache 'serves cached results' {
+      router.pipes -> cache 'serves cached results' {
         navigateTo dashboardQuery
       }
-      router -> tinybirdAdapter 'forwards cache misses' {
+      router.pipes -> tinybirdAdapter 'forwards cache misses' {
         navigateTo dashboardQuery
       }
     }
   }
 
-  traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'rechecks user, membership and subject and returns current retention days' {
+  traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess.authorizeBodyAccess 'rechecks user, membership and subject and returns current retention days' {
     technology 'HTTPS POST /worker/authorize-body-access'
     navigateTo bodyRetrieval
   }
@@ -121,7 +153,7 @@ model {
     navigateTo bodyRetrieval
   }
 
-  traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants 'verifies the grant and mints a Tinybird JWT' {
+  traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants.authorizePipesQuery 'verifies the grant and mints a Tinybird JWT' {
     technology 'HTTPS POST /worker/authorize-pipes-query'
     navigateTo dashboardQuery
   }
@@ -141,4 +173,11 @@ model {
   traceflow.rawApi -> axiom 'ships structured logs'
   traceflow.pipesApi -> sentry 'reports errors and traces'
   traceflow.pipesApi -> axiom 'ships structured logs'
+
+  github -> traceflow.rawApi.router.healthz 'checks health after preview deploys' {
+    technology 'curl in GitHub Actions'
+  }
+  github -> traceflow.pipesApi.router.healthz 'checks health after preview deploys' {
+    technology 'curl in GitHub Actions'
+  }
 }

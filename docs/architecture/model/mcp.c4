@@ -16,6 +16,86 @@ model {
         summary 'Health, protected-resource metadata, server card, OAuth routes and GET|POST|DELETE /mcp; per-IP and registration rate limits'
         technology 'Hono'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/src/index.ts 'Source'
+
+        healthz = route 'GET /healthz' {
+          summary 'Liveness check that returns {"status":"ok"}'
+          metadata {
+            methods ['GET']
+            path '/healthz'
+          }
+        }
+
+        protectedResource = route 'GET /.well-known/oauth-protected-resource' {
+          summary 'Protected-resource metadata naming this origin\'s /mcp as the resource and MCP Connect as its authorization server'
+          metadata {
+            methods ['GET']
+            path '/.well-known/oauth-protected-resource'
+          }
+        }
+
+        serverCard = route 'GET /mcp/server-card' {
+          summary 'Public MCP server card for whichever host served it, cached for five minutes'
+          metadata {
+            methods ['GET']
+            path '/mcp/server-card'
+          }
+        }
+
+        oauthMetadata = route 'GET /.well-known/oauth-authorization-server' {
+          summary 'Authorization-server metadata, proxied from MCP Connect'
+          metadata {
+            methods ['GET']
+            path '/.well-known/oauth-authorization-server'
+          }
+        }
+
+        register = route 'POST /mcp/register' {
+          summary 'Dynamic client registration, rate-limited per client IP and proxied to MCP Connect'
+          metadata {
+            methods ['POST']
+            path '/mcp/register'
+          }
+        }
+
+        authorize = route 'GET /mcp/authorize' {
+          summary 'Redirects the browser to MCP Connect, adding this origin as the resource when the client omits it'
+          metadata {
+            methods ['GET']
+            path '/mcp/authorize'
+          }
+        }
+
+        token = route 'POST /mcp/token' {
+          summary 'Form-encoded token exchange, proxied to MCP Connect without trace headers'
+          metadata {
+            methods ['POST']
+            path '/mcp/token'
+          }
+        }
+
+        mcpStream = route 'GET /mcp' {
+          summary 'Authenticated server-sent event stream for clients that open one'
+          metadata {
+            methods ['GET']
+            path '/mcp'
+          }
+        }
+
+        mcpRpc = route 'POST /mcp' {
+          summary 'Authenticated JSON-RPC: initialize, tools/list and tools/call'
+          metadata {
+            methods ['POST']
+            path '/mcp'
+          }
+        }
+
+        mcpEnd = route 'DELETE /mcp' {
+          summary 'Acknowledges session termination with 204. Sessions are stateless and expire on their own'
+          metadata {
+            methods ['DELETE']
+            path '/mcp'
+          }
+        }
       }
 
       mcpLimiter = rateLimiter 'MCP_LIMITER' {
@@ -62,17 +142,30 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/src/backend.ts 'Source'
       }
 
-      routes -> mcpLimiter 'checks the client IP on /mcp'
-      routes -> registrationLimiter 'checks the client IP on client registration'
-      routes -> oauthFacade 'serves OAuth routes' {
+      routes.register -> registrationLimiter 'checks the client IP'
+      routes.oauthMetadata -> oauthFacade 'proxies authorization-server metadata' {
         navigateTo mcpToolCall
       }
-      routes -> authenticator 'authenticates /mcp requests' {
+      routes.register -> oauthFacade 'proxies client registration' {
         navigateTo mcpToolCall
       }
-      routes -> rpcDispatcher 'dispatches JSON-RPC' {
+      routes.authorize -> oauthFacade 'redirects to MCP Connect' {
         navigateTo mcpToolCall
       }
+      routes.token -> oauthFacade 'proxies the token exchange' {
+        navigateTo mcpToolCall
+      }
+      routes.mcpStream -> mcpLimiter 'checks the client IP'
+      routes.mcpStream -> authenticator 'authenticates the bearer token'
+      routes.mcpRpc -> mcpLimiter 'checks the client IP'
+      routes.mcpRpc -> authenticator 'authenticates the bearer token' {
+        navigateTo mcpToolCall
+      }
+      routes.mcpRpc -> rpcDispatcher 'dispatches JSON-RPC' {
+        navigateTo mcpToolCall
+      }
+      routes.mcpEnd -> mcpLimiter 'checks the client IP'
+      routes.mcpEnd -> authenticator 'authenticates the bearer token'
       rpcDispatcher -> backendAdapter 'gets user context and a scoped token' {
         navigateTo mcpToolCall
       }
@@ -80,22 +173,73 @@ model {
     }
   }
 
-  mcpClient -> traceflow.mcp.routes 'connects and calls tools' {
+  mcpClient -> traceflow.mcp.routes.protectedResource 'discovers the authorization server' {
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.mcp.routes.mcpRpc 'connects and calls tools' {
     technology 'MCP Streamable HTTP, OAuth 2.1 with PKCE'
     navigateTo mcpToolCall
   }
-  traceflow.mcp.oauthFacade -> traceflow.convex.mcpConnect 'forwards discovery, registration and token exchange' {
+  mcpClient -> traceflow.mcp.routes.mcpStream 'opens the server event stream' {
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.mcp.routes.mcpEnd 'ends the session' {
+    navigateTo mcpToolCall
+  }
+  // Clients that treat the MCP origin as the authorization server use the facade routes instead
+  // of calling MCP Connect directly.
+  mcpClient -> traceflow.mcp.routes.oauthMetadata 'reads authorization-server metadata from the MCP origin' {
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.mcp.routes.register 'registers a client through the MCP origin' {
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.mcp.routes.authorize 'starts authorization through the MCP origin' {
+    technology 'Browser'
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.mcp.routes.token 'exchanges the code through the MCP origin' {
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.convex.mcpConnect.discovery 'reads authorization-server metadata' {
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.convex.mcpConnect.register 'registers a client' {
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.convex.mcpConnect.authorize 'authorizes with PKCE S256 and consent' {
+    technology 'Browser'
+    navigateTo mcpToolCall
+  }
+  mcpClient -> traceflow.convex.mcpConnect.token 'exchanges the code or refresh token' {
+    navigateTo mcpToolCall
+  }
+  traceflow.mcp.oauthFacade -> traceflow.convex.mcpConnect.discovery 'proxies authorization-server metadata' {
     technology 'HTTPS to connect.trace-flow.dev'
     navigateTo mcpToolCall
   }
-  traceflow.mcp.authenticator -> traceflow.convex.mcpConnect 'fetches JWKS' {
+  traceflow.mcp.oauthFacade -> traceflow.convex.mcpConnect.register 'proxies client registration' {
+    technology 'HTTPS to connect.trace-flow.dev'
     navigateTo mcpToolCall
   }
-  traceflow.mcp.authenticator -> traceflow.convex.mcpBackend 'authorizes API-key bearer tokens' {
+  traceflow.mcp.oauthFacade -> traceflow.convex.mcpConnect.authorize 'redirects the browser' {
+    technology 'HTTP 302'
     navigateTo mcpToolCall
   }
-  traceflow.mcp.backendAdapter -> traceflow.convex.mcpBackend 'requests context and Tinybird tokens' {
-    technology 'HTTPS POST /mcp-backend/*'
+  traceflow.mcp.oauthFacade -> traceflow.convex.mcpConnect.token 'proxies the token exchange' {
+    technology 'HTTPS to connect.trace-flow.dev'
+    navigateTo mcpToolCall
+  }
+  traceflow.mcp.authenticator -> traceflow.convex.mcpConnect.jwks 'fetches JWKS' {
+    navigateTo mcpToolCall
+  }
+  traceflow.mcp.authenticator -> traceflow.convex.mcpBackend.authorizeApiKey 'authorizes API-key bearer tokens' {
+    navigateTo mcpToolCall
+  }
+  traceflow.mcp.backendAdapter -> traceflow.convex.mcpBackend.context 'requests user and key context' {
+    navigateTo mcpToolCall
+  }
+  traceflow.mcp.backendAdapter -> traceflow.convex.mcpBackend.mint 'requests a scoped Tinybird token' {
     navigateTo mcpToolCall
   }
   traceflow.mcp.rpcDispatcher -> traceflow.tinybird.endpoints 'runs tool queries with the scoped token' {
@@ -105,4 +249,12 @@ model {
   }
   traceflow.mcp -> sentry 'reports errors'
   traceflow.mcp -> axiom 'ships logs and traces'
+
+  github -> traceflow.mcp.routes.healthz 'checks health after preview deploys' {
+    technology 'curl in GitHub Actions'
+  }
+  github -> traceflow.mcp.routes.oauthMetadata 'checks the issuer after preview deploys' {
+    technology 'curl in GitHub Actions'
+  }
+  mcpClient -> traceflow.mcp.routes.serverCard 'reads the server card before connecting'
 }
