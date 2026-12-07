@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { appRouterPath, appRouterRoutes, routeHandlerMethods } from './app-router-routes';
 import { honoRoutes } from './hono-routes';
+import { importedValue } from './http-routes';
 
 describe('honoRoutes', () => {
   it('reads routes registered on a Hono app the file creates', () => {
@@ -20,18 +21,26 @@ describe('honoRoutes', () => {
       { method: 'GET', path: '/openapi.json' },
       { method: 'GET', path: '/healthz' },
       { method: 'POST', path: '/v1/traces' },
-      { method: 'ALL', path: '*' },
-      { method: 'GET', path: { name: 'SERVER_CARD_PATH', from: '@trace-flow/mcp-core' } },
+      { method: 'ALL', path: '/*' },
+      {
+        method: 'GET',
+        path: { name: 'SERVER_CARD_PATH', from: '@trace-flow/mcp-core', base: '/' },
+      },
       { method: 'GET', path: '/.well-known/oauth-authorization-server' },
     ]);
   });
 
   it('reads chained, multi-method and base-path registrations', () => {
     const code = [
-      "const api = new Hono().basePath('/v1');",
-      "api.get('/a', handle).post('/b', handle);",
+      "import { Hono as Router } from 'hono';",
+      "import { CARD } from './paths';",
+      "const api = new Router().basePath('v1');",
+      "api.get('/a', handle).post('b', handle);",
       "api.on(['PUT', 'DELETE'], '/c', handle);",
+      'api.onError(handle).get(CARD, handle);',
       "const sub = new Hono().get('/', handle);",
+      'const typed: Hono = createApp();',
+      "typed.doc31('/openapi.json', {});",
     ].join('\n');
 
     expect(honoRoutes(code)).toEqual([
@@ -39,7 +48,9 @@ describe('honoRoutes', () => {
       { method: 'GET', path: '/v1/a' },
       { method: 'PUT', path: '/v1/c' },
       { method: 'DELETE', path: '/v1/c' },
+      { method: 'GET', path: { name: 'CARD', from: './paths', base: '/v1' } },
       { method: 'GET', path: '/' },
+      { method: 'GET', path: '/openapi.json' },
     ]);
   });
 
@@ -71,6 +82,9 @@ describe('honoRoutes', () => {
       /a\.ts:2: the route path is computed/,
     );
     expect(() => honoRoutes(`${app}app.route('/v2', other);`)).toThrow(/app\.route\(\)/);
+    expect(() => honoRoutes(`${app}app.onError(handle).route('/v2', other);`)).toThrow(
+      /app\.route\(\)/,
+    );
     expect(() => honoRoutes(`${app}let path = '/x';\napp.get(path, handle);`)).toThrow(
       /not a string constant/,
     );
@@ -90,7 +104,9 @@ describe('routeHandlerMethods', () => {
     ].join('\n');
 
     expect(routeHandlerMethods(code)).toEqual(['GET', 'POST', 'HEAD']);
-    expect(() => routeHandlerMethods("export * from './handlers';")).toThrow(/export \*/);
+    expect(() => routeHandlerMethods("\nexport * from './handlers';", 'r.ts')).toThrow(
+      /r\.ts:2: export \*/,
+    );
   });
 });
 
@@ -116,7 +132,23 @@ describe('appRouterRoutes', () => {
     expect(appRouterRoutes('blog/opengraph-image.tsx', none)).toEqual([
       { method: 'GET', path: '/blog/opengraph-image' },
     ]);
+    expect(appRouterRoutes('icon1.png', none)).toEqual([{ method: 'GET', path: '/icon1.png' }]);
+    expect(appRouterRoutes('manifest.ts', none)).toEqual([
+      { method: 'GET', path: '/manifest.webmanifest' },
+    ]);
+    expect(appRouterRoutes('opengraph-image.svg', none)).toEqual([]);
+    expect(appRouterRoutes('docs/robots.txt', none)).toEqual([]);
     expect(appRouterRoutes('opengraph-image.alt.txt', none)).toEqual([]);
     expect(appRouterRoutes('layout.tsx', none)).toEqual([]);
+    expect(() => appRouterRoutes('(public)/opengraph-image.png', none)).toThrow(/hashed URL/);
+  });
+});
+
+describe('importedValue', () => {
+  it('follows a renamed re-export past unrelated ones and joins the base path', async () => {
+    const from = new URL('fixtures/route-barrel.ts', import.meta.url).pathname;
+    await expect(
+      importedValue(from, { name: 'RENAMED_PATH', from: './route-barrel', base: '/v1' }),
+    ).resolves.toBe('/v1/real');
   });
 });

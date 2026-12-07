@@ -50,7 +50,7 @@ model {
           summary 'Every other path: an LLM Request for the Provider named by the first path segment, run through the Pipeline Stages'
           metadata {
             methods ['ALL']
-            path '*'
+            path '/*'
           }
         }
 

@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { appRouterRoutes, hasExport } from './app-router-routes';
-import { honoRoutes, type ImportedPath } from './hono-routes';
+import { honoRoutes, mergePath, type ImportedPath } from './hono-routes';
 import { isSource, repoRoot, workspaceDirectories } from './source-scan';
 
 // Reads the HTTP routes each app and the Convex backend declare, for the route coverage rule.
@@ -58,42 +58,56 @@ function moduleFile(fromFile: string, specifier: string): string {
   return file;
 }
 
-// The file that declares an export, following re-exports, so only that module is imported.
-function declaringFile(file: string, name: string): string | undefined {
+interface Binding {
+  file: string;
+  name: string;
+}
+
+// Where an export is declared and under which name, following re-exports and renames, so only
+// that module is imported. Modules are resolved only for re-exports that could hold the name.
+function declaration(file: string, name: string): Binding | undefined {
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest);
+  const from = (statement: ts.ExportDeclaration) =>
+    statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)
+      ? moduleFile(file, statement.moduleSpecifier.text)
+      : undefined;
   for (const statement of source.statements) {
     if (
       ts.isVariableStatement(statement) &&
       hasExport(statement) &&
       statement.declarationList.declarations.some(
-        (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name,
+        (item) => ts.isIdentifier(item.name) && item.name.text === name,
       )
     ) {
-      return file;
+      return { file, name };
     }
-    if (!ts.isExportDeclaration(statement)) continue;
-    const from =
-      statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)
-        ? moduleFile(file, statement.moduleSpecifier.text)
-        : undefined;
-    if (!statement.exportClause && from) {
-      const found = declaringFile(from, name);
-      if (found) return found;
-    } else if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
-      const element = statement.exportClause.elements.find((item) => item.name.text === name);
-      if (element)
-        return from ? declaringFile(from, (element.propertyName ?? element.name).text) : file;
-    }
+    if (!ts.isExportDeclaration(statement) || !statement.exportClause) continue;
+    if (!ts.isNamedExports(statement.exportClause)) continue;
+    const element = statement.exportClause.elements.find((item) => item.name.text === name);
+    if (!element) continue;
+    const original = (element.propertyName ?? element.name).text;
+    const module = from(statement);
+    // A local export { a as b } is read from this module under its exported name.
+    return module ? declaration(module, original) : { file, name };
+  }
+  for (const statement of source.statements) {
+    if (!ts.isExportDeclaration(statement) || statement.exportClause) continue;
+    const specifier = (statement.moduleSpecifier as ts.StringLiteral).text;
+    // A third-party export * cannot hold a workspace constant.
+    if (!specifier.startsWith('.') && !workspaceEntry(specifier)) continue;
+    const module = from(statement);
+    const found = module && declaration(module, name);
+    if (found) return found;
   }
   return undefined;
 }
 
-async function importedValue(fromFile: string, { name, from }: ImportedPath): Promise<string> {
-  const file = declaringFile(moduleFile(fromFile, from), name);
-  const value: unknown = file && (await import(pathToFileURL(file).href))[name];
+export async function importedValue(fromFile: string, { name, from, base }: ImportedPath) {
+  const binding = declaration(moduleFile(fromFile, from), name);
+  const value: unknown = binding && (await import(pathToFileURL(binding.file).href))[binding.name];
   if (typeof value !== 'string')
     throw new Error(`${fromFile}: ${name} from ${from} is not a string`);
-  return value;
+  return mergePath(base, value);
 }
 
 /** Every route a workspace directory declares through Hono or the Next.js App Router. */
@@ -116,5 +130,9 @@ export async function declaredRoutes(dir: string): Promise<DeclaredRoute[]> {
   const next = all
     .filter((file) => file.startsWith(appDir) && !/(__tests__|\.test\.tsx?$)/.test(file))
     .flatMap((file) => appRouterRoutes(file.slice(appDir.length), () => read(file)));
-  return [...hono, ...next];
+  // A page and its parallel-route slots render one URL together, so each URL counts once.
+  const unique = [
+    ...new Map(next.map((route) => [`${route.method} ${route.path}`, route])).values(),
+  ];
+  return [...hono, ...unique];
 }

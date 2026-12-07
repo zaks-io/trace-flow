@@ -3,9 +3,11 @@ import ts from 'typescript';
 // Reads routes registered on Hono apps. A registration the scanner cannot read fails the test with
 // its location instead of being skipped, so a new registration style cannot hide a route.
 
+/** A path registered through a constant another module exports, under the app's base path. */
 export interface ImportedPath {
   name: string;
   from: string;
+  base: string;
 }
 
 export interface ScannedRoute {
@@ -14,8 +16,21 @@ export interface ScannedRoute {
 }
 
 const honoMethods = new Set(['get', 'post', 'put', 'patch', 'delete', 'options', 'all']);
+const docMethods = new Set(['doc', 'doc31']);
+const honoClasses = new Set(['Hono', 'OpenAPIHono']);
+const honoTypes = new Set([...honoClasses, 'HonoWithConvex']);
 // Calls that return the app, so registrations can chain from them.
-const chainable = new Set([...honoMethods, 'on', 'use', 'doc']);
+const chainable = new Set([
+  ...honoMethods,
+  ...docMethods,
+  'on',
+  'use',
+  'onError',
+  'notFound',
+  'route',
+  'mount',
+  'openapi',
+]);
 // basePath returns a new app rather than changing this one, so it is read where its result is used.
 const unsupported = new Set(['route', 'mount', 'openapi']);
 
@@ -44,18 +59,9 @@ function checkedSource(code: string, fileName: string) {
   return { source: program.getSourceFile(fileName)!, checker: program.getTypeChecker() };
 }
 
-const isHonoType = (type: ts.TypeNode | undefined): boolean =>
-  !!type &&
-  ts.isTypeReferenceNode(type) &&
-  ts.isIdentifier(type.typeName) &&
-  ['Hono', 'OpenAPIHono', 'HonoWithConvex'].includes(type.typeName.text);
-
-export const joinPath = (prefix: string, path: string): string =>
-  !prefix
-    ? path
-    : path === '/'
-      ? prefix
-      : `${prefix.replace(/\/$/, '')}/${path.replace(/^\//, '')}`;
+/** Hono's mergePath: how an app joins a registered path onto its base path, which starts as /. */
+export const mergePath = (base: string, sub: string): string =>
+  `${base.startsWith('/') ? '' : '/'}${base}${sub === '/' ? '' : `${base.endsWith('/') ? '' : '/'}${sub.startsWith('/') ? sub.slice(1) : sub}`}`;
 
 /** Routes registered on a Hono app the file creates or receives as a parameter. */
 export function honoRoutes(code: string, fileName = 'source.ts'): ScannedRoute[] {
@@ -63,13 +69,26 @@ export function honoRoutes(code: string, fileName = 'source.ts'): ScannedRoute[]
   const prefixes = new Map<ts.Symbol, string>();
   const symbolOf = (node: ts.Node) => checker.getSymbolAtLocation(node);
 
+  // The exported name an identifier refers to, so a renamed import still reads as Hono.
+  const importedName = (node: ts.Identifier): string => {
+    const declaration = symbolOf(node)?.declarations?.[0];
+    return declaration && ts.isImportSpecifier(declaration)
+      ? (declaration.propertyName ?? declaration.name).text
+      : node.text;
+  };
+  const isHonoType = (type: ts.TypeNode | undefined): boolean =>
+    !!type &&
+    ts.isTypeReferenceNode(type) &&
+    ts.isIdentifier(type.typeName) &&
+    honoTypes.has(importedName(type.typeName));
+
   const literal = (node: ts.Expression | undefined, what: string): string => {
     if (node && ts.isStringLiteralLike(node)) return node.text;
     return failAt(node ?? source, `${what} is not a string literal`);
   };
 
-  const path = (node: ts.Expression | undefined): string | ImportedPath => {
-    if (node && ts.isStringLiteralLike(node)) return node.text;
+  const path = (node: ts.Expression | undefined, base: string): string | ImportedPath => {
+    if (node && ts.isStringLiteralLike(node)) return mergePath(base, node.text);
     if (!node || !ts.isIdentifier(node))
       return failAt(node ?? source, 'the route path is computed');
     const declaration = symbolOf(node)?.declarations?.[0];
@@ -78,6 +97,7 @@ export function honoRoutes(code: string, fileName = 'source.ts'): ScannedRoute[]
       return {
         name: (declaration.propertyName ?? declaration.name).text,
         from: literal(from as ts.Expression, 'the import'),
+        base,
       };
     }
     if (
@@ -87,7 +107,7 @@ export function honoRoutes(code: string, fileName = 'source.ts'): ScannedRoute[]
       declaration.initializer &&
       ts.isStringLiteralLike(declaration.initializer)
     ) {
-      return declaration.initializer.text;
+      return mergePath(base, declaration.initializer.text);
     }
     return failAt(node, `the route path ${node.text} is not a string constant`);
   };
@@ -101,16 +121,16 @@ export function honoRoutes(code: string, fileName = 'source.ts'): ScannedRoute[]
     if (
       ts.isNewExpression(node) &&
       ts.isIdentifier(node.expression) &&
-      ['Hono', 'OpenAPIHono'].includes(node.expression.text)
+      honoClasses.has(importedName(node.expression))
     ) {
-      return '';
+      return '/';
     }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const call = node.expression.name.text;
       if (call !== 'basePath' && !chainable.has(call)) return undefined;
       const prefix = appPrefix(node.expression.expression);
       if (prefix === undefined || call !== 'basePath') return prefix;
-      return joinPath(prefix, literal(node.arguments[0], 'the base path'));
+      return mergePath(prefix, literal(node.arguments[0], 'the base path'));
     }
     return undefined;
   };
@@ -118,11 +138,11 @@ export function honoRoutes(code: string, fileName = 'source.ts'): ScannedRoute[]
   const routes: ScannedRoute[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) || ts.isParameter(node)) {
-      const prefix = ts.isParameter(node)
-        ? isHonoType(node.type)
-          ? ''
-          : undefined
-        : node.initializer && appPrefix(node.initializer);
+      const created =
+        ts.isVariableDeclaration(node) && node.initializer
+          ? appPrefix(node.initializer)
+          : undefined;
+      const prefix = created ?? (isHonoType(node.type) ? '/' : undefined);
       const symbol = ts.isIdentifier(node.name) ? symbolOf(node.name) : undefined;
       if (prefix !== undefined && symbol) prefixes.set(symbol, prefix);
     }
@@ -133,15 +153,9 @@ export function honoRoutes(code: string, fileName = 'source.ts'): ScannedRoute[]
         const [first, second] = node.arguments;
         if (unsupported.has(call))
           failAt(node, `app.${call}() mounts routes the scanner cannot read`);
-        const scoped = (target: string | ImportedPath): string | ImportedPath =>
-          typeof target === 'string'
-            ? joinPath(prefix, target)
-            : prefix
-              ? failAt(node, 'an imported path under a base path')
-              : target;
-        if (call === 'doc') routes.push({ method: 'GET', path: scoped(path(first)) });
+        if (docMethods.has(call)) routes.push({ method: 'GET', path: path(first, prefix) });
         if (honoMethods.has(call))
-          routes.push({ method: call.toUpperCase(), path: scoped(path(first)) });
+          routes.push({ method: call.toUpperCase(), path: path(first, prefix) });
         if (call === 'on') {
           const list = (arg: ts.Expression | undefined) =>
             arg && ts.isArrayLiteralExpression(arg) ? [...arg.elements] : [arg];
@@ -149,7 +163,7 @@ export function honoRoutes(code: string, fileName = 'source.ts'): ScannedRoute[]
             for (const target of list(second)) {
               routes.push({
                 method: literal(method as ts.Expression, 'the method').toUpperCase(),
-                path: scoped(path(target as ts.Expression)),
+                path: path(target as ts.Expression, prefix),
               });
             }
           }
