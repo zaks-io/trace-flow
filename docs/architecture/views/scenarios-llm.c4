@@ -1,4 +1,4 @@
-// Sequence diagrams for the LLM capture and read paths.
+// Sequence diagrams for the LLM capture path.
 // Sequence views accept only leaf elements, so every participant is a component or store.
 
 views 'Scenarios' {
@@ -17,8 +17,8 @@ views 'Scenarios' {
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0013-r2-storage-caps.md 'ADR 0013 · R2 storage caps'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/analytics-credentials.md 'Analytics identifiers for API keys'
-    variant sequence
     order 1
+    variant sequence
 
     clientApp -> traceflow.proxy.router 'POST /openai/v1/chat/completions with X-Trace-Flow-Api-Key'
     traceflow.proxy.router -> traceflow.proxy.validateRequest 'runs the Pipeline Stages'
@@ -52,157 +52,6 @@ views 'Scenarios' {
     }
   }
 
-  dynamic view importExecution {
-    title 'LLM capture / Import a CLIProxyAPI execution'
-    description 'CLIProxyAPI exports one metadata-only OTLP root span per execution attempt. Exact replays retain the same identity.'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI execution contract'
-    variant sequence
-    clientApp -> traceflow.proxy.router 'POST /v1/traces'
-    traceflow.proxy.router -> traceflow.proxy.otlpIngest 'decodes and validates the v2 export'
-    traceflow.proxy.otlpIngest -> traceflow.proxy.recordingPolicy 'checks recording eligibility'
-    traceflow.proxy.otlpIngest -> traceflow.proxy.delivery 'stages the validated spans'
-    traceflow.proxy.delivery -> traceflow.storage 'persists the envelope'
-    clientApp <- traceflow.proxy.router '200 with contract marker, recording true and no rejected spans' {
-      notes 'Only this acknowledgement permits the exporter to clear its outbox. Missing markers or persistence failures leave the record pending.'
-    }
-    traceflow.proxy.delivery -> traceflow.requestQueue 'publishes the envelope reference' {
-      navigateTo spanHandoff
-    }
-  }
-
-  dynamic view spanHandoff {
-    title 'LLM capture / Hand off spans and the Body Object'
-    description '''
-      The Proxy Consumer turns one delivery reference into a canonical Body Object and staged spans,
-      and acknowledges only after both are durable. A full shard flushes inline; otherwise its alarm flushes later.
-    '''
-    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/consumer.md 'Proxy Consumer spec'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0005-otel-semantic-conventions.md 'ADR 0005 · GenAI span attributes'
-    link https://github.com/zaks-io/trace-flow/blob/main/specs/providers/token-semantics.md 'Provider token semantics'
-    variant sequence
-    order 2
-
-    traceflow.requestQueue -> traceflow.proxyConsumer.queueRouter 'delivers the reference'
-    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.envelopeResolver 'resolves the reference'
-    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads the envelope and copies bodies/{requestId}'
-    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.spanBuilder 'builds Root and child spans'
-    traceflow.proxyConsumer.spanBuilder -> traceflow.proxyConsumer.pricing 'prices the Root Span'
-    traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
-    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher 'stages spans on the shard'
-    alt {
-      when 'the shard holds 10,000 staged traces' {
-        traceflow.proxyConsumer.batcher -> traceflow.proxyConsumer.tinybirdWriter 'flushes inline before staging returns'
-        traceflow.proxyConsumer.tinybirdWriter -> traceflow.tinybird.spans 'POST /v0/events?wait=true'
-      }
-      else 'below the threshold' {
-        traceflow.proxyConsumer.batcher -> traceflow.proxyConsumer.batcher 'schedules its flush alarm'
-      }
-    }
-    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'deletes the envelope after staging'
-    traceflow.requestQueue <- traceflow.proxyConsumer.queueRouter 'acknowledges'
-    opt 'when the alarm fires' {
-      traceflow.proxyConsumer.batcher -> traceflow.proxyConsumer.tinybirdWriter 'flushes staged spans'
-      traceflow.proxyConsumer.tinybirdWriter -> traceflow.tinybird.spans 'POST /v0/events?wait=true'
-    }
-  }
-
-  dynamic view staleDeliveryRecovery {
-    title 'LLM capture / Recover a stale Trace Delivery'
-    description '''
-      If a delivery reference is lost after the envelope is durable, the sweep republishes it.
-      TraceBatcher deduplication makes the second delivery safe.
-    '''
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
-    variant sequence
-    order 3
-
-    traceflow.proxy.router -> traceflow.proxy.deliverySweep 'run(cron), every five minutes in production'
-    loop 'for each page of trace-deliveries/' {
-      traceflow.proxy.deliverySweep -> traceflow.storage 'lists envelopes after the stored cursor'
-      traceflow.proxy.deliverySweep -> traceflow.requestQueue 'republishes references older than five minutes, up to 100 per batch'
-    }
-    traceflow.requestQueue -> traceflow.proxyConsumer.queueRouter 'redelivers the reference'
-    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.envelopeResolver 'resolves the envelope'
-    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'copies bodies/{requestId}'
-    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher 'stages spans; repeats are dropped by message and trace dedupe'
-    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'deletes the envelope'
-  }
-
-  dynamic view dashboardQuery {
-    title 'Reading data / Query traces from the dashboard'
-    description '''
-      Web never holds a Tinybird token. Convex signs a five-minute Pipe Access Grant and exchanges it
-      for a 60-second Tinybird JWT. Cached responses never outlive either.
-    '''
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
-    link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/tinybird.md 'Tinybird integration spec'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0002-jwt-tinybird-auth.md 'ADR 0002 · Original direct-query design'
-    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/api-key-sanitization.md 'Earlier API key sanitization design'
-    variant sequence
-    order 4
-
-    user -> traceflow.web.traceViews 'opens /app/traces'
-    traceflow.web.traceViews -> traceflow.web.pipeClient 'queries trace pipes'
-    traceflow.web.pipeClient -> traceflow.convex.readGrants 'generateWebReadToken(pipe)'
-    traceflow.web.pipeClient <- traceflow.convex.readGrants 'Pipe Access Grant'
-    traceflow.web.pipeClient -> traceflow.pipesApi.router 'GET /v0/pipes/{pipe}.json with the grant'
-    traceflow.pipesApi.router -> traceflow.pipesApi.grantAuthorizer 'exchanges the grant'
-    traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants 'POST /worker/authorize-pipes-query'
-    traceflow.pipesApi.grantAuthorizer <- traceflow.convex.readGrants 'Tinybird JWT fixed to org, API Keys and the tier visibility window'
-    alt {
-      when 'live poll with after_received_at or since_timestamp' {
-        traceflow.pipesApi.router -> traceflow.pipesApi.tinybirdAdapter 'forwards the query uncached'
-        traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints 'GET /v0/pipes/{pipe}.json'
-      }
-      else 'other queries' {
-        traceflow.pipesApi.router -> traceflow.pipesApi.cache 'looks up the response'
-        opt 'cache miss' {
-          traceflow.pipesApi.router -> traceflow.pipesApi.tinybirdAdapter 'forwards the query'
-          traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints 'GET /v0/pipes/{pipe}.json'
-          traceflow.pipesApi.router -> traceflow.pipesApi.cache 'stores until the TTL or the earlier token expiry'
-        }
-      }
-    }
-    traceflow.web.pipeClient <- traceflow.pipesApi.router 'JSON, private and no-store'
-    user -> traceflow.web.traceViews 'opens a request' {
-      navigateTo bodyRetrieval
-    }
-  }
-
-  dynamic view bodyRetrieval {
-    title 'Reading data / Open a request and response body'
-    description 'The Raw API rechecks access with Convex on every request and enforces the tier retention window.'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
-    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
-    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/api.md 'Raw API spec (earlier body-read design)'
-    variant sequence
-    order 5
-
-    user -> traceflow.web.traceViews 'opens a request'
-    traceflow.web.traceViews -> traceflow.web.bodyClient 'loads the bodies'
-    traceflow.web.bodyClient -> traceflow.convex.bodyAccess 'issueToken(requestId)'
-    traceflow.convex.bodyAccess -> traceflow.tinybird.spans 'checks the request belongs to one of the user\'s API Keys'
-    traceflow.web.bodyClient <- traceflow.convex.bodyAccess 'short-lived Body Access Token'
-    traceflow.web.bodyClient -> traceflow.rawApi.router 'GET /bodies/{requestId}'
-    traceflow.rawApi.router -> traceflow.rawApi.tokenVerifier 'verifies signature, audience, scope and requestId'
-    traceflow.rawApi.router -> traceflow.rawApi.authorizationClient 'rechecks access'
-    traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'POST /worker/authorize-body-access'
-    traceflow.rawApi.authorizationClient <- traceflow.convex.bodyAccess 'authorized with current retention days'
-    traceflow.rawApi.router -> traceflow.rawApi.bodyLoader 'loads the Body Object'
-    traceflow.rawApi.bodyLoader -> traceflow.storage 'reads and decrypts bodies/{requestId}'
-    alt {
-      when 'inside the retention window' {
-        traceflow.web.bodyClient <- traceflow.rawApi.router 'request and response JSON, private and no-store'
-      }
-      else 'outside the retention window' {
-        traceflow.web.bodyClient <- traceflow.rawApi.router '410 Gone'
-      }
-    }
-  }
-
   dynamic view captureRejections {
     title 'LLM capture / Reject, limit or skip recording a request'
     description '''
@@ -215,6 +64,7 @@ views 'Scenarios' {
     link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/recordingPolicy.ts 'Recording decision'
     link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/index.ts 'Upstream and persistence failures'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
+    order 2
     variant sequence
 
     clientApp -> traceflow.proxy.router 'POST /{provider}/... with X-Trace-Flow-Api-Key'
@@ -280,5 +130,84 @@ views 'Scenarios' {
         navigateTo staleDeliveryRecovery
       }
     }
+  }
+
+  dynamic view importExecution {
+    title 'LLM capture / Import a CLIProxyAPI execution'
+    description 'CLIProxyAPI exports one metadata-only OTLP root span per execution attempt. Exact replays retain the same identity.'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI execution contract'
+    order 3
+    variant sequence
+    clientApp -> traceflow.proxy.router 'POST /v1/traces'
+    traceflow.proxy.router -> traceflow.proxy.otlpIngest 'decodes and validates the v2 export'
+    traceflow.proxy.otlpIngest -> traceflow.proxy.recordingPolicy 'checks recording eligibility'
+    traceflow.proxy.otlpIngest -> traceflow.proxy.delivery 'stages the validated spans'
+    traceflow.proxy.delivery -> traceflow.storage 'persists the envelope'
+    clientApp <- traceflow.proxy.router '200 with contract marker, recording true and no rejected spans' {
+      notes 'Only this acknowledgement permits the exporter to clear its outbox. Missing markers or persistence failures leave the record pending.'
+    }
+    traceflow.proxy.delivery -> traceflow.requestQueue 'publishes the envelope reference' {
+      navigateTo spanHandoff
+    }
+  }
+
+  dynamic view spanHandoff {
+    title 'LLM capture / Hand off spans and the Body Object'
+    description '''
+      The Proxy Consumer turns one delivery reference into a canonical Body Object and staged spans,
+      and acknowledges only after both are durable. A full shard flushes inline; otherwise its alarm flushes later.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/consumer.md 'Proxy Consumer spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0005-otel-semantic-conventions.md 'ADR 0005 · GenAI span attributes'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/providers/token-semantics.md 'Provider token semantics'
+    order 4
+    variant sequence
+
+    traceflow.requestQueue -> traceflow.proxyConsumer.queueRouter 'delivers the reference'
+    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.envelopeResolver 'resolves the reference'
+    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads the envelope and copies bodies/{requestId}'
+    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.spanBuilder 'builds Root and child spans'
+    traceflow.proxyConsumer.spanBuilder -> traceflow.proxyConsumer.pricing 'prices the Root Span'
+    traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
+    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher 'stages spans on the shard'
+    alt {
+      when 'the shard holds 10,000 staged traces' {
+        traceflow.proxyConsumer.batcher -> traceflow.proxyConsumer.tinybirdWriter 'flushes inline before staging returns'
+        traceflow.proxyConsumer.tinybirdWriter -> traceflow.tinybird.spans 'POST /v0/events?wait=true'
+      }
+      else 'below the threshold' {
+        traceflow.proxyConsumer.batcher -> traceflow.proxyConsumer.batcher 'schedules its flush alarm'
+      }
+    }
+    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'deletes the envelope after staging'
+    traceflow.requestQueue <- traceflow.proxyConsumer.queueRouter 'acknowledges'
+    opt 'when the alarm fires' {
+      traceflow.proxyConsumer.batcher -> traceflow.proxyConsumer.tinybirdWriter 'flushes staged spans'
+      traceflow.proxyConsumer.tinybirdWriter -> traceflow.tinybird.spans 'POST /v0/events?wait=true'
+    }
+  }
+
+  dynamic view staleDeliveryRecovery {
+    title 'LLM capture / Recover a stale Trace Delivery'
+    description '''
+      If a delivery reference is lost after the envelope is durable, the sweep republishes it.
+      TraceBatcher deduplication makes the second delivery safe.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
+    order 5
+    variant sequence
+
+    traceflow.proxy.router -> traceflow.proxy.deliverySweep 'run(cron), every five minutes in production'
+    loop 'for each page of trace-deliveries/' {
+      traceflow.proxy.deliverySweep -> traceflow.storage 'lists envelopes after the stored cursor'
+      traceflow.proxy.deliverySweep -> traceflow.requestQueue 'republishes references older than five minutes, up to 100 per batch'
+    }
+    traceflow.requestQueue -> traceflow.proxyConsumer.queueRouter 'redelivers the reference'
+    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.envelopeResolver 'resolves the envelope'
+    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'copies bodies/{requestId}'
+    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher 'stages spans; repeats are dropped by message and trace dedupe'
+    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'deletes the envelope'
   }
 }

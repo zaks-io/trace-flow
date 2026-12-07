@@ -3,32 +3,6 @@
 
 views 'Code' {
 
-  view typescriptPackages {
-    title 'TypeScript packages'
-    description 'Workspace dependencies from package.json between apps and shared TypeScript packages.'
-
-    include
-      traceflow.proxy,
-      traceflow.proxyConsumer,
-      traceflow.rawApi,
-      traceflow.pipesApi,
-      traceflow.mcp,
-      traceflow.agentIngest,
-      traceflow.agentConsumer,
-      traceflow.web,
-      traceflow.convex
-    include traceflow.packages.*
-    exclude
-      traceflow.packages.collectorContracts,
-      traceflow.packages.collectorParser,
-      traceflow.packages.collectorApiClient,
-      traceflow.packages.collectorSync,
-      traceflow.packages.collectorEmbedder,
-      traceflow.packages.collectorCommon
-    exclude traceflow.packages
-    exclude * -> * where kind is not imports
-  }
-
   view collectorCrates {
     #gated
     title 'Collector crates'

@@ -1,0 +1,222 @@
+// How people and agents read traces, usage, bodies and agent analytics: the dashboard, MCP,
+// the Analyst and the Markdown public site.
+
+views 'Scenarios' {
+
+  dynamic view dashboardQuery {
+    title 'Reading data / Query traces from the dashboard'
+    description '''
+      Web never holds a Tinybird token. Convex signs a five-minute Pipe Access Grant and exchanges it
+      for a 60-second Tinybird JWT. Cached responses never outlive either.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/tinybird.md 'Tinybird integration spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0002-jwt-tinybird-auth.md 'ADR 0002 · Original direct-query design'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/api-key-sanitization.md 'Earlier API key sanitization design'
+    order 1
+    variant sequence
+
+    user -> traceflow.web.traceViews 'opens /app/traces'
+    traceflow.web.traceViews -> traceflow.web.pipeClient 'queries trace pipes'
+    traceflow.web.pipeClient -> traceflow.convex.readGrants 'generateWebReadToken(pipe)'
+    traceflow.web.pipeClient <- traceflow.convex.readGrants 'Pipe Access Grant'
+    traceflow.web.pipeClient -> traceflow.pipesApi.router 'GET /v0/pipes/{pipe}.json with the grant'
+    traceflow.pipesApi.router -> traceflow.pipesApi.grantAuthorizer 'exchanges the grant'
+    traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants 'POST /worker/authorize-pipes-query'
+    traceflow.pipesApi.grantAuthorizer <- traceflow.convex.readGrants 'Tinybird JWT fixed to org, API Keys and the tier visibility window'
+    alt {
+      when 'live poll with after_received_at or since_timestamp' {
+        traceflow.pipesApi.router -> traceflow.pipesApi.tinybirdAdapter 'forwards the query uncached'
+        traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints 'GET /v0/pipes/{pipe}.json'
+      }
+      else 'other queries' {
+        traceflow.pipesApi.router -> traceflow.pipesApi.cache 'looks up the response'
+        opt 'cache miss' {
+          traceflow.pipesApi.router -> traceflow.pipesApi.tinybirdAdapter 'forwards the query'
+          traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints 'GET /v0/pipes/{pipe}.json'
+          traceflow.pipesApi.router -> traceflow.pipesApi.cache 'stores until the TTL or the earlier token expiry'
+        }
+      }
+    }
+    traceflow.web.pipeClient <- traceflow.pipesApi.router 'JSON, private and no-store'
+    user -> traceflow.web.traceViews 'opens a request' {
+      navigateTo bodyRetrieval
+    }
+  }
+
+  dynamic view bodyRetrieval {
+    title 'Reading data / Open a request and response body'
+    description 'The Raw API rechecks access with Convex on every request and enforces the tier retention window.'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/components/api.md 'Raw API spec (earlier body-read design)'
+    order 2
+    variant sequence
+
+    user -> traceflow.web.traceViews 'opens a request'
+    traceflow.web.traceViews -> traceflow.web.bodyClient 'loads the bodies'
+    traceflow.web.bodyClient -> traceflow.convex.bodyAccess 'issueToken(requestId)'
+    traceflow.convex.bodyAccess -> traceflow.tinybird.spans 'checks the request belongs to one of the user\'s API Keys'
+    traceflow.web.bodyClient <- traceflow.convex.bodyAccess 'short-lived Body Access Token'
+    traceflow.web.bodyClient -> traceflow.rawApi.router 'GET /bodies/{requestId}'
+    traceflow.rawApi.router -> traceflow.rawApi.tokenVerifier 'verifies signature, audience, scope and requestId'
+    traceflow.rawApi.router -> traceflow.rawApi.authorizationClient 'rechecks access'
+    traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'POST /worker/authorize-body-access'
+    traceflow.rawApi.authorizationClient <- traceflow.convex.bodyAccess 'authorized with current retention days'
+    traceflow.rawApi.router -> traceflow.rawApi.bodyLoader 'loads the Body Object'
+    traceflow.rawApi.bodyLoader -> traceflow.storage 'reads and decrypts bodies/{requestId}'
+    alt {
+      when 'inside the retention window' {
+        traceflow.web.bodyClient <- traceflow.rawApi.router 'request and response JSON, private and no-store'
+      }
+      else 'outside the retention window' {
+        traceflow.web.bodyClient <- traceflow.rawApi.router '410 Gone'
+      }
+    }
+  }
+
+  dynamic view exploreUsage {
+    title 'Reading data / Inspect LLM spend and operations'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/llm-usage-reporting.md 'Separate usage page (proposal)'
+    order 3
+    variant sequence
+    user -> traceflow.web.usageViews 'selects a time range and filters on /app or /app/operations'
+    traceflow.web.usageViews -> traceflow.web.pipeClient 'requests usage, model breakdowns or the operations leaderboard'
+    traceflow.web.pipeClient -> traceflow.pipesApi.router 'sends the query with a scoped grant' {
+      navigateTo dashboardQuery
+    }
+    traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints 'calls the requested endpoint on cache miss'
+    traceflow.tinybird.endpoints -> traceflow.tinybird.llmUsage 'reads scoped usage facts and rollups'
+    traceflow.web.usageViews <- traceflow.web.pipeClient 'renders totals, time series and breakdowns'
+  }
+
+  dynamic view exploreAgentSessions {
+    #gated
+    title 'Reading data / Inspect agent sessions, cost and signals'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0021-agent-analytics-statistical-methods.md 'ADR 0021 · Statistical methods catalog'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/signal-catalog.md 'Signal definitions'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/session-signals-query-performance.md 'Session signal query performance'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/codex-usage-verification.md 'Codex usage reconciliation, May 2026'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/agent-analytics-query-engine.md 'Statistical query engine (proposal)'
+    order 4
+    variant sequence
+    user -> traceflow.web.agentViews 'opens /app/agents and selects filters'
+    traceflow.web.agentViews -> traceflow.web.pipeClient 'requests session summaries, usage and drill-downs'
+    traceflow.web.pipeClient -> traceflow.pipesApi.router 'sends the scoped query' {
+      navigateTo dashboardQuery
+    }
+    traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints 'calls the agent endpoint on cache miss'
+    alt {
+      when 'snapshot-backed metric' {
+        traceflow.tinybird.endpoints -> traceflow.tinybird.agentSnapshots 'reads the published generation for each day' {
+          navigateTo agentSnapshotPublish
+        }
+      }
+      else 'fact-backed metric' {
+        traceflow.tinybird.endpoints -> traceflow.tinybird.agentFacts 'reads fact versions for cost by depth or review-unit costs'
+      }
+    }
+    traceflow.web.agentViews <- traceflow.web.pipeClient 'renders sessions and metrics for the selected window'
+  }
+
+  dynamic view mcpToolCall {
+    title 'Reading data / Call a Trace Flow Tool over MCP'
+    description '''
+      The MCP server names MCP Connect in Convex as its authorization server, so OAuth clients
+      register, authorize and get tokens there. Clients that send a Trace Flow API key as the bearer
+      skip those steps. The server then queries Tinybird directly with a scoped token minted by the
+      MCP backend, not through the Pipes API.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/README.md 'MCP server guide'
+    order 5
+    variant sequence
+
+    mcpClient -> traceflow.mcp.routes 'reads protected-resource metadata'
+    mcpClient <- traceflow.mcp.routes 'names MCP Connect as the authorization server'
+    mcpClient -> traceflow.convex.mcpConnect 'reads authorization-server metadata and registers a client'
+    mcpClient -> traceflow.convex.mcpConnect 'authorizes with PKCE S256 and consent'
+    traceflow.convex.mcpConnect -> auth0 'signs the user in'
+    traceflow.convex.mcpConnect <- auth0 'returns to /mcp/callback'
+    mcpClient <- traceflow.convex.mcpConnect 'redirects to the client with an authorization code'
+    mcpClient -> traceflow.convex.mcpConnect 'POST /mcp/token with the authorization code'
+    mcpClient <- traceflow.convex.mcpConnect 'RS256 access token' {
+      notes 'Clients that skip the metadata and call /mcp/register or /mcp/token on the MCP server reach the same endpoints through its OAuth facade.'
+    }
+
+    mcpClient -> traceflow.mcp.routes 'POST /mcp tools/call get_trace'
+    traceflow.mcp.routes -> traceflow.mcp.authenticator 'authenticates the bearer token'
+    alt {
+      when 'the bearer is a Trace Flow API key, a UUID' {
+        traceflow.mcp.authenticator -> traceflow.convex.mcpBackend 'POST /mcp-backend/authorize-api-key' {
+          notes 'A grant is cached for 30 seconds. 401 for an invalid or expired key, 403 without MCP read access, 503 when Convex cannot answer.'
+        }
+      }
+      else 'an OAuth access token' {
+        traceflow.mcp.authenticator -> traceflow.convex.mcpConnect 'verifies the RS256 token against the Connect JWKS'
+      }
+    }
+    traceflow.mcp.routes -> traceflow.mcp.rpcDispatcher 'dispatches the JSON-RPC call'
+    traceflow.mcp.rpcDispatcher -> traceflow.mcp.backendAdapter 'needs user context and a token'
+    traceflow.mcp.backendAdapter -> traceflow.convex.mcpBackend 'POST /mcp-backend/context and /mcp-backend/mint'
+    traceflow.convex.mcpBackend -> traceflow.convex.readGrants 'mints a scoped Tinybird token'
+    traceflow.mcp.rpcDispatcher -> traceflow.tinybird.endpoints 'queries mcp_trace_* pipes'
+    mcpClient <- traceflow.mcp.routes 'JSON-RPC result'
+  }
+
+  dynamic view analystQuestion {
+    title 'Reading data / Ask the Analyst'
+    description 'A Pro feature. The Analyst runs in Convex and uses the same Trace Flow Tools as the MCP server.'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0022-trace-flow-analyst-convex-runtime.md 'ADR 0022 · Convex runtime (October decision update)'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0023-analyst-page-context-references.md 'ADR 0023 · Page context references'
+    order 6
+    variant sequence
+
+    user -> traceflow.web.analystSidebar 'asks a question'
+    traceflow.web.analystSidebar -> traceflow.convex.analyst 'sendMessage'
+    traceflow.convex.analyst -> traceflow.convex.identity 'checks membership and the Pro entitlement'
+    traceflow.convex.analyst -> traceflow.convexDb.analystTables 'binds the thread to its creator and organization'
+    traceflow.convex.analyst -> traceflow.convexDb.componentTables 'saves conversation messages in the Agent component'
+    traceflow.convex.analyst -> providers.openrouter 'streams the prompt'
+    loop 'while the model calls Analyst Tools' {
+      traceflow.convex.analyst -> traceflow.convex.readGrants 'mints a row-filtered token'
+      traceflow.convex.analyst -> traceflow.tinybird.endpoints 'runs the tool query'
+      traceflow.convex.analyst -> providers.openrouter 'returns tool results and continues'
+    }
+    traceflow.web.analystSidebar <- traceflow.convex.analyst 'streams saved deltas over the Convex client'
+  }
+
+  dynamic view publicMarkdown {
+    title 'Reading data / Read the public site as an AI agent'
+    description '''
+      GET requests for public pages (/, /docs and every page under it, /privacy, /security and
+      /terms) answer in Markdown when the request accepts text/markdown. Their HTML responses vary
+      on Accept; other methods, paths and content types pass through unchanged. Workers AI converts
+      the rendered HTML; a conversion error fails the request with no HTML fallback. The homepage
+      advertises the discovery documents in Link headers, including the MCP server card for
+      [[view:mcpToolCall]].
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/markdown-negotiation.ts 'Markdown negotiation'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/worker-entry.ts 'Worker entry'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/homepage-discovery.ts 'Homepage Link headers'
+    order 7
+    variant sequence
+    webAgent -> traceflow.web.workerEntry 'GET / with Accept: text/markdown'
+    traceflow.web.workerEntry -> traceflow.web.authGate 'runs middleware'
+    traceflow.web.authGate -> traceflow.web.publicSite 'renders the page as HTML'
+    traceflow.web.workerEntry -> workersAi 'toMarkdown(page.html)'
+    alt {
+      when 'conversion succeeds' {
+        webAgent <- traceflow.web.workerEntry 'text/markdown with x-markdown-tokens, Vary: Accept and the discovery Link header'
+      }
+      else 'conversion returns an error' {
+        webAgent <- traceflow.web.workerEntry 'an error response' {
+          notes 'Logged as web.request_failed and reported to Sentry.'
+        }
+      }
+    }
+    webAgent -> traceflow.web.workerEntry 'GET /llms.txt, /auth.md or a /.well-known document'
+    traceflow.web.workerEntry -> traceflow.web.agentDiscovery 'serves the discovery document'
+  }
+}

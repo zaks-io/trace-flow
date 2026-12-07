@@ -3,6 +3,41 @@
 
 views 'Deployment' {
 
+  dynamic view deployPipeline {
+    title 'Deploy a merge to production'
+    description '''
+      The Deploy workflow runs on every merge to main, after CI passes again on the merged commit.
+      Each job waits for the jobs it needs: the Tinybird schema lands before any consumer writes rows
+      in a new shape, Convex deploys before anything that asks it for tokens, and each consumer
+      deploys before the Worker that publishes to it. A failed job skips only the jobs that wait on
+      it. Desktop builds in its own release workflow and the CLI on a manual dispatch.
+      [[view:production]] names what each step deploys; [[view:preview]] follows the same order in one serialized job.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/deploy.yml 'Deploy workflow'
+    link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/preview.yml 'Preview workflow'
+    link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/desktop-release.yml 'Desktop release workflow'
+    link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/cli-release.yml 'CLI release workflow'
+    order 1
+
+    operator -> github 'merges a pull request to main'
+    github -> traceflow.tinybird 'checks, then deploys the schema, so no consumer writes rows the live workspace would quarantine'
+    par {
+      github -> traceflow.convex 'deploys functions once readers understand the new analytics identifiers'
+      github -> traceflow.agentDeliveries 'provisions the delivery bucket and snapshot queue, then sets the Agent Consumer secrets'
+    }
+    par {
+      github -> traceflow.web 'deploys Web'
+      github -> traceflow.rawApi 'deploys the Raw API'
+      github -> traceflow.pipesApi 'deploys the Pipes API'
+      github -> traceflow.mcp 'deploys the MCP server, which verifies tokens against Convex'
+      github -> traceflow.proxyConsumer 'deploys the Proxy Consumer after the schema and Convex'
+      github -> traceflow.agentConsumer 'deploys the Agent Consumer after its storage and secrets'
+    }
+    github -> traceflow.proxy 'deploys the Proxy after its consumer, then checks /healthz'
+    github -> traceflow.tinybird 'verifies the live agent Tinybird resources'
+    github -> traceflow.agentIngest 'deploys Agent Ingest last, after asserting its config binds no dev resources'
+  }
+
   deployment view production {
     title 'Production'
     description '''
@@ -11,7 +46,7 @@ views 'Deployment' {
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/CONTEXT.md 'Endpoint reference'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/provisioned-resources.md 'Provisioned agent analytics resources'
-    order 1
+    order 2
 
     include production.**
     exclude * -> * where kind is imports
@@ -24,7 +59,7 @@ views 'Deployment' {
       their publishers. The workflow verifies the active version and commit SHA for every Worker.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/agents/preview-environment.md 'Preview environment guide'
-    order 2
+    order 3
 
     include preview.**
     exclude * -> * where kind is imports
@@ -35,7 +70,7 @@ views 'Deployment' {
     description 'Everyday development: cloud *-dev Workers, Convex dev and Tinybird dev, with only Web running locally.'
     link https://github.com/zaks-io/trace-flow/blob/main/SETUP.md 'Setup guide'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/provisioned-resources.md 'Provisioned agent analytics resources'
-    order 3
+    order 4
 
     include development.**
     exclude * -> * where kind is imports
@@ -45,7 +80,7 @@ views 'Deployment' {
     title 'Self-contained local stack'
     description 'Disposable stack with mock sign-in. Starting it requires approval.'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/agents/local-environment.md 'Local environment guide'
-    order 4
+    order 5
 
     include local.**
     exclude * -> * where kind is imports

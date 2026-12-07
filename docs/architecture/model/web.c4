@@ -123,6 +123,10 @@ model {
 
       feedback = component 'Feedback dialog' {
         summary 'Submits signed-in user feedback from the sidebar'
+        description '''
+          Sends 1 to 3,000 characters to feedback.submit, which allows 5 submissions an hour per
+          user. No Web screen lists feedback, so the team reads it in the Convex dashboard.
+        '''
         technology 'React, Convex React'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/components/FeedbackDialog.tsx 'Source'
       }
@@ -263,12 +267,8 @@ model {
   traceflow.web.settingsViews -> traceflow.convex.costAlerts 'configures monitors and channels and reads delivery history' {
     navigateTo configureAlerts
   }
-  traceflow.web.feedback -> traceflow.convex.waitlist 'submits feedback' {
-    navigateTo sendFeedback
-  }
-  user -> traceflow.web.feedback 'opens the feedback dialog' {
-    navigateTo sendFeedback
-  }
+  traceflow.web.feedback -> traceflow.convex.waitlist 'submits feedback'
+  user -> traceflow.web.feedback 'opens the feedback dialog'
   traceflow.web.adminViews -> traceflow.convex.adminConsole 'reads platform analytics and subscription health' {
     navigateTo adminOperations
   }
