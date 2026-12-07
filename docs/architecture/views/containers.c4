@@ -5,29 +5,28 @@ views 'Containers' {
   view containers of traceflow {
     title 'All containers'
     description '''
-      Every deployable unit and data store in Trace Flow. Sentry and Axiom are left out here;
-      every Worker, Web and Convex report to them.
+      Every app and Worker in Trace Flow, by layer, with the queues between them. Stores and
+      dead-letter queues are left out so the calls stay readable: [[view:dataStores]] shows who reads and writes each store, and
+      [[view:index]] shows the people and services outside. Select a container to open its
+      components, or follow one product path in [[view:llmCapturePath]], [[view:agentAnalyticsPath]],
+      [[view:readPath]] or [[view:controlPlane]].
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md 'System architecture spec'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/workers.md 'Worker architecture spec'
     order 1
 
-    group 'User machine' {
-      include desktop, cli, collectorState
+    group 'Clients' {
+      include web, desktop, cli
     }
-    group 'LLM capture' {
-      include proxy, proxyConsumer, requestQueue, requestDlq, storage, workersAnalytics
+    group 'Edge Workers' {
+      include proxy, agentIngest, pipesApi, rawApi, mcp
     }
-    group 'Agent analytics' {
-      include agentIngest, agentConsumer, agentQueue, agentDlq, snapshotQueue, agentDeliveries, collectorCreds
+    group 'Queues and consumers' {
+      include requestQueue, proxyConsumer, agentQueue, snapshotQueue, agentConsumer
     }
-    group 'Read surfaces' {
-      include web, pipesApi, rawApi, mcp
+    group 'Control plane' {
+      include convex
     }
-    group 'Control and data planes' {
-      include convex, convexDb, tinybird, apiKeysKv, modelPricing
-    }
-    include user, operator, clientApp, mcpClient, codingAgents, providers, auth0, stripe
     global predicate runtimeOnly
   }
 

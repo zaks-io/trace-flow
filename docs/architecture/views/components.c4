@@ -1,11 +1,13 @@
-// One component view per container. Each becomes the element's default view, so clicking a
-// container in any diagram drills down here.
+// One component view per container, and one per external system with parts. Each becomes the
+// element's default view, so clicking it in any diagram drills down here.
 
 views 'Components' {
 
   view proxyComponents of traceflow.proxy {
     title 'Proxy'
     description 'Pipeline Stages, the Recording Policy and the durability gate before terminal EOF.'
+    order 2
+
     include *
     global predicate runtimeOnly
   }
@@ -13,18 +15,26 @@ views 'Components' {
   view proxyConsumerComponents of traceflow.proxyConsumer {
     title 'Proxy Consumer'
     description 'Envelope handoff, span building and the sharded TraceBatchers that write to Tinybird.'
+    order 3
+
     include *
     global predicate runtimeOnly
   }
 
   view rawApiComponents of traceflow.rawApi {
     title 'Raw API'
+    description 'Verifies a Body Access Token, rechecks access with Convex, then loads and decrypts the Body Object. See [[view:bodyRetrieval]].'
+    order 4
+
     include *
     global predicate runtimeOnly
   }
 
   view pipesApiComponents of traceflow.pipesApi {
     title 'Pipes API'
+    description 'Exchanges a Pipe Access Grant for a Tinybird JWT, then serves the Pipe from its per-token cache or Tinybird. See [[view:dashboardQuery]].'
+    order 5
+
     include *
     global predicate runtimeOnly
   }
@@ -32,6 +42,8 @@ views 'Components' {
   view mcpComponents of traceflow.mcp {
     title 'MCP server'
     description 'Runs the shared Trace Flow Tools from mcp-core with tokens minted by the MCP backend in Convex.'
+    order 6
+
     include *
     global predicate runtimeOnly
   }
@@ -42,22 +54,65 @@ views 'Components' {
       Start at [[view:firstTrace]], [[view:inviteJourney]] or [[view:manageKeys]]. Trace a dashboard read in
       [[view:dashboardQuery]], [[view:bodyRetrieval]], [[view:exploreUsage]] or [[view:exploreAgentSessions]].
       For account changes, open [[view:billingCheckout]], [[view:configureAlerts]] or [[view:adminOperations]].
-      [[view:analystQuestion]] follows a question through the Analyst Runtime.
+      [[view:analystQuestion]] follows a question through the Analyst Runtime. The Auth gate serves
+      every page; people and outside services are in [[view:index]].
     '''
-    include *
+    order 1
+
+    group 'Entry and sign-in' {
+      include traceflow.web.workerEntry, traceflow.web.agentDiscovery, traceflow.web.authGate
+      include traceflow.web.tokenRefreshLimiter, traceflow.web.convexClient
+    }
+    group 'Pages' {
+      include traceflow.web.publicSite, traceflow.web.traceViews, traceflow.web.usageViews, traceflow.web.agentViews
+      include traceflow.web.settingsViews, traceflow.web.adminViews, traceflow.web.pricingView
+      include traceflow.web.inviteView, traceflow.web.feedback, traceflow.web.analystSidebar
+    }
+    group 'Query clients' {
+      include traceflow.web.pipeClient, traceflow.web.bodyClient
+    }
+    include traceflow.convex, traceflow.pipesApi, traceflow.rawApi
+    // The gate serves every page; one arrow per route only crowds the view.
+    exclude traceflow.web.authGate -> traceflow.web.*
+    include traceflow.web.authGate -> traceflow.web.publicSite
     global predicate runtimeOnly
+    autoLayout LeftRight
   }
 
   view convexComponents of traceflow.convex {
     title 'Convex backend'
-    description 'Identity, billing, credentials, grants, the Analyst and the KV records Workers read.'
-    include *
+    description '''
+      Identity, billing, credentials, grants, the Analyst and the KV records Workers read, grouped by
+      what they serve, with the calls between them. Callers and stores are left out so the calls stay
+      readable: select a component and choose Browse relationships for its callers,
+      [[view:controlPlane]] for the Workers and services around Convex, and [[view:convexData]] for
+      the tables each component reads or writes.
+    '''
+    order 7
+
+    group 'Accounts and billing' {
+      include traceflow.convex.identity, traceflow.convex.apiKeys, traceflow.convex.billing, traceflow.convex.usage
+      include traceflow.convex.waitlist, traceflow.convex.notifications, traceflow.convex.adminConsole, traceflow.convex.erasure
+    }
+    group 'Read access and tools' {
+      include traceflow.convex.readGrants, traceflow.convex.bodyAccess, traceflow.convex.mcpConnect
+      include traceflow.convex.mcpBackend, traceflow.convex.analyst, traceflow.convex.collectorControl
+    }
+    group 'Publishing and schedules' {
+      include traceflow.convex.kvSync, traceflow.convex.pricingCatalog, traceflow.convex.costAlerts
+      include traceflow.convex.traceAlerts, traceflow.convex.snapshotCleanup
+    }
     global predicate runtimeOnly
+    autoLayout LeftRight
   }
+
 
   view agentIngestComponents of traceflow.agentIngest {
     #gated
     title 'Agent Ingest'
+    description 'Authenticates, bounds, re-redacts and stages one Collector upload. See [[view:agentUpload]] and [[view:agentUploadRejections]].'
+    order 8
+
     include *
     global predicate runtimeOnly
   }
@@ -66,6 +121,8 @@ views 'Components' {
     #gated
     title 'Agent Consumer'
     description 'Per-delivery and per-organization Durable Objects, fact writes and snapshot publication.'
+    order 9
+
     include *
     global predicate runtimeOnly
   }
@@ -73,6 +130,9 @@ views 'Components' {
   view desktopComponents of traceflow.desktop {
     #gated
     title 'Trace Flow Desktop'
+    description 'The window and tray drive one Connector and sync engine. See [[view:collectorSignIn]] and [[view:desktopTray]].'
+    order 10
+
     include *
     global predicate runtimeOnly
   }
@@ -80,17 +140,27 @@ views 'Components' {
   view cliComponents of traceflow.cli {
     #gated
     title 'Trace Flow CLI'
+    description 'The command router runs login, sync, the systemd service and status. See [[view:cliSync]].'
+    order 11
+
     include *
     global predicate runtimeOnly
   }
 
-  view tinybirdComponents of traceflow.tinybird {
-    title 'Tinybird workspace'
-    description 'Datasource groups and pipes, with every container that writes or reads them. Open a group for its datasources.'
-    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
-    link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/tinybird.md 'Tinybird integration spec'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
+  view providerDetail of providers {
+    title 'LLM providers'
+    description 'Every Provider the Proxy routes to, plus the Trace Flow parts that call OpenRouter directly.'
+    order 12
+
+    include *
+    global predicate runtimeOnly
+  }
+
+  view codingAgentDetail of codingAgents {
+    title 'Local coding agents'
+    description 'Transcript stores the Collector reads on the user\'s machine.'
+    order 13
+
     include *
     global predicate runtimeOnly
   }

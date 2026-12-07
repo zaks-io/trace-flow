@@ -1,0 +1,226 @@
+// Signing up, staying signed in and changing account settings: keys, alerts and billing.
+
+views 'Scenarios' {
+
+  dynamic view firstTrace {
+    title 'Accounts and settings / Sign up and record the first trace'
+    description '''
+      Self-serve signup is the default. [[view:inviteJourney]] covers the optional waitlist and invitations.
+      The dashboard checks for an actual visible trace before marking the organization as onboarded.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/invite-system.md 'Invitations and self-serve signup'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/signup-onboarding.md 'Earlier user-level onboarding design'
+    order 1
+    variant sequence
+    user -> traceflow.web.publicSite 'selects Start free'
+    traceflow.web.publicSite -> traceflow.web.authGate 'opens /auth/login with the signup hint' {
+      navigateTo webSession
+    }
+    traceflow.web.authGate -> auth0 'starts sign-in'
+    traceflow.web.convexClient -> traceflow.convex.identity 'initializeUser'
+    traceflow.convex.identity -> traceflow.convexDb.identityTables 'creates the user, personal organization and membership for a new self-serve account'
+    traceflow.convex.identity -> traceflow.convex.notifications 'schedules the admin signup email'
+    traceflow.convex.identity -> traceflow.convexDb.billingTables 'creates default billing'
+    opt 'no primary key' {
+      traceflow.web.usageViews -> traceflow.convex.apiKeys 'creates the default key'
+      traceflow.convex.apiKeys -> traceflow.convexDb.apiKeyTables 'stores the key'
+    }
+    user -> traceflow.web.usageViews 'copies the quick-start configuration'
+    clientApp -> traceflow.proxy.router 'sends a model request' {
+      navigateTo llmRequestCapture
+    }
+    loop 'every ten seconds until a trace appears' {
+      traceflow.web.usageViews -> traceflow.web.pipeClient 'queries traces_list with limit 1' {
+        navigateTo dashboardQuery
+      }
+    }
+    traceflow.web.usageViews -> traceflow.convex.identity 'completeOnboarding'
+    traceflow.convex.identity -> traceflow.convexDb.identityTables 'sets organizations.onboardingCompletedAt'
+  }
+
+  dynamic view inviteJourney {
+    title 'Accounts and settings / Join the waitlist or accept an invitation'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/invite-system.md 'Invitations and self-serve signup'
+    order 2
+    variant sequence
+    opt 'waitlist mode on the home page' {
+      user -> traceflow.web.publicSite 'submits an email'
+      traceflow.web.publicSite -> traceflow.convex.waitlist 'joins the waitlist'
+      traceflow.convex.waitlist -> traceflow.convexDb.engagementTables 'stores the entry and confirmation token'
+      traceflow.convex.waitlist -> traceflow.convex.notifications 'schedules confirmation email'
+      traceflow.convex.notifications -> resend 'delivers the link'
+      user -> traceflow.web.publicSite 'opens the confirmation link'
+      traceflow.web.publicSite -> traceflow.convex.waitlist 'confirms the email'
+    }
+    operator -> traceflow.web.adminViews 'opens invitation management'
+    alt {
+      when 'invite from the waitlist' {
+        traceflow.web.adminViews -> traceflow.convex.waitlist 'bulkInviteFromWaitlist'
+        traceflow.convex.waitlist -> traceflow.convexDb.identityTables 'creates pending invitations'
+        traceflow.convex.waitlist -> traceflow.convex.notifications 'schedules invitation emails'
+      }
+      else 'invite directly' {
+        traceflow.web.adminViews -> traceflow.convex.identity 'creates an invitation'
+        traceflow.convex.identity -> traceflow.convex.notifications 'schedules invitation email'
+      }
+    }
+    traceflow.convex.notifications -> resend 'delivers the invitation link'
+    user -> traceflow.web.publicSite 'opens /invite/[token]'
+    traceflow.web.publicSite -> traceflow.convex.identity 'looks up status and expiry'
+    traceflow.web.publicSite -> traceflow.web.authGate 'continues with Auth0' {
+      navigateTo webSession
+    }
+    traceflow.web.inviteView -> traceflow.convex.identity 'accepts with the matching verified email and initializes the account'
+    traceflow.convex.identity -> traceflow.convexDb.identityTables 'records acceptance and reconciles membership'
+  }
+
+  dynamic view webSession {
+    title 'Accounts and settings / Keep a dashboard session signed in'
+    description '''
+      Convex authenticates the browser with the Auth0 ID token held in the encrypted session
+      cookie. The Convex client fetches it from /api/token and refreshes it 60 seconds before it
+      expires, after the tab was hidden for five minutes, and after the computer wakes. A 401 sends
+      the user back to sign in unless a retry two seconds later succeeds; any other first failure
+      keeps the current session.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/hooks/useConvexAuthSession.ts 'Session refresh hook'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts '/api/token'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/middleware.ts 'Auth gate'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/auth0.md 'Identity integration spec'
+    order 3
+    variant sequence
+
+    user -> traceflow.web.authGate 'opens /app with the session cookie'
+    opt 'no session, or the ID token has expired' {
+      user <- traceflow.web.authGate 'redirects to /auth/login'
+      traceflow.web.authGate -> auth0 'signs the user in and sets the session cookie' {
+        navigateTo firstTrace
+      }
+    }
+    traceflow.web.convexClient -> traceflow.convex.identity 'connects with the ID token'
+    traceflow.convex.identity -> auth0 'verifies the token against the Auth0 JWKS'
+    loop '60 seconds before expiry, after a hidden tab or after waking' {
+      traceflow.web.convexClient -> traceflow.web.tokenRefreshLimiter 'GET /api/token checks the client IP'
+      opt 'over 30 requests a minute from this IP in this location' {
+        traceflow.web.convexClient <- traceflow.web.tokenRefreshLimiter '429, Retry-After 60' {
+          notes 'Treated like a 500 or a network error: the client keeps its session and tries again later.'
+        }
+      }
+      traceflow.web.convexClient -> auth0 'runs the refresh-token grant when the ID token expires within 60 seconds'
+      traceflow.web.convexClient -> traceflow.convex.identity 'hands Convex the new ID token'
+    }
+    opt '/api/token answers 401, and the retry two seconds later fails with any status' {
+      user <- traceflow.web.convexClient 'clears cached data and redirects to /auth/login with returnTo'
+    }
+  }
+
+  dynamic view manageKeys {
+    title 'Accounts and settings / Create, edit or remove a Proxy API Key'
+    order 4
+    variant sequence
+    user -> traceflow.web.settingsViews 'opens /app/api-keys'
+    traceflow.web.settingsViews -> traceflow.convex.apiKeys 'lists accessible keys'
+    traceflow.convex.apiKeys -> traceflow.convexDb.identityTables 'checks active membership'
+    alt {
+      when 'create or edit' {
+        traceflow.web.settingsViews -> traceflow.convex.apiKeys 'submits the key settings'
+        traceflow.convex.apiKeys -> traceflow.convexDb.apiKeyTables 'inserts or updates the key'
+        clientApp -> traceflow.proxy.router 'uses the key on a request' {
+          navigateTo llmRequestCapture
+        }
+      }
+      else 'remove' {
+        traceflow.web.settingsViews -> traceflow.convex.apiKeys 'removes the selected key'
+        traceflow.convex.apiKeys -> traceflow.convexDb.apiKeyTables 'deletes the authorized key'
+        traceflow.convex.apiKeys -> traceflow.convex.readGrants 'schedules trace erasure immediately and again an hour later'
+      }
+    }
+  }
+
+  dynamic view configureAlerts {
+    title 'Accounts and settings / Highlight a trace or deliver a cost alert'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/cost-alert-webhooks.md 'Webhook payload and delivery'
+    order 5
+    variant sequence
+    user -> traceflow.web.settingsViews 'opens /app/alerts'
+    alt {
+      when 'trace rule' {
+        traceflow.web.settingsViews -> traceflow.convex.traceAlerts 'saves the condition and severity'
+        traceflow.convex.traceAlerts -> traceflow.convexDb.alertTables 'writes the user rule'
+        traceflow.web.traceViews -> traceflow.convex.traceAlerts 'loads rules for the visible trace rows'
+        traceflow.web.traceViews -> traceflow.web.traceViews 'evaluates conditions and highlights matching traces or spans'
+      }
+      else 'cost monitor' {
+        traceflow.web.settingsViews -> traceflow.convex.costAlerts 'configures channels, metric and threshold'
+        traceflow.convex.costAlerts -> traceflow.convexDb.alertTables 'stores the rule and monitor schedule'
+        traceflow.convex.costAlerts -> traceflow.tinybird.endpoints 'queries spend for the evaluation window'
+        opt 'a notification is due' {
+          traceflow.convex.costAlerts -> traceflow.convexDb.alertTables 'records alert state and channel deliveries'
+          alt {
+            when 'email' {
+              traceflow.convex.costAlerts -> resend 'delivers the cost alert email'
+            }
+            else 'webhook' {
+              traceflow.convex.costAlerts -> alertReceiver 'posts a signed event'
+            }
+          }
+        }
+        traceflow.web.settingsViews -> traceflow.convex.costAlerts 'reads channel delivery history'
+      }
+    }
+  }
+
+  dynamic view billingCheckout {
+    title 'Accounts and settings / Change a subscription or buy add-on units'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/stripe-billing.md 'Organization billing spec'
+    order 6
+    variant sequence
+    user -> traceflow.web.settingsViews 'opens /app/settings/billing'
+    traceflow.web.settingsViews -> traceflow.convex.billing 'loads billing summary and requests checkout or portal'
+    traceflow.convex.billing -> stripe 'creates the session'
+    traceflow.web.settingsViews <- traceflow.convex.billing 'session URL'
+    user -> stripe 'completes checkout or updates the subscription in the portal'
+    stripe -> traceflow.convex.billing 'posts a signed event' {
+      navigateTo subscriptionChange
+    }
+    traceflow.convex.billing -> traceflow.convexDb.billingTables 'records the event and updates the subscription or add-on purchase'
+    traceflow.web.settingsViews -> traceflow.convex.billing 'reads updated units and status'
+  }
+
+  dynamic view subscriptionChange {
+    title 'Accounts and settings / Subscription change reaches the Proxy'
+    description '''
+      Stripe events update Convex and Convex publishes the subscription snapshot to Workers KV. The
+      Proxy\'s Recording Policy sees it once its isolate and Cache API copies expire, so a change
+      can take a few minutes to apply. Usage flows back through the UsageTracker.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/features/stripe-billing.md 'Organization billing spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0006-proxy-kv-caching.md 'ADR 0006 · KV caching rationale'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/refactoring/subscriptions-test-plan.md 'Subscription test plan'
+    order 7
+    variant sequence
+
+    stripe -> traceflow.convex.billing 'POST /stripe/webhook customer.subscription.updated'
+    traceflow.convex.billing -> traceflow.convex.billing 'verifies the signature, records the event, maps status and tier'
+    traceflow.convex.billing -> traceflow.convex.kvSync 'schedules the subscription sync'
+    traceflow.convex.kvSync -> traceflow.apiKeysKv 'PUT sub:{orgId}'
+    clientApp -> traceflow.proxy.router 'a later LLM Request' {
+      navigateTo llmRequestCapture
+    }
+    traceflow.proxy.router -> traceflow.proxy.validateRequest 'runs the Pipeline Stages'
+    traceflow.proxy.validateRequest -> traceflow.proxy.recordingPolicy 'starts the recording decision'
+    opt 'cached snapshot expired' {
+      traceflow.proxy.recordingPolicy -> traceflow.apiKeysKv 'reads the new snapshot'
+    }
+    alt {
+      when 'suspended, canceled or no subscription' {
+        traceflow.proxy.recordingPolicy -> traceflow.proxy.recordingPolicy 'skips recording'
+      }
+      else 'active or in grace' {
+        traceflow.proxy.recordingPolicy -> traceflow.proxy.usageTracker 'checks and charges Monthly Units'
+      }
+    }
+    traceflow.proxy.usageTracker -> traceflow.convex.usage 'alarm posts the outbox to /usage/record'
+    traceflow.convex.usage -> traceflow.convex.billing 'records usage against Monthly Units and add-ons'
+  }
+}
