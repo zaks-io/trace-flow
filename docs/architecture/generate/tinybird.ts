@@ -52,6 +52,6 @@ function derive(model: ComputedModel) {
 export const tinybird: Family = {
   name: 'tinybird',
   inputs: 'Tinybird pipes, datasource files, Source links and table metadata in the model.',
-  derive,
+  derive: (model) => ({ relationships: derive(model) }),
   includes: ({ source, target }) => source.kind === 'pipeSet' && target.kind === 'tables',
 };

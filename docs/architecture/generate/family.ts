@@ -1,10 +1,17 @@
 import type { ComputedModel } from './hand-written';
 
-interface Relationship {
+export interface Relationship {
   source: string;
   target: string;
   kind: string | null;
   label: string | null;
+}
+
+export interface RelationshipChoice {
+  sources: readonly string[];
+  target: string;
+  kind: string | null;
+  context: string;
 }
 
 type ModelRelationship =
@@ -13,7 +20,10 @@ type ModelRelationship =
 export interface Family {
   name: string;
   inputs: string;
-  derive: (model: ComputedModel) => Relationship[];
+  derive: (model: ComputedModel) => {
+    relationships: Relationship[];
+    choices?: RelationshipChoice[];
+  };
   includes: (relationship: ModelRelationship) => boolean;
   coversDescendants?: boolean;
 }
@@ -24,7 +34,8 @@ function pair(source: string, kind: string | null, target: string): string {
 
 export function generateFamily(family: Family, model: ComputedModel): string {
   const derived = new Map<string, Relationship>();
-  for (const fact of family.derive(model)) {
+  const { relationships, choices = [] } = family.derive(model);
+  for (const fact of relationships) {
     const key = pair(fact.source, fact.kind, fact.target);
     if (derived.has(key)) throw new Error(`${family.name}: duplicate derived relationship ${key}`);
     derived.set(key, fact);
@@ -44,17 +55,27 @@ export function generateFamily(family: Family, model: ComputedModel): string {
 
   const covered = new Set<string>();
   const handWritten = new Set<string>();
+  const choiceKeys = choices.map(({ sources, kind, target }) =>
+    sources.map((source) => pair(source, kind, target)),
+  );
+  const possible = new Set(choiceKeys.flat());
   for (const relationship of model.relationships()) {
     if (!family.includes(relationship)) continue;
     const key = pair(relationship.source.id, relationship.kind, relationship.target.id);
     const matches = coverage.get(key);
-    if (!matches) {
+    if (!matches && !possible.has(key)) {
       throw new Error(`${family.name}: the code no longer backs ${key}; delete or fix it`);
     }
     if (handWritten.has(key))
       throw new Error(`${family.name}: duplicate hand-written relationship ${key}`);
     handWritten.add(key);
-    for (const match of matches) covered.add(match);
+    for (const match of matches ?? []) covered.add(match);
+  }
+  const uncovered = choiceKeys.findIndex((keys) => !keys.some((key) => handWritten.has(key)));
+  if (uncovered !== -1) {
+    throw new Error(
+      `${family.name}: ${choices[uncovered]!.context} needs one of: ${choiceKeys[uncovered]!.join(', ')}`,
+    );
   }
 
   const lines = [...derived.keys()]

@@ -162,22 +162,22 @@ views 'Scenarios' {
     variant sequence
 
     traceflow.desktop.engine -> traceflow.agentIngest.routes 'POST /v1/ingest, gzip fact envelope'
-    traceflow.agentIngest.routes -> traceflow.agentIngest.credentialGate 'authenticates and rate-limits'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.credentialGate 'authenticates the Collector Credential'
     traceflow.agentIngest.credentialGate -> traceflow.collectorCreds 'looks up the credential hash'
+    traceflow.agentIngest.credentialGate -> traceflow.agentIngest.intake 'passes the authenticated upload'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.agentIngestLimiter 'checks the organization'
     traceflow.agentIngest.routes -> traceflow.agentIngest.policy 'checks Collector compatibility'
     traceflow.agentIngest.policy -> traceflow.convex.collectorControl 'GET /agent-ingest/compatibility-policy'
     traceflow.agentIngest.routes -> traceflow.agentIngest.normalizer 're-redacts and normalizes identities'
-    traceflow.agentIngest.routes -> traceflow.agentIngest.stager 'checks admission'
-    traceflow.agentIngest.stager -> traceflow.agentConsumer.ingestionRpc 'canAcceptDeliveries(orgId)'
+    traceflow.agentIngest.intake -> traceflow.agentConsumer.ingestionRpc 'canAcceptDeliveries(orgId)'
     traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.coordinator 'reads the erasure and gate state'
-    traceflow.agentIngest.routes -> traceflow.agentIngest.stager 'records the retry manifest'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.stager 'records the retry manifest'
     traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes the retry manifest' {
       notes 'A retry with a different batch identity gets 409 batch_identity_conflict.'
     }
     traceflow.agentIngest.routes -> traceflow.agentIngest.ownership 'claims sessions'
     traceflow.agentIngest.ownership -> traceflow.convex.collectorControl 'POST /agent-ingest/claim-sessions'
-    traceflow.agentIngest.routes -> traceflow.agentIngest.stager 'publishes each delivery group'
-    traceflow.agentIngest.stager -> traceflow.agentConsumer.ingestionRpc 'acceptDeliveries'
+    traceflow.agentIngest.intake -> traceflow.agentConsumer.ingestionRpc 'acceptDeliveries'
     traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'stages the encrypted envelope'
     traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.delivery 'stores the receipt and sets its alarm'
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'reserves a revision'
@@ -212,7 +212,8 @@ views 'Scenarios' {
         notes 'Cycle-fatal. The user must sign in again. Expired applies only to a record that carries expiresAt.'
       }
     }
-    traceflow.agentIngest.credentialGate -> traceflow.agentIngest.agentIngestLimiter 'checks the organization'
+    traceflow.agentIngest.credentialGate -> traceflow.agentIngest.intake 'passes the authenticated upload'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.agentIngestLimiter 'checks the organization'
     opt 'the organization exhausted AGENT_INGEST_LIMITER' {
       traceflow.desktop.engine <- traceflow.agentIngest.routes '429 rate_limited' {
         notes 'Load shed: the cycle stops and periodic sync pauses for Retry-After, 60 seconds by default and at most an hour, plus up to 50% jitter.'
@@ -271,13 +272,13 @@ views 'Scenarios' {
         }
       }
     }
-    traceflow.agentIngest.routes -> traceflow.agentIngest.stager 'checks admission'
-    traceflow.agentIngest.stager -> traceflow.agentConsumer.ingestionRpc 'canAcceptDeliveries(orgId)'
+    traceflow.agentIngest.intake -> traceflow.agentConsumer.ingestionRpc 'canAcceptDeliveries(orgId)'
     opt 'admission is closed by erasure or backlog' {
       traceflow.desktop.engine <- traceflow.agentIngest.routes '503 enqueue_failed, Retry-After 60' {
         notes 'Retried in the same request while Retry-After is at most five minutes; otherwise a load shed like 429.'
       }
     }
+    traceflow.agentIngest.intake -> traceflow.agentIngest.stager 'records the retry manifest'
     traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes the retry manifest'
     opt 'a retry reuses the batch ID with a different body' {
       traceflow.desktop.engine <- traceflow.agentIngest.routes '409 batch_identity_conflict'
@@ -295,7 +296,7 @@ views 'Scenarios' {
         }
       }
     }
-    traceflow.agentIngest.stager -> traceflow.agentConsumer.ingestionRpc 'acceptDeliveries'
+    traceflow.agentIngest.intake -> traceflow.agentConsumer.ingestionRpc 'acceptDeliveries'
     opt 'staging or the queue send fails' {
       traceflow.desktop.engine <- traceflow.agentIngest.routes '503 enqueue_failed' {
         notes 'Load shed: the cycle stops and backs off.'

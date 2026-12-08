@@ -28,7 +28,7 @@ function derive(model: ComputedModel) {
 export const imports: Family = {
   name: 'imports',
   inputs: 'Workspace package.json and Cargo.toml files, and Source links in the model.',
-  derive,
+  derive: (model) => ({ relationships: derive(model) }),
   includes: (relationship) =>
     relationship.kind === kind &&
     importsKinds.has(relationship.source.kind) &&

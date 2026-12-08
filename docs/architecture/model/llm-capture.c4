@@ -214,8 +214,8 @@ model {
       }
 
       envelopeResolver = component 'Envelope resolver' {
-        summary 'Loads the envelope, copies its encrypted payload to bodies/{requestId}, and deletes the envelope once spans are staged'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/trace-delivery.ts 'Delivery contract'
+        summary 'Loads the envelope and deletes it once spans are staged'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/trace-delivery.ts 'Source'
       }
 
       spanBuilder = component 'Span builder' {
@@ -263,6 +263,9 @@ model {
 
       queueRouter -> envelopeResolver 'resolves delivery references' {
         navigateTo spanHandoff
+      }
+      recoveryRpc -> envelopeResolver 'loads and completes the envelope on replay' {
+        navigateTo deadLetterRecovery
       }
       queueRouter -> spanBuilder 'builds spans for each Transaction' {
         navigateTo spanHandoff
@@ -421,8 +424,14 @@ model {
   traceflow.requestDlq -[async]-> traceflow.proxyConsumer.queueRouter 'delivers dead letters for preservation' {
     navigateTo deadLetterRecovery
   }
-  traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads envelopes, writes bodies/{requestId}, deletes envelopes' {
+  traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads and deletes delivery envelopes' {
     navigateTo spanHandoff
+  }
+  traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies encrypted Body Objects to bodies/{requestId}' {
+    navigateTo spanHandoff
+  }
+  traceflow.proxyConsumer.recoveryRpc -> traceflow.storage 'copies encrypted Body Objects on replay' {
+    navigateTo deadLetterRecovery
   }
   traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads published model prices' {
     navigateTo spanHandoff

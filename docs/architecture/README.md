@@ -92,7 +92,7 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 | `views/`                     | System context, containers, components, routes, data and lineage, code, scenarios (one file per folder), limits, deployments, decisions |
 | `scan/`                      | Reads the repository, including manifests, Tinybird pipes, Wrangler bindings, Convex schemas and HTTP routes                            |
 | `generate/`                  | Maps code to model elements and writes relationships                                                                                    |
-| `generated/`                 | Committed workspace imports, Tinybird pipe edges and Convex table access edges                                                          |
+| `generated/`                 | Committed workspace imports, Tinybird pipe edges, Convex table access and Worker binding edges                                          |
 | `test/`                      | Reader fixtures, model coverage and generated-file checks                                                                               |
 
 ## Conventions
@@ -107,6 +107,20 @@ otherwise enables its AI layout features and installs an adapter package wheneve
   from SQL reads and write targets. It also writes Convex table access edges from database calls
   in Convex source. Links titled `Source` define code ownership. The most specific matching path
   wins. Each workspace element links directly to its directory.
+- The generator writes Worker binding edges from component and Durable Object calls. It reads
+  production bindings from Wrangler and checks each app's source and the repository files it
+  reaches through value imports. It matches calls by binding name or TypeScript type. Passing a
+  binding into a repository helper counts where the helper calls it, including when the helper
+  accepts a narrower interface. If several bindings match a type, the component's named accesses
+  choose which ones count.
+- Worker binding edges use `rpc` for service calls and Durable Object RPC, `async` for queues,
+  and plain arrows for Durable Object fetch, R2, KV, rate limiters and Analytics Engine. R2 and
+  KV calls are reads, writes or both. Workers AI bindings are outside this family. Route-level
+  edges can still show what an individual endpoint calls.
+- A Worker component gets binding calls from its own files and their value imports through
+  unowned files. The walk stops at code owned by another component of the same Worker. If a
+  call is reached only through files with equally specific `Source` claims, add a hand-written
+  edge from the component whose entry point makes the call. Such a choice never emits an edge.
 - Convex `query` and `get` calls count as reads. `insert`, `patch`, `replace` and `delete` count as
   writes. The TypeScript checker resolves the table from the name or ID and skips system tables.
   A call whose ID type can name every schema table, such as a generic `Id<TableNames>`, counts as
@@ -180,7 +194,7 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 When you add, rename or remove an app, package, table, Worker binding or cross-service call, or
 change behavior a scenario view states, change the model in the same pull request
 ([CONTRIBUTING](../../CONTRIBUTING.md#keep-the-architecture-map-current) lists what counts).
-Regenerate after changing workspace dependencies, Tinybird pipes or Convex table access.
+Regenerate after changing workspace dependencies, Tinybird pipes, Convex table access or Worker binding calls.
 
 ```bash
 bun run --filter @trace-flow/architecture generate
@@ -196,6 +210,9 @@ The tests fail when:
 - a Convex database call has an unresolved table, a referenced table or installed component has
   no table group, or a file with Convex table access has no owner and no owning component reaches
   it through value imports;
+- a Worker binding call cannot be resolved, its target is missing from the model, its source
+  has no owning component or value import from one, or a shared-file choice has no hand-written
+  edge from a claimant;
 - an `apps/*` or `packages/*` directory with a `package.json` or `Cargo.toml` does not map to
   exactly one element of the expected kind (a container for an app; a library, or the backend for
   `packages/convex`). This map's own workspace, `docs/architecture`, and the
