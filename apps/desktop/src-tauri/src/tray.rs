@@ -21,8 +21,7 @@ pub fn build_tray<R: Runtime>(app: &AppHandle<R>, menu: Menu<R>) -> Result<()> {
         .map_err(|err| DesktopError::Message(format!("decode tray icon: {err}")))?;
 
     TrayIconBuilder::with_id("trace-flow-tray")
-        .icon(icon)
-        .icon_as_template(true)
+        .icon_templated(icon)
         .menu(&menu)
         .show_menu_on_left_click(true)
         .tooltip("Trace Flow Desktop")
