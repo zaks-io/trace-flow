@@ -38,7 +38,7 @@ function failAt(node: ts.Node, problem: string): never {
   const source = node.getSourceFile();
   const { line } = source.getLineAndCharacterOfPosition(node.getStart());
   throw new Error(
-    `${source.fileName}:${line + 1}: ${problem}. Register the route with a literal path or teach test/hono-routes.ts this form.`,
+    `${source.fileName}:${line + 1}: ${problem}. Register the route with a literal path or teach scan/hono-routes.ts this form.`,
   );
 }
 

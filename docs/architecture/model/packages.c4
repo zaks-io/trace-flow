@@ -1,4 +1,5 @@
-// Workspace packages. Manifest dependencies are in generated/imports.c4.
+// Workspace packages. Manifest dependencies are generated into generated/imports.c4; an edge
+// drawn here only adds a label to one of them.
 
 model {
 
@@ -112,4 +113,6 @@ model {
       }
     }
   }
+
+  traceflow.web .imports traceflow.convex 'imports generated Convex API'
 }

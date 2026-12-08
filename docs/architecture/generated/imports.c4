@@ -67,7 +67,6 @@ model {
   traceflow.rawApi .imports traceflow.packages.logging
   traceflow.rawApi .imports traceflow.packages.types
   traceflow.rawApi .imports traceflow.packages.utils
-  traceflow.web .imports traceflow.convex
   traceflow.web .imports traceflow.packages.logging
   traceflow.web .imports traceflow.packages.mcpCore
   traceflow.web .imports traceflow.packages.otelConventions

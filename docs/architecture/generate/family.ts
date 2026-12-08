@@ -13,7 +13,6 @@ type ModelRelationship =
 export interface Family {
   name: string;
   inputs: string;
-  allowHandWritten: boolean;
   derive: (model: ComputedModel) => Relationship[];
   includes: (relationship: ModelRelationship) => boolean;
 }
@@ -34,11 +33,6 @@ export function generateFamily(family: Family, model: ComputedModel): string {
   for (const relationship of model.relationships()) {
     if (!family.includes(relationship)) continue;
     const key = pair(relationship.source.id, relationship.kind, relationship.target.id);
-    if (!family.allowHandWritten) {
-      throw new Error(
-        `${family.name}: delete the hand-written relationship ${key}; this family is generated`,
-      );
-    }
     if (!derived.has(key)) {
       throw new Error(`${family.name}: the code no longer backs ${key}; delete or fix it`);
     }

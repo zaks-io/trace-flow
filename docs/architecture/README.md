@@ -106,9 +106,10 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 - The generator writes workspace-level `imports` from package manifests and Tinybird pipe edges
   from SQL reads and write targets. Links titled `Source` define code ownership. The most
   specific matching path wins. Each workspace element links directly to its directory.
-- To annotate a generated relationship, draw it by hand in a family that allows it. Tinybird pipe
-  edges allow hand-written labels. Each edge must match the code. Workspace-level `imports` are
-  always generated. Keep `extend` statements for hand-written relationships.
+- In a generated family, the code decides which edges exist. To give one a label, draw it by hand;
+  the generator then skips it. Generation fails when the code no longer backs a hand-written edge's
+  source and target. Labels are not checked, so keep them true when the access changes. Never
+  `extend` a generated relationship; the generator loads the model without `generated/`.
 - Style with the theme color names already in `specification.c4`; never put hex values on elements.
   `likec4.config.json` maps each name to the Web palette: `primary` is the terracotta brand
   accent, kept for the Trace Flow system itself, and the others use the dark-theme chart tokens from
@@ -179,7 +180,7 @@ bun run --filter @trace-flow/architecture test   # repository coverage rules
 The tests fail when:
 
 - `generated/` differs from the generator output, or a hand-written edge in a generated family
-  is forbidden, duplicated or no longer backed by code;
+  is duplicated or no longer backed by code;
 - an `apps/*` or `packages/*` directory with a `package.json` or `Cargo.toml` does not map to
   exactly one element of the expected kind (a container for an app; a library, or the backend for
   `packages/convex`). This map's own workspace, `docs/architecture`, and the

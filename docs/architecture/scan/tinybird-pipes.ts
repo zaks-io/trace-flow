@@ -23,10 +23,11 @@ export function pipeDatasources(path: string, text: string, datasources: Readonl
       if (datasources.has(name)) reads.add(name);
     }
 
-    const type = /^TYPE[ \t]+(MATERIALIZED|COPY)\b/m.exec(node)?.[1];
+    // Tinybird accepts datafile keywords in either case, such as TYPE materialized.
+    const type = /^TYPE[ \t]+(MATERIALIZED|COPY)\b/im.exec(node)?.[1]?.toUpperCase();
     if (!type) continue;
     const targetField = type === 'MATERIALIZED' ? 'DATASOURCE' : 'TARGET_DATASOURCE';
-    const target = new RegExp(`^${targetField}[ \\t]+(\\w+)[ \\t]*\\r?$`, 'm').exec(node)?.[1];
+    const target = new RegExp(`^${targetField}[ \\t]+(\\w+)[ \\t]*\\r?$`, 'im').exec(node)?.[1];
     if (!target) {
       throw new Error(`${path}: ${type} node ${node.split(/\s/)[0]} is missing ${targetField}`);
     }
@@ -36,9 +37,16 @@ export function pipeDatasources(path: string, text: string, datasources: Readonl
   return { path, reads, writes };
 }
 
+/** Every pipe in the directories the Tinybird project includes. */
 export function tinybirdPipes(root = repoRoot) {
   const datasources = new Set(tinybirdDatasources(root));
-  return globSync(['pipes/*.pipe', 'materializations/*.pipe', 'copies/*.pipe'], { cwd: root }).map(
-    (path) => pipeDatasources(path, readFileSync(join(root, path), 'utf8'), datasources),
-  );
+  const { include } = JSON.parse(readFileSync(join(root, 'tinybird.config.json'), 'utf8')) as {
+    include: string[];
+  };
+  return globSync(
+    include.map((dir) => `${dir}/**/*.pipe`),
+    { cwd: root },
+  )
+    .sort()
+    .map((path) => pipeDatasources(path, readFileSync(join(root, path), 'utf8'), datasources));
 }

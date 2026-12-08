@@ -17,5 +17,5 @@ SQL >
     FROM "rollup"
     JOIN aggregate ON 1 = 1
     JOIN tinybird.ignored ON 1 = 1
-TYPE COPY
+TYPE copy
 TARGET_DATASOURCE snapshot
