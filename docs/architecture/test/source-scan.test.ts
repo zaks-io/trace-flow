@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { repoProgram } from './repo-program';
-import { createdTables } from './source-scan';
+import { repoProgram } from '../scan/repo-program';
+import { createdTables } from '../scan/source-scan';
 
 describe('createdTables', () => {
   it('reads SQL from string and template literals with escapes decoded', () => {

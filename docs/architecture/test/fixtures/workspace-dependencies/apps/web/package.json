@@ -1,0 +1,14 @@
+{
+  "name": "fixture-web",
+  "dependencies": {
+    "@fixture/core": "workspace:*",
+    "external": "1"
+  },
+  "devDependencies": {
+    "@fixture/testing": "workspace:*"
+  },
+  "peerDependencies": {
+    "@fixture/core": "*",
+    "@fixture/peer": "*"
+  }
+}

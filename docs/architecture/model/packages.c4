@@ -1,5 +1,4 @@
-// Workspace packages and the code dependencies between them.
-// Edges mirror the workspace dependencies in each package.json and Cargo.toml.
+// Workspace packages. Manifest dependencies are in generated/imports.c4.
 
 model {
 
@@ -111,93 +110,6 @@ model {
         technology 'Rust'
         link https://github.com/zaks-io/trace-flow/tree/main/packages/collector-common 'Source'
       }
-
-      // Package-to-package dependencies
-      utils .imports types
-      logging .imports utils
-      llmProviders .imports types
-      otelConventions .imports types
-      otelConventions .imports utils
-      spans .imports otelConventions
-      pricing .imports otelConventions
-      pricing .imports types
-      mcpCore .imports otelConventions
-      mcpCore .imports tinybirdClient
-      sdkTests .imports llmProviders
-      sdkTests .imports types
-      sdkTests .imports utils
-      collectorParser .imports collectorContracts
-      collectorApiClient .imports collectorContracts
-      collectorSync .imports collectorContracts
-      collectorSync .imports collectorParser
-      collectorSync .imports collectorApiClient
-      collectorEmbedder .imports collectorContracts
-      collectorEmbedder .imports collectorParser
-      collectorEmbedder .imports collectorSync
-      collectorEmbedder .imports collectorApiClient
     }
   }
-
-  // Container-to-package dependencies
-
-  traceflow.proxy .imports traceflow.packages.llmProviders
-  traceflow.proxy .imports traceflow.packages.logging
-  traceflow.proxy .imports traceflow.packages.otelConventions
-  traceflow.proxy .imports traceflow.packages.types
-  traceflow.proxy .imports traceflow.packages.utils
-
-  traceflow.proxyConsumer .imports traceflow.packages.logging
-  traceflow.proxyConsumer .imports traceflow.packages.otelConventions
-  traceflow.proxyConsumer .imports traceflow.packages.pricing
-  traceflow.proxyConsumer .imports traceflow.packages.tinybirdClient
-  traceflow.proxyConsumer .imports traceflow.packages.types
-  traceflow.proxyConsumer .imports traceflow.packages.utils
-
-  traceflow.agentIngest .imports traceflow.packages.logging
-  traceflow.agentIngest .imports traceflow.packages.types
-  traceflow.agentIngest .imports traceflow.packages.utils
-
-  traceflow.agentConsumer .imports traceflow.packages.logging
-  traceflow.agentConsumer .imports traceflow.packages.pricing
-  traceflow.agentConsumer .imports traceflow.packages.tinybirdClient
-  traceflow.agentConsumer .imports traceflow.packages.types
-  traceflow.agentConsumer .imports traceflow.packages.utils
-
-  traceflow.rawApi .imports traceflow.packages.logging
-  traceflow.rawApi .imports traceflow.packages.types
-  traceflow.rawApi .imports traceflow.packages.utils
-
-  traceflow.pipesApi .imports traceflow.packages.logging
-  traceflow.pipesApi .imports traceflow.packages.tinybirdClient
-  traceflow.pipesApi .imports traceflow.packages.utils
-
-  traceflow.mcp .imports traceflow.packages.logging
-  traceflow.mcp .imports traceflow.packages.mcpCore
-  traceflow.mcp .imports traceflow.packages.utils
-
-  traceflow.web .imports traceflow.convex 'imports generated Convex API'
-  traceflow.web .imports traceflow.packages.logging
-  traceflow.web .imports traceflow.packages.mcpCore
-  traceflow.web .imports traceflow.packages.otelConventions
-  traceflow.web .imports traceflow.packages.pricing
-  traceflow.web .imports traceflow.packages.spans
-  traceflow.web .imports traceflow.packages.tinybirdClient
-  traceflow.web .imports traceflow.packages.types
-  traceflow.web .imports traceflow.packages.utils
-
-  traceflow.convex .imports traceflow.packages.emails
-  traceflow.convex .imports traceflow.packages.logging
-  traceflow.convex .imports traceflow.packages.mcpCore
-  traceflow.convex .imports traceflow.packages.pricing
-  traceflow.convex .imports traceflow.packages.tinybirdClient
-  traceflow.convex .imports traceflow.packages.types
-  traceflow.convex .imports traceflow.packages.utils
-
-  traceflow.cli .imports traceflow.packages.collectorContracts
-  traceflow.cli .imports traceflow.packages.collectorEmbedder
-  traceflow.cli .imports traceflow.packages.collectorParser
-  traceflow.cli .imports traceflow.packages.collectorSync
-
-  traceflow.desktop .imports traceflow.packages.collectorContracts
-  traceflow.desktop .imports traceflow.packages.collectorEmbedder
 }

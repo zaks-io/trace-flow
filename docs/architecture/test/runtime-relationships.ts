@@ -1,4 +1,4 @@
-import type { runtimeWorkerConfigs } from './wrangler-config';
+import type { runtimeWorkerConfigs } from '../scan/wrangler-config';
 
 interface RuntimeElement {
   id: string;

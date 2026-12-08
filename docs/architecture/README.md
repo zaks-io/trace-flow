@@ -72,26 +72,28 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 
 ## Layout
 
-| Path                          | Contents                                                                                                                                |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `likec4.config.json`          | Project settings and the theme colors behind every kind's `color`                                                                       |
-| `likec4.app.config.ts`        | Site title, dark default, the logo customization and the favicon directory                                                              |
-| `wrangler.jsonc`              | The public static-assets Worker that serves the built site at `specs.trace-flow.dev`                                                    |
-| `theme/`                      | Fonts and app chrome tokens (`trace-flow.css`), the Trace Flow logo, and a link to the Web favicon                                      |
-| `specification.c4`            | Element, relationship, tag and deployment node kinds, each with a notation                                                              |
-| `model/landscape.c4`          | People, the Trace Flow system and external systems                                                                                      |
-| `model/llm-capture.c4`        | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine                                                                    |
-| `model/read-apis.c4`          | Raw API and Pipes API                                                                                                                   |
-| `model/web.c4`, `mcp.c4`      | Web and the MCP server                                                                                                                  |
-| `model/control-plane.c4`      | Convex components and the services only Convex calls                                                                                    |
-| `model/convex-data.c4`        | Convex table groups and what each Convex component reads or writes                                                                      |
-| `model/data-plane.c4`         | Tinybird datasource groups and pipes                                                                                                    |
-| `model/agent-analytics.c4`    | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                                                                             |
-| `model/packages.c4`           | Workspace packages and `imports` edges mirroring package.json and Cargo.toml                                                            |
-| `deployment/environments.c4`  | Worker names, routes, queues, buckets and Convex and Tinybird deployments                                                               |
-| `views/`                      | System context, containers, components, routes, data and lineage, code, scenarios (one file per folder), limits, deployments, decisions |
-| `test/model-coverage.test.ts` | Rules that tie the model to the repository                                                                                              |
-| `test/http-routes.ts`         | Reads the routes each Hono app, Convex HTTP router and Next.js App Router declares, through `hono-routes.ts` and `app-router-routes.ts` |
+| Path                         | Contents                                                                                                                                |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `likec4.config.json`         | Project settings and the theme colors behind every kind's `color`                                                                       |
+| `likec4.app.config.ts`       | Site title, dark default, the logo customization and the favicon directory                                                              |
+| `wrangler.jsonc`             | The public static-assets Worker that serves the built site at `specs.trace-flow.dev`                                                    |
+| `theme/`                     | Fonts and app chrome tokens (`trace-flow.css`), the Trace Flow logo, and a link to the Web favicon                                      |
+| `specification.c4`           | Element, relationship, tag and deployment node kinds, each with a notation                                                              |
+| `model/landscape.c4`         | People, the Trace Flow system and external systems                                                                                      |
+| `model/llm-capture.c4`       | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine                                                                    |
+| `model/read-apis.c4`         | Raw API and Pipes API                                                                                                                   |
+| `model/web.c4`, `mcp.c4`     | Web and the MCP server                                                                                                                  |
+| `model/control-plane.c4`     | Convex components and the services only Convex calls                                                                                    |
+| `model/convex-data.c4`       | Convex table groups and what each Convex component reads or writes                                                                      |
+| `model/data-plane.c4`        | Tinybird datasource groups and pipes                                                                                                    |
+| `model/agent-analytics.c4`   | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                                                                             |
+| `model/packages.c4`          | Workspace packages                                                                                                                      |
+| `deployment/environments.c4` | Worker names, routes, queues, buckets and Convex and Tinybird deployments                                                               |
+| `views/`                     | System context, containers, components, routes, data and lineage, code, scenarios (one file per folder), limits, deployments, decisions |
+| `scan/`                      | Reads the repository, including manifests, Tinybird pipes, Wrangler bindings, Convex schemas and HTTP routes                            |
+| `generate/`                  | Maps code to model elements and writes relationships                                                                                    |
+| `generated/`                 | Committed workspace imports and Tinybird pipe edges                                                                                     |
+| `test/`                      | Reader fixtures, model coverage and generated-file checks                                                                               |
 
 ## Conventions
 
@@ -101,6 +103,12 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 - Use plain arrows for runtime calls, `-[rpc]->` for Workers RPC and service bindings,
   `-[async]->` for Cloudflare Queues and `.imports` for code dependencies. Runtime views drop
   `imports` with `global predicate runtimeOnly`.
+- The generator writes workspace-level `imports` from package manifests and Tinybird pipe edges
+  from SQL reads and write targets. Links titled `Source` define code ownership. The most
+  specific matching path wins. Each workspace element links directly to its directory.
+- To annotate a generated relationship, draw it by hand in a family that allows it. Tinybird pipe
+  edges allow hand-written labels. Each edge must match the code. Workspace-level `imports` are
+  always generated. Keep `extend` statements for hand-written relationships.
 - Style with the theme color names already in `specification.c4`; never put hex values on elements.
   `likec4.config.json` maps each name to the Web palette: `primary` is the terracotta brand
   accent, kept for the Trace Flow system itself, and the others use the dark-theme chart tokens from
@@ -158,10 +166,11 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 
 When you add, rename or remove an app, package, table, Worker binding or cross-service call, or
 change behavior a scenario view states, change the model in the same pull request
-([CONTRIBUTING](../../CONTRIBUTING.md#keep-the-architecture-map-current) lists what counts). Then
-run:
+([CONTRIBUTING](../../CONTRIBUTING.md#keep-the-architecture-map-current) lists what counts).
+Regenerate after changing workspace dependencies or Tinybird pipes.
 
 ```bash
+bun run --filter @trace-flow/architecture generate
 bun run --filter @trace-flow/architecture format
 bun run --filter @trace-flow/architecture lint   # likec4 validate and format check
 bun run --filter @trace-flow/architecture test   # repository coverage rules
@@ -169,6 +178,8 @@ bun run --filter @trace-flow/architecture test   # repository coverage rules
 
 The tests fail when:
 
+- `generated/` differs from the generator output, or a hand-written edge in a generated family
+  is forbidden, duplicated or no longer backed by code;
 - an `apps/*` or `packages/*` directory with a `package.json` or `Cargo.toml` does not map to
   exactly one element of the expected kind (a container for an app; a library, or the backend for
   `packages/convex`). This map's own workspace, `docs/architecture`, and the
