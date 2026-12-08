@@ -120,8 +120,13 @@ it('rejects unrelated steps and does not use them to back later responses', () =
 it('backs every scenario step with the model', async () => {
   const likec4 = await LikeC4.fromWorkspace(projectDir, { throwIfInvalid: true, logger: false });
   const model = await likec4.computedModel();
-  const relationships = [...model.relationships()];
+  // Imports and references record code structure, not calls. One container-level imports edge
+  // would otherwise back every step between the two containers' components.
+  const relationships = [...model.relationships()].filter(
+    ({ kind }) => kind !== 'imports' && kind !== 'references',
+  );
   const unbacked: string[] = [];
+  let stepCount = 0;
 
   for (const view of model.views()) {
     if (!view.isDynamicView()) continue;
@@ -137,6 +142,7 @@ it('backs every scenario step with the model', async () => {
         };
       });
 
+    stepCount += steps.length;
     const backings = scenarioStepBackings(steps, relationships, view.isTagged('lineage'));
     for (const [index, { source, target, label }] of steps.entries()) {
       if (backings[index] === null) {
@@ -147,5 +153,6 @@ it('backs every scenario step with the model', async () => {
     }
   }
 
+  expect(stepCount).toBeGreaterThan(0);
   expect(unbacked.length, `Unbacked scenario steps:\n${unbacked.join('\n')}`).toBe(0);
 }, 60_000);

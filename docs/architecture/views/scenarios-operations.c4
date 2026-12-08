@@ -71,8 +71,8 @@ views 'Scenarios' {
     }
     traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'claims the lease and fences new writes'
 
-    traceflow.convex.erasure -> traceflow.agentIngest.routes.erasure 'POST /internal/organization-erasure'
-    traceflow.agentIngest.routes.erasure -> traceflow.agentIngest.erasureRoute 'validates and runs the erasure'
+    traceflow.convex.erasure -> traceflow.agentIngest.routes 'POST /internal/organization-erasure'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.erasureRoute 'validates and runs the erasure'
     traceflow.agentIngest.erasureRoute -> traceflow.agentConsumer.ingestionRpc 'eraseOrganization over the service binding'
     traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.coordinator 'fences new deliveries and waits for writes and snapshot copies to settle'
     traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.deadLetters 'discards the organization\'s dead letters'

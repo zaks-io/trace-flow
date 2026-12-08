@@ -283,6 +283,7 @@ views 'Scenarios' {
     opt 'a retry reuses the batch ID with a different body' {
       traceflow.desktop.engine <- traceflow.agentIngest.routes '409 batch_identity_conflict'
     }
+    traceflow.agentIngest.intake -> traceflow.agentIngest.ownership 'claims sessions'
     traceflow.agentIngest.ownership -> traceflow.convex.collectorControl 'POST /agent-ingest/claim-sessions'
     alt {
       when 'Convex cannot be reached' {

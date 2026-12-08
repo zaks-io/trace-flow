@@ -176,11 +176,12 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 - Use components and stores as scenario lifelines. Name the route in the step label when a
   component stands in for its routes.
 - Every scenario step needs a backing relationship or one of these exceptions. A step can follow
-  a model relationship of any kind. Each endpoint can match the same element, an ancestor or a
-  descendant. A response can reverse a model relationship or an earlier backed step in the same
-  view, with the same nesting rule. An element can call itself to show internal work. A person can
-  appear at either end of a step. Views tagged `#lineage` show where data goes, so their steps can
-  show movement without a call.
+  a model relationship of any kind except `imports` and `references`, which record code structure
+  rather than calls. Each endpoint can match the same element, an ancestor or a descendant. A
+  response can reverse a model relationship or an earlier backed step in the same view, with the
+  same nesting rule. An element can call itself to show internal work. A person can appear at
+  either end of a step. Views tagged `#lineage` show where data goes, so their steps can show
+  movement without a call.
 - Aim for element views that read at full screen, about 20 boxes and 30 arrows. Well past
   that, Graphviz lays them out as one long row. Leave out what another view already shows, such as
   callers, stores or one arrow per route, and say in the description where to find it. Group
