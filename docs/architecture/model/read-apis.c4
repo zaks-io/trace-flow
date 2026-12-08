@@ -69,6 +69,7 @@ model {
       router.bodies -> authorizationClient 'rechecks access' {
         navigateTo bodyRetrieval
       }
+      router -> bodiesLimiter 'checks the token subject'
       router.bodies -> bodiesLimiter 'checks the token subject'
       router.bodies -> bodyLoader 'loads the Body Object' {
         navigateTo bodyRetrieval
@@ -130,6 +131,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/pipes-api/src/tinybird.ts 'Source'
       }
 
+      router -> pipesLimiter 'checks the grant'
       router.pipes -> pipesLimiter 'checks the grant'
       router.pipes -> grantAuthorizer 'exchanges the grant for a Tinybird JWT' {
         navigateTo dashboardQuery

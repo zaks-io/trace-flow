@@ -30,24 +30,29 @@ export function sourceOwners(elements: Iterable<SourceOwner>) {
     sourcePaths(element).map((path) => ({ element, path })),
   );
 
-  function find(path: string, fact: string, kinds: ReadonlySet<string>, exact = false) {
+  function claimants(path: string, kinds: ReadonlySet<string>, exact = false) {
     const matches = owners.filter(
       (owner) =>
         kinds.has(owner.element.kind) &&
         (path === owner.path || (!exact && path.startsWith(`${owner.path}/`))),
     );
     const longest = Math.max(...matches.map((owner) => owner.path.length));
-    const ids = new Set(
-      matches.filter((owner) => owner.path.length === longest).map((owner) => owner.element.id),
-    );
-    if (ids.size > 1)
-      throw new Error(
-        `Multiple Source owners for ${path} (${fact}): ${[...ids].sort().join(', ')}`,
-      );
-    return [...ids][0];
+    return [
+      ...new Set(
+        matches.filter((owner) => owner.path.length === longest).map((owner) => owner.element.id),
+      ),
+    ].sort();
+  }
+
+  function find(path: string, fact: string, kinds: ReadonlySet<string>, exact = false) {
+    const ids = claimants(path, kinds, exact);
+    if (ids.length > 1)
+      throw new Error(`Multiple Source owners for ${path} (${fact}): ${ids.join(', ')}`);
+    return ids[0];
   }
 
   return {
+    claimants,
     find,
     require(path: string, fact: string, kinds: ReadonlySet<string>, exact = false): string {
       const owner = find(path, fact, kinds, exact);

@@ -166,7 +166,8 @@ views 'Scenarios' {
 
     traceflow.requestQueue -> traceflow.proxyConsumer.queueRouter 'delivers the reference'
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.envelopeResolver 'resolves the reference'
-    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads the envelope and copies bodies/{requestId}'
+    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads the envelope'
+    traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies bodies/{requestId}'
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.spanBuilder 'builds Root and child spans'
     traceflow.proxyConsumer.spanBuilder -> traceflow.proxyConsumer.pricing 'prices the Root Span'
     traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
@@ -206,7 +207,8 @@ views 'Scenarios' {
     }
     traceflow.requestQueue -> traceflow.proxyConsumer.queueRouter 'redelivers the reference'
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.envelopeResolver 'resolves the envelope'
-    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'copies bodies/{requestId}'
+    traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads the envelope'
+    traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies bodies/{requestId}'
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher 'stages spans; repeats are dropped by message and trace dedupe'
     traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'deletes the envelope'
   }

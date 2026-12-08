@@ -234,11 +234,10 @@ model {
         }
       }
 
-      credentialGate = component 'Credential and rate gate' {
-        summary 'Hashes X-Trace-Flow-Collector-Secret, looks it up in COLLECTOR_CREDS, then the handler applies the per-org AGENT_INGEST_LIMITER once authentication succeeds'
-        technology 'Workers KV, rate limiting binding'
+      credentialGate = component 'Credential gate' {
+        summary 'Hashes X-Trace-Flow-Collector-Secret and looks it up in COLLECTOR_CREDS'
+        technology 'Workers KV'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/auth.ts 'Source'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Rate limit check'
       }
 
       agentIngestLimiter = rateLimiter 'AGENT_INGEST_LIMITER' {
@@ -252,7 +251,7 @@ model {
       }
 
       intake = component 'Envelope intake' {
-        summary 'Bounds declared, streamed and inflated sizes, parses JSON and validates the envelope and client versions'
+        summary 'Checks rate and size limits, parses the envelope and coordinates delivery admission and submission'
         technology 'TypeScript'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Source'
       }
@@ -278,10 +277,10 @@ model {
       }
 
       stager = component 'Delivery submission' {
-        summary 'Splits facts into queue-sized messages, checks admission, records the retry manifest before session claims, then submits bounded delivery groups to Agent Consumer'
-        technology 'R2, Workers RPC'
+        summary 'Splits facts into queue-sized messages and records the retry manifest before session claims'
+        technology 'TypeScript, R2'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/chunker.ts 'Queue message chunking'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/retry-request.ts 'Retry manifest'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/retry-request.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/__tests__/handler-retries.test.ts 'Upload retry contract'
       }
 
@@ -294,7 +293,10 @@ model {
       routes.ingest -> credentialGate 'authenticates uploads' {
         navigateTo agentUpload
       }
-      credentialGate -> agentIngestLimiter 'checks the organization once per upload' {
+      intake -> agentIngestLimiter 'checks the organization once per upload' {
+        navigateTo agentUpload
+      }
+      intake -> stager 'records the retry manifest' {
         navigateTo agentUpload
       }
       credentialGate -> intake 'passes authenticated uploads' {
@@ -342,6 +344,7 @@ model {
       recoveryRpc = component 'TraceRecovery entrypoint' {
         summary 'listRecovery and reconcileRecovery (retire-dead-letter) for the __dlq__ shard, plus inspectDeliveryStatus and resumeSnapshot per organization'
         technology 'WorkerEntrypoint RPC'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/index.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/tinybird-client/src/recovery.ts 'Recovery contract'
       }
 
@@ -414,7 +417,8 @@ model {
       queueRouter -[rpc]-> deadLetters 'preserves dead letters' {
         navigateTo deadLetterRecovery
       }
-      ingestionRpc -[rpc]-> coordinator 'checks admission' {
+      ingestionRpc -[rpc]-> coordinator 'checks admission and fences deliveries during erasure' {
+        description 'During [[view:organizationDeletion|organization erasure]], waits for writes and snapshot copies to settle.'
         navigateTo agentUpload
       }
       ingestionRpc -[rpc]-> delivery 'registers deliveries and reads receipts' {
@@ -439,9 +443,6 @@ model {
         navigateTo deadLetterRecovery
       }
       recoveryRpc -[rpc]-> coordinator 'inspects delivery status and resumes snapshots'
-      ingestionRpc -[rpc]-> coordinator 'fences new deliveries and waits for writes and snapshot copies to settle during erasure' {
-        navigateTo organizationDeletion
-      }
       ingestionRpc -[rpc]-> deadLetters 'discards the organization\'s dead letters during erasure' {
         navigateTo organizationDeletion
       }
@@ -553,15 +554,13 @@ model {
   traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes retry manifests' {
     navigateTo agentUpload
   }
-  traceflow.agentIngest.stager -[rpc]-> traceflow.agentConsumer.ingestionRpc 'checks admission and submits validated groups' {
+  traceflow.agentIngest.intake -[rpc]-> traceflow.agentConsumer.ingestionRpc 'checks admission and submits validated groups' {
     technology 'Service binding AGENT_CONSUMER'
     navigateTo agentUpload
   }
-  traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'stages encrypted envelopes' {
+  traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'stages encrypted envelopes and deletes organization objects during erasure' {
+    description '[[view:organizationDeletion|Organization erasure]] deletes agent-deliveries/{orgId}/ and agent-delivery-rows/{orgId}/.'
     navigateTo agentUpload
-  }
-  traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'deletes agent-deliveries/{orgId}/ and agent-delivery-rows/{orgId}/ during erasure' {
-    navigateTo organizationDeletion
   }
 
   traceflow.agentConsumer.ingestionRpc -[async]-> traceflow.agentQueue 'sends registered delivery references' {

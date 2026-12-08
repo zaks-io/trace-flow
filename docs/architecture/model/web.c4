@@ -490,7 +490,7 @@ model {
         summary 'Server preloads with the Auth0 ID token, the browser ConvexReactClient and the /api/token refresh endpoint'
         technology 'Convex React, Next.js route handler'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/hooks/useConvexAuthSession.ts 'Auth hook'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts '/api/token'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts 'Source'
 
         apiToken = route 'GET /api/token' {
           summary 'Returns the session\'s Auth0 ID token for the Convex client. With forceRefresh=1 and the token expiring within 60 seconds, it runs the refresh-token grant first. Same-origin only and rate-limited per client IP'
@@ -581,6 +581,9 @@ model {
       }
       analystSidebar -> convexClient 'sends messages and streams replies' {
         navigateTo analystQuestion
+      }
+      convexClient -> tokenRefreshLimiter 'checks the client IP' {
+        navigateTo webSession
       }
       convexClient.apiToken -> tokenRefreshLimiter 'checks the client IP' {
         navigateTo webSession

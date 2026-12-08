@@ -109,7 +109,7 @@ function derive(model: ComputedModel) {
 export const convex: Family = {
   name: 'convex',
   inputs: 'Convex database and component access, Source links and table metadata in the model.',
-  derive,
+  derive: (model) => ({ relationships: derive(model) }),
   includes: ({ source, target }) =>
     source.kind === 'component' &&
     source.parent?.id === backendId &&

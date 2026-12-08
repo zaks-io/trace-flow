@@ -399,7 +399,7 @@ views 'Cloudflare limits' {
     include traceflow.desktop, traceflow.cli
     group 'Cloudflare' {
       include traceflow.agentIngest, traceflow.agentIngest.routes
-      include traceflow.agentIngest.credentialGate, traceflow.agentIngest.agentIngestLimiter, traceflow.agentIngest.stager
+      include traceflow.agentIngest.intake, traceflow.agentIngest.agentIngestLimiter, traceflow.agentIngest.stager
 
       include traceflow.agentConsumer
       include

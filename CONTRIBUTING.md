@@ -32,8 +32,8 @@ it. Update it in the same pull request when you add, rename, remove or change th
 
 - an app, package, HTTP route or page, Worker binding, queue, bucket, KV namespace, Durable
   Object, rate limiter, Convex table or Tinybird datasource;
-- a workspace dependency, a Tinybird pipe's datasource reads or writes, or a Convex component's
-  table access, which require regenerating the map;
+- a workspace dependency, a Tinybird pipe's datasource reads or writes, a Convex component's
+  table access, or a Worker component's binding calls, which require regenerating the map;
 - a call between services, or a route's status codes, retries, limits or key formats;
 - a user flow, an operational flow, a cron, a Convex schedule or a Durable Object alarm;
 - an ADR or spec, which also needs a row in `docs/architecture/views/decisions.c4`.

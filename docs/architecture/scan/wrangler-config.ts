@@ -15,15 +15,16 @@ export interface QueueConsumer {
 interface WorkerSection {
   name?: string;
   services?: { binding: string; service: string; entrypoint?: string }[];
-  r2_buckets?: { bucket_name: string }[];
+  r2_buckets?: { binding: string; bucket_name: string }[];
   kv_namespaces?: { binding: string; id?: string }[];
   queues?: {
-    producers?: { queue: string }[];
+    producers?: { binding?: string; queue: string }[];
     consumers?: QueueConsumer[];
   };
   ratelimits?: { name: string; simple: { limit: number; period: number } }[];
+  analytics_engine_datasets?: { binding: string; dataset: string }[];
   main?: string;
-  durable_objects?: { bindings?: { class_name: string; script_name?: string }[] };
+  durable_objects?: { bindings?: { name: string; class_name: string; script_name?: string }[] };
 }
 
 interface WranglerConfig extends WorkerSection {
@@ -91,5 +92,64 @@ export function runtimeWorkerConfigs(environment: WorkerEnvironment) {
       config.env?.[environment] ?? (environment === 'development' ? config : undefined);
     if (!section?.name) throw new Error(`Missing ${environment} Worker in ${directory}/${name}`);
     return [{ directory, name: section.name, section }];
+  });
+}
+
+export type WorkerBinding =
+  | {
+      name: string;
+      kind: 'bucket' | 'keyValue' | 'queue' | 'durableObject' | 'rateLimiter' | 'analytics';
+      target: string;
+    }
+  | { name: string; kind: 'service'; target: string; entrypoint?: string };
+
+export function productionWorkerBindings() {
+  return runtimeWorkerConfigs('production').map(({ directory, section, name }) => {
+    const bindings: WorkerBinding[] = [
+      ...(section.r2_buckets ?? []).map(({ binding, bucket_name }) => ({
+        name: binding,
+        kind: 'bucket' as const,
+        target: bucket_name,
+      })),
+      ...(section.kv_namespaces ?? []).map(({ binding }) => ({
+        name: binding,
+        kind: 'keyValue' as const,
+        target: binding,
+      })),
+      ...(section.queues?.producers ?? []).map(({ binding, queue }) => {
+        if (!binding) throw new Error(`${directory}: producer for ${queue} has no binding name`);
+        return { name: binding, kind: 'queue' as const, target: queue };
+      }),
+      ...(section.durable_objects?.bindings ?? []).map(({ name, class_name }) => ({
+        name,
+        kind: 'durableObject' as const,
+        target: class_name,
+      })),
+      ...(section.ratelimits ?? []).map(({ name }) => ({
+        name,
+        kind: 'rateLimiter' as const,
+        target: name,
+      })),
+      ...(section.analytics_engine_datasets ?? []).map(({ binding, dataset }) => ({
+        name: binding,
+        kind: 'analytics' as const,
+        target: dataset,
+      })),
+      ...(section.services ?? []).map(({ binding, service, entrypoint }) => ({
+        name: binding,
+        kind: 'service' as const,
+        target: service,
+        entrypoint,
+      })),
+    ];
+    const names = new Set<string>();
+    for (const binding of bindings) {
+      if (!binding.name || !binding.target)
+        throw new Error(`${directory}: incomplete ${binding.kind} binding`);
+      if (names.has(binding.name))
+        throw new Error(`${directory}: duplicate binding ${binding.name}`);
+      names.add(binding.name);
+    }
+    return { directory, name, bindings };
   });
 }

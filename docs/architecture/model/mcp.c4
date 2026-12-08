@@ -142,6 +142,8 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/mcp/src/backend.ts 'Source'
       }
 
+      routes -> mcpLimiter 'rate-limits MCP requests by client IP'
+      routes -> registrationLimiter 'rate-limits client registration'
       routes.register -> registrationLimiter 'checks the client IP'
       routes.oauthMetadata -> oauthFacade 'proxies authorization-server metadata' {
         navigateTo mcpToolCall
