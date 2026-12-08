@@ -68,6 +68,7 @@ model {
         summary 'Per-IP and per-org rate limits, API Key authorization with a 30-second isolate cache, size and Provider route checks, body buffering'
         technology 'Pipeline Stage, Workers Rate Limiting'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/pipeline/validateRequest.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/auth.ts 'Source'
       }
 
       ipLimiter = rateLimiter 'IP_LIMITER' {
@@ -94,6 +95,7 @@ model {
         summary 'Decides record or skip from the subscription snapshot and metered usage; skips suspended, canceled and unsubscribed tenants. Snapshots are cached for 60 seconds in isolate memory and the Cache API, and an exceeded quota is cached in the isolate'
         technology 'Two-layer cache over Workers KV'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/recordingPolicy.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/auth.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0006-proxy-kv-caching.md 'ADR 0006 · KV caching rationale'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0013-r2-storage-caps.md 'ADR 0013 · R2 storage caps'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0014-storage-quotas.md 'ADR 0014 · Storage quotas (superseded)'
@@ -228,6 +230,7 @@ model {
       pricing = component 'Pricing resolver' {
         summary 'Exact then dated-model lookup in MODEL_PRICING; on a miss, reads the published OpenRouter catalog'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/openrouter-pricing.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/pricing/src/pricing.ts 'Source'
       }
 
       batcher = durableObject 'TraceBatcher' {
