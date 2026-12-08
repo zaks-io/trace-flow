@@ -7,17 +7,17 @@ import { repoRoot } from './source-scan';
  * repository tsconfig.json and follows package exports, subpaths and re-exports. Only values count,
  * because type-only imports and exports load no code. Paths are repository-relative.
  */
-export function repoProgram(entries: string[]) {
-  const config = ts.getParsedCommandLineOfConfigFile(join(repoRoot, 'tsconfig.json'), undefined, {
+export function repoProgram(entries: string[], configPath = 'tsconfig.json') {
+  const config = ts.getParsedCommandLineOfConfigFile(join(repoRoot, configPath), undefined, {
     ...ts.sys,
     onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
       throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
     },
   });
-  if (!config) throw new Error('The repository tsconfig.json could not be read');
+  if (!config) throw new Error(`Could not read ${configPath}`);
   const program = ts.createProgram(
     entries.map((path) => join(repoRoot, path)),
-    { ...config.options, noEmit: true, types: [] },
+    { ...config.options, noEmit: true, ...(configPath === 'tsconfig.json' ? { types: [] } : {}) },
   );
   const checker = program.getTypeChecker();
 
@@ -74,6 +74,8 @@ export function repoProgram(entries: string[]) {
     );
 
   return {
+    checker,
+    sourceFile,
     importedFiles,
 
     /** The repository file that declares the value a module exports under `name`. */

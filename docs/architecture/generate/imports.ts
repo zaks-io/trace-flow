@@ -12,7 +12,7 @@ function derive(model: ComputedModel) {
   const elements = new Map(
     [...dependencies.keys()].map((path) => [
       path,
-      owner(path, 'workspace imports', workspaceOwnerKinds(path), true),
+      owner.require(path, 'workspace imports', workspaceOwnerKinds(path), true),
     ]),
   );
   return [...dependencies].flatMap(([path, targets]) =>

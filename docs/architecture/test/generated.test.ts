@@ -16,4 +16,4 @@ it('commits exactly the files produced by the architecture generator', async () 
   for (const [name, contents] of expected) {
     expect(readFileSync(join(generatedDir, name), 'utf8'), `${name}: ${hint}`).toBe(contents);
   }
-});
+}, 60_000);

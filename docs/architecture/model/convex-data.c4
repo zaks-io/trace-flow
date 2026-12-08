@@ -161,7 +161,6 @@ model {
 
   traceflow.convex.kvSync -> traceflow.convexDb.billingTables 'reads live organizations\' subscriptions to publish'
   traceflow.convex.kvSync -> traceflow.convexDb.collectorTables 'reads Collector Credentials to publish'
-  traceflow.convex.kvSync -> traceflow.convexDb.pricingTables 'reads prices to publish'
 
   traceflow.convex.collectorControl -> traceflow.convexDb.collectorTables 'reads and writes credentials, sign-in codes, session owners and the policy' {
     navigateTo collectorSignIn

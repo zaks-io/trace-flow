@@ -32,15 +32,15 @@ it. Update it in the same pull request when you add, rename, remove or change th
 
 - an app, package, HTTP route or page, Worker binding, queue, bucket, KV namespace, Durable
   Object, rate limiter, Convex table or Tinybird datasource;
-- a workspace dependency or a Tinybird pipe's datasource reads or writes, which require regenerating
-  the map;
+- a workspace dependency, a Tinybird pipe's datasource reads or writes, or a Convex component's
+  table access, which require regenerating the map;
 - a call between services, or a route's status codes, retries, limits or key formats;
 - a user flow, an operational flow, a cron, a Convex schedule or a Durable Object alarm;
 - an ADR or spec, which also needs a row in `docs/architecture/views/decisions.c4`.
 
 CI runs the map's tests on every pull request. They fail when the model no longer matches the
-repository's apps, packages, routes, tables, bindings, ADRs, specs and links. They cannot see
-behavior, so open the scenario views that walk the code you changed and correct any step, status code, retry,
-limit or schedule that no longer holds. In the pull request description, name the views you
+repository's apps, packages, routes, tables, bindings, ADRs, specs and links. Open the scenario
+views that walk the code you changed and correct any step, status code, retry, limit or schedule
+that no longer holds. In the pull request description, name the views you
 updated or state that the change affects none. [Update it](./docs/architecture/README.md#update-it)
 lists the commands, and the conventions above it explain how to model each kind of change.

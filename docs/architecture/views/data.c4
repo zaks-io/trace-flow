@@ -45,9 +45,10 @@ views 'Data' {
       include traceflow.convex.readGrants, traceflow.convex.bodyAccess, traceflow.convex.mcpConnect
       include traceflow.convex.mcpBackend, traceflow.convex.analyst, traceflow.convex.collectorControl
     }
-    group 'Publishing and schedules' {
+    group 'Publishing and maintenance' {
       include traceflow.convex.kvSync, traceflow.convex.pricingCatalog, traceflow.convex.costAlerts
       include traceflow.convex.traceAlerts, traceflow.convex.snapshotCleanup
+      include traceflow.convex.migrations
     }
     exclude * -> * where kind is references
     exclude traceflow.convex.* -> traceflow.convex.*

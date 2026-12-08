@@ -15,6 +15,7 @@ export interface Family {
   inputs: string;
   derive: (model: ComputedModel) => Relationship[];
   includes: (relationship: ModelRelationship) => boolean;
+  coversDescendants?: boolean;
 }
 
 function pair(source: string, kind: string | null, target: string): string {
@@ -29,16 +30,31 @@ export function generateFamily(family: Family, model: ComputedModel): string {
     derived.set(key, fact);
   }
 
+  const coverage = new Map([...derived.keys()].map((key) => [key, [key]]));
+  if (family.coversDescendants) {
+    for (const [key, fact] of derived) {
+      for (let ancestor = model.element(fact.target).parent; ancestor; ancestor = ancestor.parent) {
+        const ancestorKey = pair(fact.source, fact.kind, ancestor.id);
+        const descendants = coverage.get(ancestorKey) ?? [];
+        descendants.push(key);
+        coverage.set(ancestorKey, descendants);
+      }
+    }
+  }
+
   const covered = new Set<string>();
+  const handWritten = new Set<string>();
   for (const relationship of model.relationships()) {
     if (!family.includes(relationship)) continue;
     const key = pair(relationship.source.id, relationship.kind, relationship.target.id);
-    if (!derived.has(key)) {
+    const matches = coverage.get(key);
+    if (!matches) {
       throw new Error(`${family.name}: the code no longer backs ${key}; delete or fix it`);
     }
-    if (covered.has(key))
+    if (handWritten.has(key))
       throw new Error(`${family.name}: duplicate hand-written relationship ${key}`);
-    covered.add(key);
+    handWritten.add(key);
+    for (const match of matches) covered.add(match);
   }
 
   const lines = [...derived.keys()]

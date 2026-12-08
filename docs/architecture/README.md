@@ -92,7 +92,7 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 | `views/`                     | System context, containers, components, routes, data and lineage, code, scenarios (one file per folder), limits, deployments, decisions |
 | `scan/`                      | Reads the repository, including manifests, Tinybird pipes, Wrangler bindings, Convex schemas and HTTP routes                            |
 | `generate/`                  | Maps code to model elements and writes relationships                                                                                    |
-| `generated/`                 | Committed workspace imports and Tinybird pipe edges                                                                                     |
+| `generated/`                 | Committed workspace imports, Tinybird pipe edges and Convex table access edges                                                          |
 | `test/`                      | Reader fixtures, model coverage and generated-file checks                                                                               |
 
 ## Conventions
@@ -104,12 +104,21 @@ otherwise enables its AI layout features and installs an adapter package wheneve
   `-[async]->` for Cloudflare Queues and `.imports` for code dependencies. Runtime views drop
   `imports` with `global predicate runtimeOnly`.
 - The generator writes workspace-level `imports` from package manifests and Tinybird pipe edges
-  from SQL reads and write targets. Links titled `Source` define code ownership. The most
-  specific matching path wins. Each workspace element links directly to its directory.
-- In a generated family, the code decides which edges exist. To give one a label, draw it by hand;
-  the generator then skips it. Generation fails when the code no longer backs a hand-written edge's
-  source and target. Labels are not checked, so keep them true when the access changes. Never
-  `extend` a generated relationship; the generator loads the model without `generated/`.
+  from SQL reads and write targets. It also writes Convex table access edges from database calls
+  in Convex source. Links titled `Source` define code ownership. The most specific matching path
+  wins. Each workspace element links directly to its directory.
+- Convex `query` and `get` calls count as reads. `insert`, `patch`, `replace` and `delete` count as
+  writes. The TypeScript checker resolves the table from the name or ID and skips system tables.
+  A value reference to an installed component in `_generated/api` counts as both a read and a
+  write to its table group. A component gets access from its own files and their value imports
+  through unowned files. The walk stops at code owned by a component. The Convex backend and
+  data model views include Data migrations, which owns the one-off backfills and repairs.
+- In a generated family, the code decides which edges exist. A hand-written edge covers a derived
+  edge with the same source, kind and target. For Convex access, a hand-written edge to the database
+  also covers the same component's accesses to its table groups. The generator skips covered edges
+  and fails if a hand-written edge covers none. Keep prose labels accurate when code changes.
+  The generator loads the model without `generated/`, so put any prose or navigation on a
+  hand-written edge.
 - Style with the theme color names already in `specification.c4`; never put hex values on elements.
   `likec4.config.json` maps each name to the Web palette: `primary` is the terracotta brand
   accent, kept for the Trace Flow system itself, and the others use the dark-theme chart tokens from
@@ -160,15 +169,16 @@ otherwise enables its AI layout features and installs an adapter package wheneve
   its Wrangler `class_name`, lists `sqliteTables` and `storageKeys`, links the file that declares
   its class as `'Source'`, and links every other file its code loads that creates one of its
   tables, such as a shared schema helper, as `'SQLite schema'`. Buckets list `keyPrefixes`, KV
-  namespaces `keyFormats`, and Analytics Engine its production `datasets`. Draw reads and writes from the component that does them to the
-  table group it touches, and tag tables nothing writes any more `#legacy`.
+  namespaces `keyFormats`, and Analytics Engine its production `datasets`. For stores outside
+  the generated families, draw reads and writes from the component to the table group it touches.
+  Tag retired tables `#legacy`.
 
 ## Update it
 
 When you add, rename or remove an app, package, table, Worker binding or cross-service call, or
 change behavior a scenario view states, change the model in the same pull request
 ([CONTRIBUTING](../../CONTRIBUTING.md#keep-the-architecture-map-current) lists what counts).
-Regenerate after changing workspace dependencies or Tinybird pipes.
+Regenerate after changing workspace dependencies, Tinybird pipes or Convex table access.
 
 ```bash
 bun run --filter @trace-flow/architecture generate
@@ -181,6 +191,9 @@ The tests fail when:
 
 - `generated/` differs from the generator output, or a hand-written edge in a generated family
   is duplicated or no longer backed by code;
+- a Convex database call has an unresolved table, a referenced table or installed component has
+  no table group, or a file with Convex table access has no owner and no owning component reaches
+  it through value imports;
 - an `apps/*` or `packages/*` directory with a `package.json` or `Cargo.toml` does not map to
   exactly one element of the expected kind (a container for an app; a library, or the backend for
   `packages/convex`). This map's own workspace, `docs/architecture`, and the
