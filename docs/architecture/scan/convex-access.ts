@@ -4,6 +4,7 @@ import { repoProgram } from './repo-program';
 import { repoRoot } from './source-scan';
 
 const convexDir = 'packages/convex';
+export const convexApiPath = `${convexDir}/_generated/api.d.ts`;
 
 export function convexProgram() {
   const paths = globSync(`${convexDir}/**/*.ts`, {
@@ -71,7 +72,15 @@ function isGeneratedComponents(node: ts.Expression, checker: ts.TypeChecker): bo
 const readMethods = new Set(['query', 'get']);
 const writeMethods = new Set(['insert', 'patch', 'replace', 'delete']);
 
-export function convexAccess(source: ts.SourceFile, checker: ts.TypeChecker) {
+/** Stands for a call that can reach every table, such as a delete through a generic `Id<TableNames>`. */
+export const anyTable = '*';
+
+export function convexAccess(
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  schemaTables: ReadonlySet<string>,
+) {
+  if (!schemaTables.size) throw new Error('convexAccess needs the schema tables');
   const reads = new Set<string>();
   const writes = new Set<string>();
   const components = new Set<string>();
@@ -96,7 +105,8 @@ export function convexAccess(source: ts.SourceFile, checker: ts.TypeChecker) {
             `${source.fileName}:${line + 1}: cannot resolve table for db.${name.text}`,
           );
         }
-        for (const table of tables) access.add(table);
+        if ([...schemaTables].every((table) => tables.includes(table))) access.add(anyTable);
+        else for (const table of tables) access.add(table);
       }
     }
     ts.forEachChild(node, visit);
@@ -105,51 +115,36 @@ export function convexAccess(source: ts.SourceFile, checker: ts.TypeChecker) {
   return { reads, writes, components };
 }
 
-export function convexComponentPackages(program: ReturnType<typeof convexProgram>) {
-  const config = program.sourceFile(`${convexDir}/convex.config.ts`);
+/**
+ * Installed components by the name `components.<name>` uses, mapped to their packages. Convex
+ * names each one in the generated API, so renaming an import in convex.config.ts changes nothing.
+ */
+export function convexComponentPackages(api: ts.SourceFile) {
+  const declaration = api.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((statement) => statement.declarationList.declarations)
+    .find((node) => ts.isIdentifier(node.name) && node.name.text === 'components');
+  if (!declaration?.type || !ts.isTypeLiteralNode(declaration.type)) {
+    throw new Error(`${api.fileName} does not declare components`);
+  }
   const packages = new Map<string, string>();
-  for (const statement of config.statements) {
-    if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) {
-      continue;
-    }
-    const {
-      expression,
-      arguments: [component, options],
-    } = statement.expression;
-    if (
-      !ts.isPropertyAccessExpression(expression) ||
-      expression.name.text !== 'use' ||
-      !component
-    ) {
-      continue;
-    }
-    const clause = program.checker
-      .getSymbolAtLocation(component)
-      ?.declarations?.find(ts.isImportClause);
-    if (!clause?.name || clause.isTypeOnly || !ts.isStringLiteral(clause.parent.moduleSpecifier)) {
-      continue;
-    }
-    const packageName = /^((?:@[^/]+\/)?[^/]+)\/convex\.config(?:\.[\w.]+)?$/.exec(
-      clause.parent.moduleSpecifier.text,
-    )?.[1];
-    if (!packageName) continue;
-    const nameOption =
-      options && ts.isObjectLiteralExpression(options)
-        ? options.properties.find(
-            (prop) =>
-              prop.name &&
-              (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) &&
-              prop.name.text === 'name',
-          )
+  for (const member of declaration.type.members) {
+    const name =
+      member.name && (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))
+        ? member.name.text
         : undefined;
-    let name = clause.name.text;
-    if (nameOption) {
-      if (!ts.isPropertyAssignment(nameOption) || !ts.isStringLiteral(nameOption.initializer)) {
-        throw new Error(`Cannot resolve the installed Convex component name for ${packageName}`);
-      }
-      name = nameOption.initializer.text;
+    const type = ts.isPropertySignature(member) ? member.type : undefined;
+    const specifier =
+      type &&
+      ts.isImportTypeNode(type) &&
+      ts.isLiteralTypeNode(type.argument) &&
+      ts.isStringLiteral(type.argument.literal)
+        ? type.argument.literal.text
+        : undefined;
+    const packageName = specifier && /^((?:@[^/]+\/)?[^/]+)\//.exec(specifier)?.[1];
+    if (!name || !packageName) {
+      throw new Error(`${api.fileName}: cannot read installed component ${member.getText(api)}`);
     }
-    if (packages.has(name)) throw new Error(`Multiple Convex components installed as ${name}`);
     packages.set(name, packageName);
   }
   return packages;

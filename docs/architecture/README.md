@@ -109,8 +109,10 @@ otherwise enables its AI layout features and installs an adapter package wheneve
   wins. Each workspace element links directly to its directory.
 - Convex `query` and `get` calls count as reads. `insert`, `patch`, `replace` and `delete` count as
   writes. The TypeScript checker resolves the table from the name or ID and skips system tables.
-  A value reference to an installed component in `_generated/api` counts as both a read and a
-  write to its table group. A component gets access from its own files and their value imports
+  A call whose ID type can name every schema table, such as a generic `Id<TableNames>`, counts as
+  access to the database itself. A value reference to an installed component in `_generated/api`
+  counts as both a read and a write to its table group; the component names and packages come
+  from that generated file. A component gets access from its own files and their value imports
   through unowned files. The walk stops at code owned by a component. The Convex backend and
   Convex data views include Data migrations, which owns the one-off backfills and repairs.
 - In a generated family, the code decides which edges exist. A hand-written edge covers a derived

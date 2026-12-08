@@ -1,4 +1,10 @@
-import { convexAccess, convexComponentPackages, convexProgram } from '../scan/convex-access';
+import {
+  anyTable,
+  convexAccess,
+  convexApiPath,
+  convexComponentPackages,
+  convexProgram,
+} from '../scan/convex-access';
 import type { Family } from './family';
 import type { ComputedModel } from './hand-written';
 import { sourceOwners } from './ownership';
@@ -21,9 +27,10 @@ function tableGroups(model: ComputedModel, metadata: 'tables' | 'components') {
 
 function derive(model: ComputedModel) {
   const program = convexProgram();
-  const components = convexComponentPackages(program);
+  const components = convexComponentPackages(program.sourceFile(convexApiPath));
   const owner = sourceOwners(model.element(backendId).children());
   const tables = tableGroups(model, 'tables');
+  const schemaTables = new Set(tables.keys());
   const installed = tableGroups(model, 'components');
   const owned = new Map<string, string>();
   const accesses = new Map<string, Map<string, Set<string>>>();
@@ -35,7 +42,7 @@ function derive(model: ComputedModel) {
       reads,
       writes,
       components: references,
-    } = convexAccess(program.sourceFile(path), program.checker);
+    } = convexAccess(program.sourceFile(path), program.checker, schemaTables);
     const groups = new Map<string, Set<string>>();
     function record(target: string, access: string) {
       const modes = groups.get(target) ?? new Set<string>();
@@ -47,7 +54,7 @@ function derive(model: ComputedModel) {
       ['writes', writes],
     ] as const) {
       for (const name of names) {
-        const target = tables.get(name);
+        const target = name === anyTable ? storeId : tables.get(name);
         if (!target) throw new Error(`No Convex table group lists ${name} (${path} ${access} it)`);
         record(target, access);
       }

@@ -198,7 +198,7 @@ model {
   traceflow.convex.adminConsole -> traceflow.convexDb.identityTables 'reads users and organizations'
   traceflow.convex.adminConsole -> traceflow.convexDb.billingTables 'reads subscription health and force-activates subscriptions'
 
-  traceflow.convex.snapshotCleanup -> traceflow.convexDb.identityTables 'lists organizations to clean'
+  traceflow.convex.snapshotCleanup -> traceflow.convexDb.identityTables 'lists organizations to clean and records each cleanup fingerprint'
   traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'claims work and records completed steps so subsequent attempts resume safely' {
     navigateTo organizationDeletion
   }

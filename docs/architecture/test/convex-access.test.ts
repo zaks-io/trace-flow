@@ -1,10 +1,10 @@
 import ts from 'typescript';
 import { expect, it } from 'vitest';
-import { convexAccess } from '../scan/convex-access';
+import { anyTable, convexAccess, convexComponentPackages } from '../scan/convex-access';
 
 const entry = '/convex-fixture/access.ts';
 
-function scan(code: string) {
+function scan(code: string, schemaTables = new Set(['members', 'documents'])) {
   const sources = new Map([
     [
       '/convex-fixture/node_modules/convex/dist/esm-types/server/database.d.ts',
@@ -53,7 +53,7 @@ function scan(code: string) {
         : ts.createSourceFile(path, contents, languageVersion);
     },
   });
-  return convexAccess(program.getSourceFile(entry)!, program.getTypeChecker());
+  return convexAccess(program.getSourceFile(entry)!, program.getTypeChecker(), schemaTables);
 }
 
 it('reads database access and installed component references from TypeScript', () => {
@@ -95,4 +95,39 @@ declare const db: DatabaseWriter;
 declare const id: Id<string>;
 db.get(id);`),
   ).toThrow('/convex-fixture/access.ts:4: cannot resolve table for db.get');
+});
+
+it('counts a call that can reach every schema table as access to the whole database', () => {
+  const { reads, writes } = scan(
+    `import type { DatabaseWriter, Id } from './_generated/server';
+declare const db: DatabaseWriter;
+type TableNames = 'members' | 'documents';
+function deleteOne<T extends { _id: Id<TableNames> }>(item: T) {
+  db.delete(item._id);
+}
+declare const member: Id<'members'>;
+db.get(member);`,
+  );
+
+  expect(reads).toEqual(new Set(['members']));
+  expect(writes).toEqual(new Set([anyTable]));
+});
+
+it('reads installed component names and packages from the generated API', () => {
+  const api = ts.createSourceFile(
+    '/convex-fixture/_generated/api.d.ts',
+    `export declare const components: {
+  limiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"limiter">;
+  flags: import("flags/_generated/component.js").ComponentApi<"flags">;
+};`,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+
+  expect(convexComponentPackages(api)).toEqual(
+    new Map([
+      ['limiter', '@convex-dev/rate-limiter'],
+      ['flags', 'flags'],
+    ]),
+  );
 });
