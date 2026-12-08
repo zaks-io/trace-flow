@@ -22,21 +22,21 @@
     "@trace-flow/tinybird-client": "workspace:*",
     "@trace-flow/types": "workspace:*",
     "@trace-flow/utils": "workspace:*",
-    "ai": "^6.0.275",
-    "convex": "1.44.0",
-    "convex-helpers": "0.1.120",
-    "hono": "^4.13.5",
-    "jose": "^6.2.10",
-    "react": "^19.2.6",
-    "resend": "^6.25.0",
+    "ai": "^6.0.343",
+    "convex": "1.51.1",
+    "convex-helpers": "0.1.138",
+    "hono": "^4.13.23",
+    "jose": "^6.2.19",
+    "react": "^19.3.1",
+    "resend": "^6.42.0",
     "stripe": "^20.4.1",
-    "zod": "^4.5.4",
+    "zod": "^4.6.7",
     "@sentry/core": "10.73.0"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.11",
-    "convex-test": "0.0.54",
-    "vitest": "^4.1.11"
+    "@vitest/coverage-v8": "^4.1.12",
+    "convex-test": "0.0.76",
+    "vitest": "^4.1.12"
   },
   "license": "Apache-2.0"
 }

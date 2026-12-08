@@ -43,29 +43,29 @@
     "prepare": "node scripts/dev/prepare-hooks.mjs"
   },
   "overrides": {
-    "react": "19.2.6",
-    "react-dom": "19.2.6",
-    "@types/react": "19.2.14",
-    "@types/react-dom": "19.2.3",
-    "ws": "8.21.0"
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
     "@eslint/js": "^9.39.5",
-    "@types/node": "^24.13.3",
-    "convex": "1.44.0",
+    "@types/node": "^24.19.4",
+    "convex": "1.51.1",
     "dependency-cruiser": "^18.9.0",
     "eslint": "^9.39.5",
-    "eslint-config-prettier": "^10.1.8",
+    "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-react-hooks": "^5.2.0",
     "globals": "^16.5.0",
     "husky": "^9.1.7",
     "jscpd": "^4.3.0",
     "knip": "^5.88.1",
-    "prettier": "3.8.3",
-    "turbo": "^2.10.12",
+    "prettier": "3.10.2",
+    "turbo": "^2.11.13",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.69.0"
+    "typescript-eslint": "^8.74.0"
   },
   "license": "Apache-2.0",
   "patchedDependencies": {

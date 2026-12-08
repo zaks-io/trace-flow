@@ -52,11 +52,7 @@ export type AgentToolErrorCategory =
 export type AgentToolErrorCoverage = 'not_applicable' | 'classified' | 'unknown';
 
 export type AgentNavigationKind =
-  | 'none'
-  | 'search'
-  | 'file_read'
-  | 'directory_list'
-  | 'directory_change';
+  'none' | 'search' | 'file_read' | 'directory_list' | 'directory_change';
 
 export type AgentNavigationHintCoverage = 'not_applicable' | 'structured' | 'unknown';
 
@@ -68,13 +64,7 @@ export type AgentMessageRole = 'user' | 'assistant' | 'system' | 'tool' | 'other
 
 /** File-touch operation. `outside_repo` paths use `operation` unchanged with a coarse path. */
 export type AgentFileOperation =
-  | 'read'
-  | 'write'
-  | 'edit'
-  | 'create'
-  | 'delete'
-  | 'rename'
-  | 'other';
+  'read' | 'write' | 'edit' | 'create' | 'delete' | 'rename' | 'other';
 
 /** Conversation-visible capability observation kind (Codex strongest; ADR "Capability Snapshots"). */
 export type AgentCapabilityKind = 'base_instructions' | 'dynamic_tools' | 'mcp_servers' | 'other';

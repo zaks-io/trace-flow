@@ -37,8 +37,7 @@ export interface CollectorAuthLogger {
 export type CollectorAuthFailure = 'missing' | 'invalid' | 'expired' | 'revoked';
 
 export type CollectorAuthResult =
-  | { ok: true; credential: CollectorCredential }
-  | { ok: false; reason: CollectorAuthFailure };
+  { ok: true; credential: CollectorCredential } | { ok: false; reason: CollectorAuthFailure };
 
 /** Runtime guard for the KV value — JSON.parse returns unknown, and auth must not trust the shape. */
 export function isCollectorCredKvValue(value: unknown): value is CollectorCredKvValue {

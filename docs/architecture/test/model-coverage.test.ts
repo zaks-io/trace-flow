@@ -304,16 +304,14 @@ describe('architecture model', () => {
       .sort(byIdentity);
     const actual = [...model.elements()]
       .filter((element) => element.kind === 'durableObject')
-      .map(
-        (element): DurableObjectShape => ({
-          title: element.title,
-          sources: linkedPaths([element])
-            .map(({ path }) => path)
-            .filter(isSource)
-            .sort(),
-          sqliteTables: metadataList(element, 'sqliteTables').sort(),
-        }),
-      )
+      .map((element): DurableObjectShape => ({
+        title: element.title,
+        sources: linkedPaths([element])
+          .map(({ path }) => path)
+          .filter(isSource)
+          .sort(),
+        sqliteTables: metadataList(element, 'sqliteTables').sort(),
+      }))
       .sort(byIdentity);
 
     expect(

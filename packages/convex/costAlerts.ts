@@ -353,7 +353,10 @@ async function updateMonitorSchedule(
     nextEvaluationAt = Date.now() + delayMs;
   }
 
-  if (existingMonitor?.schedulerId) {
+  // A scheduled evaluation reschedules itself through syncMonitor. Convex 1.50+ throws when a
+  // scheduled job cancels itself, and the running evaluation is finishing anyway.
+  const { scheduledFunctionId } = await ctx.meta.getRequestMetadata();
+  if (existingMonitor?.schedulerId && existingMonitor.schedulerId !== scheduledFunctionId) {
     await ctx.scheduler.cancel(existingMonitor.schedulerId);
   }
 

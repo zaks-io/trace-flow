@@ -108,8 +108,7 @@ function extractOutputContent(
       if (parsed.type === 'content_block_delta') {
         const index = parsed.index as number;
         const delta = parsed.delta as
-          | { type?: string; text?: string; thinking?: string; partial_json?: string }
-          | undefined;
+          { type?: string; text?: string; thinking?: string; partial_json?: string } | undefined;
         if (delta && index !== undefined && blocks.has(index)) {
           const block = blocks.get(index)!;
           if (delta.text) block.text += delta.text;

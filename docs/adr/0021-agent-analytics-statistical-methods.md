@@ -172,13 +172,13 @@ Sources: [QuantEcon Heavy Tails ch.22](https://intro.quantecon.org/heavy_tails.h
 
 ### Robust location / spread (with breakdown points)
 
-| Measure         | Definition                                    | Breakdown       |
-| --------------- | --------------------------------------------- | --------------- | --------------------------------- | -------------- |
-| Median          | 50th pct                                      | 50%             |
-| IQR = Q3 − Q1   | central-50% spread (σ≈IQR/1.349 under normal) | 25%             |
-| **MAD**         | `median(                                      | x_i − median(x) | )`, ×**1.4826** for σ-consistency | 50% (eff. 37%) |
-| Trimmed mean    | mean after dropping α each end                | α               |
-| Winsorized mean | mean after capping α each end                 | α               |
+| Measure         | Definition                                                   | Breakdown      |
+| --------------- | ------------------------------------------------------------ | -------------- |
+| Median          | 50th pct                                                     | 50%            |
+| IQR = Q3 − Q1   | central-50% spread (σ≈IQR/1.349 under normal)                | 25%            |
+| **MAD**         | `median(\|x_i − median(x)\|)`, ×**1.4826** for σ-consistency | 50% (eff. 37%) |
+| Trimmed mean    | mean after dropping α each end                               | α              |
+| Winsorized mean | mean after capping α each end                                | α              |
 
 - **MAD constant 1.4826** = 1/Φ⁻¹(¾). Source: **Rousseeuw & Croux (1993), JASA
   88(424):1273–1283**; [MAD, Wikipedia](https://en.wikipedia.org/wiki/Median_absolute_deviation).

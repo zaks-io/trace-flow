@@ -14,14 +14,14 @@
     "test:watch": "vitest"
   },
   "devDependencies": {
-    "@types/node": "^24.13.3",
-    "@types/react": "^19.2.14",
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
     "jsonc-parser": "3.3.1",
     "likec4": "1.61.1",
-    "smol-toml": "1.8.0",
+    "smol-toml": "1.9.1",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.11",
-    "wrangler": "^4.158.0"
+    "vitest": "^4.1.12",
+    "wrangler": "^4.171.0"
   },
   "license": "Apache-2.0"
 }

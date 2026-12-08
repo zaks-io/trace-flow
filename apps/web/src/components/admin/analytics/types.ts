@@ -1,12 +1,7 @@
 export type TimeRangeValue = '24h' | '7d' | '30d' | '90d';
 export type ChartMetric = 'requestCount' | 'p95LatencyMs' | 'serverErrorRate' | 'totalTokens';
 export type BreakdownDimension =
-  | 'provider'
-  | 'statusCode'
-  | 'operation'
-  | 'model'
-  | 'skipReason'
-  | 'orgId';
+  'provider' | 'statusCode' | 'operation' | 'model' | 'skipReason' | 'orgId';
 
 interface SummaryData {
   requestCount: number;
