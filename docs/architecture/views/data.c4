@@ -32,8 +32,10 @@ views 'Data' {
     title 'Convex data: accounts and billing'
     description '''
       Table groups from packages/convex/schema.ts that the accounts and billing components read or
-      write. Open a group for its tables. [[view:convexAccessData]] and
-      [[view:convexMaintenanceData]] cover the other Convex components.
+      write. Open a group for its tables. Organization deletion also deletes rows across the whole
+      database, including Retired tables; [[view:organizationDeletion]] walks it.
+      [[view:convexAccessData]] and [[view:convexMaintenanceData]] cover the other Convex
+      components.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Convex schema'
@@ -43,6 +45,8 @@ views 'Data' {
     include traceflow.convex.billing -> traceflow.convexDb.*, traceflow.convex.usage -> traceflow.convexDb.*
     include traceflow.convex.waitlist -> traceflow.convexDb.*, traceflow.convex.notifications -> traceflow.convexDb.*
     include traceflow.convex.adminConsole -> traceflow.convexDb.*, traceflow.convex.erasure -> traceflow.convexDb.*
+    // Erasure's database-wide edge is the only access to retired rows, and it targets the parent.
+    include traceflow.convexDb.legacyTables
     exclude * -> * where kind is references
     autoLayout LeftRight
   }
