@@ -30,7 +30,7 @@ export function sourceOwners(elements: Iterable<SourceOwner>) {
     sourcePaths(element).map((path) => ({ element, path })),
   );
 
-  return (path: string, fact: string, kinds: ReadonlySet<string>, exact = false): string => {
+  function find(path: string, fact: string, kinds: ReadonlySet<string>, exact = false) {
     const matches = owners.filter(
       (owner) =>
         kinds.has(owner.element.kind) &&
@@ -40,11 +40,19 @@ export function sourceOwners(elements: Iterable<SourceOwner>) {
     const ids = new Set(
       matches.filter((owner) => owner.path.length === longest).map((owner) => owner.element.id),
     );
-    if (ids.size === 0) throw new Error(`No Source owner for ${path} (${fact})`);
     if (ids.size > 1)
       throw new Error(
         `Multiple Source owners for ${path} (${fact}): ${[...ids].sort().join(', ')}`,
       );
-    return [...ids][0]!;
+    return [...ids][0];
+  }
+
+  return {
+    find,
+    require(path: string, fact: string, kinds: ReadonlySet<string>, exact = false): string {
+      const owner = find(path, fact, kinds, exact);
+      if (!owner) throw new Error(`No Source owner for ${path} (${fact})`);
+      return owner;
+    },
   };
 }

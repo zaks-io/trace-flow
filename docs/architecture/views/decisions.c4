@@ -59,7 +59,7 @@ views 'Decisions and specs' {
       | Spec | Describes | Views |
       | --- | --- | --- |
       | [Spec index](https://github.com/zaks-io/trace-flow/blob/main/specs/README.md) | [[traceflow]] |   |
-      | [Data model spec](https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md) | [[traceflow.tinybird]] | [[view:tinybirdComponents]], [[view:dataStores]], [[view:convexData]], [[view:convexReferences]], [[view:llmDataLineage]] |
+      | [Data model spec](https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md) | [[traceflow.tinybird]] | [[view:tinybirdComponents]], [[view:dataStores]], [[view:convexData]], [[view:convexAccessData]], [[view:convexMaintenanceData]], [[view:convexReferences]], [[view:llmDataLineage]] |
       | [System architecture spec](https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md) | [[traceflow]] | [[view:index]], [[view:containers]] |
       | [Worker architecture spec](https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/workers.md) | [[traceflow.proxy]] | [[view:index]], [[view:containers]] |
       | [Consumer Worker spec](https://github.com/zaks-io/trace-flow/blob/main/specs/components/agent-consumer.md) | [[traceflow.agentConsumer]] | [[view:agentSnapshotPublish]] |

@@ -24,7 +24,7 @@ function derive(model: ComputedModel) {
   const groups = datasourceGroups(model);
   const facts = new Map<string, { source: string; target: string; access: Set<string> }>();
   for (const { path, reads, writes } of tinybirdPipes()) {
-    const source = owner(path, 'Tinybird pipe datasource access', pipeKinds);
+    const source = owner.require(path, 'Tinybird pipe datasource access', pipeKinds);
     for (const [access, datasources] of [
       ['reads', reads],
       ['writes', writes],

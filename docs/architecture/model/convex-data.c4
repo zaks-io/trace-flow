@@ -161,7 +161,6 @@ model {
 
   traceflow.convex.kvSync -> traceflow.convexDb.billingTables 'reads live organizations\' subscriptions to publish'
   traceflow.convex.kvSync -> traceflow.convexDb.collectorTables 'reads Collector Credentials to publish'
-  traceflow.convex.kvSync -> traceflow.convexDb.pricingTables 'reads prices to publish'
 
   traceflow.convex.collectorControl -> traceflow.convexDb.collectorTables 'reads and writes credentials, sign-in codes, session owners and the policy' {
     navigateTo collectorSignIn
@@ -199,7 +198,7 @@ model {
   traceflow.convex.adminConsole -> traceflow.convexDb.identityTables 'reads users and organizations'
   traceflow.convex.adminConsole -> traceflow.convexDb.billingTables 'reads subscription health and force-activates subscriptions'
 
-  traceflow.convex.snapshotCleanup -> traceflow.convexDb.identityTables 'lists organizations to clean'
+  traceflow.convex.snapshotCleanup -> traceflow.convexDb.identityTables 'lists organizations to clean and records each cleanup fingerprint'
   traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'claims work and records completed steps so subsequent attempts resume safely' {
     navigateTo organizationDeletion
   }
