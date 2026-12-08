@@ -38,17 +38,19 @@ views 'Scenarios' {
     traceflow.proxy.forwarder -> providers.openai 'forwards with the caller\'s Provider key'
     traceflow.proxy.forwarder <- providers.openai 'streams SSE'
     traceflow.proxy.forwarder -> traceflow.proxy.capture 'attaches capture once the recording decision resolves'
-    clientApp <- traceflow.proxy.capture 'streams bytes, holding back the terminal byte'
+    clientApp <- traceflow.proxy.router 'streams bytes, holding back the terminal byte'
     traceflow.proxy.capture -> traceflow.proxy.transaction 'drains the Transaction'
     traceflow.proxy.transaction -> traceflow.workersAnalytics 'writes the request datapoint'
     traceflow.proxy.transaction -> traceflow.proxy.delivery 'hands off redacted bodies and metadata'
     traceflow.proxy.delivery -> traceflow.storage 'puts trace-deliveries/{namespace}-{uuid} with the body payload encrypted per tenant'
-    traceflow.proxy.capture <- traceflow.proxy.delivery 'envelope is durable'
+    traceflow.proxy.transaction <- traceflow.proxy.delivery 'envelope is durable' {
+      notes 'The provider route releases the capture gate once persistence succeeds.'
+    }
     par {
       traceflow.proxy.delivery -> traceflow.requestQueue 'publishes a delivery reference in waitUntil' {
         navigateTo spanHandoff
       }
-      clientApp <- traceflow.proxy.capture 'releases the terminal byte and EOF'
+      clientApp <- traceflow.proxy.router 'releases the terminal byte and EOF'
     }
   }
 
@@ -112,20 +114,20 @@ views 'Scenarios' {
       clientApp <- traceflow.proxy.router '502 Upstream request failed, Retry-After 1'
     }
     opt 'suspended, canceled, unsubscribed, over quota, or the decision failed' {
-      clientApp <- traceflow.proxy.capture 'streams the response with X-Trace-Flow-Recording false and the reason' {
+      clientApp <- traceflow.proxy.router 'streams the response with X-Trace-Flow-Recording false and the reason' {
         notes 'Nothing reaches R2 or the queue. An exceeded quota also sends X-Trace-Flow-Period-Reset.'
       }
       traceflow.proxy.transaction -> traceflow.workersAnalytics 'writes the skipped datapoint'
     }
     traceflow.proxy.delivery -> traceflow.storage 'puts the envelope'
     opt 'the R2 put fails' {
-      clientApp <- traceflow.proxy.capture 'errors the stream before the terminal byte, or 503 Trace persistence failed when there is no body' {
+      clientApp <- traceflow.proxy.router 'errors the stream before the terminal byte, or 503 Trace persistence failed when there is no body' {
         notes 'The durability gate holds: a response never completes unless its envelope is durable.'
       }
     }
     traceflow.proxy.delivery -> traceflow.requestQueue 'publishes the delivery reference in waitUntil'
     opt 'the queue send fails' {
-      clientApp <- traceflow.proxy.capture 'the response has already completed'
+      clientApp <- traceflow.proxy.router 'the response can still complete'
       traceflow.proxy.deliverySweep -> traceflow.storage 'finds the envelope after five minutes and republishes it' {
         navigateTo staleDeliveryRecovery
       }
