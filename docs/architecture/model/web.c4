@@ -582,6 +582,9 @@ model {
       analystSidebar -> convexClient 'sends messages and streams replies' {
         navigateTo analystQuestion
       }
+      convexClient -> tokenRefreshLimiter 'checks the client IP' {
+        navigateTo webSession
+      }
       convexClient.apiToken -> tokenRefreshLimiter 'checks the client IP' {
         navigateTo webSession
       }

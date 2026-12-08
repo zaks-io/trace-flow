@@ -234,11 +234,10 @@ model {
         }
       }
 
-      credentialGate = component 'Credential and rate gate' {
-        summary 'Hashes X-Trace-Flow-Collector-Secret, looks it up in COLLECTOR_CREDS, then the handler applies the per-org AGENT_INGEST_LIMITER once authentication succeeds'
-        technology 'Workers KV, rate limiting binding'
+      credentialGate = component 'Credential gate' {
+        summary 'Hashes X-Trace-Flow-Collector-Secret and looks it up in COLLECTOR_CREDS'
+        technology 'Workers KV'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/auth.ts 'Source'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Rate limit check'
       }
 
       agentIngestLimiter = rateLimiter 'AGENT_INGEST_LIMITER' {

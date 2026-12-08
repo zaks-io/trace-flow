@@ -21,7 +21,13 @@ interface WorkerBindingFile {
   uses: BindingUse[];
 }
 
-const namespaceFactories = new Set(['idFromName', 'get', 'getByName', 'newUniqueId']);
+const namespaceFactories = new Set([
+  'idFromName',
+  'idFromString',
+  'get',
+  'getByName',
+  'newUniqueId',
+]);
 const readMethods = new Set(['get', 'head', 'list', 'getWithMetadata']);
 const writeMethods = new Set(['put', 'delete', 'createMultipartUpload', 'resumeMultipartUpload']);
 

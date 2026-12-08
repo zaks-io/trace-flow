@@ -5,9 +5,5 @@
 model {
 
   traceflow.agentConsumer.capacity .rpc traceflow.agentConsumer.coordinator 'calls'
-  traceflow.pipesApi.router -> traceflow.pipesApi.pipesLimiter 'checks the rate limit'
   traceflow.proxy.otlpIngest -> traceflow.storage 'writes'
-  traceflow.proxy.router .rpc traceflow.proxy.deliverySweep 'calls'
-  traceflow.rawApi.router -> traceflow.rawApi.bodiesLimiter 'checks the rate limit'
-  traceflow.web.convexClient -> traceflow.web.tokenRefreshLimiter 'checks the rate limit'
 }

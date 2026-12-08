@@ -160,6 +160,9 @@ model {
       router.traces -> otlpIngest 'decodes the export' {
         navigateTo importExecution
       }
+      router -[rpc]-> deliverySweep 'runs the sweep on each cron tick' {
+        navigateTo staleDeliveryRecovery
+      }
       router.cron -[rpc]-> deliverySweep 'runs the sweep on each cron tick' {
         navigateTo staleDeliveryRecovery
       }
