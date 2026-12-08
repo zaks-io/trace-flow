@@ -47,9 +47,11 @@ describe('rotateRefreshToken', () => {
 
   it('lets a concurrent client reuse a just-rotated token within the grace window', async () => {
     const { t, tokenId } = await setup();
+    // Move past setup's commits so the first rotation runs at exactly the test clock.
+    vi.advanceTimersByTime(1_000);
+    const rotatedAt = Date.now();
 
     const first = await rotate(t, tokenId);
-    const rotated = await t.query(internal.mcp.tokens.getRefreshToken, { tokenId });
     vi.advanceTimersByTime(30_000);
     const second = await rotate(t, tokenId);
 
@@ -58,8 +60,7 @@ describe('rotateRefreshToken', () => {
     if ('error' in first || 'error' in second) throw new Error('rotation rejected');
     expect(second.tokenId).not.toBe(first.tokenId);
     expect(first).not.toHaveProperty('reusedRotatedAt');
-    expect(rotated?.rotatedAt).toBeDefined();
-    expect(second.reusedRotatedAt).toBe(rotated?.rotatedAt);
+    expect(second.reusedRotatedAt).toBe(rotatedAt);
     await expect(rotate(t, first.tokenId)).resolves.not.toHaveProperty('error');
     await expect(rotate(t, second.tokenId)).resolves.not.toHaveProperty('error');
   });

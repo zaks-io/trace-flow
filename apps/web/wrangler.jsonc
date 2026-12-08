@@ -3,7 +3,8 @@
   "main": "src/worker-entry.ts",
   "name": "trace-flow-web",
   "compatibility_date": "2024-12-30",
-  "compatibility_flags": ["nodejs_compat"],
+  // Older compatibility dates report rejections that jose already handled; see panva/jose#892.
+  "compatibility_flags": ["nodejs_compat", "unhandled_rejection_after_microtask_checkpoint"],
   "upload_source_maps": true,
   "logpush": true,
   "observability": {
