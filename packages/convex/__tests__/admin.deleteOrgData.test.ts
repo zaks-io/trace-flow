@@ -37,6 +37,15 @@ function mockProviders() {
   return { ingest, tinybird };
 }
 
+// convex-test starts each transaction at or after the previous commit, so under frozen timers a
+// failed attempt schedules its retry a few milliseconds past the test clock plus the backoff.
+function expectRetryAfter(retryAt: number | undefined, delayMs: number): number {
+  if (retryAt === undefined) throw new Error('Expected a scheduled retry');
+  expect(retryAt - Date.now()).toBeGreaterThanOrEqual(delayMs);
+  expect(retryAt - Date.now()).toBeLessThan(delayMs + 1_000);
+  return retryAt;
+}
+
 async function seedOrg(t: ReturnType<typeof initConvexTest>, stripeSubscriptionId?: string) {
   const admin = t.withIdentity({ tokenIdentifier: 'deletion-admin' });
   const orgId = await t.run(async (ctx) => {
@@ -299,19 +308,17 @@ describe('admin.deleteOrgData', () => {
     providers.ingest.mockReturnValueOnce(new Response(null, { status: 503 }));
     await run();
     expect(await status()).toMatchObject({ step: 'agentIngestion', failed: true });
-    expect((await status())?.nextRunAt).toBe(Date.now() + 60_000);
+    const ingestionRetryAt = expectRetryAfter((await status())?.nextRunAt, 60_000);
     await run();
     expect(providers.ingest).toHaveBeenCalledTimes(1);
-    vi.setSystemTime(Date.now() + 60_000);
+    vi.setSystemTime(ingestionRetryAt);
     await run();
     for (const minutes of [1, 2, 4, 8]) {
-      expect(await status()).toMatchObject({
-        step: 'analyst',
-        failed: true,
-        nextRunAt: Date.now() + minutes * 60_000,
-      });
+      const waiting = await status();
+      expect(waiting).toMatchObject({ step: 'analyst', failed: true });
+      const retryAt = expectRetryAfter(waiting?.nextRunAt, minutes * 60_000);
       // Run the scheduled handler at its due time without advancing other test scheduler jobs.
-      vi.setSystemTime(Date.now() + minutes * 60_000);
+      vi.setSystemTime(retryAt);
       if (minutes === 8) {
         await expect(run()).rejects.toThrow('needs administrator attention at analyst');
       } else {
@@ -336,7 +343,7 @@ describe('admin.deleteOrgData', () => {
     expect((await status())?.nextRunAt).toBeUndefined();
     const { admin } = await seedOrg(t);
     await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true });
-    expect((await status())?.nextRunAt).toBe(Date.now() + 60_000);
+    expectRetryAfter((await status())?.nextRunAt, 60_000);
   });
 
   it('waits until an answer started before deletion can no longer write', async () => {
@@ -619,17 +626,14 @@ describe('admin.deleteOrgData', () => {
     );
     stripe.retrieve.mockRejectedValueOnce(new Error('Stripe timeout'));
     vi.setSystemTime(startedAt + ANALYST_WRITE_WINDOW_MS);
-    expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toMatchObject({
-      step: 'finalSweep',
-      stripe: 'pending',
-      failed: true,
-    });
+    const waiting = await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId });
+    expect(waiting).toMatchObject({ step: 'finalSweep', stripe: 'pending', failed: true });
     expect(await t.run((ctx) => ctx.db.get(subscriptionId))).not.toBeNull();
     expect(await t.run((ctx) => ctx.db.query('analystThreads').collect())).toEqual([]);
 
     stripe.retrieve.mockResolvedValueOnce({ id: 'sub_late', status: 'active' });
     stripe.cancel.mockResolvedValueOnce({ id: 'sub_late', status: 'canceled' });
-    vi.setSystemTime(Date.now() + 60_000);
+    vi.setSystemTime(expectRetryAfter(waiting?.nextRunAt, 60_000));
     expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toMatchObject({
       step: 'complete',
       stripe: 'canceled',
@@ -706,15 +710,13 @@ describe('admin.deleteOrgData', () => {
     const t = initConvexTest();
     const { orgId } = await seedOrg(t);
     providers.ingest.mockReturnValueOnce(new Response(null, { status: 503 }));
-    expect(await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId })).toMatchObject({
-      step: 'agentIngestion',
-      failed: true,
-      nextRunAt: Date.now() + 60_000,
-    });
+    const waiting = await t.action(internal.admin.admin.deleteOrgDataScheduled, { orgId });
+    expect(waiting).toMatchObject({ step: 'agentIngestion', failed: true });
+    const retryAt = expectRetryAfter(waiting?.nextRunAt, 60_000);
     expect(providers.tinybird).not.toHaveBeenCalled();
     expect(stripe.retrieve).not.toHaveBeenCalled();
     expect((await t.run((ctx) => ctx.db.get(orgId)))?.deletedAt).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(retryAt - Date.now());
     await t.finishInProgressScheduledFunctions();
     expect(await t.query(internal.admin.orgDeletion.getOrgDeletionStatus, { orgId })).toMatchObject(
       {

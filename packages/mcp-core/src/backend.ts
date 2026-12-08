@@ -35,8 +35,7 @@ export interface McpUserContext extends McpVisibility {
  * from infra failure.
  */
 export type ResolveKeyIdsResult =
-  | { ok: true; keyIds: string[] }
-  | { ok: false; invalidIds: string[] };
+  { ok: true; keyIds: string[] } | { ok: false; invalidIds: string[] };
 
 /**
  * Everything the MCP dispatch core needs that isn't pure computation. Convex

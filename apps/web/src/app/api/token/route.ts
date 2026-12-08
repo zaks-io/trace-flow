@@ -13,8 +13,7 @@ async function checkTokenRefreshRateLimit(request: NextRequest): Promise<NextRes
   try {
     const { env } = await getCloudflareContext({ async: true });
     const limiter = (env as Record<string, unknown>).TOKEN_REFRESH_LIMITER as
-      | RateLimitBinding
-      | undefined;
+      RateLimitBinding | undefined;
     if (!limiter) return null;
     // Only trust `cf-connecting-ip` — Cloudflare injects it. `x-forwarded-for`
     // is client-controlled and lets a caller cycle their rate-limit key.

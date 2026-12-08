@@ -30,10 +30,7 @@ export interface RecoveryPage {
 }
 
 export type ReconcileRecoveryAction =
-  | 'confirm-written'
-  | 'confirm-not-written'
-  | 'retain-original'
-  | 'retire-dead-letter';
+  'confirm-written' | 'confirm-not-written' | 'retain-original' | 'retire-dead-letter';
 
 export interface ReconcileRecoveryInput {
   recoveryId: number;

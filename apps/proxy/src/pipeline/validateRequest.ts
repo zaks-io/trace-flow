@@ -27,8 +27,7 @@ export const MAX_REQUEST_SIZE = 10 * 1024 * 1024;
  * the validated record is everything `forwardToUpstream` needs.
  */
 type ValidateResult =
-  | { kind: 'reject'; response: Response }
-  | { kind: 'accept'; validated: ValidatedRequest };
+  { kind: 'reject'; response: Response } | { kind: 'accept'; validated: ValidatedRequest };
 
 export interface ValidatedRequest {
   logger: Logger;

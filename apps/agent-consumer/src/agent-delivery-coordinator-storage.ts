@@ -6,11 +6,7 @@ import {
 import { retainedDayBounds } from './agent-delivery-coordinator-validation';
 
 type CountedTable =
-  | 'active_deliveries'
-  | 'dirty_days'
-  | 'dirty_day_links'
-  | 'incomplete_days'
-  | 'snapshot_days';
+  'active_deliveries' | 'dirty_days' | 'dirty_day_links' | 'incomplete_days' | 'snapshot_days';
 
 export function initializeCoordinatorSchema(storage: DurableObjectStorage): void {
   storage.sql.exec(`

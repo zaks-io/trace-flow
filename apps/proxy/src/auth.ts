@@ -20,8 +20,7 @@ interface ApiKeyGrant {
 }
 
 type ApiKeyAuthorization =
-  | ApiKeyGrant
-  | { authorized: false; reason: 'invalid' | 'expired' | 'forbidden' };
+  ApiKeyGrant | { authorized: false; reason: 'invalid' | 'expired' | 'forbidden' };
 
 /** Why Convex could not answer; logged so a stall is distinguishable from a bad response. */
 interface AuthorizationUnavailable {

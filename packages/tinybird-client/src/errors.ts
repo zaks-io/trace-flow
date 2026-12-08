@@ -16,10 +16,7 @@ export class TinybirdQueryError extends Error {
 }
 
 export type TinybirdInsertFailureReason =
-  | 'http'
-  | 'unconfirmed'
-  | 'malformed-receipt'
-  | 'partial-receipt';
+  'http' | 'unconfirmed' | 'malformed-receipt' | 'partial-receipt';
 
 /**
  * An Events API insert failure. `responseText` keeps the complete provider response for durable

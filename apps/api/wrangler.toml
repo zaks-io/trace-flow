@@ -1,7 +1,12 @@
 name = "trace-flow-raw-api-dev"
 main = "src/index.ts"
 compatibility_date = "2024-11-27"
-compatibility_flags = ["nodejs_compat", "no_nodejs_compat_v2"]
+# Older compatibility dates report rejections that jose already handled; see panva/jose#892.
+compatibility_flags = [
+  "nodejs_compat",
+  "no_nodejs_compat_v2",
+  "unhandled_rejection_after_microtask_checkpoint",
+]
 upload_source_maps = true
 
 logpush = true

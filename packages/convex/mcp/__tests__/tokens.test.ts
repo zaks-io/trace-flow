@@ -49,6 +49,7 @@ describe('rotateRefreshToken', () => {
     const { t, tokenId } = await setup();
 
     const first = await rotate(t, tokenId);
+    const rotated = await t.query(internal.mcp.tokens.getRefreshToken, { tokenId });
     vi.advanceTimersByTime(30_000);
     const second = await rotate(t, tokenId);
 
@@ -57,7 +58,8 @@ describe('rotateRefreshToken', () => {
     if ('error' in first || 'error' in second) throw new Error('rotation rejected');
     expect(second.tokenId).not.toBe(first.tokenId);
     expect(first).not.toHaveProperty('reusedRotatedAt');
-    expect(second.reusedRotatedAt).toBe(Date.now() - 30_000);
+    expect(rotated?.rotatedAt).toBeDefined();
+    expect(second.reusedRotatedAt).toBe(rotated?.rotatedAt);
     await expect(rotate(t, first.tokenId)).resolves.not.toHaveProperty('error');
     await expect(rotate(t, second.tokenId)).resolves.not.toHaveProperty('error');
   });
