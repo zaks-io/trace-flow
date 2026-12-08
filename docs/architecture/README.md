@@ -54,12 +54,12 @@ opens a diagram by name. On a node, **Open details** shows its source, specs, AD
 follow one product path.
 **Scenarios** holds every sequence diagram, in five folders: Accounts and settings, LLM capture,
 Agent analytics, Reading data and Operations. **Deploy a merge to production** walks the Deploy
-workflow's job order. **Data stores** shows readers and writers; **Convex data model** shows which
-Convex component touches each table group, and **Convex schema references** shows typed document
-IDs between table groups. Each group links to field and index definitions. **Tinybird workspace**
-connects read endpoints, materializations and copy pipes to their datasource schemas. Local
-SQLite, Durable Objects, KV, queue messages and R2 objects link to their definitions on the
-corresponding elements.
+workflow's job order. **Data stores** shows readers and writers. The three **Convex data** views
+show which Convex component touches each table group, one view per component group, and
+**Convex schema references** shows typed document IDs between table groups. Each group links to
+field and index definitions. **Tinybird workspace** connects read endpoints, materializations and
+copy pipes to their datasource schemas. Local SQLite, Durable Objects, KV, queue messages and R2
+objects link to their definitions on the corresponding elements.
 
 The checked-out implementation determines the arrows. Document links also include proposals,
 historical designs and superseded decisions. For example, the body-read design in the Raw API
@@ -112,7 +112,7 @@ otherwise enables its AI layout features and installs an adapter package wheneve
   A value reference to an installed component in `_generated/api` counts as both a read and a
   write to its table group. A component gets access from its own files and their value imports
   through unowned files. The walk stops at code owned by a component. The Convex backend and
-  data model views include Data migrations, which owns the one-off backfills and repairs.
+  Convex data views include Data migrations, which owns the one-off backfills and repairs.
 - In a generated family, the code decides which edges exist. A hand-written edge covers a derived
   edge with the same source, kind and target. For Convex access, a hand-written edge to the database
   also covers the same component's accesses to its table groups. The generator skips covered edges
