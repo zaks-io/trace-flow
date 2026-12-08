@@ -15,15 +15,14 @@ const createTable =
 export const isSource = (path: string) =>
   /\.tsx?$/.test(path) && !/(__tests__|\.test\.tsx?$)/.test(path);
 
-export function workspaceDirectories(): string[] {
+export function workspaceDirectories(root = repoRoot): string[] {
   return ['apps', 'packages'].flatMap((parent) =>
-    readdirSync(join(repoRoot, parent), { withFileTypes: true })
+    readdirSync(join(root, parent), { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => `${parent}/${entry.name}`)
       .filter(
         (dir) =>
-          existsSync(join(repoRoot, dir, 'package.json')) ||
-          existsSync(join(repoRoot, dir, 'Cargo.toml')),
+          existsSync(join(root, dir, 'package.json')) || existsSync(join(root, dir, 'Cargo.toml')),
       ),
   );
 }

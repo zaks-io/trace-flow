@@ -19,7 +19,8 @@
         "likec4.app.config.ts",
         "theme/customization.tsx",
         "theme/trace-flow.css"
-      ]
+      ],
+      "project": ["*.ts", "{generate,scan,test}/**/*.ts", "theme/**/*.tsx"]
     },
     "packages/sdk-tests": {
       "entry": ["src/**/*.ts"]

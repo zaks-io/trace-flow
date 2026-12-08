@@ -1,0 +1,12 @@
+[package]
+name = "fixture-desktop"
+
+[dependencies]
+shared-core = { workspace = true }
+registry-only = { workspace = true }
+
+[dev-dependencies]
+testing = { path = "../../../packages/testing" }
+
+[target.'cfg(unix)'.build-dependencies]
+peer = { path = "../../../packages/peer" }

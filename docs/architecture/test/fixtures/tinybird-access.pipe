@@ -1,0 +1,21 @@
+DESCRIPTION >
+    Data from ignored
+
+NODE aggregate
+SQL >
+    SELECT e.*, 'FROM ignored'
+    FROM -- skip this comment
+        events e
+    JOIN `accounts` a ON e.account_id = a.id
+    -- JOIN ignored ON 1 = 1
+TYPE MATERIALIZED
+DATASOURCE rollup
+
+NODE copy
+SQL >
+    SELECT *
+    FROM "rollup"
+    JOIN aggregate ON 1 = 1
+    JOIN tinybird.ignored ON 1 = 1
+TYPE copy
+TARGET_DATASOURCE snapshot

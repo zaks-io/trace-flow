@@ -5,5 +5,12 @@
     "types": ["node"],
     "jsx": "react-jsx"
   },
-  "include": ["test/**/*", "theme/**/*", "likec4.app.config.ts", "vitest.config.ts"]
+  "include": [
+    "generate/**/*",
+    "scan/**/*",
+    "test/**/*",
+    "theme/**/*",
+    "likec4.app.config.ts",
+    "vitest.config.ts"
+  ]
 }
