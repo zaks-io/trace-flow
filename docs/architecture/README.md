@@ -93,7 +93,7 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 | `scan/`                      | Reads the repository, including manifests, Tinybird pipes, Wrangler bindings, Convex schemas and HTTP routes                            |
 | `generate/`                  | Maps code to model elements and writes relationships                                                                                    |
 | `generated/`                 | Committed workspace imports, Tinybird pipe edges, Convex table access and Worker binding edges                                          |
-| `test/`                      | Reader fixtures, model coverage and generated-file checks                                                                               |
+| `test/`                      | Reader fixtures, model coverage, scenario step and generated-file checks                                                                |
 
 ## Conventions
 
@@ -173,8 +173,15 @@ otherwise enables its AI layout features and installs an adapter package wheneve
   work** for each new cron, Convex schedule or Durable Object alarm.
 - Each new ADR or spec gets a row in `views/decisions.c4` naming the elements it governs and the
   views that walk it, besides the link on its owning element.
-- Scenarios use components and stores, not containers. A component that holds routes still
-  takes part as one lifeline; step labels name the route.
+- Use components and stores as scenario lifelines. Name the route in the step label when a
+  component stands in for its routes.
+- Every scenario step needs a backing relationship or one of these exceptions. A step can follow
+  a model relationship of any kind except `imports` and `references`, which record code structure
+  rather than calls. Each endpoint can match the same element, an ancestor or a descendant. A
+  response can reverse a model relationship or an earlier backed step in the same view, with the
+  same nesting rule. An element can call itself to show internal work. A person can appear at
+  either end of a step. Views tagged `#lineage` show where data goes, so their steps can show
+  movement without a call.
 - Aim for element views that read at full screen, about 20 boxes and 30 arrows. Well past
   that, Graphviz lays them out as one long row. Leave out what another view already shows, such as
   callers, stores or one arrow per route, and say in the description where to find it. Group
@@ -243,6 +250,7 @@ The tests fail when:
 - an ADR or spec has no row in **Architecture decision records** or **Specs**;
 - a view cannot be reached from **System context** through descriptions, node and edge
   navigation, or scenario steps;
+- a scenario step has no backing relationship and meets none of the exceptions above;
 - a container, store, table group, Durable Object, rate limiter or package lacks a summary, or a technology
   from itself or its kind;
 - a container or store has no production instance, or an element appears in no view.

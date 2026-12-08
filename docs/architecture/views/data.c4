@@ -159,7 +159,7 @@ views 'Data' {
   }
 
   dynamic view llmDataLineage {
-    #llm-capture
+    #llm-capture #lineage
     title 'LLM request data lineage'
     description '''
       Where one LLM Request\'s data goes, from the request to every store and back to the screens
@@ -199,7 +199,7 @@ views 'Data' {
   }
 
   dynamic view agentDataLineage {
-    #agent-analytics #gated
+    #agent-analytics #gated #lineage
     title 'Agent session data lineage'
     description '''
       Where coding-agent data goes. Transcripts stay on the user\'s machine; only redacted, typed

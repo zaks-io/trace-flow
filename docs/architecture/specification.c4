@@ -223,6 +223,10 @@ specification {
     color indigo
   }
 
+  tag lineage {
+    color gray
+  }
+
   // Agent Conversation Analytics is not production-ready until its roadmap gates close.
   tag gated {
     color amber

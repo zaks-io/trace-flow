@@ -271,7 +271,7 @@ model {
       }
 
       ownership = component 'Session ownership client' {
-        summary 'Claims OrgId and session_pk first-writer ownership in Convex and drops conflicting sessions'
+        summary 'Claims OrgId and session_pk first-writer ownership in Convex and reports conflicts'
         technology 'HTTPS, shared secret'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/ownership.ts 'Source'
       }
@@ -290,16 +290,16 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/organization-erasure.ts 'Source'
       }
 
-      routes.ingest -> credentialGate 'authenticates uploads' {
+      routes.ingest -> intake 'hands the upload to the handler' {
+        navigateTo agentUpload
+      }
+      intake -> credentialGate 'authenticates uploads' {
         navigateTo agentUpload
       }
       intake -> agentIngestLimiter 'checks the organization once per upload' {
         navigateTo agentUpload
       }
-      intake -> stager 'records the retry manifest' {
-        navigateTo agentUpload
-      }
-      credentialGate -> intake 'passes authenticated uploads' {
+      intake -> stager 'chunks facts and records the retry manifest' {
         navigateTo agentUpload
       }
       intake -> policy 'checks client versions' {
@@ -308,10 +308,7 @@ model {
       intake -> normalizer 'passes valid envelopes' {
         navigateTo agentUpload
       }
-      normalizer -> ownership 'claims sessions' {
-        navigateTo agentUpload
-      }
-      ownership -> stager 'passes owned sessions' {
+      intake -> ownership 'claims sessions' {
         navigateTo agentUpload
       }
       routes.erasure -> erasureRoute 'validates and runs the erasure' {

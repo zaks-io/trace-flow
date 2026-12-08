@@ -90,7 +90,7 @@ views 'Scenarios' {
       }
       when 'Open dashboard' {
         user -> traceflow.desktop.tray 'Open dashboard'
-        traceflow.desktop.tray -> traceflow.web.workerEntry 'opens /app/agents in the browser' {
+        traceflow.desktop.tray -> traceflow.web.agentViews 'opens /app/agents in the browser' {
           navigateTo exploreAgentSessions
         }
       }
@@ -162,20 +162,20 @@ views 'Scenarios' {
     variant sequence
 
     traceflow.desktop.engine -> traceflow.agentIngest.routes 'POST /v1/ingest, gzip fact envelope'
-    traceflow.agentIngest.routes -> traceflow.agentIngest.credentialGate 'authenticates the Collector Credential'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.intake 'hands the upload to the handler'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.credentialGate 'authenticates the Collector Credential'
     traceflow.agentIngest.credentialGate -> traceflow.collectorCreds 'looks up the credential hash'
-    traceflow.agentIngest.credentialGate -> traceflow.agentIngest.intake 'passes the authenticated upload'
     traceflow.agentIngest.intake -> traceflow.agentIngest.agentIngestLimiter 'checks the organization'
-    traceflow.agentIngest.routes -> traceflow.agentIngest.policy 'checks Collector compatibility'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.policy 'checks Collector compatibility'
     traceflow.agentIngest.policy -> traceflow.convex.collectorControl 'GET /agent-ingest/compatibility-policy'
-    traceflow.agentIngest.routes -> traceflow.agentIngest.normalizer 're-redacts and normalizes identities'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.normalizer 're-redacts and normalizes identities'
     traceflow.agentIngest.intake -> traceflow.agentConsumer.ingestionRpc 'canAcceptDeliveries(orgId)'
     traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.coordinator 'reads the erasure and gate state'
     traceflow.agentIngest.intake -> traceflow.agentIngest.stager 'records the retry manifest'
     traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes the retry manifest' {
       notes 'A retry with a different batch identity gets 409 batch_identity_conflict.'
     }
-    traceflow.agentIngest.routes -> traceflow.agentIngest.ownership 'claims sessions'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.ownership 'claims sessions'
     traceflow.agentIngest.ownership -> traceflow.convex.collectorControl 'POST /agent-ingest/claim-sessions'
     traceflow.agentIngest.intake -> traceflow.agentConsumer.ingestionRpc 'acceptDeliveries'
     traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'stages the encrypted envelope'
@@ -205,21 +205,21 @@ views 'Scenarios' {
     variant sequence
 
     traceflow.desktop.engine -> traceflow.agentIngest.routes 'POST /v1/ingest, gzip fact envelope'
-    traceflow.agentIngest.routes -> traceflow.agentIngest.credentialGate 'authenticates the Collector Credential'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.intake 'hands the upload to the handler'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.credentialGate 'authenticates the Collector Credential'
     traceflow.agentIngest.credentialGate -> traceflow.collectorCreds 'looks up the credential hash'
     opt 'missing, unknown, revoked or expired credential' {
       traceflow.desktop.engine <- traceflow.agentIngest.routes '401 unauthorized with a reason' {
         notes 'Cycle-fatal. The user must sign in again. Expired applies only to a record that carries expiresAt.'
       }
     }
-    traceflow.agentIngest.credentialGate -> traceflow.agentIngest.intake 'passes the authenticated upload'
     traceflow.agentIngest.intake -> traceflow.agentIngest.agentIngestLimiter 'checks the organization'
     opt 'the organization exhausted AGENT_INGEST_LIMITER' {
       traceflow.desktop.engine <- traceflow.agentIngest.routes '429 rate_limited' {
         notes 'Load shed: the cycle stops and periodic sync pauses for Retry-After, 60 seconds by default and at most an hour, plus up to 50% jitter.'
       }
     }
-    traceflow.agentIngest.routes -> traceflow.agentIngest.intake 'bounds the size and validates the envelope'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.intake 'bounds the size and validates the envelope'
     alt {
       when 'over 10 MB declared, streamed or inflated' {
         traceflow.desktop.engine <- traceflow.agentIngest.routes '413 payload_too_large' {
@@ -232,7 +232,7 @@ views 'Scenarios' {
         }
       }
     }
-    traceflow.agentIngest.routes -> traceflow.agentIngest.policy 'checks Collector compatibility'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.policy 'checks Collector compatibility'
     traceflow.agentIngest.policy -> traceflow.convex.collectorControl 'GET /agent-ingest/compatibility-policy'
     alt {
       when 'Convex cannot return the policy' {
@@ -246,20 +246,20 @@ views 'Scenarios' {
         }
       }
     }
-    traceflow.agentIngest.routes -> traceflow.agentIngest.normalizer 'applies retention and timestamp bounds'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.normalizer 'applies retention and timestamp bounds'
     opt 'a fact timestamp is in the future' {
       traceflow.desktop.engine <- traceflow.agentIngest.routes '400 invalid_envelope with no reason'
     }
     opt 'every fact is older than the retention window' {
       traceflow.desktop.engine <- traceflow.agentIngest.routes '202 with zero sessions and the excluded count'
     }
-    traceflow.agentIngest.routes -> traceflow.agentIngest.normalizer 're-redacts and normalizes identities'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.normalizer 're-redacts and normalizes identities'
     opt 'two facts share an identity with different content' {
       traceflow.desktop.engine <- traceflow.agentIngest.routes '400 invalid_envelope, reason fact_identity_conflict, with the category and session IDs' {
         notes 'The Collector re-sends the named sessions on their own and the rest together; a named session rejected alone is quarantined until its transcript changes.'
       }
     }
-    traceflow.agentIngest.routes -> traceflow.agentIngest.stager 'splits the facts into queue messages'
+    traceflow.agentIngest.intake -> traceflow.agentIngest.stager 'splits the facts into queue messages'
     alt {
       when 'one fact cannot fit in a queue message' {
         traceflow.desktop.engine <- traceflow.agentIngest.routes '413 payload_too_large' {
@@ -283,6 +283,7 @@ views 'Scenarios' {
     opt 'a retry reuses the batch ID with a different body' {
       traceflow.desktop.engine <- traceflow.agentIngest.routes '409 batch_identity_conflict'
     }
+    traceflow.agentIngest.intake -> traceflow.agentIngest.ownership 'claims sessions'
     traceflow.agentIngest.ownership -> traceflow.convex.collectorControl 'POST /agent-ingest/claim-sessions'
     alt {
       when 'Convex cannot be reached' {
