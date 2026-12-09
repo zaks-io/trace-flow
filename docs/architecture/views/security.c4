@@ -23,7 +23,7 @@ views 'Security' {
 
       | Surface | Tinybird admin | Tinybird data | Encryption root | R2 bucket (handler prefixes) | Collector KV | Shared / IdP secrets |
       | --- | --- | --- | --- | --- | --- | --- |
-      | [[traceflow.convex]] | Sole holder | Mints scoped JWTs | — | — | Writes via API | `STRIPE_*`, `MCP_JWT_PRIVATE_KEY` (RS256), `MCP_JWT_SECRET` (HS256 state), Worker shared secrets |
+      | [[traceflow.convex]] | Sole holder | Mints scoped JWTs | — | — | Writes via API | `STRIPE_*`, `MCP_JWT_PRIVATE_KEY` (RS256), `MCP_JWT_SECRET` (HS256 state and consent), Worker shared secrets |
       | [[traceflow.web]] | Forbidden | — | — | — | — | `AUTH0_SECRET`, `AUTH0_CLIENT_SECRET` (server-side); unused `BODY_ACCESS_JWT_SECRET` in preview/prod build |
       | [[traceflow.pipesApi]] | Forbidden | 60s scoped JWT | Forbidden | Forbidden | — | `PIPES_API_SHARED_SECRET` |
       | [[traceflow.rawApi]] | Forbidden | Forbidden | Proxy body root (decrypt) | `STORAGE` (`bodies/*`) | — | `BODY_ACCESS_JWT_SECRET` |
@@ -59,7 +59,7 @@ views 'Security' {
         }
       include
         traceflow.desktop with {
-          summary 'Parses transcripts locally; uploads redacted typed facts only. OS store on macOS/Windows; owner-only file on Linux'
+          summary 'Parses transcripts locally; uploads redacted typed facts only. Defaults to OS store on macOS/Windows and owner-only file on Linux'
         }
       include
         traceflow.cli with {
