@@ -22,7 +22,9 @@ views 'Scenarios' {
     traceflow.web.pipeClient <- traceflow.convex.readGrants 'Pipe Access Grant'
     traceflow.web.pipeClient -> traceflow.pipesApi.router 'GET /v0/pipes/{pipe}.json with the grant'
     traceflow.pipesApi.router -> traceflow.pipesApi.grantAuthorizer 'exchanges the grant'
-    traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants 'POST /worker/authorize-pipes-query'
+    traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants 'POST /worker/authorize-pipes-query' {
+      notes 'Bounded by a 5-second timeout. If Convex is unreachable or times out, Pipes API fails closed with 503 and Retry-After 1 before checking the response cache.'
+    }
     traceflow.pipesApi.grantAuthorizer <- traceflow.convex.readGrants 'Tinybird JWT fixed to org, API Keys and the tier visibility window'
     alt {
       when 'live poll with after_received_at or since_timestamp' {
@@ -62,7 +64,9 @@ views 'Scenarios' {
     traceflow.web.bodyClient -> traceflow.rawApi.router 'GET /bodies/{requestId}'
     traceflow.rawApi.router -> traceflow.rawApi.tokenVerifier 'verifies signature, audience, scope and requestId'
     traceflow.rawApi.router -> traceflow.rawApi.authorizationClient 'rechecks access'
-    traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'POST /worker/authorize-body-access'
+    traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'POST /worker/authorize-body-access' {
+      notes 'Bounded by a 5-second timeout. If Convex is unreachable or times out, Raw API fails closed with 503 and Retry-After 1 without reading R2.'
+    }
     traceflow.rawApi.authorizationClient <- traceflow.convex.bodyAccess 'authorized with current retention days'
     traceflow.rawApi.router -> traceflow.rawApi.bodyLoader 'loads the Body Object'
     traceflow.rawApi.bodyLoader -> traceflow.storage 'reads and decrypts bodies/{requestId}'

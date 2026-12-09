@@ -145,7 +145,10 @@ pipesApp.get('/v0/pipes/*', async (c) => {
     return c.json({ error: 'Tinybird authorization expired or revoked' }, 403);
   }
   if (authorization.kind === 'unavailable') {
-    logger.error('pipes_api.authorization_unavailable');
+    logger.error('pipes_api.authorization_unavailable', undefined, {
+      reason: authorization.reason,
+      status: authorization.status,
+    });
     return c.json({ error: 'Authorization unavailable' }, 503, { 'Retry-After': '1' });
   }
   const remainingTtl = authorization.expiresAt - Math.ceil(Date.now() / 1000);

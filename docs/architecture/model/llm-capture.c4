@@ -409,6 +409,11 @@ model {
     technology 'R2 put trace-deliveries/'
     navigateTo llmRequestCapture
   }
+  traceflow.proxy.otlpIngest -> traceflow.storage 'persists prebuilt OTLP span envelopes' {
+    #llm-capture
+    technology 'R2 put trace-deliveries/'
+    navigateTo importExecution
+  }
   traceflow.proxy.delivery -[async]-> traceflow.requestQueue 'publishes a delivery reference in waitUntil' {
     navigateTo spanHandoff
   }

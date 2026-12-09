@@ -119,4 +119,77 @@ views 'Containers' {
     exclude * -> * where kind is imports
     exclude * -> * where target.kind is not external and target.kind is not database
   }
+
+  view secretBoundaries of traceflow {
+    title 'Trust and secret boundaries'
+    description '''
+      Which container holds which secret class, and which boundaries must never be crossed.
+      Only Convex holds TINYBIRD_ADMIN_TOKEN. Pipes API never binds R2, body encryption keys or
+      admin tokens; Raw API never forwards Tinybird Pipes; Collector Credentials stay separate
+      from Proxy API Keys. Lists binding and secret names only—never values.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/agents/review-invariants.md 'Review invariants'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
+    order 7
+
+    group 'Control plane · minting & admin authority' {
+      include
+        traceflow.convex with {
+          summary 'Sole holder of TINYBIRD_ADMIN_TOKEN, CLOUDFLARE_API_TOKEN, Stripe/Resend keys, MCP RS256 signing key, and Worker shared secrets (BODY_ACCESS_JWT_SECRET, PIPES_API_SHARED_SECRET, USAGE_SYNC_SECRET, AGENT_INGEST_SHARED_SECRET)'
+        }
+    }
+
+    group 'Data plane · body & delivery encryption' {
+      include
+        traceflow.proxy with {
+          summary 'Holds BODY_ENCRYPTION_ROOT_KEY (HKDF per-org AES-GCM) and USAGE_SYNC_SECRET. Never holds TINYBIRD_ADMIN_TOKEN or Collector Credentials'
+        }
+      include
+        traceflow.proxyConsumer with {
+          summary 'Holds Tinybird append token only. Copies already-encrypted Body Objects without decrypting them'
+        }
+      include
+        traceflow.rawApi with {
+          summary 'Holds BODY_ENCRYPTION_ROOT_KEY and BODY_ACCESS_JWT_SECRET. Reads/decrypts R2 Body Objects; never binds Tinybird tokens or Pipe forwarding'
+        }
+      include
+        traceflow.agentIngest with {
+          summary 'Holds AGENT_INGEST_SHARED_SECRET and COLLECTOR_CREDS KV (SHA-256 hashes only). Never accepts Proxy API Keys or Tinybird tokens'
+        }
+      include
+        traceflow.agentConsumer with {
+          summary 'Holds AGENT_DELIVERY_ENCRYPTION_ROOT_KEY and scoped Tinybird agent append/copy tokens. Never holds TINYBIRD_ADMIN_TOKEN'
+        }
+    }
+
+    group 'Read plane · zero body or admin secrets' {
+      include
+        traceflow.pipesApi with {
+          summary 'Holds PIPES_API_SHARED_SECRET only. Exchanges grants for 60 s Tinybird JWTs; never binds R2, body keys, or TINYBIRD_ADMIN_TOKEN'
+        }
+      include
+        traceflow.mcp with {
+          summary 'Holds MCP backend shared secret; verifies OAuth RS256 via JWKS and queries Tinybird with Convex-minted scoped tokens'
+        }
+      include
+        traceflow.web with {
+          summary 'Holds Auth0 session cookie secret only. Never holds Tinybird tokens, R2 credentials, or encryption root keys'
+        }
+    }
+
+    group 'User machine · Collector Credential only' {
+      include
+        traceflow.desktop with {
+          summary 'Holds Collector Credential in OS keychain only. Source transcripts stay local; never holds Tinybird or Proxy API keys'
+        }
+      include
+        traceflow.cli with {
+          summary 'Holds Collector Credential in OS credential store only. Source transcripts stay local; never holds Tinybird or Proxy API keys'
+        }
+    }
+
+    exclude * -> * where kind is imports or kind is references
+    autoLayout LeftRight
+  }
 }
