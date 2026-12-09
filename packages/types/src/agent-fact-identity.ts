@@ -5,8 +5,10 @@ export type AgentQueueFactCategory = keyof AgentIngestQueueFacts;
 
 /**
  * Positional field that only feeds a row's natural key when `sourceId` is `null`
- * (see `apps/agent-ingest/src/ids.ts`). Once the vendor id supplies the key, position records only
- * where the Collector observed the row and cannot make two copies with the same identity conflict.
+ * (see `apps/agent-ingest/src/ids.ts`). Once `sourceId` is present, position does not affect the
+ * natural key; only Agent Ingest excludes `field` when comparing same-envelope duplicates
+ * (`apps/agent-ingest/src/fact-identity-conflicts.ts`), whereas Agent Consumer hashes the full
+ * versioned row and rejects same-revision rows that differ by position.
  */
 export interface AgentFactIdentityPositionRule {
   readonly field: string;

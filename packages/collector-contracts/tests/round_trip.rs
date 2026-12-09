@@ -150,9 +150,8 @@ fn identity_contract_vectors_deserialize_and_round_trip_without_field_loss() {
             let raw_facts = vector
                 .get(slot)
                 .unwrap_or_else(|| panic!("vector {name}: missing `{slot}`"));
-            let serialized_raw = serde_json::to_string(raw_facts).expect("serialize raw facts");
             assert!(
-                !serialized_raw.contains("review_unit_attributions"),
+                raw_facts.get("review_unit_attributions").is_none(),
                 "vector {name}.{slot}: collector wire facts must not carry server-derived review_unit_attributions"
             );
             let parsed: AgentIngestFacts = serde_json::from_value(raw_facts.clone())
