@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CloudflareKvClient, cloudflareKvValuesUrl } from '../integrations/cloudflareApi';
+import {
+  CloudflareKvClient,
+  cloudflareKvValuesUrl,
+  runCloudflareKvSync,
+} from '../integrations/cloudflareApi';
 
 describe('cloudflareKvValuesUrl', () => {
   afterEach(() => {
@@ -47,6 +51,50 @@ it('splits serialized bulk payloads by UTF-8 bytes', async () => {
     expect(lengths).toHaveLength(2);
     expect(lengths.every((length) => length <= 4 * 1024 * 1024)).toBe(true);
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('accepts bulk responses when optional successful_key_count is omitted', async () => {
+  const config = { accountId: 'test-account', namespaceId: 'test-ns', apiToken: 'test-token' };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ success: true, result: {} })),
+  );
+  try {
+    const kv = new CloudflareKvClient();
+    await expect(kv.bulkWrite(config, [{ key: 'k1', value: 'v1' }])).resolves.toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('logs collector revocation failure when a mixed reconcile batch includes deletes', async () => {
+  const config = { accountId: 'test-account', namespaceId: 'test-ns', apiToken: 'test-token' };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('throttled', { status: 429 })),
+  );
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await expect(
+      runCloudflareKvSync(
+        {
+          functionName: 'cloudflare.syncAll',
+          keyKind: 'collector_credential',
+          operation: 'reconcile',
+          includesRevocation: true,
+          retryCount: 4,
+        },
+        async (kv) => {
+          await kv.bulkDelete(config, ['collector:deadbeef']);
+        },
+      ),
+    ).rejects.toThrow();
+    const serialized = errorSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(serialized).toContain('convex.cloudflare_collector_revocation_failed');
+  } finally {
+    errorSpy.mockRestore();
     vi.unstubAllGlobals();
   }
 });

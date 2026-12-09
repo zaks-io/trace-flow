@@ -458,6 +458,7 @@ async function syncRemaining(ctx: ActionCtx, start: SyncPage): Promise<SyncCount
         functionName: 'cloudflare.syncAll',
         keyKind,
         operation: deletes.length && !writes.length ? 'delete' : 'reconcile',
+        includesRevocation: collector && deletes.length > 0,
         client,
         retryCount,
         scheduleRetry: (delay, retryCount) =>

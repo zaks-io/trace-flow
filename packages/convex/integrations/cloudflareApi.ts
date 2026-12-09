@@ -175,8 +175,9 @@ export class CloudflareKvClient {
     } | null;
     if (
       envelope?.success !== true ||
-      envelope.result?.successful_key_count !== count ||
-      envelope.result.unsuccessful_keys?.length
+      (envelope.result?.successful_key_count !== undefined &&
+        envelope.result.successful_key_count !== count) ||
+      Boolean(envelope.result?.unsuccessful_keys?.length)
     ) {
       throw new KvError(
         response.status,
@@ -192,6 +193,7 @@ interface KvSyncRun {
   functionName: string;
   keyKind: 'collector_credential' | 'subscription' | 'pricing' | 'openrouter_catalog';
   operation: 'write' | 'delete' | 'reconcile';
+  includesRevocation?: boolean;
   retryCount?: number;
   scheduleRetry?: (delayMs: number, retryCount: number) => Promise<unknown>;
   client?: CloudflareKvClient;
@@ -243,7 +245,9 @@ export async function runCloudflareKvSync<T>(
         throw new Error('Failed to schedule Cloudflare KV retry');
       }
     }
-    const revocation = run.keyKind === 'collector_credential' && run.operation === 'delete';
+    const revocation =
+      run.keyKind === 'collector_credential' &&
+      (run.operation === 'delete' || run.includesRevocation === true);
     logger.error(
       revocation
         ? 'convex.cloudflare_collector_revocation_failed'
