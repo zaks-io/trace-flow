@@ -12,6 +12,7 @@ import {
 const CLOUDFLARE_API = 'https://api.cloudflare.com/client/v4';
 const TINYBIRD_WORKSPACE = 'trace_flow_preview';
 const FOUR_DAYS_SECONDS = 4 * 24 * 60 * 60;
+export const RETIRED_PREVIEW_WEB_SECRETS = ['BODY_ACCESS_JWT_SECRET'];
 const namespaceVariables = {
   PREVIEW_API_KEYS_NAMESPACE_ID: 'trace-flow-api-keys-preview',
   PREVIEW_MODEL_PRICING_NAMESPACE_ID: 'trace-flow-model-pricing-preview',
@@ -118,6 +119,52 @@ export function checkPreviewConvex(env) {
   }
 }
 
+export async function deleteRetiredPreviewWebSecrets(env = process.env, fetchImpl = fetch) {
+  const account = required(env, 'CLOUDFLARE_ACCOUNT_ID', /^[0-9a-f]{32}$/);
+  const token = required(env, 'CLOUDFLARE_API_TOKEN');
+  const workerName = previewWorkerName('web');
+  const baseUrl = `${CLOUDFLARE_API}/accounts/${account}/workers/scripts/${workerName}/secrets`;
+  const headers = { Authorization: `Bearer ${token}` };
+
+  const listResponse = await fetchImpl(baseUrl, { headers, redirect: 'error' });
+  if (listResponse.status === 404) return [];
+  if (!listResponse.ok) {
+    throw new Error(
+      `Cloudflare GET /workers/scripts/${workerName}/secrets failed: HTTP ${listResponse.status}`,
+    );
+  }
+  const listBody = await listResponse.json();
+  if (!listBody.success || !Array.isArray(listBody.result)) {
+    throw new Error(`Cloudflare GET /workers/scripts/${workerName}/secrets failed`);
+  }
+
+  const present = new Set(listBody.result.map((entry) => entry?.name));
+  const deleted = [];
+  for (const name of RETIRED_PREVIEW_WEB_SECRETS) {
+    if (!present.has(name)) continue;
+    const deleteResponse = await fetchImpl(
+      `${baseUrl}/${encodeURIComponent(name)}?url_encoded=true`,
+      { method: 'DELETE', headers, redirect: 'error' },
+    );
+    if (deleteResponse.status === 404) continue;
+    if (deleteResponse.status === 204) {
+      deleted.push(name);
+      continue;
+    }
+    if (!deleteResponse.ok) {
+      throw new Error(
+        `Cloudflare DELETE /workers/scripts/${workerName}/secrets/${name} failed: HTTP ${deleteResponse.status}`,
+      );
+    }
+    const deleteBody = await deleteResponse.json();
+    if (!deleteBody.success) {
+      throw new Error(`Cloudflare DELETE /workers/scripts/${workerName}/secrets/${name} failed`);
+    }
+    deleted.push(name);
+  }
+  return deleted;
+}
+
 export async function checkPreviewVersions(receipts, sha, get) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? '')) throw new Error('Expected a full Preview commit SHA');
   const deploys = receipts.filter(({ type }) => type === 'deploy');
@@ -148,6 +195,13 @@ export async function checkPreviewVersions(receipts, sha, get) {
     if (marker?.type !== 'plain_text' || marker.text !== sha) {
       throw new Error(`Preview Worker ${name} is missing this run's commit SHA`);
     }
+    if (app === 'web') {
+      for (const retired of RETIRED_PREVIEW_WEB_SECRETS) {
+        if (version.resources?.bindings?.some(({ name }) => name === retired)) {
+          throw new Error(`Preview Worker ${name} must not bind ${retired}`);
+        }
+      }
+    }
   }
 }
 
@@ -163,6 +217,9 @@ if (import.meta.main) {
     case 'tinybird':
       await checkPreviewTinybird(process.env);
       break;
+    case 'prune-web-secrets':
+      await deleteRetiredPreviewWebSecrets(process.env);
+      break;
     case 'versions': {
       const lines = (await readFile(receiptPath, 'utf8')).trim().split('\n');
       await checkPreviewVersions(
@@ -173,6 +230,6 @@ if (import.meta.main) {
       break;
     }
     default:
-      throw new Error('Expected cloudflare, convex, tinybird or versions');
+      throw new Error('Expected cloudflare, convex, tinybird, prune-web-secrets or versions');
   }
 }

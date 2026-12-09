@@ -52,12 +52,16 @@ write_secrets proxy USAGE_SYNC_SECRET BODY_ENCRYPTION_ROOT_KEY
 write_secrets api BODY_ACCESS_JWT_SECRET BODY_ENCRYPTION_ROOT_KEY
 write_secrets pipes-api PIPES_API_SHARED_SECRET
 write_secrets mcp MCP_BACKEND_SHARED_SECRET MCP_SESSION_SECRET
-write_secrets web AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET AUTH0_SECRET BODY_ACCESS_JWT_SECRET
+write_secrets web AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET AUTH0_SECRET
 
 while IFS= read -r app; do
   (
     cd "apps/$app"
     if [[ "$app" == "web" ]]; then
+      # Wrangler `--secrets-file` is additive and does not remove omitted keys. Prune any stale
+      # retired binding before deploying Web (manual equivalent:
+      # `bunx wrangler secret delete BODY_ACCESS_JWT_SECRET --name trace-flow-web-preview`).
+      bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" prune-web-secrets
       bun --no-env-file x opennextjs-cloudflare deploy --env preview --config .wrangler/preview.json \
         --secrets-file "$secrets/$app.env"
     else

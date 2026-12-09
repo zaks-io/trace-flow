@@ -35,7 +35,7 @@ Split the read-side surfaces by secret class:
    This Worker forwards bearer Pipe Tokens to Tinybird, rate-limits requests, logs, and may cache responses. It does not bind R2, KV org membership, Auth0 configuration, `BODY_ENCRYPTION_ROOT_KEY`, or `TINYBIRD_ADMIN_TOKEN`.
 
 3. **`raw.trace-flow.dev` serves sensitive raw-object reads.**
-   This Worker retrieves proxy Body Objects. Convex checks current membership and returns the active retention period for each authorized read. Deploy Convex first so both generations of readers can authorize requests. It may bind the proxy-body R2 bucket, `BODY_ENCRYPTION_ROOT_KEY`, `BODY_ACCESS_JWT_SECRET`, and a raw-object rate limiter. It does not bind the Agent Archive bucket, Archive Encryption Keys, Tinybird admin credentials, or Tinybird query forwarding logic.
+   This Worker retrieves proxy Body Objects. Convex checks current membership and returns the active retention period for each authorized read. Deploy Convex first so both generations of readers can authorize requests. It may bind the proxy-body R2 bucket, `BODY_ENCRYPTION_ROOT_KEY`, `BODY_ACCESS_JWT_SECRET`, and a raw-object rate limiter. It does not bind the Agent Archive bucket, Archive Encryption Keys, Tinybird admin credentials, or Tinybird query forwarding logic. `apps/web` (`trace-flow-web` / `trace-flow-web-preview`) must not receive `BODY_ACCESS_JWT_SECRET`; only Convex (token signer) and `apps/api` (token verifier) hold it.
 
 4. **`archive.trace-flow.dev` is the sole Conversation Archive data-plane boundary.**
    The planned Archive API accepts enrolled Collector uploads, returns durable archive acknowledgements, streams owner-only lossless exports, executes contribution or whole-archive deletion, and performs non-content integrity verification for an operator-only repair path. It exclusively binds the Agent Archive R2 Standard bucket created with Cloudflare's fixed `us` jurisdiction for the first release, using `jurisdiction: "us"` for the Worker binding and R2 access, and Archive Encryption Key material. The implementation must use a current Cloudflare API or client version that supports this jurisdiction; a non-binding location hint is not equivalent. Uploads require a Collector Credential plus current Collector Enrollment; reads require a short-lived Archive Export Grant minted after interactive owner authentication. Repair authorization cannot return decrypted payloads or act as a reusable archive-read credential. Archive API writes metadata-only Archive Audit Events to Convex through an authenticated internal mutation. It does not bind proxy Body Object secrets, Tinybird credentials, or agent fact queues.
@@ -113,6 +113,13 @@ Archive API is a Desktop-facing API rather than a Web data API, so it is not add
    - Raw Worker for `raw.trace-flow.dev`.
 4. Update CSP, CORS, Wrangler config, local-dev scripts, docs, and tests.
 5. Remove `TINYBIRD_ADMIN_TOKEN` from any public Worker secret set.
+6. Remove `BODY_ACCESS_JWT_SECRET` from Web build and preview Worker provisioning. Because Wrangler's `--secrets-file` and `secret bulk` apply additively and do not remove omitted keys, `scripts/ci/deploy-preview-workers.sh` prunes any stale `BODY_ACCESS_JWT_SECRET` binding from `trace-flow-web-preview` before deploying Web. Operators can also remove a previously provisioned binding immediately with:
+
+   ```sh
+   bunx wrangler secret delete BODY_ACCESS_JWT_SECRET --name trace-flow-web-preview
+   ```
+
+   If `BODY_ACCESS_JWT_SECRET` was ever provisioned manually on the production Web Worker, remove it with `--name trace-flow-web`.
 
 ## Done
 

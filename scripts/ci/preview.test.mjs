@@ -11,10 +11,12 @@ import {
   resolveWorker,
 } from './preview-workers.mjs';
 import {
+  RETIRED_PREVIEW_WEB_SECRETS,
   checkPreviewCloudflare,
   checkPreviewConvex,
   checkPreviewTinybird,
   checkPreviewVersions,
+  deleteRetiredPreviewWebSecrets,
 } from './preview-cloud.mjs';
 
 const root = new URL('../../', import.meta.url).pathname;
@@ -226,6 +228,112 @@ test('fails verification if any worker serves an older version or a different co
   await expect(checkPreviewVersions(receipts, environment.PREVIEW_SHA, get)).rejects.toThrow(
     'not serving the version from this run',
   );
+
+  deployments.deployments[0].versions[0].version_id = version_id;
+  const getWithBodySecret = (targetWorker) => async (path) => {
+    if (path.endsWith('/deployments')) return deployments;
+    const isTarget = path.includes(`/workers/scripts/${targetWorker}/versions/`);
+    return {
+      resources: {
+        bindings: [
+          { type: 'plain_text', name: 'PREVIEW_COMMIT_SHA', text: environment.PREVIEW_SHA },
+          ...(isTarget ? [{ type: 'secret_text', name: 'BODY_ACCESS_JWT_SECRET' }] : []),
+        ],
+      },
+    };
+  };
+  await expect(
+    checkPreviewVersions(
+      receipts,
+      environment.PREVIEW_SHA,
+      getWithBodySecret(previewWorkerName('api')),
+    ),
+  ).resolves.toBeUndefined();
+  await expect(
+    checkPreviewVersions(
+      receipts,
+      environment.PREVIEW_SHA,
+      getWithBodySecret(previewWorkerName('web')),
+    ),
+  ).rejects.toThrow('must not bind BODY_ACCESS_JWT_SECRET');
+});
+
+test('prunes retired BODY_ACCESS_JWT_SECRET from existing preview Web Worker idempotently', async () => {
+  expect(RETIRED_PREVIEW_WEB_SECRETS).toEqual(['BODY_ACCESS_JWT_SECRET']);
+  const cfEnv = {
+    CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32),
+    CLOUDFLARE_API_TOKEN: 'test-cf-token',
+  };
+  const workerName = previewWorkerName('web');
+  const expectedBase = `https://api.cloudflare.com/client/v4/accounts/${cfEnv.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${workerName}/secrets`;
+
+  const calls = [];
+  const fetchPresent = async (url, init = {}) => {
+    calls.push({ method: init.method ?? 'GET', url });
+    if ((init.method ?? 'GET') === 'GET') {
+      return Response.json({
+        success: true,
+        result: [
+          { name: 'AUTH0_SECRET', type: 'secret_text' },
+          { name: 'BODY_ACCESS_JWT_SECRET', type: 'secret_text' },
+        ],
+      });
+    }
+    return Response.json({ success: true, result: null });
+  };
+  await expect(deleteRetiredPreviewWebSecrets(cfEnv, fetchPresent)).resolves.toEqual([
+    'BODY_ACCESS_JWT_SECRET',
+  ]);
+  expect(calls).toEqual([
+    { method: 'GET', url: expectedBase },
+    { method: 'DELETE', url: `${expectedBase}/BODY_ACCESS_JWT_SECRET?url_encoded=true` },
+  ]);
+
+  const absentCalls = [];
+  const fetchAbsent = async (url, init = {}) => {
+    absentCalls.push({ method: init.method ?? 'GET', url });
+    return Response.json({
+      success: true,
+      result: [{ name: 'AUTH0_SECRET', type: 'secret_text' }],
+    });
+  };
+  await expect(deleteRetiredPreviewWebSecrets(cfEnv, fetchAbsent)).resolves.toEqual([]);
+  expect(absentCalls).toEqual([{ method: 'GET', url: expectedBase }]);
+
+  const notFoundCalls = [];
+  const fetchNotFound = async (url, init = {}) => {
+    notFoundCalls.push({ method: init.method ?? 'GET', url });
+    return new Response(null, { status: 404 });
+  };
+  await expect(deleteRetiredPreviewWebSecrets(cfEnv, fetchNotFound)).resolves.toEqual([]);
+  expect(notFoundCalls).toEqual([{ method: 'GET', url: expectedBase }]);
+
+  const fetchDeleteRace404 = async (_url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET') {
+      return Response.json({
+        success: true,
+        result: [{ name: 'BODY_ACCESS_JWT_SECRET', type: 'secret_text' }],
+      });
+    }
+    return new Response(null, { status: 404 });
+  };
+  await expect(deleteRetiredPreviewWebSecrets(cfEnv, fetchDeleteRace404)).resolves.toEqual([]);
+
+  const fetchAuthError = async () => new Response(null, { status: 403 });
+  await expect(deleteRetiredPreviewWebSecrets(cfEnv, fetchAuthError)).rejects.toThrow('HTTP 403');
+
+  const fetchDeleteError = async (_url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET') {
+      return Response.json({
+        success: true,
+        result: [{ name: 'BODY_ACCESS_JWT_SECRET', type: 'secret_text' }],
+      });
+    }
+    return new Response(null, { status: 500 });
+  };
+  await expect(deleteRetiredPreviewWebSecrets(cfEnv, fetchDeleteError)).rejects.toThrow(
+    'BODY_ACCESS_JWT_SECRET failed: HTTP 500',
+  );
 });
 
 test('deploys both consumers before publishers and fails without advancing after an error', () => {
@@ -240,9 +348,22 @@ test('deploys both consumers before publishers and fails without advancing after
         [
           'shift',
           'if [[ "$1" == "-e" ]]; then exec "$MOCK_REAL_BUN" --no-env-file "$@"; fi',
+          'if [[ "$1" == */preview-cloud.mjs && "${2:-}" == "prune-web-secrets" ]]; then',
+          '  app="$(basename "$PWD")"',
+          '  printf "%s prune-web-secrets\\n" "$app" >> "$MOCK_LOG"',
+          '  exit 0',
+          'fi',
           'if [[ "$1" == "x" ]]; then',
           '  app="$(basename "$PWD")"',
           '  printf "%s %s\\n" "$app" "$*" >> "$MOCK_LOG"',
+          '  prev=""',
+          '  for arg in "$@"; do',
+          '    if [[ "$prev" == "--secrets-file" && -f "$arg" ]]; then',
+          '      keys="$(cut -d= -f1 "$arg" | paste -sd, -)"',
+          '      printf "%s %s\\n" "$app" "$keys" >> "$MOCK_SECRET_KEYS"',
+          '    fi',
+          '    prev="$arg"',
+          '  done',
           '  [[ "$app" != "$MOCK_FAIL_APP" ]]',
           'fi',
           '',
@@ -268,6 +389,7 @@ test('deploys both consumers before publishers and fails without advancing after
     ];
     const script = join(root, 'scripts/ci/deploy-preview-workers.sh');
     const log = join(scratch, 'commands');
+    const secretKeysLog = join(scratch, 'secret-keys');
     const head = Bun.spawnSync({ cmd: ['git', 'rev-parse', 'HEAD'], cwd: root })
       .stdout.toString()
       .trim();
@@ -276,6 +398,7 @@ test('deploys both consumers before publishers and fails without advancing after
       PREVIEW_POLICY: join(root, 'scripts/ci'),
       RUNNER_TEMP: scratch,
       MOCK_LOG: log,
+      MOCK_SECRET_KEYS: secretKeysLog,
       MOCK_REAL_BUN: process.execPath,
       PREVIEW_SHA: head,
       ...Object.fromEntries(secrets.map((name) => [name, 'test-placeholder'])),
@@ -290,17 +413,41 @@ test('deploys both consumers before publishers and fails without advancing after
 
     expect(run('').exitCode).toBe(0);
     const sent = commands();
-    expect(sent.map((line) => line.split(' ')[0])).toEqual(apps);
-    for (const line of sent)
+    const deployCommands = sent.filter((line) => line.includes('deploy --env preview'));
+    expect(deployCommands.map((line) => line.split(' ')[0])).toEqual(apps);
+    for (const line of deployCommands)
       expect(line).toContain('deploy --env preview --config .wrangler/preview.json');
-    expect(sent.at(-1)).toContain('opennextjs-cloudflare');
+    expect(deployCommands.at(-1)).toContain('opennextjs-cloudflare');
+    expect(sent.indexOf('web prune-web-secrets')).toBe(sent.length - 2);
+
+    const provisionedSecretKeys = Object.fromEntries(
+      readFileSync(secretKeysLog, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => {
+          const [app, keys = ''] = line.split(' ');
+          return [app, keys.split(',').filter(Boolean)];
+        }),
+    );
+    expect(provisionedSecretKeys.web).toEqual([
+      'SENTRY_DSN',
+      'AUTH0_DOMAIN',
+      'AUTH0_CLIENT_ID',
+      'AUTH0_CLIENT_SECRET',
+      'AUTH0_SECRET',
+    ]);
+    expect(provisionedSecretKeys.web).not.toContain('BODY_ACCESS_JWT_SECRET');
+    expect(provisionedSecretKeys.api).toContain('BODY_ACCESS_JWT_SECRET');
+    expect(provisionedSecretKeys['pipes-api']).not.toContain('BODY_ACCESS_JWT_SECRET');
 
     writeFileSync(log, '');
+    writeFileSync(secretKeysLog, '');
     expect(run('agent-consumer').exitCode).not.toBe(0);
     expect(commands().map((line) => line.split(' ')[0])).toEqual([
       'proxy-consumer',
       'agent-consumer',
     ]);
+    expect(commands()).not.toContain('web prune-web-secrets');
     writeFileSync(log, '');
     expect(run('', 'b'.repeat(40)).exitCode).not.toBe(0);
     expect(readFileSync(log, 'utf8')).toBe('');
