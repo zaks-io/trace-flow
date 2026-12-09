@@ -17,14 +17,13 @@ views 'Security' {
       Wrangler binds whole R2 buckets (`STORAGE`, `AGENT_DELIVERIES`); handlers restrict which key
       prefixes they touch. In production, [[traceflow.agentConsumer]]\'s `BODY_ENCRYPTION_ROOT_KEY`
       binding is provisioned from the separate `AGENT_DELIVERY_ENCRYPTION_ROOT_KEY` secret rather
-      than the proxy body root key. Note that [[traceflow.web]] currently receives unused
-      `BODY_ACCESS_JWT_SECRET` in preview Worker provisioning and the production Web build env even
-      though `apps/web` does not read it.
+      than the proxy body root key. [[traceflow.web]] does not receive `BODY_ACCESS_JWT_SECRET`;
+      only [[traceflow.convex]] and [[traceflow.rawApi]] hold it.
 
       | Surface | Tinybird admin | Tinybird data | Encryption root | R2 bucket (handler prefixes) | Collector KV | Shared / IdP secrets |
       | --- | --- | --- | --- | --- | --- | --- |
       | [[traceflow.convex]] | Sole holder | Mints scoped JWTs | — | — | Writes via API | `STRIPE_*`, `MCP_JWT_PRIVATE_KEY` (RS256), `MCP_JWT_SECRET` (HS256 state and consent), Worker shared secrets |
-      | [[traceflow.web]] | Forbidden | — | — | — | — | `AUTH0_SECRET`, `AUTH0_CLIENT_SECRET` (server-side); unused `BODY_ACCESS_JWT_SECRET` in preview/prod build |
+      | [[traceflow.web]] | Forbidden | — | — | — | — | `AUTH0_SECRET`, `AUTH0_CLIENT_SECRET` (server-side) |
       | [[traceflow.pipesApi]] | Forbidden | 60s scoped JWT | Forbidden | Forbidden | — | `PIPES_API_SHARED_SECRET` |
       | [[traceflow.rawApi]] | Forbidden | Forbidden | Proxy body root (decrypt) | `STORAGE` (`bodies/*`) | — | `BODY_ACCESS_JWT_SECRET` |
       | [[traceflow.mcp]] | Forbidden | Scoped JWT | — | — | — | `MCP_BACKEND_SHARED_SECRET`, `MCP_SESSION_SECRET` |
@@ -70,7 +69,7 @@ views 'Security' {
     group 'Public edge Workers (isolated by secret class)' {
       include
         traceflow.web with {
-          summary 'OpenNext Worker holds Auth0 secrets (plus unused body JWT secret in preview/build); browser calls Convex and read APIs under one CSP'
+          summary 'OpenNext Worker holds Auth0 secrets server-side; browser calls Convex and read APIs under one CSP'
           navigateTo readSideSecretBoundaries
         }
       include
@@ -285,8 +284,7 @@ views 'Security' {
     title 'Read-side secret boundaries'
     description '''
       Component-level view of ADR 0020. The OpenNext Web Worker holds Auth0 session and client
-      secrets server-side (and preview/build provisioning currently passes unused
-      `BODY_ACCESS_JWT_SECRET`). In a dashboard session, `/api/token` returns an Auth0 ID token to
+      secrets server-side and does not receive `BODY_ACCESS_JWT_SECRET`. In a dashboard session, `/api/token` returns an Auth0 ID token to
       the browser, which uses the Convex client directly to obtain a 5-minute Pipe Access Grant for
       [[traceflow.pipesApi]] and a request-scoped HS256 Body Access Token for [[traceflow.rawApi]],
       and calls both read APIs directly without ever holding a Tinybird JWT or R2 credentials. Both

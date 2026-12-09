@@ -303,6 +303,13 @@ describe('preview credential boundary', () => {
       expect(deploySteps[0].env[name]).toBe(`\${{ secrets.PREVIEW_${name} }}`);
       expect(deploySteps[1].env[name]).toBe(deploySteps[0].env[name]);
     }
+    const buildWebPreview = preview.jobs.preview.steps.find(
+      ({ name }) => name === 'Build Web Preview',
+    );
+    expect(buildWebPreview.env).not.toHaveProperty('BODY_ACCESS_JWT_SECRET');
+    expect(Object.values(buildWebPreview.env ?? {})).not.toContain(
+      '${{ secrets.PREVIEW_BODY_ACCESS_JWT_SECRET }}',
+    );
   });
 
   test('protects the Proxy token helper with its native Node tests in CI', () => {
@@ -430,6 +437,33 @@ describe('production Worker secret boundary', () => {
       expect(step.with.command).toContain('deploy --env production');
     },
   );
+
+  test('omits BODY_ACCESS_JWT_SECRET from Web production build while retaining it on Convex and Raw API', () => {
+    for (const step of deploy.jobs['deploy-web'].steps) {
+      expect(step.env ?? {}).not.toHaveProperty('BODY_ACCESS_JWT_SECRET');
+      expect(JSON.stringify(step)).not.toContain('BODY_ACCESS_JWT_SECRET');
+    }
+
+    const configureConvex = deploy.jobs['deploy-convex'].steps.find(
+      ({ name }) => name === 'Configure Convex query tracing',
+    );
+    expect(configureConvex.env.BODY_ACCESS_JWT_SECRET).toBe(
+      '${{ secrets.BODY_ACCESS_JWT_SECRET }}',
+    );
+    expect(configureConvex.run).toContain('bunx convex env set --prod BODY_ACCESS_JWT_SECRET');
+
+    const deployRawApi = deploy.jobs['deploy-api'].steps.find(
+      ({ name }) => name === 'Deploy Raw API Worker',
+    );
+    expect(deployRawApi.with.secrets).toContain('BODY_ACCESS_JWT_SECRET');
+    expect(deployRawApi.env.BODY_ACCESS_JWT_SECRET).toBe('${{ secrets.BODY_ACCESS_JWT_SECRET }}');
+
+    const deployPipesApi = deploy.jobs['deploy-api'].steps.find(
+      ({ name }) => name === 'Deploy Pipes API Worker',
+    );
+    expect(deployPipesApi.with.secrets).not.toContain('BODY_ACCESS_JWT_SECRET');
+    expect(deployPipesApi.env ?? {}).not.toHaveProperty('BODY_ACCESS_JWT_SECRET');
+  });
 
   test('sets Node 24 before every production Wrangler invocation', () => {
     let checkedJobs = 0;

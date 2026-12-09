@@ -52,12 +52,15 @@ write_secrets proxy USAGE_SYNC_SECRET BODY_ENCRYPTION_ROOT_KEY
 write_secrets api BODY_ACCESS_JWT_SECRET BODY_ENCRYPTION_ROOT_KEY
 write_secrets pipes-api PIPES_API_SHARED_SECRET
 write_secrets mcp MCP_BACKEND_SHARED_SECRET MCP_SESSION_SECRET
-write_secrets web AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET AUTH0_SECRET BODY_ACCESS_JWT_SECRET
+write_secrets web AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET AUTH0_SECRET
 
 while IFS= read -r app; do
   (
     cd "apps/$app"
     if [[ "$app" == "web" ]]; then
+      # Existing preview Web Workers with a previously provisioned BODY_ACCESS_JWT_SECRET binding
+      # must be cleaned up manually per docs/adr/0020-read-side-secret-boundaries.md;
+      # `preview-cloud.mjs versions` fails loud if the retired binding is still present.
       bun --no-env-file x opennextjs-cloudflare deploy --env preview --config .wrangler/preview.json \
         --secrets-file "$secrets/$app.env"
     else

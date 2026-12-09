@@ -11,6 +11,7 @@ import {
   resolveWorker,
 } from './preview-workers.mjs';
 import {
+  RETIRED_PREVIEW_WEB_SECRETS,
   checkPreviewCloudflare,
   checkPreviewConvex,
   checkPreviewTinybird,
@@ -226,6 +227,37 @@ test('fails verification if any worker serves an older version or a different co
   await expect(checkPreviewVersions(receipts, environment.PREVIEW_SHA, get)).rejects.toThrow(
     'not serving the version from this run',
   );
+
+  deployments.deployments[0].versions[0].version_id = version_id;
+  const getWithBodySecret = (targetWorker) => async (path) => {
+    if (path.endsWith('/deployments')) return deployments;
+    const isTarget = path.includes(`/workers/scripts/${targetWorker}/versions/`);
+    return {
+      resources: {
+        bindings: [
+          { type: 'plain_text', name: 'PREVIEW_COMMIT_SHA', text: environment.PREVIEW_SHA },
+          ...(isTarget ? [{ type: 'secret_text', name: 'BODY_ACCESS_JWT_SECRET' }] : []),
+        ],
+      },
+    };
+  };
+  await expect(
+    checkPreviewVersions(
+      receipts,
+      environment.PREVIEW_SHA,
+      getWithBodySecret(previewWorkerName('api')),
+    ),
+  ).resolves.toBeUndefined();
+  expect(RETIRED_PREVIEW_WEB_SECRETS).toEqual(['BODY_ACCESS_JWT_SECRET']);
+  await expect(
+    checkPreviewVersions(
+      receipts,
+      environment.PREVIEW_SHA,
+      getWithBodySecret(previewWorkerName('web')),
+    ),
+  ).rejects.toThrow(
+    'must not bind BODY_ACCESS_JWT_SECRET; remove the stale binding per docs/adr/0020-read-side-secret-boundaries.md',
+  );
 });
 
 test('deploys both consumers before publishers and fails without advancing after an error', () => {
@@ -243,6 +275,14 @@ test('deploys both consumers before publishers and fails without advancing after
           'if [[ "$1" == "x" ]]; then',
           '  app="$(basename "$PWD")"',
           '  printf "%s %s\\n" "$app" "$*" >> "$MOCK_LOG"',
+          '  prev=""',
+          '  for arg in "$@"; do',
+          '    if [[ "$prev" == "--secrets-file" && -f "$arg" ]]; then',
+          '      keys="$(cut -d= -f1 "$arg" | paste -sd, -)"',
+          '      printf "%s %s\\n" "$app" "$keys" >> "$MOCK_SECRET_KEYS"',
+          '    fi',
+          '    prev="$arg"',
+          '  done',
           '  [[ "$app" != "$MOCK_FAIL_APP" ]]',
           'fi',
           '',
@@ -268,6 +308,7 @@ test('deploys both consumers before publishers and fails without advancing after
     ];
     const script = join(root, 'scripts/ci/deploy-preview-workers.sh');
     const log = join(scratch, 'commands');
+    const secretKeysLog = join(scratch, 'secret-keys');
     const head = Bun.spawnSync({ cmd: ['git', 'rev-parse', 'HEAD'], cwd: root })
       .stdout.toString()
       .trim();
@@ -276,6 +317,7 @@ test('deploys both consumers before publishers and fails without advancing after
       PREVIEW_POLICY: join(root, 'scripts/ci'),
       RUNNER_TEMP: scratch,
       MOCK_LOG: log,
+      MOCK_SECRET_KEYS: secretKeysLog,
       MOCK_REAL_BUN: process.execPath,
       PREVIEW_SHA: head,
       ...Object.fromEntries(secrets.map((name) => [name, 'test-placeholder'])),
@@ -293,9 +335,30 @@ test('deploys both consumers before publishers and fails without advancing after
     expect(sent.map((line) => line.split(' ')[0])).toEqual(apps);
     for (const line of sent)
       expect(line).toContain('deploy --env preview --config .wrangler/preview.json');
-    expect(sent.at(-1)).toContain('opennextjs-cloudflare');
+    expect(sent.at(-1)).toContain('opennextjs-cloudflare deploy');
+
+    const provisionedSecretKeys = Object.fromEntries(
+      readFileSync(secretKeysLog, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => {
+          const [app, keys = ''] = line.split(' ');
+          return [app, keys.split(',').filter(Boolean)];
+        }),
+    );
+    expect(provisionedSecretKeys.web).toEqual([
+      'SENTRY_DSN',
+      'AUTH0_DOMAIN',
+      'AUTH0_CLIENT_ID',
+      'AUTH0_CLIENT_SECRET',
+      'AUTH0_SECRET',
+    ]);
+    expect(provisionedSecretKeys.web).not.toContain('BODY_ACCESS_JWT_SECRET');
+    expect(provisionedSecretKeys.api).toContain('BODY_ACCESS_JWT_SECRET');
+    expect(provisionedSecretKeys['pipes-api']).not.toContain('BODY_ACCESS_JWT_SECRET');
 
     writeFileSync(log, '');
+    writeFileSync(secretKeysLog, '');
     expect(run('agent-consumer').exitCode).not.toBe(0);
     expect(commands().map((line) => line.split(' ')[0])).toEqual([
       'proxy-consumer',
