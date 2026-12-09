@@ -139,9 +139,18 @@ export function beginSnapshotTiming(
   storage: DurableObjectStorage,
   generation: number,
   now: number,
+  drainDurationMs: number,
 ): void {
   storage.sql.exec('DELETE FROM snapshot_timing');
   storage.sql.exec('INSERT INTO snapshot_timing VALUES (?, ?)', generation, now);
+  storage.kv.put('snapshot_drain_timing', { generation, drainDurationMs });
+}
+
+export function snapshotDrainDuration(storage: DurableObjectStorage, generation: number) {
+  const timing = storage.kv.get<{ generation: number; drainDurationMs: number }>(
+    'snapshot_drain_timing',
+  );
+  return timing?.generation === generation ? timing.drainDurationMs : null;
 }
 
 export function snapshotStartedAt(storage: DurableObjectStorage): number | null {

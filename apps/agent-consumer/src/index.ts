@@ -132,9 +132,13 @@ async function excludeErasedDeadLetters(
 
 const handler = {
   // Queue bodies are untrusted; off-contract messages must retry until they reach the DLQ.
-  async queue(batch: MessageBatch<unknown>, env: AgentConsumerEnv): Promise<void> {
+  async queue(
+    batch: MessageBatch<unknown>,
+    env: AgentConsumerEnv,
+    ctx?: ExecutionContext,
+  ): Promise<void> {
     if (AGENT_SNAPSHOT_QUEUE_NAMES.has(batch.queue)) {
-      await processSnapshotQueue(batch, env);
+      await processSnapshotQueue(batch, env, ctx);
       return;
     }
     const references = batch.messages.filter((message) => hasDeliveryReferenceType(message.body));

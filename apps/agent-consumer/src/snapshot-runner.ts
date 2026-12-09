@@ -1,3 +1,4 @@
+import { axiomConfigFromEnv, createLogger, type Logger } from '@trace-flow/logging';
 import { captureSnapshotException, type SnapshotStage } from './snapshot-diagnostics';
 import { linkSnapshotProducers, traceSnapshotRpc } from './snapshot-tracing';
 import { SNAPSHOT_CAPACITY_NAME } from './snapshot-capacity';
@@ -40,13 +41,39 @@ type SnapshotRunnerEnv = Pick<
   | 'TINYBIRD_AGENT_SNAPSHOT_TOKEN'
   | 'TINYBIRD_AGENT_SNAPSHOT_JOBS_TOKEN'
   | 'TINYBIRD_HOST'
+  | 'AXIOM_TOKEN'
+  | 'AXIOM_DATASET'
+  | 'AXIOM_DOMAIN'
+  | 'SENTRY_ENVIRONMENT'
 >;
 
 export async function runAgentSnapshot(
   env: SnapshotRunnerEnv,
   orgId: string,
+  ctx?: Pick<ExecutionContext, 'waitUntil'>,
 ): Promise<AgentSnapshotRunResult> {
   assertSnapshotOrgId(orgId);
+  const logger = createLogger({
+    service: 'agent-consumer',
+    runtime: 'cloudflare-worker',
+    component: 'snapshot-runner',
+    axiom: axiomConfigFromEnv(env),
+    context: { data: { orgId, environment: env.SENTRY_ENVIRONMENT ?? 'development' } },
+  });
+  try {
+    return await executeAgentSnapshot(env, orgId, logger);
+  } finally {
+    const upload = logger.flush();
+    if (ctx) ctx.waitUntil(upload);
+    else await upload;
+  }
+}
+
+async function executeAgentSnapshot(
+  env: SnapshotRunnerEnv,
+  orgId: string,
+  logger: Logger,
+): Promise<AgentSnapshotRunResult> {
   const startedAt = Date.now();
   const hardDeadlineAt = startedAt + AGENT_SNAPSHOT_RUN_DEADLINE_MS;
   const workDeadlineAt = startedAt + AGENT_SNAPSHOT_WORK_DEADLINE_MS;
@@ -212,8 +239,7 @@ export async function runAgentSnapshot(
           return await continueRun(progress);
         }
       }
-      console.info('agent_snapshot.check', {
-        orgId,
+      logger.info('agent_snapshot.check', {
         generation: plan.generation,
         copyIndex,
         recovery,
@@ -300,14 +326,6 @@ export async function runAgentSnapshot(
   const final = await coordinator.getStats({});
   const catchupQueued = final.dirtyDays > final.incompleteDays;
   if (catchupQueued) await coordinator.scheduleSnapshotContinuation({ orgId });
-  const timing = await coordinator.getSnapshotSchedule({});
-  console.info('agent_snapshot.published', {
-    gateDurationMs: timing.startedAtMs === null ? null : Date.now() - timing.startedAtMs,
-    dirtyAgeMs: timing.dirtySinceMs === null ? null : Date.now() - timing.dirtySinceMs,
-    orgId,
-    generation: plan.generation,
-    capturedDays: plan.dirtyDays.length,
-  });
   return {
     status: 'complete',
     generation: plan.generation,

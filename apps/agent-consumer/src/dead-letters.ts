@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/cloudflare';
 import * as sentryTracing from '@trace-flow/utils/sentry-tracing';
 import { DurableObject } from 'cloudflare:workers';
+import { axiomConfigFromEnv, createLogger, type AxiomEnvLike } from '@trace-flow/logging';
 import {
   requireReconcileAction,
   requireRecoveryReason,
@@ -13,7 +14,7 @@ import {
 import { DlqCleanup } from './dlq-cleanup';
 import { sentryTracesSampleRate } from '@trace-flow/utils';
 
-export interface AgentDeadLettersEnv {
+export interface AgentDeadLettersEnv extends AxiomEnvLike {
   SENTRY_DSN?: string;
   SENTRY_ENVIRONMENT?: string;
   CF_VERSION_METADATA?: { id: string };
@@ -31,7 +32,20 @@ class AgentDeadLettersBase extends DurableObject<AgentDeadLettersEnv> {
   }
 
   preserveDlq(payload: string, outcome: string, dedupeKey: string): RecoveryRecord {
-    return this.recovery.preserveDlq(payload, outcome, dedupeKey);
+    const record = this.recovery.preserveDlq(payload, outcome, dedupeKey);
+    const logger = createLogger({
+      service: 'agent-consumer',
+      runtime: 'durable-object',
+      component: 'agent-dead-letters',
+      axiom: axiomConfigFromEnv(this.env),
+    });
+    logger.info('agent_dead_letters.preserved', {
+      databaseSizeBytes: this.ctx.storage.sql.databaseSize,
+      blockedCount: this.recovery.countBlockedRecords(),
+      environment: this.env.SENTRY_ENVIRONMENT ?? 'development',
+    });
+    this.ctx.waitUntil(logger.flush());
+    return record;
   }
 
   discardDlq(recoveryId: number, expectedPayloadSha256: string): Promise<void> {
