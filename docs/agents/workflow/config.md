@@ -376,7 +376,7 @@ workflow logic lives in the centrally managed org skills pinned by
 
 ## Agent Access
 
-- Local Codex: reads `.agents/skills`; MCP via `.codex/config.toml`; hooks via
+- Local Codex: reads `.agents/skills`; no checked-in MCP servers; hooks via
   `.codex/hooks.json`
 - Workflow skill distribution: project skills, committed vendored generated
   dependencies from `zaks-io/skills`; Claude imports `AGENTS.md` and does not
