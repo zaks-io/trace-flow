@@ -4,8 +4,6 @@ import { Fragment, useState, useMemo, useRef } from 'react';
 import { type Preloaded, usePreloadedQuery, useQuery } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
 import { Activity, DollarSign, Hash, Layers, Server, Cpu, Timer, Key } from 'lucide-react';
-import { useTinybirdQuery } from '@/hooks/useTinybirdQuery';
-import { snapToMinute } from '@/lib/tinybird';
 import { useApiKeyMap } from '@/hooks/useApiKeyMap';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import {
@@ -16,17 +14,8 @@ import {
   durationChartConfig,
   type TimeRange,
   type TimeseriesMetric,
-  type SummaryRow,
-  type TimeseriesRow,
-  type ModelRow,
-  type ProviderRow,
-  type OperationLeaderboardRow,
-  type ApiKeyRow,
-  type CostForecastRow,
-  type RequestStatsRow,
-  type CostTailRiskRow,
-  type TokenRatioDriftRow,
 } from './types';
+import { useUsageData } from './useUsageData';
 import { SummaryCards } from './SummaryCards';
 import { LlmCostDistributionCard } from './LlmCostDistributionCard';
 import { CostTimeseriesChart } from './CostTimeseriesChart';
@@ -70,173 +59,28 @@ export function UsageAnalytics({
   const apiKeys = usePreloadedQuery(preloadedApiKeys);
   const apiKeyMap = useApiKeyMap(apiKeys);
 
-  const { startTimeNs, endTimeNs, prevStartTimeNs, prevEndTimeNs } = useMemo(() => {
-    const range = TIME_RANGES.find((r) => r.value === timeRange);
-    const now = Date.now();
-
-    if (range?.getRange) {
-      const { start, end, prevStart, prevEnd } = range.getRange();
-      return {
-        startTimeNs: snapToMinute(start) * 1_000_000,
-        endTimeNs: snapToMinute(end) * 1_000_000,
-        prevStartTimeNs: snapToMinute(prevStart) * 1_000_000,
-        prevEndTimeNs: snapToMinute(prevEnd) * 1_000_000,
-      };
-    }
-
-    const rangeMs = range?.ms ?? 0;
-    return {
-      startTimeNs: snapToMinute(now - rangeMs) * 1_000_000,
-      endTimeNs: snapToMinute(now) * 1_000_000,
-      prevStartTimeNs: snapToMinute(now - rangeMs * 2) * 1_000_000,
-      prevEndTimeNs: snapToMinute(now - rangeMs) * 1_000_000,
-    };
-  }, [timeRange]);
-
-  const filterParams = useMemo(() => {
-    const p: Record<string, string | number> = {
-      start_time_ns: startTimeNs,
-      end_time_ns: endTimeNs,
-    };
-    if (providerFilter) p.provider = providerFilter;
-    if (modelFilter) p.model = modelFilter;
-    if (operationFilter) p.baggage_operation = operationFilter;
-    if (apiKeyFilter) p.api_key_filter = apiKeyFilter;
-    return p;
-  }, [startTimeNs, endTimeNs, providerFilter, modelFilter, operationFilter, apiKeyFilter]);
-
-  const prevFilterParams = useMemo(() => {
-    const p: Record<string, string | number> = {
-      start_time_ns: prevStartTimeNs,
-      end_time_ns: prevEndTimeNs,
-    };
-    if (providerFilter) p.provider = providerFilter;
-    if (modelFilter) p.model = modelFilter;
-    if (operationFilter) p.baggage_operation = operationFilter;
-    if (apiKeyFilter) p.api_key_filter = apiKeyFilter;
-    return p;
-  }, [prevStartTimeNs, prevEndTimeNs, providerFilter, modelFilter, operationFilter, apiKeyFilter]);
-
-  const forecastParams = useMemo(() => {
-    const p: Record<string, string> = {};
-    if (providerFilter) p.provider = providerFilter;
-    if (modelFilter) p.model = modelFilter;
-    if (operationFilter) p.baggage_operation = operationFilter;
-    if (apiKeyFilter) p.api_key_filter = apiKeyFilter;
-    return p;
-  }, [providerFilter, modelFilter, operationFilter, apiKeyFilter]);
-
-  const tailRiskParams = useMemo(
-    () => ({
-      ...filterParams,
-      limit: 25,
-    }),
-    [filterParams],
-  );
-
-  const tokenRatioParams = useMemo(
-    () => ({
-      ...filterParams,
-      baseline_start_time_ns: prevStartTimeNs,
-      baseline_end_time_ns: prevEndTimeNs,
-      limit: 25,
-    }),
-    [filterParams, prevStartTimeNs, prevEndTimeNs],
-  );
-
-  const summaryQuery = useTinybirdQuery<SummaryRow>({
-    pipe: 'llm_usage_summary',
-    params: filterParams,
+  const {
+    filterParams,
+    summary,
+    prevSummary,
+    requestStats,
+    timeseries,
+    models,
+    providers,
+    operations,
+    apiKeyRows,
+    forecast,
+    tailRiskRows,
+    tokenRatioRows,
+    isLoading,
+    hasError,
+  } = useUsageData({
+    timeRange,
+    providerFilter,
+    modelFilter,
+    operationFilter,
+    apiKeyFilter,
   });
-
-  const prevSummaryQuery = useTinybirdQuery<SummaryRow>({
-    pipe: 'llm_usage_summary',
-    params: prevFilterParams,
-  });
-
-  const requestStatsQuery = useTinybirdQuery<RequestStatsRow>({
-    pipe: 'llm_request_stats',
-    params: filterParams,
-  });
-
-  const timeseriesQuery = useTinybirdQuery<TimeseriesRow>({
-    pipe: 'llm_usage_timeseries',
-    params: filterParams,
-  });
-
-  const modelsQuery = useTinybirdQuery<ModelRow>({
-    pipe: 'llm_usage_by_model',
-    params: filterParams,
-  });
-
-  const providersQuery = useTinybirdQuery<ProviderRow>({
-    pipe: 'llm_usage_by_provider',
-    params: filterParams,
-  });
-
-  const operationsQuery = useTinybirdQuery<OperationLeaderboardRow>({
-    pipe: 'operations_leaderboard',
-    params: { ...filterParams, limit: 100 },
-  });
-
-  const apiKeysQuery = useTinybirdQuery<ApiKeyRow>({
-    pipe: 'llm_usage_by_api_key',
-    params: filterParams,
-  });
-
-  const forecastQuery = useTinybirdQuery<CostForecastRow>({
-    pipe: 'llm_cost_forecast',
-    params: forecastParams,
-  });
-
-  const tailRiskQuery = useTinybirdQuery<CostTailRiskRow>({
-    pipe: 'llm_cost_tail_risk',
-    params: tailRiskParams,
-  });
-
-  const tokenRatioQuery = useTinybirdQuery<TokenRatioDriftRow>({
-    pipe: 'llm_token_ratio_drift',
-    params: tokenRatioParams,
-  });
-
-  const summary = summaryQuery.data?.data?.[0];
-  const prevSummary = prevSummaryQuery.data?.data?.[0];
-  const requestStats = requestStatsQuery.data?.data?.[0];
-  const timeseries = timeseriesQuery.data?.data ?? [];
-  const models = modelsQuery.data?.data ?? [];
-  const providers = providersQuery.data?.data ?? [];
-  const operations = operationsQuery.data?.data ?? [];
-  const apiKeyRows = apiKeysQuery.data?.data ?? [];
-  const forecast = forecastQuery.data?.data?.[0] ?? null;
-  const tailRiskRows = tailRiskQuery.data?.data ?? [];
-  const tokenRatioRows = tokenRatioQuery.data?.data ?? [];
-
-  const isLoading = [
-    summaryQuery.isLoading,
-    prevSummaryQuery.isLoading,
-    requestStatsQuery.isLoading,
-    timeseriesQuery.isLoading,
-    modelsQuery.isLoading,
-    providersQuery.isLoading,
-    operationsQuery.isLoading,
-    apiKeysQuery.isLoading,
-    forecastQuery.isLoading,
-    tailRiskQuery.isLoading,
-    tokenRatioQuery.isLoading,
-  ].some(Boolean);
-
-  const hasError =
-    summaryQuery.error ??
-    prevSummaryQuery.error ??
-    requestStatsQuery.error ??
-    timeseriesQuery.error ??
-    modelsQuery.error ??
-    providersQuery.error ??
-    operationsQuery.error ??
-    apiKeysQuery.error ??
-    forecastQuery.error ??
-    tailRiskQuery.error ??
-    tokenRatioQuery.error;
 
   // Accumulate filter options so they persist across filter changes
   const seenProviders = useRef(new Set<string>());
