@@ -41,6 +41,7 @@ model {
   traceflow.packages.logging .imports traceflow.packages.utils
   traceflow.packages.mcpCore .imports traceflow.packages.otelConventions
   traceflow.packages.mcpCore .imports traceflow.packages.tinybirdClient
+  traceflow.packages.mcpCore .imports traceflow.packages.types
   traceflow.packages.otelConventions .imports traceflow.packages.types
   traceflow.packages.otelConventions .imports traceflow.packages.utils
   traceflow.packages.pricing .imports traceflow.packages.otelConventions
