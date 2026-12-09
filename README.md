@@ -195,8 +195,7 @@ Requirements:
 
 The configuration and CI workflows contain Zaks.io resource names, domains, and deployment IDs.
 A fork needs its own service accounts, resources, secrets, and deployment configuration. Review
-`.mcp.json` and `.codex/config.toml` before enabling the checked-in agent connections; they point to
-company services. The collector defaults to company endpoints; set `TRACE_FLOW_INGEST_URL` and
+`.mcp.json` before enabling its checked-in agent connection; it points to a company service. The collector defaults to company endpoints; set `TRACE_FLOW_INGEST_URL` and
 `TRACE_FLOW_CONVEX_SITE_URL` before using it with your own deployment.
 
 ### Everyday development

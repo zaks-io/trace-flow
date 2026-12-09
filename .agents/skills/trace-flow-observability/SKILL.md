@@ -112,7 +112,9 @@ For exception triage. The trace-flow project covers all four workers + web.
 - `get_sentry_resource`: when given a Sentry URL, fetch the full resource directly.
 - `find_releases`: confirm which release introduced a regression.
 
-### 4. Trace Flow MCP for LLM trace data (`mcp__trace-flow-prod__*`)
+### 4. Trace Flow MCP for LLM trace data (hosted `trace-flow` server)
+
+Sandbox sessions reach the `trace-flow` server through the host MCP gateway. Claude Code lists its tools as `mcp__trace-flow__*`; Codex lists them as `mcp__trace_flow__*`.
 
 The only way to read trace data without a Tinybird JWT. Scoped to the API keys the MCP authenticated against, so empty results often mean "wrong scope," not "no data." Run `list_api_keys` first.
 
@@ -121,7 +123,6 @@ The only way to read trace data without a Tinybird JWT. Scoped to the API keys t
 - `get_trace`, `get_trace_spans`, `get_trace_events`: single-trace deep dive.
 - `get_usage_summary`, `list_model_usage`, `list_operation_usage`: cost/latency/token rollups.
 - `list_api_keys`: discover scope.
-- `mcp__trace-flow-dev__*` exists as a parallel MCP for dev environment; requires `authenticate` first.
 
 ## Best practices (from probing the MCPs)
 
@@ -160,7 +161,7 @@ The only way to read trace data without a Tinybird JWT. Scoped to the API keys t
 
 ## Common investigation patterns
 
-- **"Why did this request fail?"** Get `requestId` -> `trace-flow-prod.get_trace` for spans/events -> if body needed, send `GET https://raw.trace-flow.dev/bodies/<requestId>` with `Authorization: Bearer <body-access JWT>` (request-scoped HS256 token issued by Convex, with live authorization checked by the Raw API) -> Axiom query on `cloudflare` dataset filtering `request_id` for proxy/consumer logs.
+- **"Why did this request fail?"** Get `requestId` -> `trace-flow.get_trace` for spans/events -> if body needed, send `GET https://raw.trace-flow.dev/bodies/<requestId>` with `Authorization: Bearer <body-access JWT>` (request-scoped HS256 token issued by Convex, with live authorization checked by the Raw API) -> Axiom query on `cloudflare` dataset filtering `request_id` for proxy/consumer logs.
 - **"Queue is backed up."** Cloudflare MCP `workers_get_worker` for `trace-flow-consumer` deploy state -> Axiom on `service == "proxy-consumer"` for batcher errors (look at `data.unhealthyShards`, `data.queuedTraces`, `data.lastSuccessfulFlushAgeMs`) -> check DLQ `trace-flow-requests-dlq-prod` via Cloudflare dashboard. Fix history: see commits 2b45bbf (stale TraceBatcher) and 8e585ce (SQL param overflow).
 - **"Spike in errors."** Sentry `search_issues` filtered by `environment:prod` -> cross-reference Axiom `convex` or `cloudflare` for the same window -> if proxy error, check `trace-flow-proxy` analytics dataset for skip rate.
 - **"Tinybird query slow."** Check sorting key order in the relevant `.datasource` (highest-cardinality filter first), prefer `PREWHERE` on small columns, filter before joins. Pipes live in `pipes/`.

@@ -1,5 +1,0 @@
-[mcp_servers.trace-flow-dev]
-url = "https://trace-flow-mcp-dev.isaac-a46.workers.dev/mcp"
-
-[mcp_servers.trace-flow-prod]
-url = "https://mcp.trace-flow.dev/mcp"
