@@ -113,13 +113,14 @@ Archive API is a Desktop-facing API rather than a Web data API, so it is not add
    - Raw Worker for `raw.trace-flow.dev`.
 4. Update CSP, CORS, Wrangler config, local-dev scripts, docs, and tests.
 5. Remove `TINYBIRD_ADMIN_TOKEN` from any public Worker secret set.
-6. Remove `BODY_ACCESS_JWT_SECRET` from Web build and preview Worker provisioning. Because Wrangler's `--secrets-file` and `secret bulk` apply additively and do not remove omitted keys, `scripts/ci/deploy-preview-workers.sh` deploys Web first (clearing any undeployed newer Worker version so script-level secret deletion does not hit Cloudflare `10214`/`10215`), prunes any stale `BODY_ACCESS_JWT_SECRET` binding from `trace-flow-web-preview` afterward, and re-deploys Web once when a binding was removed so the final Wrangler deploy receipt matches the active 100% version. Operators can also remove a previously provisioned binding manually:
+6. Remove `BODY_ACCESS_JWT_SECRET` from Web build and preview Worker provisioning. Because Wrangler's `--secrets-file` and `secret bulk` apply additively and do not remove omitted keys, on an existing `trace-flow-web-preview` Worker `scripts/ci/deploy-preview-workers.sh` stages the reviewed build as an undeployed version (`opennextjs-cloudflare upload`), patches any retired `BODY_ACCESS_JWT_SECRET` binding off the undeployed latest version (`PATCH /workers/workers/trace-flow-web-preview/versions/latest`), verifies the candidate version omits `BODY_ACCESS_JWT_SECRET` and matches `PREVIEW_COMMIT_SHA` before routing traffic, and only then directs 100% traffic with `wrangler versions deploy <version-id>@100% --yes` (first-time creation of a missing Worker uses `opennextjs-cloudflare deploy` directly since no stale bindings exist). Operators removing a previously provisioned binding manually — including when an undeployed newer Worker version exists (where script-level `wrangler secret delete` fails with Cloudflare `10214`/`10215`) — should delete it on a new version and then deploy that verified version:
 
    ```sh
-   bunx wrangler secret delete BODY_ACCESS_JWT_SECRET --name trace-flow-web-preview
+   bunx wrangler versions secret delete BODY_ACCESS_JWT_SECRET --name trace-flow-web-preview
+   bunx wrangler versions deploy <version-id>@100% --name trace-flow-web-preview --yes
    ```
 
-   If Cloudflare rejects script-level secret deletion with error `10214` or `10215` (latest Worker version is not deployed), deploy the reviewed Web Worker first so the latest version serves 100% of traffic, then rerun `bunx wrangler secret delete BODY_ACCESS_JWT_SECRET --name ...`. If `BODY_ACCESS_JWT_SECRET` was ever provisioned manually on the production Web Worker, apply the same sequence with `--name trace-flow-web`.
+   If `BODY_ACCESS_JWT_SECRET` was ever provisioned manually on the production Web Worker, apply the same versioned delete-and-deploy sequence with `--name trace-flow-web`.
 
 ## Done
 

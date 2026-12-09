@@ -58,24 +58,29 @@ while IFS= read -r app; do
   (
     cd "apps/$app"
     if [[ "$app" == "web" ]]; then
-      # Deploy Web first so the latest Worker version is deployed at 100% (avoiding Cloudflare
-      # 10214/10215 rejections on script-level secret deletion when a prior upload stayed
-      # undeployed). Because Wrangler `--secrets-file` is additive, prune any stale retired
-      # binding afterward; if a secret was deleted, Cloudflare creates a new version, so
-      # re-deploy once so the final Wrangler receipt matches the active 100% version checked by
-      # `preview-cloud.mjs versions`. Manual operator equivalent (after deploying the reviewed Web
-      # Worker): `bunx wrangler secret delete BODY_ACCESS_JWT_SECRET --name trace-flow-web-preview`.
-      web_receipt="$secrets/web-deploy.jsonl"
-      : > "$web_receipt"
-      WRANGLER_OUTPUT_FILE_PATH="$web_receipt" \
-        bun --no-env-file x opennextjs-cloudflare deploy --env preview --config .wrangler/preview.json \
-        --secrets-file "$secrets/$app.env"
-      pruned="$(bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" prune-web-secrets)"
-      if [[ -n "$pruned" ]]; then
+      # Stage Web updates via `versions upload` on existing Workers so any retired secret binding
+      # (e.g., BODY_ACCESS_JWT_SECRET) is patched off the undeployed version and verified absent
+      # before routing 100% traffic via `wrangler versions deploy` (avoiding both 10214/10215
+      # script-secret errors and live-traffic exposure on prune failure). First-time Worker
+      # creation uses `deploy` because `versions upload` requires an existing Worker and a new
+      # Worker carries no stale bindings.
+      web_state="$(bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" web-worker-state)"
+      if [[ "$web_state" == "missing" ]]; then
         bun --no-env-file x opennextjs-cloudflare deploy --env preview --config .wrangler/preview.json \
           --secrets-file "$secrets/$app.env"
+      elif [[ "$web_state" == "exists" ]]; then
+        web_upload_receipt="$secrets/web-upload.jsonl"
+        : > "$web_upload_receipt"
+        WRANGLER_OUTPUT_FILE_PATH="$web_upload_receipt" \
+          bun --no-env-file x opennextjs-cloudflare upload --env preview --config .wrangler/preview.json \
+          --secrets-file "$secrets/$app.env"
+        candidate_version="$(bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" prepare-web-version "$web_upload_receipt")"
+        test -n "$candidate_version"
+        bun --no-env-file x wrangler versions deploy "${candidate_version}@100%" \
+          --env preview --config .wrangler/preview.json --yes
       else
-        cat "$web_receipt" >> "$receipts"
+        echo "Unexpected Preview web worker state: $web_state" >&2
+        exit 1
       fi
     else
       bun --no-env-file x wrangler deploy --env preview --config .wrangler/preview.json \
