@@ -112,7 +112,9 @@ For exception triage. The trace-flow project covers all four workers + web.
 - `get_sentry_resource`: when given a Sentry URL, fetch the full resource directly.
 - `find_releases`: confirm which release introduced a regression.
 
-### 4. Trace Flow MCP for LLM trace data (`mcp__trace-flow__*`)
+### 4. Trace Flow MCP for LLM trace data (hosted `trace-flow` server)
+
+Sandbox sessions reach the `trace-flow` server through the host MCP gateway. Claude Code lists its tools as `mcp__trace-flow__*`; Codex lists them as `mcp__trace_flow__*`.
 
 The only way to read trace data without a Tinybird JWT. Scoped to the API keys the MCP authenticated against, so empty results often mean "wrong scope," not "no data." Run `list_api_keys` first.
 
