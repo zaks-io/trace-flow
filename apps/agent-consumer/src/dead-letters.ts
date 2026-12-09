@@ -10,7 +10,7 @@ import {
   type RecoveryPage,
   type RecoveryPageOptions,
   type RecoveryRecord,
-} from '@trace-flow/tinybird-client';
+} from '@trace-flow/tinybird-client/recovery';
 import { DlqCleanup } from './dlq-cleanup';
 import { sentryTracesSampleRate } from '@trace-flow/utils';
 

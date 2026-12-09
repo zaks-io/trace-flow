@@ -1,8 +1,5 @@
-import {
-  TinybirdAuthError,
-  TinybirdInsertError,
-  TinybirdQueryError,
-} from '@trace-flow/tinybird-client';
+import { TinybirdAuthError, TinybirdQueryError } from '@trace-flow/tinybird-client/read';
+import { TinybirdInsertError } from '@trace-flow/tinybird-client/ingest';
 import { captureSafeException } from '@trace-flow/utils/sentry-tracing';
 import { SnapshotCapturedDaysExpiredError, SnapshotDeadlineError } from './snapshot-runner-support';
 import {

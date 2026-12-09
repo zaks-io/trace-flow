@@ -1,4 +1,4 @@
-import { fetchPipe, type FetchPipeOptions, type PipeParam } from '@trace-flow/tinybird-client';
+import { fetchPipe, type FetchPipeOptions, type PipeParam } from '@trace-flow/tinybird-client/read';
 
 export interface TinybirdScope {
   type: string;

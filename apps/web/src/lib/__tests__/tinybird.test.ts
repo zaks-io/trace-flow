@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchPipe, TinybirdAuthError } from '@trace-flow/tinybird-client';
+import { fetchPipe, TinybirdAuthError } from '@trace-flow/tinybird-client/read';
 import { clearTokenCache, fetchTinybirdPipe } from '../tinybird';
 
-vi.mock('@trace-flow/tinybird-client', () => ({
+vi.mock('@trace-flow/tinybird-client/read', () => ({
   fetchPipe: vi.fn(async () => []),
   TinybirdAuthError: class TinybirdAuthError extends Error {},
 }));

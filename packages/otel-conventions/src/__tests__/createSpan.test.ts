@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { generateSpanId as generateSpanIdFromRoot } from '@trace-flow/utils';
+import { generateSpanId as generateSpanIdFromSubpath } from '@trace-flow/utils/ids';
 import { createSpan, packEvents, SPAN_KIND, STATUS_CODE, type SpanBase } from '../index';
 
 const base: SpanBase = {
@@ -105,5 +107,9 @@ describe('createSpan', () => {
     });
     expect(span.StatusCode).toBe('STATUS_CODE_ERROR');
     expect(span.StatusMessage).toBe('rate limit');
+  });
+
+  it('keeps @trace-flow/utils/ids and @trace-flow/utils root generateSpanId identical', () => {
+    expect(generateSpanIdFromSubpath).toBe(generateSpanIdFromRoot);
   });
 });

@@ -1,6 +1,6 @@
 import type { TinybirdTrace } from '@trace-flow/types';
 import { normalizeAnalyticsKey } from '@trace-flow/utils';
-import { insertRows, shouldRetryTinybirdInsert } from '@trace-flow/tinybird-client';
+import { insertRows, shouldRetryTinybirdInsert } from '@trace-flow/tinybird-client/ingest';
 
 const MAX_RETRIES = 1;
 const INITIAL_RETRY_DELAY_MS = 1000;

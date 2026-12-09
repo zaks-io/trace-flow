@@ -2,7 +2,7 @@ import {
   startTinybirdQuerySpan,
   recordTinybirdResponse,
   recordTinybirdStatistics,
-} from '@trace-flow/tinybird-client';
+} from '@trace-flow/tinybird-client/read';
 
 export async function fetchFromTinybird(
   apiUrl: string,
