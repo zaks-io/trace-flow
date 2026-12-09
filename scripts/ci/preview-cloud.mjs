@@ -12,9 +12,6 @@ import {
 const CLOUDFLARE_API = 'https://api.cloudflare.com/client/v4';
 const TINYBIRD_WORKSPACE = 'trace_flow_preview';
 const FOUR_DAYS_SECONDS = 4 * 24 * 60 * 60;
-const UUID_PATTERN = /^[\da-f-]{36}$/;
-const VERSION_READ_ATTEMPTS = 4;
-const VERSION_READ_BACKOFF_MS = 1000;
 export const RETIRED_PREVIEW_WEB_SECRETS = ['BODY_ACCESS_JWT_SECRET'];
 const namespaceVariables = {
   PREVIEW_API_KEYS_NAMESPACE_ID: 'trace-flow-api-keys-preview',
@@ -122,228 +119,43 @@ export function checkPreviewConvex(env) {
   }
 }
 
-function extractCloudflareErrorCodes(body) {
-  return Array.isArray(body?.errors)
-    ? body.errors
-        .map((entry) => entry?.code)
-        .filter((code) => typeof code === 'number' || typeof code === 'string')
-    : [];
-}
-
-async function readCloudflareErrorCodes(response) {
-  try {
-    return extractCloudflareErrorCodes(await response.json());
-  } catch {
-    return [];
-  }
-}
-
-function formatCodeSuffix(codes) {
-  return codes.length ? ` (codes: ${codes.join(', ')})` : '';
-}
-
-function findRetiredBindings(version) {
-  const bindings = version?.resources?.bindings ?? [];
-  return RETIRED_PREVIEW_WEB_SECRETS.filter((retired) =>
-    bindings.some(({ name }) => name === retired),
-  );
-}
-
-function assertVersionCommitMarker(workerName, version, sha) {
-  const marker = version?.resources?.bindings?.find(({ name }) => name === 'PREVIEW_COMMIT_SHA');
-  if (marker?.type !== 'plain_text' || marker.text !== sha) {
-    throw new Error(`Preview Worker ${workerName} is missing this run's commit SHA`);
-  }
-}
-
-async function fetchWorkerVersionWithRetry(
-  account,
-  token,
-  workerName,
-  versionId,
-  fetchImpl,
-  sleepImpl,
-) {
-  const path = `/workers/scripts/${workerName}/versions/${versionId}`;
-  const url = `${CLOUDFLARE_API}/accounts/${account}${path}`;
-  const headers = { Authorization: `Bearer ${token}` };
-  for (let attempt = 1; attempt <= VERSION_READ_ATTEMPTS; attempt++) {
-    const response = await fetchImpl(url, { headers, redirect: 'error' });
-    if (response.status === 404 && attempt < VERSION_READ_ATTEMPTS) {
-      await sleepImpl(VERSION_READ_BACKOFF_MS * attempt);
-      continue;
-    }
-    if (!response.ok) {
-      const codes = await readCloudflareErrorCodes(response);
-      throw new Error(
-        `Cloudflare GET ${path} failed: HTTP ${response.status}${formatCodeSuffix(codes)}`,
-      );
-    }
-    const body = await response.json();
-    if (!body.success || !body.result) {
-      const codes = extractCloudflareErrorCodes(body);
-      throw new Error(`Cloudflare GET ${path} failed${formatCodeSuffix(codes)}`);
-    }
-    return body.result;
-  }
-  throw new Error(`Cloudflare GET ${path} failed: version remained unreadable`);
-}
-
-export async function checkPreviewWebWorkerState(env = process.env, fetchImpl = fetch) {
-  const account = required(env, 'CLOUDFLARE_ACCOUNT_ID', /^[0-9a-f]{32}$/);
-  const token = required(env, 'CLOUDFLARE_API_TOKEN');
-  const workerName = previewWorkerName('web');
-  const path = `/workers/scripts/${workerName}/secrets`;
-  const response = await fetchImpl(`${CLOUDFLARE_API}/accounts/${account}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-    redirect: 'error',
-  });
-  if (response.status === 404) return 'missing';
-  if (!response.ok) {
-    const codes = await readCloudflareErrorCodes(response);
-    throw new Error(
-      `Cloudflare GET ${path} failed: HTTP ${response.status}${formatCodeSuffix(codes)}`,
-    );
-  }
-  const body = await response.json();
-  if (!body.success) {
-    const codes = extractCloudflareErrorCodes(body);
-    throw new Error(`Cloudflare GET ${path} failed${formatCodeSuffix(codes)}`);
-  }
-  return 'exists';
-}
-
-export async function preparePreviewWebVersion(
-  uploadReceipts,
-  sha,
-  env = process.env,
-  fetchImpl = fetch,
-  sleepImpl = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-) {
-  if (!/^[0-9a-f]{40}$/.test(sha ?? '')) throw new Error('Expected a full Preview commit SHA');
-  const account = required(env, 'CLOUDFLARE_ACCOUNT_ID', /^[0-9a-f]{32}$/);
-  const token = required(env, 'CLOUDFLARE_API_TOKEN');
-  const workerName = previewWorkerName('web');
-
-  const uploads = uploadReceipts.filter(({ type }) => type === 'version-upload');
-  if (uploads.length !== 1) {
-    throw new Error(`Expected one version-upload receipt for ${workerName}`);
-  }
-  const [upload] = uploads;
-  if (
-    upload.worker_name !== workerName ||
-    upload.wrangler_environment !== 'preview' ||
-    !UUID_PATTERN.test(upload.version_id ?? '')
-  ) {
-    throw new Error(`Invalid Preview version-upload receipt for ${workerName}`);
-  }
-
-  let candidateVersionId = upload.version_id;
-  let version = await fetchWorkerVersionWithRetry(
-    account,
-    token,
-    workerName,
-    candidateVersionId,
-    fetchImpl,
-    sleepImpl,
-  );
-  assertVersionCommitMarker(workerName, version, sha);
-
-  const retired = findRetiredBindings(version);
-  if (retired.length > 0) {
-    const patchPath = `/workers/workers/${workerName}/versions/latest`;
-    const patchResponse = await fetchImpl(`${CLOUDFLARE_API}/accounts/${account}${patchPath}`, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/merge-patch+json',
-      },
-      body: JSON.stringify({
-        env: Object.fromEntries(retired.map((name) => [name, null])),
-        annotations: {
-          'workers/message': `Remove retired Preview Web secrets: ${retired.join(', ')}`,
-        },
-      }),
-      redirect: 'error',
-    });
-    if (!patchResponse.ok) {
-      const codes = await readCloudflareErrorCodes(patchResponse);
-      throw new Error(
-        `Cloudflare PATCH ${patchPath} removing ${retired.join(', ')} failed: HTTP ${patchResponse.status}${formatCodeSuffix(codes)}`,
-      );
-    }
-    const patchBody = await patchResponse.json();
-    const patchedVersionId = patchBody.result?.id;
-    if (!patchBody.success || !UUID_PATTERN.test(patchedVersionId ?? '')) {
-      const codes = extractCloudflareErrorCodes(patchBody);
-      throw new Error(
-        `Cloudflare PATCH ${patchPath} removing ${retired.join(', ')} failed${formatCodeSuffix(codes)}`,
-      );
-    }
-
-    candidateVersionId = patchedVersionId;
-    version = await fetchWorkerVersionWithRetry(
-      account,
-      token,
-      workerName,
-      candidateVersionId,
-      fetchImpl,
-      sleepImpl,
-    );
-    assertVersionCommitMarker(workerName, version, sha);
-    const remaining = findRetiredBindings(version);
-    if (remaining.length > 0) {
-      throw new Error(`Preview Worker ${workerName} must not bind ${remaining.join(', ')}`);
-    }
-  }
-
-  return candidateVersionId;
-}
-
-function receiptVersionId(receipt, app, name) {
-  if (receipt.worker_name !== name) return null;
-  if (receipt.type === 'deploy') {
-    if (receipt.wrangler_environment !== 'preview') return null;
-    return UUID_PATTERN.test(receipt.version_id ?? '') ? receipt.version_id : null;
-  }
-  if (receipt.type === 'version-deploy' && app === 'web') {
-    const entries = Object.entries(receipt.version_traffic ?? {});
-    if (entries.length !== 1) return null;
-    const [[versionId, percentage]] = entries;
-    if (percentage !== 100 || !UUID_PATTERN.test(versionId)) return null;
-    return versionId;
-  }
-  return null;
-}
-
 export async function checkPreviewVersions(receipts, sha, get) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? '')) throw new Error('Expected a full Preview commit SHA');
-  const deploys = receipts.filter(({ type }) => type === 'deploy' || type === 'version-deploy');
+  const deploys = receipts.filter(({ type }) => type === 'deploy');
   if (deploys.length !== Object.keys(previewWorkers).length) {
     throw new Error('Expected one deploy receipt per Preview Worker');
   }
   for (const [index, app] of Object.keys(previewWorkers).entries()) {
     const name = previewWorkerName(app);
     const receipt = deploys[index];
-    const versionId = receiptVersionId(receipt, app, name);
-    if (!versionId) {
+    if (
+      receipt.worker_name !== name ||
+      receipt.wrangler_environment !== 'preview' ||
+      !/^[\da-f-]{36}$/.test(receipt.version_id ?? '')
+    ) {
       throw new Error(`Missing or misordered Preview deployment receipt for ${name}`);
     }
     const result = await get(`/workers/scripts/${name}/deployments`);
     const versions = result.deployments?.[0]?.versions;
     if (
       versions?.length !== 1 ||
-      versions[0].version_id !== versionId ||
+      versions[0].version_id !== receipt.version_id ||
       versions[0].percentage !== 100
     ) {
       throw new Error(`Preview Worker ${name} is not serving the version from this run`);
     }
-    const version = await get(`/workers/scripts/${name}/versions/${versionId}`);
-    assertVersionCommitMarker(name, version, sha);
+    const version = await get(`/workers/scripts/${name}/versions/${receipt.version_id}`);
+    const marker = version.resources?.bindings?.find(({ name }) => name === 'PREVIEW_COMMIT_SHA');
+    if (marker?.type !== 'plain_text' || marker.text !== sha) {
+      throw new Error(`Preview Worker ${name} is missing this run's commit SHA`);
+    }
     if (app === 'web') {
-      const retired = findRetiredBindings(version);
-      if (retired.length > 0) {
-        throw new Error(`Preview Worker ${name} must not bind ${retired.join(', ')}`);
+      for (const retired of RETIRED_PREVIEW_WEB_SECRETS) {
+        if (version.resources?.bindings?.some(({ name }) => name === retired)) {
+          throw new Error(
+            `Preview Worker ${name} must not bind ${retired}; remove the stale binding per docs/adr/0020-read-side-secret-boundaries.md`,
+          );
+        }
       }
     }
   }
@@ -361,21 +173,8 @@ if (import.meta.main) {
     case 'tinybird':
       await checkPreviewTinybird(process.env);
       break;
-    case 'web-worker-state':
-      console.log(await checkPreviewWebWorkerState(process.env));
-      break;
-    case 'prepare-web-version': {
-      const lines = (await readFile(receiptPath, 'utf8')).trim().split('\n').filter(Boolean);
-      const versionId = await preparePreviewWebVersion(
-        lines.map((line) => JSON.parse(line)),
-        process.env.PREVIEW_SHA,
-        process.env,
-      );
-      console.log(versionId);
-      break;
-    }
     case 'versions': {
-      const lines = (await readFile(receiptPath, 'utf8')).trim().split('\n').filter(Boolean);
+      const lines = (await readFile(receiptPath, 'utf8')).trim().split('\n');
       await checkPreviewVersions(
         lines.map((line) => JSON.parse(line)),
         process.env.PREVIEW_SHA,
@@ -384,8 +183,6 @@ if (import.meta.main) {
       break;
     }
     default:
-      throw new Error(
-        'Expected cloudflare, convex, tinybird, web-worker-state, prepare-web-version or versions',
-      );
+      throw new Error('Expected cloudflare, convex, tinybird or versions');
   }
 }

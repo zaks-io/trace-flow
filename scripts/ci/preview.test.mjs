@@ -16,8 +16,6 @@ import {
   checkPreviewConvex,
   checkPreviewTinybird,
   checkPreviewVersions,
-  checkPreviewWebWorkerState,
-  preparePreviewWebVersion,
 } from './preview-cloud.mjs';
 
 const root = new URL('../../', import.meta.url).pathname;
@@ -250,258 +248,30 @@ test('fails verification if any worker serves an older version or a different co
       getWithBodySecret(previewWorkerName('api')),
     ),
   ).resolves.toBeUndefined();
+  expect(RETIRED_PREVIEW_WEB_SECRETS).toEqual(['BODY_ACCESS_JWT_SECRET']);
   await expect(
     checkPreviewVersions(
       receipts,
       environment.PREVIEW_SHA,
       getWithBodySecret(previewWorkerName('web')),
     ),
-  ).rejects.toThrow('must not bind BODY_ACCESS_JWT_SECRET');
-
-  const stagedReceipts = [
-    ...receipts.slice(0, -1),
-    {
-      type: 'version-deploy',
-      worker_name: previewWorkerName('web'),
-      version_traffic: { [version_id]: 100 },
-    },
-  ];
-  await expect(
-    checkPreviewVersions(stagedReceipts, environment.PREVIEW_SHA, get),
-  ).resolves.toBeUndefined();
-  await expect(
-    checkPreviewVersions(
-      [
-        ...receipts.slice(0, -1),
-        {
-          type: 'version-deploy',
-          worker_name: previewWorkerName('web'),
-          version_traffic: { [version_id]: 50, 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb': 50 },
-        },
-      ],
-      environment.PREVIEW_SHA,
-      get,
-    ),
-  ).rejects.toThrow('Missing or misordered Preview deployment receipt');
+  ).rejects.toThrow(
+    'must not bind BODY_ACCESS_JWT_SECRET; remove the stale binding per docs/adr/0020-read-side-secret-boundaries.md',
+  );
 });
 
-test('detects existing vs missing preview Web Worker state', async () => {
-  const cfEnv = {
-    CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32),
-    CLOUDFLARE_API_TOKEN: 'test-cf-token',
-  };
-  await expect(
-    checkPreviewWebWorkerState(cfEnv, async () =>
-      Response.json({ success: true, result: [{ name: 'AUTH0_SECRET', type: 'secret_text' }] }),
-    ),
-  ).resolves.toBe('exists');
-  await expect(
-    checkPreviewWebWorkerState(cfEnv, async () => new Response(null, { status: 404 })),
-  ).resolves.toBe('missing');
-  await expect(
-    checkPreviewWebWorkerState(cfEnv, async () =>
-      Response.json({ success: false, errors: [{ code: 10000 }] }, { status: 403 }),
-    ),
-  ).rejects.toThrow('HTTP 403 (codes: 10000)');
-});
-
-test('stages undeployed Web version, strips retired BODY_ACCESS_JWT_SECRET, and verifies clean before routing traffic', async () => {
-  expect(RETIRED_PREVIEW_WEB_SECRETS).toEqual(['BODY_ACCESS_JWT_SECRET']);
-  const cfEnv = {
-    CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32),
-    CLOUDFLARE_API_TOKEN: 'test-cf-token',
-  };
-  const workerName = previewWorkerName('web');
-  const uploadedId = '11111111-1111-1111-1111-111111111111';
-  const cleanedId = '22222222-2222-2222-2222-222222222222';
-  const uploadReceipts = [
-    {
-      type: 'version-upload',
-      worker_name: workerName,
-      version_id: uploadedId,
-      wrangler_environment: 'preview',
-    },
-  ];
-  const noSleep = async () => {};
-
-  // Stale binding + newer undeployed version: PATCH removes BODY_ACCESS_JWT_SECRET on the
-  // undeployed latest version, retries transient 404 while readable, and verifies clean bindings.
-  const calls = [];
-  let cleanReadAttempts = 0;
-  const fetchWithStaleSecret = async (url, init = {}) => {
-    const method = init.method ?? 'GET';
-    calls.push({
-      method,
-      url,
-      contentType: init.headers?.['Content-Type'],
-      body: init.body ? JSON.parse(init.body) : undefined,
-    });
-    if (method === 'GET' && url.endsWith(`/versions/${uploadedId}`)) {
-      return Response.json({
-        success: true,
-        result: {
-          id: uploadedId,
-          resources: {
-            bindings: [
-              { type: 'plain_text', name: 'PREVIEW_COMMIT_SHA', text: environment.PREVIEW_SHA },
-              { type: 'secret_text', name: 'AUTH0_SECRET' },
-              { type: 'secret_text', name: 'BODY_ACCESS_JWT_SECRET' },
-            ],
-          },
-        },
-      });
-    }
-    if (method === 'PATCH' && url.endsWith(`/workers/workers/${workerName}/versions/latest`)) {
-      return Response.json({ success: true, result: { id: cleanedId } });
-    }
-    if (method === 'GET' && url.endsWith(`/versions/${cleanedId}`)) {
-      cleanReadAttempts++;
-      if (cleanReadAttempts === 1) return new Response(null, { status: 404 });
-      return Response.json({
-        success: true,
-        result: {
-          id: cleanedId,
-          resources: {
-            bindings: [
-              { type: 'plain_text', name: 'PREVIEW_COMMIT_SHA', text: environment.PREVIEW_SHA },
-              { type: 'secret_text', name: 'AUTH0_SECRET' },
-            ],
-          },
-        },
-      });
-    }
-    throw new Error(`Unexpected request: ${method} ${url}`);
-  };
-  await expect(
-    preparePreviewWebVersion(
-      uploadReceipts,
-      environment.PREVIEW_SHA,
-      cfEnv,
-      fetchWithStaleSecret,
-      noSleep,
-    ),
-  ).resolves.toBe(cleanedId);
-  expect(calls.map(({ method, url }) => `${method} ${new URL(url).pathname}`)).toEqual([
-    `GET /client/v4/accounts/${cfEnv.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${workerName}/versions/${uploadedId}`,
-    `PATCH /client/v4/accounts/${cfEnv.CLOUDFLARE_ACCOUNT_ID}/workers/workers/${workerName}/versions/latest`,
-    `GET /client/v4/accounts/${cfEnv.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${workerName}/versions/${cleanedId}`,
-    `GET /client/v4/accounts/${cfEnv.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${workerName}/versions/${cleanedId}`,
-  ]);
-  expect(calls[1].contentType).toBe('application/merge-patch+json');
-  expect(calls[1].body.env).toEqual({ BODY_ACCESS_JWT_SECRET: null });
-
-  // Steady state: no retired binding present -> no PATCH call, returns uploaded version directly.
-  const steadyCalls = [];
-  const fetchSteady = async (url, init = {}) => {
-    steadyCalls.push(init.method ?? 'GET');
-    return Response.json({
-      success: true,
-      result: {
-        id: uploadedId,
-        resources: {
-          bindings: [
-            { type: 'plain_text', name: 'PREVIEW_COMMIT_SHA', text: environment.PREVIEW_SHA },
-            { type: 'secret_text', name: 'AUTH0_SECRET' },
-          ],
-        },
-      },
-    });
-  };
-  await expect(
-    preparePreviewWebVersion(uploadReceipts, environment.PREVIEW_SHA, cfEnv, fetchSteady, noSleep),
-  ).resolves.toBe(uploadedId);
-  expect(steadyCalls).toEqual(['GET']);
-
-  // Fail closed when PATCH fails: surfaces HTTP status and Cloudflare code without routing traffic.
-  const fetchPatchFails = async (url, init = {}) => {
-    if ((init.method ?? 'GET') === 'PATCH') {
-      return Response.json({ success: false, errors: [{ code: 10222 }] }, { status: 500 });
-    }
-    return Response.json({
-      success: true,
-      result: {
-        id: uploadedId,
-        resources: {
-          bindings: [
-            { type: 'plain_text', name: 'PREVIEW_COMMIT_SHA', text: environment.PREVIEW_SHA },
-            { type: 'secret_text', name: 'BODY_ACCESS_JWT_SECRET' },
-          ],
-        },
-      },
-    });
-  };
-  await expect(
-    preparePreviewWebVersion(
-      uploadReceipts,
-      environment.PREVIEW_SHA,
-      cfEnv,
-      fetchPatchFails,
-      noSleep,
-    ),
-  ).rejects.toThrow('removing BODY_ACCESS_JWT_SECRET failed: HTTP 500 (codes: 10222)');
-
-  // Fail closed when patched version still binds BODY_ACCESS_JWT_SECRET.
-  const fetchStillBound = async (url, init = {}) => {
-    if ((init.method ?? 'GET') === 'PATCH') {
-      return Response.json({ success: true, result: { id: cleanedId } });
-    }
-    return Response.json({
-      success: true,
-      result: {
-        id: url.endsWith(cleanedId) ? cleanedId : uploadedId,
-        resources: {
-          bindings: [
-            { type: 'plain_text', name: 'PREVIEW_COMMIT_SHA', text: environment.PREVIEW_SHA },
-            { type: 'secret_text', name: 'BODY_ACCESS_JWT_SECRET' },
-          ],
-        },
-      },
-    });
-  };
-  await expect(
-    preparePreviewWebVersion(
-      uploadReceipts,
-      environment.PREVIEW_SHA,
-      cfEnv,
-      fetchStillBound,
-      noSleep,
-    ),
-  ).rejects.toThrow('must not bind BODY_ACCESS_JWT_SECRET');
-
-  // Fail closed on commit SHA mismatch.
-  await expect(
-    preparePreviewWebVersion(uploadReceipts, 'b'.repeat(40), cfEnv, fetchSteady, noSleep),
-  ).rejects.toThrow('commit SHA');
-});
-
-test('deploys both consumers before publishers and fails without advancing after an error', async () => {
+test('deploys both consumers before publishers and fails without advancing after an error', () => {
   mkdirSync(join(root, '.wrangler'), { recursive: true });
   const scratch = mkdtempSync(join(root, '.wrangler', 'preview-test-'));
   try {
     const program = join(scratch, 'bun');
     const prefix = '#!/usr/bin/env bash\nset -euo pipefail\n';
-    const uploadedWebVersion = '11111111-1111-1111-1111-111111111111';
-    const cleanedWebVersion = '22222222-2222-2222-2222-222222222222';
-    const defaultVersion = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
     writeFileSync(
       program,
       prefix +
         [
           'shift',
           'if [[ "$1" == "-e" ]]; then exec "$MOCK_REAL_BUN" --no-env-file "$@"; fi',
-          'if [[ "$1" == */preview-cloud.mjs && "${2:-}" == "web-worker-state" ]]; then',
-          '  app="$(basename "$PWD")"',
-          '  printf "%s web-worker-state\\n" "$app" >> "$MOCK_LOG"',
-          '  printf "%s\\n" "${MOCK_WEB_STATE:-exists}"',
-          '  exit 0',
-          'fi',
-          'if [[ "$1" == */preview-cloud.mjs && "${2:-}" == "prepare-web-version" ]]; then',
-          '  app="$(basename "$PWD")"',
-          '  printf "%s prepare-web-version\\n" "$app" >> "$MOCK_LOG"',
-          '  if [[ "${MOCK_FAIL_PREPARE:-}" == "1" ]]; then exit 1; fi',
-          `  printf "%s\\n" "\${MOCK_PREPARED_VERSION:-${cleanedWebVersion}}"`,
-          '  exit 0',
-          'fi',
           'if [[ "$1" == "x" ]]; then',
           '  app="$(basename "$PWD")"',
           '  printf "%s %s\\n" "$app" "$*" >> "$MOCK_LOG"',
@@ -513,20 +283,7 @@ test('deploys both consumers before publishers and fails without advancing after
           '    fi',
           '    prev="$arg"',
           '  done',
-          '  if [[ "$app" == "$MOCK_FAIL_APP" ]]; then exit 1; fi',
-          '  if [[ -n "${WRANGLER_OUTPUT_FILE_PATH:-}" ]]; then',
-          '    worker_name="trace-flow-${app}-preview"',
-          '    if [[ "$app" == "proxy-consumer" ]]; then worker_name="trace-flow-consumer-preview"; fi',
-          '    if [[ "$app" == "api" ]]; then worker_name="trace-flow-raw-api-preview"; fi',
-          '    if [[ "$2" == "opennextjs-cloudflare" && "$3" == "upload" ]]; then',
-          `      printf '{"type":"version-upload","worker_name":"%s","version_id":"${uploadedWebVersion}","wrangler_environment":"preview"}\\n' "$worker_name" >> "$WRANGLER_OUTPUT_FILE_PATH"`,
-          '    elif [[ "$2" == "wrangler" && "$3" == "versions" && "$4" == "deploy" ]]; then',
-          '      spec="${5%@100%}"',
-          '      printf \'{"type":"version-deploy","worker_name":"%s","version_traffic":{"%s":100}}\\n\' "$worker_name" "$spec" >> "$WRANGLER_OUTPUT_FILE_PATH"',
-          '    else',
-          `      printf '{"type":"deploy","worker_name":"%s","version_id":"${defaultVersion}","wrangler_environment":"preview"}\\n' "$worker_name" >> "$WRANGLER_OUTPUT_FILE_PATH"`,
-          '    fi',
-          '  fi',
+          '  [[ "$app" != "$MOCK_FAIL_APP" ]]',
           'fi',
           '',
         ].join('\n'),
@@ -552,7 +309,6 @@ test('deploys both consumers before publishers and fails without advancing after
     const script = join(root, 'scripts/ci/deploy-preview-workers.sh');
     const log = join(scratch, 'commands');
     const secretKeysLog = join(scratch, 'secret-keys');
-    const receiptsFile = join(scratch, 'preview-deployments.jsonl');
     const head = Bun.spawnSync({ cmd: ['git', 'rev-parse', 'HEAD'], cwd: root })
       .stdout.toString()
       .trim();
@@ -566,56 +322,20 @@ test('deploys both consumers before publishers and fails without advancing after
       PREVIEW_SHA: head,
       ...Object.fromEntries(secrets.map((name) => [name, 'test-placeholder'])),
     };
-    const run = (MOCK_FAIL_APP, PREVIEW_SHA = head, extraEnv = {}) =>
+    const run = (MOCK_FAIL_APP, PREVIEW_SHA = head) =>
       Bun.spawnSync({
         cmd: ['bash', script],
         cwd: root,
-        env: { ...env, MOCK_FAIL_APP, PREVIEW_SHA, ...extraEnv },
+        env: { ...env, MOCK_FAIL_APP, PREVIEW_SHA },
       });
-    const commands = () => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean);
-    const receipts = () =>
-      readFileSync(receiptsFile, 'utf8')
-        .trim()
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
+    const commands = () => readFileSync(log, 'utf8').trim().split('\n');
 
-    // Existing Web Worker (stale binding + undeployed version happy path): uploads undeployed
-    // version, prepares/verifies clean candidate version, then routes 100% traffic to that version.
     expect(run('').exitCode).toBe(0);
     const sent = commands();
-    const nonWebDeploys = sent.filter((line) => line.includes('wrangler deploy --env preview'));
-    expect(nonWebDeploys.map((line) => line.split(' ')[0])).toEqual(apps.slice(0, -1));
-    expect(sent.slice(-4)).toEqual([
-      'web web-worker-state',
-      expect.stringContaining('web x opennextjs-cloudflare upload --env preview'),
-      'web prepare-web-version',
-      `web x wrangler versions deploy ${cleanedWebVersion}@100% --env preview --config .wrangler/preview.json --yes`,
-    ]);
-    const stagedReceipts = receipts();
-    expect(stagedReceipts.map(({ worker_name }) => worker_name)).toEqual(
-      apps.map((app) => previewWorkerName(app)),
-    );
-    expect(stagedReceipts.at(-1)).toEqual({
-      type: 'version-deploy',
-      worker_name: previewWorkerName('web'),
-      version_traffic: { [cleanedWebVersion]: 100 },
-    });
-    await checkPreviewVersions(stagedReceipts, head, async (path) => {
-      const isWeb = path.includes(`/workers/scripts/${previewWorkerName('web')}/`);
-      const activeId = isWeb ? cleanedWebVersion : defaultVersion;
-      if (path.endsWith('/deployments')) {
-        return { deployments: [{ versions: [{ version_id: activeId, percentage: 100 }] }] };
-      }
-      return {
-        resources: {
-          bindings: [
-            { type: 'plain_text', name: 'PREVIEW_COMMIT_SHA', text: head },
-            ...(isWeb ? [{ type: 'secret_text', name: 'AUTH0_SECRET' }] : []),
-          ],
-        },
-      };
-    });
+    expect(sent.map((line) => line.split(' ')[0])).toEqual(apps);
+    for (const line of sent)
+      expect(line).toContain('deploy --env preview --config .wrangler/preview.json');
+    expect(sent.at(-1)).toContain('opennextjs-cloudflare deploy');
 
     const provisionedSecretKeys = Object.fromEntries(
       readFileSync(secretKeysLog, 'utf8')
@@ -637,43 +357,6 @@ test('deploys both consumers before publishers and fails without advancing after
     expect(provisionedSecretKeys.api).toContain('BODY_ACCESS_JWT_SECRET');
     expect(provisionedSecretKeys['pipes-api']).not.toContain('BODY_ACCESS_JWT_SECRET');
 
-    // Regression: when stale-binding cleanup/verification fails on an existing Web Worker (e.g.,
-    // stale BODY_ACCESS_JWT_SECRET + newer undeployed version), ZERO traffic is routed to Web.
-    writeFileSync(log, '');
-    writeFileSync(secretKeysLog, '');
-    expect(run('', head, { MOCK_WEB_STATE: 'exists', MOCK_FAIL_PREPARE: '1' }).exitCode).not.toBe(
-      0,
-    );
-    const failedPrepareCommands = commands();
-    expect(failedPrepareCommands).toContain('web prepare-web-version');
-    expect(
-      failedPrepareCommands.some(
-        (line) =>
-          line.startsWith('web x wrangler versions deploy') ||
-          line.startsWith('web x opennextjs-cloudflare deploy'),
-      ),
-    ).toBe(false);
-    expect(receipts().some(({ worker_name }) => worker_name === previewWorkerName('web'))).toBe(
-      false,
-    );
-
-    // First-time Preview creation (missing Web Worker): creates directly via deploy without stale bindings.
-    writeFileSync(log, '');
-    writeFileSync(secretKeysLog, '');
-    expect(run('', head, { MOCK_WEB_STATE: 'missing' }).exitCode).toBe(0);
-    const firstCreateCommands = commands();
-    expect(firstCreateCommands.slice(-2)).toEqual([
-      'web web-worker-state',
-      expect.stringContaining('web x opennextjs-cloudflare deploy --env preview'),
-    ]);
-    expect(firstCreateCommands.some((line) => line.includes('prepare-web-version'))).toBe(false);
-    expect(receipts().at(-1)).toEqual({
-      type: 'deploy',
-      worker_name: previewWorkerName('web'),
-      version_id: defaultVersion,
-      wrangler_environment: 'preview',
-    });
-
     writeFileSync(log, '');
     writeFileSync(secretKeysLog, '');
     expect(run('agent-consumer').exitCode).not.toBe(0);
@@ -681,12 +364,6 @@ test('deploys both consumers before publishers and fails without advancing after
       'proxy-consumer',
       'agent-consumer',
     ]);
-    expect(commands()).not.toContain('web web-worker-state');
-
-    writeFileSync(log, '');
-    expect(run('web').exitCode).not.toBe(0);
-    expect(commands()).not.toContain('web prepare-web-version');
-
     writeFileSync(log, '');
     expect(run('', 'b'.repeat(40)).exitCode).not.toBe(0);
     expect(readFileSync(log, 'utf8')).toBe('');

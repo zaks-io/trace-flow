@@ -113,14 +113,11 @@ Archive API is a Desktop-facing API rather than a Web data API, so it is not add
    - Raw Worker for `raw.trace-flow.dev`.
 4. Update CSP, CORS, Wrangler config, local-dev scripts, docs, and tests.
 5. Remove `TINYBIRD_ADMIN_TOKEN` from any public Worker secret set.
-6. Remove `BODY_ACCESS_JWT_SECRET` from Web build and preview Worker provisioning. Because Wrangler's `--secrets-file` and `secret bulk` apply additively and do not remove omitted keys, on an existing `trace-flow-web-preview` Worker `scripts/ci/deploy-preview-workers.sh` stages the reviewed build as an undeployed version (`opennextjs-cloudflare upload`), patches any retired `BODY_ACCESS_JWT_SECRET` binding off the undeployed latest version (`PATCH /workers/workers/trace-flow-web-preview/versions/latest`), verifies the candidate version omits `BODY_ACCESS_JWT_SECRET` and matches `PREVIEW_COMMIT_SHA` before routing traffic, and only then directs 100% traffic with `wrangler versions deploy <version-id>@100% --yes` (first-time creation of a missing Worker uses `opennextjs-cloudflare deploy` directly since no stale bindings exist). Operators removing a previously provisioned binding manually — including when an undeployed newer Worker version exists (where script-level `wrangler secret delete` fails with Cloudflare `10214`/`10215`) — should delete it on a new version and then deploy that verified version:
+6. Remove `BODY_ACCESS_JWT_SECRET` from Web builds (`.github/workflows/deploy.yml`, `.github/workflows/preview.yml`) and preview Worker secret provisioning (`scripts/ci/deploy-preview-workers.sh`). Because Wrangler's `--secrets-file` and `secret bulk` apply additively and do not remove omitted keys, `checkPreviewVersions` in `scripts/ci/preview-cloud.mjs` fails preview verification if `trace-flow-web-preview` still carries a previously provisioned `BODY_ACCESS_JWT_SECRET` binding. To clean up an existing Preview (`trace-flow-web-preview`) or Production (`trace-flow-web`) Web Worker manually:
 
-   ```sh
-   bunx wrangler versions secret delete BODY_ACCESS_JWT_SECRET --name trace-flow-web-preview
-   bunx wrangler versions deploy <version-id>@100% --name trace-flow-web-preview --yes
-   ```
-
-   If `BODY_ACCESS_JWT_SECRET` was ever provisioned manually on the production Web Worker, apply the same versioned delete-and-deploy sequence with `--name trace-flow-web`.
+   1. Confirm the Worker's current serving version and that no unintended undeployed upload is at `latest` (`bunx wrangler deployments list --name <worker>` and `bunx wrangler versions list --name <worker>`), or deploy the intended release first so `latest` matches the intended code.
+   2. Delete the retired binding (`bunx wrangler secret delete BODY_ACCESS_JWT_SECRET --name <worker>`, or if using `bunx wrangler versions secret delete BODY_ACCESS_JWT_SECRET --name <worker>`, explicitly verify the derived version matches the intended release and omits `BODY_ACCESS_JWT_SECRET` before promoting with `bunx wrangler versions deploy`).
+   3. Verify by secret name only (`bunx wrangler secret list --name <worker>`) that `BODY_ACCESS_JWT_SECRET` is absent on Web while still present on Convex and Raw API.
 
 ## Done
 

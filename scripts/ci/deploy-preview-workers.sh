@@ -58,30 +58,11 @@ while IFS= read -r app; do
   (
     cd "apps/$app"
     if [[ "$app" == "web" ]]; then
-      # Stage Web updates via `versions upload` on existing Workers so any retired secret binding
-      # (e.g., BODY_ACCESS_JWT_SECRET) is patched off the undeployed version and verified absent
-      # before routing 100% traffic via `wrangler versions deploy` (avoiding both 10214/10215
-      # script-secret errors and live-traffic exposure on prune failure). First-time Worker
-      # creation uses `deploy` because `versions upload` requires an existing Worker and a new
-      # Worker carries no stale bindings.
-      web_state="$(bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" web-worker-state)"
-      if [[ "$web_state" == "missing" ]]; then
-        bun --no-env-file x opennextjs-cloudflare deploy --env preview --config .wrangler/preview.json \
-          --secrets-file "$secrets/$app.env"
-      elif [[ "$web_state" == "exists" ]]; then
-        web_upload_receipt="$secrets/web-upload.jsonl"
-        : > "$web_upload_receipt"
-        WRANGLER_OUTPUT_FILE_PATH="$web_upload_receipt" \
-          bun --no-env-file x opennextjs-cloudflare upload --env preview --config .wrangler/preview.json \
-          --secrets-file "$secrets/$app.env"
-        candidate_version="$(bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" prepare-web-version "$web_upload_receipt")"
-        test -n "$candidate_version"
-        bun --no-env-file x wrangler versions deploy "${candidate_version}@100%" \
-          --env preview --config .wrangler/preview.json --yes
-      else
-        echo "Unexpected Preview web worker state: $web_state" >&2
-        exit 1
-      fi
+      # Existing preview Web Workers with a previously provisioned BODY_ACCESS_JWT_SECRET binding
+      # must be cleaned up manually per docs/adr/0020-read-side-secret-boundaries.md;
+      # `preview-cloud.mjs versions` fails loud if the retired binding is still present.
+      bun --no-env-file x opennextjs-cloudflare deploy --env preview --config .wrangler/preview.json \
+        --secrets-file "$secrets/$app.env"
     else
       bun --no-env-file x wrangler deploy --env preview --config .wrangler/preview.json \
         --secrets-file "$secrets/$app.env"
