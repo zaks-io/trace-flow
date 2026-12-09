@@ -1,8 +1,10 @@
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
-import type {
-  AgentDeliveryReference,
-  AgentIngestQueueFacts,
-  AgentIngestQueueMessage,
+import {
+  AGENT_FACT_IDENTITY_METADATA,
+  AGENT_QUEUE_FACT_CATEGORIES,
+  type AgentDeliveryReference,
+  type AgentIngestQueueFacts,
+  type AgentIngestQueueMessage,
 } from '@trace-flow/types';
 import { loadAgentDelivery } from '@trace-flow/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,14 +28,12 @@ import {
 
 const INGEST_URL = 'https://ingest.test/v1/ingest';
 
-const IDENTITY_FIELDS = {
-  messages: 'message_pk',
-  tool_events: 'tool_use_pk',
-  file_events: 'file_event_pk',
-  capability_snapshots: 'capability_snapshot_pk',
-  pull_request_links: 'pull_request_link_pk',
-  review_unit_attributions: 'review_unit_attribution_pk',
-} as const;
+const IDENTITY_FIELDS = Object.fromEntries(
+  AGENT_QUEUE_FACT_CATEGORIES.map((category) => [
+    category,
+    AGENT_FACT_IDENTITY_METADATA[category].identityField,
+  ]),
+);
 
 async function makeEnv() {
   const registerDelivery = vi.fn(async () => 1);
