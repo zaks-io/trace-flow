@@ -3,7 +3,11 @@ import { api, internal } from '../_generated/api';
 import type { Id } from '../_generated/dataModel';
 import { ANALYST_PRO_REQUIRED_MESSAGE } from '../analystAccess';
 import { buildAnalystTools } from '../analystTools';
-import { dispatchToolCall, LATEST_PROTOCOL_VERSION } from '@trace-flow/mcp-core';
+import {
+  dispatchToolCall,
+  executeTraceFlowTool,
+  LATEST_PROTOCOL_VERSION,
+} from '@trace-flow/mcp-core';
 import { createMcpBackend } from '../mcp/backend';
 import { decodeJwt } from 'jose';
 import { getFunctionName } from 'convex/server';
@@ -158,7 +162,7 @@ describe('Analyst Pro entitlement', () => {
     });
   }
 
-  it('returns the unchanged MCP result through the real dispatcher and backend', async () => {
+  it('returns the unchanged tool result directly through the shared executor and backend', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_791_589_690_000);
     const world = await seedAnalystWorld({ tier: 'pro', status: 'active' });
     const expiresAt = Date.now() + 60_000;
@@ -180,20 +184,56 @@ describe('Analyst Pro entitlement', () => {
       return keyId;
     });
     const result = await executeTool(world);
-    const expected = await world.t.action(async (ctx) => {
+    const [directOutcome, expectedRpcResult] = await world.t.action(async (ctx) => {
+      const backend = createMcpBackend(ctx as ActionCtx, world.userId);
+      const outcome = await executeTraceFlowTool({
+        backend,
+        tinybirdBaseUrl: 'https://api.us-west-2.aws.tinybird.co',
+        surface: 'analyst',
+        tool: { name: 'describe_agent_analytics', arguments: { include_values: false } },
+      });
       const response = await dispatchToolCall(
-        createMcpBackend(ctx as ActionCtx, world.userId),
+        backend,
         'https://api.us-west-2.aws.tinybird.co',
         1,
         { name: 'describe_agent_analytics', arguments: { include_values: false } },
         LATEST_PROTOCOL_VERSION,
         'analyst',
       );
-      return response.result;
+      return [outcome, response.result] as const;
     });
-    expect(result).toEqual(expected);
+    expect(directOutcome).toEqual({ ok: true, result });
+    expect(result).toEqual(expectedRpcResult);
+    expect(result).not.toHaveProperty('jsonrpc');
+    expect(result).not.toHaveProperty('id');
     expect(result).toMatchObject({ content: [{ type: 'text' }] });
     expect(JSON.stringify(result)).not.toContain('11111111-1111-1111-1111-111111111111');
+  });
+
+  it('rejects disallowed api_key_ids and surfaces tool-level validation errors cleanly', async () => {
+    const world = await seedAnalystWorld({ tier: 'pro', status: 'active' });
+    await world.t.run((ctx) =>
+      ctx.db.insert('apiKeys', {
+        key: '99999999-9999-9999-9999-999999999999',
+        userId: world.userId,
+        orgId: world.orgId,
+        name: 'Active',
+        expiresAt: Date.now() + 60_000,
+      }),
+    );
+    const tinybirdFetch = vi.fn();
+    vi.stubGlobal('fetch', async (input: string) => {
+      if (String(input).includes('tinybird.co')) tinybirdFetch(input);
+      return new Response(JSON.stringify({ data: [] }));
+    });
+
+    await expect(
+      executeTool(world, 'list_traces', { api_key_ids: ['some-key-id'] }),
+    ).rejects.toThrow('api_key_ids is not supported on the analyst surface');
+    await expect(executeTool(world, 'get_trace', { trace_id: 'invalid' })).rejects.toThrow(
+      'Invalid trace ID format. Must be a 32-character hex string.',
+    );
+    expect(tinybirdFetch).not.toHaveBeenCalled();
   });
 
   it('mints query access only for current ingest keys in the active organization', async () => {

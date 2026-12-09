@@ -4,8 +4,10 @@ import {
   isNotification,
   createErrorResponse,
   createSuccessResponse,
+  handleToolsList,
   dispatchToolCall,
 } from '../handler';
+import { getTraceFlowToolDefinitions } from '../tools/registry';
 import { resolveApiKeyIds, type McpBackend } from '../backend';
 import { JsonRpcErrorCode } from '../protocol';
 import type { JsonRpcMessage } from '../protocol';
@@ -524,6 +526,67 @@ describe('dispatchToolCall', () => {
     expect(consoleError).toHaveBeenCalledWith('mcp.dispatch_tool_call_failed', {
       tool: 'list_api_keys',
       error: expect.any(Error),
+    });
+  });
+
+  it('returns tool-level validation errors as JSON-RPC results with isError: true', async () => {
+    const backend = createBackend();
+
+    const response = await dispatchToolCall(backend, 'https://api.tinybird.test', 1, {
+      name: 'get_trace',
+      arguments: { trace_id: 'invalid' },
+    });
+
+    expect(response.error).toBeUndefined();
+    expect(response.result).toMatchObject({
+      isError: true,
+      content: [{ type: 'text' }],
+    });
+  });
+
+  it('rejects Object.prototype tool names and analyst api_key_ids with InvalidParams', async () => {
+    const backend = createBackend();
+
+    const protoResponse = await dispatchToolCall(backend, 'https://api.tinybird.test', 1, {
+      name: 'toString',
+      arguments: {},
+    });
+    expect(protoResponse.error).toEqual({
+      code: JsonRpcErrorCode.InvalidParams,
+      message: 'Unknown tool: toString',
+    });
+
+    const analystKeyFilterResponse = await dispatchToolCall(
+      backend,
+      'https://api.tinybird.test',
+      2,
+      {
+        name: 'list_traces',
+        arguments: { api_key_ids: ['key-1'] },
+      },
+      undefined,
+      'analyst',
+    );
+    expect(analystKeyFilterResponse.error).toEqual({
+      code: JsonRpcErrorCode.InvalidParams,
+      message: 'api_key_ids is not supported on the analyst surface',
+    });
+    expect(backend.resolveKeyIds).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleToolsList', () => {
+  it('wraps surface-scoped tool definitions in a JSON-RPC success envelope', () => {
+    expect(handleToolsList(1)).toEqual({
+      jsonrpc: '2.0',
+      id: 1,
+      result: { tools: getTraceFlowToolDefinitions('mcp') },
+    });
+
+    expect(handleToolsList('analyst-list', 'analyst')).toEqual({
+      jsonrpc: '2.0',
+      id: 'analyst-list',
+      result: { tools: getTraceFlowToolDefinitions('analyst') },
     });
   });
 });

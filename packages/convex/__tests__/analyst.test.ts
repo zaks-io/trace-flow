@@ -26,11 +26,26 @@ describe('analyst helpers', () => {
     const definitions = getTraceFlowToolDefinitions('analyst');
     const tools = buildAnalystTools();
     expect(Object.keys(tools)).toEqual(definitions.map((definition) => definition.name));
+    expect(Object.keys(tools)).toEqual([
+      'list_traces',
+      'list_trace_summaries',
+      'get_trace',
+      'get_trace_spans',
+      'get_trace_events',
+      'get_usage_summary',
+      'list_operation_usage',
+      'list_model_usage',
+      'describe_agent_analytics',
+      'query_agent_analytics',
+    ]);
+    expect(tools).not.toHaveProperty('list_api_keys');
     for (const definition of definitions) {
       const tool = tools[definition.name];
       expect(tool.title).toBe(definition.title);
       expect(tool.description).toBe(definition.description);
-      expect(await asSchema(tool.inputSchema).jsonSchema).toEqual(definition.inputSchema);
+      const schema = await asSchema(tool.inputSchema).jsonSchema;
+      expect(schema).toEqual(definition.inputSchema);
+      expect(schema.properties).not.toHaveProperty('api_key_ids');
     }
   });
 

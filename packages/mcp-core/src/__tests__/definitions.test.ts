@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { TOOL_DEFINITIONS } from '../tools/definitions';
+import { TOOL_DEFINITIONS } from '../tools/registry';
 import { DEFAULT_SPAN_LIMIT } from '../tools/shared';
 
 interface JsonSchemaProperty {

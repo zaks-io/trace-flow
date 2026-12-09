@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SELF } from 'cloudflare:test';
+import { getTraceFlowToolDefinitions } from '@trace-flow/mcp-core';
 
 const KEY = '12345678-1234-4123-8123-123456789abc';
 const MODERN = '2026-07-28';
@@ -78,9 +79,81 @@ describe('MCP 2026-07-28 stateless requests', () => {
     const body: RpcBody = await res.json();
     expect(body.result).toMatchObject({
       resultType: 'complete',
-      tools: expect.any(Array),
+      tools: getTraceFlowToolDefinitions('mcp'),
+      _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'trace-flow-mcp' } },
       ttlMs: expect.any(Number),
       cacheScope: 'private',
+    });
+  });
+
+  it('maps unknown tools and invalid api_key_ids to JSON-RPC InvalidParams errors', async () => {
+    const unknown = await rpc(
+      'tools/call',
+      { name: 'not_a_tool', arguments: {} },
+      { 'Mcp-Name': 'not_a_tool' },
+    );
+    expect(unknown.status).toBe(200);
+    expect(await unknown.json()).toEqual({
+      jsonrpc: '2.0',
+      id: 7,
+      error: { code: -32602, message: 'Unknown tool: not_a_tool' },
+    });
+
+    const badFilter = await rpc(
+      'tools/call',
+      { name: 'list_traces', arguments: { api_key_ids: ['unowned-key'] } },
+      { 'Mcp-Name': 'list_traces' },
+    );
+    expect(badFilter.status).toBe(200);
+    expect(await badFilter.json()).toEqual({
+      jsonrpc: '2.0',
+      id: 7,
+      error: { code: -32602, message: 'Invalid or unauthorized API key IDs: unowned-key' },
+    });
+  });
+
+  it('forwards valid api_key_ids filters and preserves the modern response envelope', async () => {
+    let mintedPayload: unknown;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const req = new Request(input, init);
+      if (req.url.endsWith('/authorize-api-key')) {
+        return Response.json({ authorized: true, userId: 'u-1' });
+      }
+      if (req.url.endsWith('/mcp-backend/context')) {
+        return Response.json({
+          enabled: true,
+          retentionDays: 30,
+          agentVisibilityDays: 366,
+          apiKeys: [
+            { id: 'k1', name: 'Primary', expiresAt: Date.now() + 60_000 },
+            { id: 'k2', name: 'Secondary', expiresAt: Date.now() + 60_000 },
+          ],
+        });
+      }
+      if (req.url.endsWith('/mcp-backend/mint')) {
+        mintedPayload = await req.json();
+        return Response.json({ token: 'tb-token' });
+      }
+      return Response.json({ data: [] });
+    });
+
+    const res = await rpc(
+      'tools/call',
+      { name: 'list_traces', arguments: { api_key_ids: ['k2'] } },
+      { 'Mcp-Name': 'list_traces' },
+    );
+
+    expect(res.status).toBe(200);
+    const body: RpcBody = await res.json();
+    expect(body.error).toBeUndefined();
+    expect(body.result).toMatchObject({
+      resultType: 'complete',
+      _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'trace-flow-mcp' } },
+      content: [{ type: 'text' }],
+    });
+    expect(mintedPayload).toMatchObject({
+      userId: 'u-1',
+      apiKeyIds: ['k2'],
     });
   });
 
