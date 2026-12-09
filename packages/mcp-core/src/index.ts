@@ -7,6 +7,14 @@ export * from './backend';
 export * from './jwt';
 export { type TinybirdScope, type TokenMinter, type ToolCtx, queryPipe } from './tinybird';
 export {
+  executeTraceFlowTool,
+  type ExecuteTraceFlowToolInput,
+  type TraceFlowToolErrorCode,
+  type TraceFlowToolExecutionResult,
+  type TraceFlowToolFailure,
+  type TraceFlowToolSuccess,
+} from './executor';
+export {
   isRequest,
   isNotification,
   createErrorResponse,
@@ -14,12 +22,17 @@ export {
   handleToolsList,
   dispatchToolCall,
 } from './handler';
-export { TOOL_DEFINITIONS } from './tools/definitions';
 export {
+  TOOL_DEFINITIONS,
+  TRACE_FLOW_TOOL_REGISTRY,
   getTraceFlowToolDefinitions,
-  getTraceFlowToolHandler,
+  getTraceFlowToolEntry,
   isTraceFlowToolAvailableOnSurface,
-  type TraceFlowToolSurface,
+  type ApiKeyListToolHandler,
   type ToolHandler,
+  type TraceFlowApiKeysToolEntry,
+  type TraceFlowQueryToolEntry,
+  type TraceFlowToolEntry,
+  type TraceFlowToolSurface,
 } from './tools/registry';
 export { listApiKeys } from './tools/listApiKeys';

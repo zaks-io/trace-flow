@@ -1,9 +1,8 @@
 import { createTool, type ToolCtx } from '@convex-dev/agent';
 import { jsonSchema } from 'ai';
 import {
-  dispatchToolCall,
+  executeTraceFlowTool,
   getTraceFlowToolDefinitions,
-  LATEST_PROTOCOL_VERSION,
   type ToolCallParams,
   type ToolCallResult,
 } from '@trace-flow/mcp-core';
@@ -23,26 +22,24 @@ async function runTraceFlowTool(
   params: ToolCallParams,
 ): Promise<ToolCallResult> {
   await requireAnalystProEntitlement(ctx, orgId);
-  const response = await withTinybirdTracing((sentryScope) =>
-    dispatchToolCall(
-      createMcpBackend(ctx, userId, sentryScope, orgId),
-      TINYBIRD_BASE_URL,
-      Date.now(),
-      params,
-      LATEST_PROTOCOL_VERSION,
-      'analyst',
+  const outcome = await withTinybirdTracing((sentryScope) =>
+    executeTraceFlowTool({
+      backend: createMcpBackend(ctx, userId, sentryScope, orgId),
+      tinybirdBaseUrl: TINYBIRD_BASE_URL,
+      surface: 'analyst',
+      tool: params,
       sentryScope,
-    ),
+    }),
   );
 
-  if (response.error) throw new Error(response.error.message);
-  const result = response.result as ToolCallResult;
-  if (result.isError) {
+  if (!outcome.ok) throw new Error(outcome.message);
+  if (outcome.result.isError) {
     throw new Error(
-      result.content.map((part) => part.text ?? part.data ?? '').join('\n') || 'Tool failed',
+      outcome.result.content.map((part) => part.text ?? part.data ?? '').join('\n') ||
+        'Tool failed',
     );
   }
-  return result;
+  return outcome.result;
 }
 
 export function buildAnalystTools() {

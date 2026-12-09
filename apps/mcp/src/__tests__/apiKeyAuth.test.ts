@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SELF, env } from 'cloudflare:test';
+import { getTraceFlowToolDefinitions } from '@trace-flow/mcp-core';
 import { authorizeMcpApiKey, MCP_AUTHORIZATION_TTL_MS } from '../apiKeyAuth';
 
 let KEY: string;
@@ -56,7 +57,9 @@ describe('MCP API key authentication', () => {
     expect(sessionId).toBeTruthy();
     const listed = await rpc('tools/list', undefined, sessionId!);
     expect(listed.status).toBe(200);
-    expect(await listed.json()).toMatchObject({ result: { tools: expect.any(Array) } });
+    const listedBody: { result: { tools: unknown[]; resultType?: string } } = await listed.json();
+    expect(listedBody.result.tools).toEqual(getTraceFlowToolDefinitions('mcp'));
+    expect(listedBody.result.resultType).toBeUndefined();
     const called = await rpc('tools/call', { name: 'list_api_keys', arguments: {} }, sessionId!);
     expect(called.status).toBe(200);
     const body: { result: { content: { text: string }[] } } = await called.json();
