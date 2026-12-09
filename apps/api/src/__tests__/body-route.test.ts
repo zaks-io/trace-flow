@@ -354,4 +354,62 @@ describe('GET /bodies/:requestId', () => {
     expect(res.status).toBe(404);
     await expect(res.json()).resolves.toEqual({ error: 'Bodies not found' });
   });
+
+  it('bounds Convex authorization with an AbortSignal and fails closed on timeout', async () => {
+    vi.mocked(fetch).mockImplementationOnce((_input, init) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return Promise.reject(new DOMException('The operation timed out', 'TimeoutError'));
+    });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const storageGet = vi.fn();
+    const token = await signBodyToken();
+
+    const res = await apiApp.fetch(
+      new Request('https://raw.trace-flow.dev/bodies/req_123', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env(storageGet),
+      executionCtx(),
+    );
+
+    expect(res.status).toBe(503);
+    expect(res.headers.get('Retry-After')).toBe('1');
+    expect(storageGet).not.toHaveBeenCalled();
+    const errorLog = consoleError.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(errorLog).toContain('api.body_access_authorization_unavailable');
+    expect(errorLog).toContain('"reason":"timeout"');
+    expect(errorLog).not.toContain(token);
+    expect(errorLog).not.toContain(SECRET);
+  });
+
+  it('classifies a stalled authorization response body as a timeout', async () => {
+    const controller = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: () => {
+        const timeoutError = new DOMException('The operation timed out', 'TimeoutError');
+        controller.abort(timeoutError);
+        return Promise.reject(timeoutError);
+      },
+    } as unknown as Response);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const storageGet = vi.fn();
+    const token = await signBodyToken();
+
+    const res = await apiApp.fetch(
+      new Request('https://raw.trace-flow.dev/bodies/req_123', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env(storageGet),
+      executionCtx(),
+    );
+
+    expect(res.status).toBe(503);
+    expect(res.headers.get('Retry-After')).toBe('1');
+    expect(storageGet).not.toHaveBeenCalled();
+    const errorLog = consoleError.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(errorLog).toContain('"reason":"timeout"');
+  });
 });

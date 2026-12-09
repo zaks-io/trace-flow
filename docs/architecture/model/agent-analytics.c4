@@ -436,6 +436,9 @@ model {
       snapshotRunner -[rpc]-> capacity 'acquires and releases a slot' {
         navigateTo agentSnapshotPublish
       }
+      capacity -[rpc]-> coordinator 'verifies active generation and reaps terminal slots inside its concurrency lock' {
+        navigateTo agentSnapshotPublish
+      }
       recoveryRpc -[rpc]-> deadLetters 'lists and retires dead letters' {
         navigateTo deadLetterRecovery
       }

@@ -28,7 +28,7 @@ views {
       | Scenarios: Agent analytics | [[view:collectorSignIn]], [[view:desktopTray]], [[view:cliSync]], [[view:agentUpload]], [[view:agentUploadRejections]], [[view:agentSnapshotPublish]] |
       | Scenarios: Reading data | [[view:dashboardQuery]], [[view:bodyRetrieval]], [[view:exploreUsage]], [[view:exploreAgentSessions]], [[view:mcpToolCall]], [[view:analystQuestion]], [[view:publicMarkdown]] |
       | Scenarios: Operations | [[view:adminOperations]], [[view:organizationDeletion]], [[view:deadLetterRecovery]], [[view:traceCorrelation]], [[view:scheduledWork]] |
-      | Cloudflare limits | [[view:cloudflareLimits]], [[view:llmCaptureLimits]], [[view:agentAnalyticsLimits]], [[view:readPathLimits]] |
+      | Cloudflare limits | [[view:cloudflareLimits]], [[view:llmCaptureLimits]], [[view:agentAnalyticsLimits]], [[view:readPathLimits]], [[view:externalLimits]] |
       | Security | [[view:securityBoundaries]], [[view:readSideSecretBoundaries]] |
       | Code | [[view:typescriptPackages]], [[view:collectorCrates]], [[view:packageDependencies]] |
       | Deployment | [[view:deployPipeline]], [[view:production]], [[view:preview]], [[view:development]], [[view:local]] |

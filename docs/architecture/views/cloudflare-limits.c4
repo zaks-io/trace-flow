@@ -32,8 +32,8 @@ views 'Cloudflare limits' {
       30 seconds of CPU by default (up to 5 minutes), 6 connections waiting on response headers and,
       on the paid plan, 10,000 subrequests by default. Rate Limiting counters are approximate and
       count separately in each Cloudflare location, so each limit is an approximate threshold per
-      location, not a global cap. Convex and Tinybird sit outside Cloudflare; their plan limits are
-      not modeled here.
+      location, not a global cap. Convex and Tinybird sit outside Cloudflare; see
+      [[view:externalLimits]] for their hot-path coupling and plan ceilings.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/production-performance-2026-10-06.md 'Production performance investigation, October 2026'
     link https://developers.cloudflare.com/workers/platform/limits/ 'Workers limits'
@@ -532,6 +532,127 @@ views 'Cloudflare limits' {
           summary 'toMarkdown is free for HTML and has no documented rate limit'
         }
     }
+
+    exclude traceflow
+    global predicate runtimeOnly
+  }
+
+  view externalLimits {
+    title 'Convex and Tinybird limits'
+    description '''
+      Hot-path coupling and plan ceilings outside Cloudflare: Convex serves synchronous
+      authorization and session claims for every edge Worker, and Tinybird absorbs batched span
+      writes, versioned agent facts, nine serial Copy jobs per snapshot generation and read pipes.
+      Back to [[view:cloudflareLimits]].
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/costs/convex-pricing.md 'Convex pricing reference'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/costs/tinybird-pricing.md 'Tinybird pricing reference'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/production-performance-2026-10-06.md 'Production performance investigation, October 2026'
+    link https://docs.convex.dev/production/state/limits 'Convex limits'
+    link https://www.tinybird.co/docs 'Tinybird documentation'
+    order 5
+
+    group 'Edge callers' {
+      include
+        traceflow.proxy with {
+          summary 'Calls /worker/authorize-api-key on isolate grant-cache miss (30 s TTL, 5 s timeout); UsageTracker alarm posts /usage/record'
+        }
+      include
+        traceflow.pipesApi with {
+          summary 'Calls /worker/authorize-pipes-query on every request (5 s timeout), including response-cache hits; forwards misses to Tinybird Pipes'
+        }
+      include
+        traceflow.rawApi with {
+          summary 'Calls /worker/authorize-body-access on every body read (5 s timeout)'
+        }
+      include
+        traceflow.mcp with {
+          summary 'Calls /mcp-backend/context and /mcp-backend/mint (10 s timeout), then queries Tinybird Pipes directly'
+        }
+      include
+        traceflow.agentIngest with {
+          summary 'Calls /agent-ingest/claim-sessions per upload (15 s timeout, batches of 1,000) and caches compatibility policy for 60 s'
+        }
+      include
+        traceflow.web with {
+          summary 'Holds live Convex subscriptions and calls readGrants / bodyAccess actions to mint browser grants'
+        }
+    }
+
+    group 'Consumers' {
+      include
+        traceflow.proxyConsumer with {
+          summary 'Splits Tinybird Events API NDJSON inserts under 900,000 bytes with wait=true across ten TraceBatcher shards'
+        }
+      include
+        traceflow.agentConsumer with {
+          summary 'Inserts into six versioned fact datasources, runs 32-identity GET lookups in six-connection waves, and runs nine serial Copy jobs per snapshot (2 global slots)'
+        }
+    }
+
+    group 'Control and data planes' {
+      include
+        traceflow.convex with {
+          summary 'Synchronous control plane on every Worker hot path. Subject to Convex HTTP action concurrency, database bandwidth and the shared 1,200/5 min Cloudflare REST API quota for KV writes'
+          color red
+        }
+      include
+        traceflow.tinybird with {
+          summary 'Managed ClickHouse. Bounded by plan Events API write throughput, concurrent Copy/Populate jobs (why SnapshotCapacity caps at 2 global slots), and Pipes QPS'
+          color red
+        }
+    }
+
+    exclude * -> *
+    include
+      traceflow.proxy -> traceflow.convex with {
+        title 'API key auth on 30 s miss + usage outbox'
+        color red
+      }
+    include
+      traceflow.pipesApi -> traceflow.convex with {
+        title 'every pipe request, cache hits included'
+        color red
+      }
+    include
+      traceflow.rawApi -> traceflow.convex with {
+        title 'every body read'
+        color red
+      }
+    include
+      traceflow.mcp -> traceflow.convex with {
+        title 'two calls per tool invocation (/context + /mint)'
+      }
+    include
+      traceflow.agentIngest -> traceflow.convex with {
+        title 'per-upload session claims + policy'
+        color red
+      }
+    include
+      traceflow.web -> traceflow.convex with {
+        title 'WebSocket queries, mutations and grant actions'
+      }
+    include
+      traceflow.proxyConsumer -> traceflow.tinybird with {
+        title 'Events API NDJSON under 900 KB, wait=true'
+      }
+    include
+      traceflow.agentConsumer -> traceflow.tinybird with {
+        title 'fact inserts, identity lookups and 9 serial Copy jobs'
+        color red
+      }
+    include
+      traceflow.pipesApi -> traceflow.tinybird with {
+        title 'Pipe queries on cache miss'
+      }
+    include
+      traceflow.mcp -> traceflow.tinybird with {
+        title 'mcp_trace_* Pipe queries'
+      }
+    include
+      traceflow.convex -> traceflow.tinybird with {
+        title 'body ownership SQL, Analyst tools, alerts, cleanup and erasure'
+      }
 
     exclude traceflow
     global predicate runtimeOnly

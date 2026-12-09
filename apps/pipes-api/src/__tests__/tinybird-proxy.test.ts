@@ -340,4 +340,66 @@ describe('pipes API Tinybird passthrough', () => {
       expect(upstreamFetch).toHaveBeenCalledTimes(2);
     },
   );
+
+  it('bounds Convex authorization with an AbortSignal and fails closed on timeout', async () => {
+    const cache = { match: vi.fn(), put: vi.fn() };
+    vi.stubGlobal('caches', { default: cache });
+    const fetchMock = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return Promise.reject(new DOMException('The operation timed out', 'TimeoutError'));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await pipesApp.fetch(
+      new Request('https://pipes.trace-flow.dev/v0/pipes/traces_list.json', {
+        headers: { Authorization: 'Bearer secret-pipe-grant' },
+      }),
+      env(),
+      executionCtx(),
+    );
+
+    expect(res.status).toBe(503);
+    expect(res.headers.get('Retry-After')).toBe('1');
+    expect(cache.match).not.toHaveBeenCalled();
+    const errorLog = consoleError.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(errorLog).toContain('pipes_api.authorization_unavailable');
+    expect(errorLog).toContain('"reason":"timeout"');
+    expect(errorLog).not.toContain('secret-pipe-grant');
+    expect(errorLog).not.toContain('pipes-secret');
+  });
+
+  it('classifies a stalled authorization response body as a timeout', async () => {
+    const cache = { match: vi.fn(), put: vi.fn() };
+    vi.stubGlobal('caches', { default: cache });
+    const controller = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () => {
+          const timeoutError = new DOMException('The operation timed out', 'TimeoutError');
+          controller.abort(timeoutError);
+          return Promise.reject(timeoutError);
+        },
+      }),
+    );
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await pipesApp.fetch(
+      new Request('https://pipes.trace-flow.dev/v0/pipes/traces_list.json', {
+        headers: { Authorization: 'Bearer secret-pipe-grant' },
+      }),
+      env(),
+      executionCtx(),
+    );
+
+    expect(res.status).toBe(503);
+    expect(res.headers.get('Retry-After')).toBe('1');
+    expect(cache.match).not.toHaveBeenCalled();
+    const errorLog = consoleError.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(errorLog).toContain('"reason":"timeout"');
+  });
 });
