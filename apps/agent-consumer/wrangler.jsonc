@@ -23,6 +23,7 @@
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
     "SENTRY_ENVIRONMENT": "development",
+    "AXIOM_DATASET": "cloudflare",
     "BODY_ENCRYPTION_KEY_ID": "v1",
     "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
   },
@@ -114,6 +115,7 @@
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": {
         "SENTRY_ENVIRONMENT": "preview",
+        "AXIOM_DATASET": "cloudflare",
         "BODY_ENCRYPTION_KEY_ID": "v1",
         "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
       },
@@ -181,6 +183,7 @@
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": {
         "SENTRY_ENVIRONMENT": "prod",
+        "AXIOM_DATASET": "cloudflare",
         "BODY_ENCRYPTION_KEY_ID": "v1",
         "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
       },

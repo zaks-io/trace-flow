@@ -443,7 +443,9 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
       drainDurationMs,
       // In-flight snapshots from before drain telemetry have only their snapshot-phase timing.
       gateDurationMs:
-        startedAtMs === null ? null : finishedAtMs - startedAtMs + (drainDurationMs ?? 0),
+        startedAtMs === null
+          ? null
+          : Math.max(0, finishedAtMs - startedAtMs) + (drainDurationMs ?? 0),
     });
     return result;
   }

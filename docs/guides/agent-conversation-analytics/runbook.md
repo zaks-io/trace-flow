@@ -62,11 +62,13 @@ worker instead of targeting the real `trace-flow-agent-ingest`.
 #   AGENT_INGEST_SHARED_SECRET must match the value set in the prod Convex environment.
 ( cd apps/agent-ingest && \
   wrangler secret put AGENT_INGEST_SHARED_SECRET --env production && \
+  wrangler secret put AXIOM_TOKEN                --env production && \
   wrangler secret put SENTRY_DSN                 --env production )
 
 # consumer — run from apps/agent-consumer/. Tinybird append-only (DATASOURCE:APPEND) token, trace_flow_prod
 ( cd apps/agent-consumer && \
   wrangler secret put TINYBIRD_TOKEN --env production && \
+  wrangler secret put AXIOM_TOKEN    --env production && \
   wrangler secret put SENTRY_DSN     --env production )
 ```
 

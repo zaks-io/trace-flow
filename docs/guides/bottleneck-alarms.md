@@ -7,9 +7,12 @@ and digests once a day. A result below its minimum sample count stays quiet. New
 production sample arrives.
 
 The Cloudflare queries select structured records with `data.environment == "prod"`. This also
-excludes native log copies without that field. The Convex queries use the native log stream and
-filter on `convex.deployment_type`. Start with these thresholds and use the daily digest to review
-them against normal traffic.
+excludes native log copies without that field. Both `trace-flow-agent-ingest` and
+`trace-flow-agent-consumer` require the `AXIOM_TOKEN` Worker secret in production so structured
+records land in `cloudflare` (see Rollout below). The Convex queries use the native log stream and
+filter on `convex.deployment_type == "prod"` and `convex.deployment_name == "laudable-bison-427"`
+because the `convex` dataset is shared across multiple deployments. Start with these thresholds and
+use the daily digest to review them against normal traffic.
 
 ## Collector uploads
 
@@ -228,14 +231,14 @@ over the same window.
 
 ```apl
 ['convex']
-| where ['convex.deployment_type'] == "prod" and ['data.topic'] == "function_execution"
+| where ['convex.deployment_type'] == "prod" and ['convex.deployment_name'] == "laudable-bison-427"
+| where ['data.topic'] == "function_execution"
 | where ['data.function.path'] in (
     "POST /agent-ingest/claim-sessions",
     "agentSessionOwners:claimSessionsBatch",
     "integrations/cloudflare:syncSubscriptionToKV",
-    "integrations/cloudflare:reconcileAllIngestKeysInKV",
-    "integrations/cloudflare:reconcileIngestKeysPageInKV",
-    "integrations/cloudflare:reconcileIngestKeyInKV"
+    "integrations/cloudflare:syncCollectorCredToKV",
+    "integrations/cloudflare:deleteCollectorCredFromKV"
   )
 | summarize calls = count(), failures = countif(['data.status'] == "failure"),
     p95ExecutionMs = percentile(['data.execution_time_ms'], 95) by ['data.function.path']
@@ -244,9 +247,13 @@ over the same window.
 
 ```apl
 ['convex']
-| where ['convex.deployment_type'] == "prod" and ['data.topic'] == "console" and ['data.log_level'] == "ERROR"
+| where ['convex.deployment_type'] == "prod" and ['convex.deployment_name'] == "laudable-bison-427"
+| where ['data.topic'] == "console" and ['data.log_level'] == "ERROR"
 | where ['data.message'] contains "convex.cloudflare_sync_collector_cred_failed"
     or ['data.message'] contains "convex.cloudflare_delete_collector_cred_failed"
+    or ['data.message'] contains "convex.cloudflare_sync_subscription_failed"
+    or ['data.message'] contains "convex.cloudflare_collector_revocation_failed"
+    or ['data.message'] contains "convex.cloudflare_kv_sync_failed"
 | summarize errors = count() by ['data.function.path']
 ```
 
@@ -279,7 +286,14 @@ identity. Keep 24- and 48-hour queries on the daily schedule, and use a narrow t
 drilling into an incident. Separate digest queries from paging queries so a wide report does not
 run every five minutes. Check the data scanned in Axiom after setup.
 
-Before routing alerts, run each query against a populated production window after deployment.
-Confirm that the observed source records have the fields the monitor needs, check how the chosen
-notification channel renders grouped results, and verify that the heartbeat misses a ping when the
-query has no result. Links for incident response are in each section.
+Before routing alerts:
+
+1. Provision the `AXIOM_TOKEN` Worker secret on both `trace-flow-agent-ingest` and
+   `trace-flow-agent-consumer` (`--env production`; see
+   [Worker secrets and deploy vars](agent-conversation-analytics/runbook.md#worker-secrets-and-deploy-vars)).
+   Without `AXIOM_TOKEN`, `@trace-flow/logging` cannot ship structured `service` / `event` /
+   `data.environment` rows to Axiom and all agent-pipeline monitors above will return zero rows.
+2. Run each query against a populated production window after deployment.
+3. Confirm that the observed source records have the fields the monitor needs, check how the chosen
+   notification channel renders grouped results, and verify that the heartbeat misses a ping when the
+   query has no result. Links for incident response are in each section.
