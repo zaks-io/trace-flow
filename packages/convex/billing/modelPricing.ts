@@ -13,7 +13,6 @@ import {
   convertOpenRouterModelRates,
   indexOpenRouterModels,
   OPENROUTER_MODELS_URL,
-  OPENROUTER_PRICING_TTL_SECONDS,
   parseModelPricing,
   type OpenRouterModel,
 } from '@trace-flow/pricing';
@@ -43,7 +42,9 @@ function findPricing(ctx: QueryCtx, { provider, model }: PricingKey) {
     .first();
 }
 
-const OPENROUTER_RENEWAL_AGE_MS = (OPENROUTER_PRICING_TTL_SECONDS - 60 * 60) * 1_000;
+// OpenRouter per-model KV keys expire after 24h and the cron runs daily, so renew unchanged rows
+// whenever an import runs after a short 5-minute dedup window (handles off-schedule manual imports).
+const OPENROUTER_RENEWAL_AGE_MS = 5 * 60 * 1_000;
 
 async function writeModelPricing(
   ctx: MutationCtx,

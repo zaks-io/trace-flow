@@ -225,9 +225,10 @@ describe('pricing import KV batches', () => {
       ).toHaveLength(0);
       expect(await t.query(internal.billing.modelPricing.listAll, {})).toEqual(before);
 
-      // Renew expiring OpenRouter keys before their 24h KV TTL while keeping non-expiring rows write-free.
+      // Renew expiring OpenRouter keys on subsequent imports (including off-schedule writes < 23h old)
+      // while keeping non-expiring rows write-free.
       fetchMock.mockClear();
-      vi.setSystemTime(Date.now() + (OPENROUTER_PRICING_TTL_SECONDS - 60 * 60) * 1_000);
+      vi.setSystemTime(Date.now() + 22 * 60 * 60_000);
       await expect(t.action(importPrices, {})).resolves.toMatchObject({ imported: 0 });
       await t.finishAllScheduledFunctions(vi.runAllTimers);
       const renewalWrites = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
