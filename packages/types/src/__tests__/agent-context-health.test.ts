@@ -21,7 +21,7 @@ describe('agent context-health threshold contract', () => {
   it('matches the SQL default and clamp bounds in pipes/agent_context_health.pipe', () => {
     const pipeSql = readFileSync(contextHealthPipePath, 'utf8');
     const match = pipeSql.match(
-      /greatest\(\s*(\d+)\s*,\s*least\(\s*\{\{\s*Int64\(\s*attention_threshold_tokens\s*,\s*(\d+)\s*\)\s*\}\}\s*,\s*(\d+)\s*\)\s*\)\s+AS\s+attention_threshold_tokens/,
+      /greatest\s*\(\s*(\d+)\s*,\s*least\s*\(\s*\{\{\s*Int64\s*\(\s*attention_threshold_tokens\s*,\s*(\d+)\s*\)\s*\}\}\s*,\s*(\d+)\s*\)\s*\)\s+as\s+attention_threshold_tokens/i,
     );
 
     expect(match).not.toBeNull();

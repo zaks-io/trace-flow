@@ -756,11 +756,15 @@ describe('affected package CI', () => {
       /node --input-type=module <<'NODE' >> "\$GITHUB_OUTPUT"\n([\s\S]*?)\nNODE/,
     )[1];
     for (const [packages, expected] of [
-      [['@trace-flow/mcp'], ['architecture=false', 'mcp=true', 'web=false']],
-      [['@trace-flow/web'], ['architecture=false', 'mcp=false', 'web=true']],
-      [['@trace-flow/architecture'], ['architecture=true', 'mcp=false', 'web=false']],
-      [[], ['architecture=false', 'mcp=false', 'web=false']],
-      [['@trace-flow/proxy'], ['architecture=false', 'mcp=false', 'web=false']],
+      [['@trace-flow/mcp'], ['architecture=false', 'mcp=true', 'types=false', 'web=false']],
+      [['@trace-flow/web'], ['architecture=false', 'mcp=false', 'types=false', 'web=true']],
+      [
+        ['@trace-flow/architecture'],
+        ['architecture=true', 'mcp=false', 'types=false', 'web=false'],
+      ],
+      [['@trace-flow/types'], ['architecture=false', 'mcp=false', 'types=true', 'web=false']],
+      [[], ['architecture=false', 'mcp=false', 'types=false', 'web=false']],
+      [['@trace-flow/proxy'], ['architecture=false', 'mcp=false', 'types=false', 'web=false']],
     ]) {
       const evaluate = new Function(
         'readFileSync',
@@ -781,6 +785,17 @@ describe('affected package CI', () => {
     );
     expect(mapCoverage.if).toBe("steps.graph.outputs.architecture == 'false'");
     expect(mapCoverage.run.trim()).toBe('bun run --filter @trace-flow/architecture test');
+    const typesPipeParity = ci.jobs.affected.steps.find(
+      (step) => step.name === 'Check types contract against Tinybird pipes',
+    );
+    expect(typesPipeParity.if).toBe(
+      "needs.changes.outputs.tinybird == 'true' && steps.graph.outputs.types == 'false'",
+    );
+    expect(typesPipeParity.run.trim()).toBe('bun run --filter @trace-flow/types test');
+    const filters = YAML.parse(
+      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
+    );
+    expect(matchesFilter(filters, 'tinybird', 'pipes/agent_context_health.pipe')).toBe(true);
     const webVerification = ci.jobs.affected.steps.find(
       (step) => step.name === 'Verify affected web Worker build',
     );
