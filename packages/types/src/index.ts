@@ -5,6 +5,7 @@ export * from './storage';
 export * from './queue';
 export * from './sentry';
 export * from './agent-ingest';
+export * from './agent-fact-identity';
 export * from './agent-ingest-schema';
 export * from './agent-ingest-fact-schema';
 export * from './agent-ingest-validation';

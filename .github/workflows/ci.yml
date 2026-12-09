@@ -69,6 +69,7 @@ jobs:
               - 'package.json'
               - 'bun.lock'
               - 'turbo.json'
+              - 'fixtures/agent-fact-identity-vectors.json'
               - 'packages/collector-*/**'
               - 'apps/cli/**'
               - 'apps/desktop/**'

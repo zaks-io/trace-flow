@@ -95,6 +95,10 @@ impl EnvelopeIdentities {
 }
 
 #[cfg(test)]
+#[path = "fact_identity_contract_tests.rs"]
+mod fact_identity_contract_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use collector_contracts::sample_envelope;

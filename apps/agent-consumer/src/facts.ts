@@ -1,3 +1,9 @@
+import {
+  AGENT_FACT_IDENTITY_METADATA,
+  AGENT_QUEUE_FACT_CATEGORIES,
+  type AgentQueueFactCategory,
+} from '@trace-flow/types';
+
 /** Canonical fact categories in delivery insert order. */
 export const DATASOURCES = {
   messages: 'agent_message_fact_versions',
@@ -6,24 +12,22 @@ export const DATASOURCES = {
   capability_snapshots: 'agent_capability_snapshot_fact_versions',
   pull_request_links: 'agent_pull_request_fact_versions',
   review_unit_attributions: 'agent_review_unit_attribution_versions',
-} as const;
+} as const satisfies Record<AgentQueueFactCategory, string>;
 
-export type Category = keyof typeof DATASOURCES;
+export type Category = AgentQueueFactCategory;
 // Tinybird rejects one insert that creates parts in more than 30 MergeTree partitions.
 export const MAX_FACT_INSERT_PARTITIONS = 30;
 
-export const CATEGORIES = Object.keys(DATASOURCES) as Category[];
+export const CATEGORIES: Category[] = [...AGENT_QUEUE_FACT_CATEGORIES];
 
 export type Accumulator = Record<Category, unknown[]>;
 
-export const ROW_IDENTITY_FIELDS: Record<Category, string[]> = {
-  messages: ['OrgId', 'session_pk', 'message_pk'],
-  tool_events: ['OrgId', 'session_pk', 'tool_use_pk'],
-  file_events: ['OrgId', 'session_pk', 'file_event_pk'],
-  capability_snapshots: ['OrgId', 'session_pk', 'capability_snapshot_pk'],
-  pull_request_links: ['OrgId', 'session_pk', 'pull_request_link_pk'],
-  review_unit_attributions: ['OrgId', 'session_pk', 'review_unit_attribution_pk'],
-};
+export const ROW_IDENTITY_FIELDS: Record<Category, string[]> = Object.fromEntries(
+  AGENT_QUEUE_FACT_CATEGORIES.map((category) => [
+    category,
+    ['OrgId', 'session_pk', AGENT_FACT_IDENTITY_METADATA[category].identityField],
+  ]),
+) as Record<Category, string[]>;
 
 export function emptyAccumulator(): Accumulator {
   return {

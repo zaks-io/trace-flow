@@ -1,26 +1,32 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
-import type {
-  AgentIngestEnvelope,
-  AgentMessageFact,
-  AgentToolEventFact,
-  AgentFileEventFact,
-  AgentCapabilitySnapshotFact,
-  AgentPullRequestLinkFact,
-  AgentSource,
-  AgentMessageRole,
-  TokenCoverage,
-  CacheCoverage,
-  AgentEventStatus,
-  AgentToolErrorCategory,
-  AgentToolErrorCoverage,
-  AgentNavigationKind,
-  AgentNavigationHintCoverage,
-  AgentFileOperation,
-  AgentCapabilityKind,
-  PullRequestLinkConfidence,
-  PullRequestLinkEvidence,
-} from '../agent-ingest';
+import {
+  AGENT_FACT_IDENTITY_METADATA,
+  AGENT_QUEUE_FACT_CATEGORIES,
+  validateAgentIngestEnvelope,
+  type AgentIngestBatch,
+  type AgentIngestEnvelope,
+  type AgentIngestFacts,
+  type AgentMessageFact,
+  type AgentToolEventFact,
+  type AgentFileEventFact,
+  type AgentCapabilitySnapshotFact,
+  type AgentPullRequestLinkFact,
+  type AgentQueueFactCategory,
+  type AgentSource,
+  type AgentMessageRole,
+  type TokenCoverage,
+  type CacheCoverage,
+  type AgentEventStatus,
+  type AgentToolErrorCategory,
+  type AgentToolErrorCoverage,
+  type AgentNavigationKind,
+  type AgentNavigationHintCoverage,
+  type AgentFileOperation,
+  type AgentCapabilityKind,
+  type PullRequestLinkConfidence,
+  type PullRequestLinkEvidence,
+} from '../index';
 
 /**
  * The Rust mirror (`packages/collector-contracts`) serializes the same fixture and asserts
@@ -284,6 +290,106 @@ describe('shared redaction canary corpus', () => {
       expect(isString(c.category)).toBe(true);
       expect(isString(c.input)).toBe(true);
       expect(['drop', 'mask']).toContain(c.expect);
+    }
+  });
+});
+
+interface SharedIdentityVector {
+  name: string;
+  scenario: string;
+  category: AgentQueueFactCategory;
+  source: AgentSource;
+  first: AgentIngestFacts;
+  second: AgentIngestFacts;
+}
+
+describe('shared agent fact identity contract metadata and vectors', () => {
+  it('defines exhaustive per-category identity metadata for ingest and consumer Workers', () => {
+    expect(AGENT_QUEUE_FACT_CATEGORIES).toEqual([
+      'messages',
+      'tool_events',
+      'file_events',
+      'capability_snapshots',
+      'pull_request_links',
+      'review_unit_attributions',
+    ]);
+    expect(Object.keys(AGENT_FACT_IDENTITY_METADATA)).toEqual(AGENT_QUEUE_FACT_CATEGORIES);
+    expect(AGENT_FACT_IDENTITY_METADATA.messages).toEqual({
+      identityField: 'message_pk',
+      position: { field: 'turn_index', sourceId: 'vendor_message_id' },
+    });
+    expect(AGENT_FACT_IDENTITY_METADATA.tool_events).toEqual({
+      identityField: 'tool_use_pk',
+      position: { field: 'source_block_index', sourceId: 'tool_use_id' },
+    });
+    expect(AGENT_FACT_IDENTITY_METADATA.file_events).toEqual({
+      identityField: 'file_event_pk',
+    });
+    expect(AGENT_FACT_IDENTITY_METADATA.capability_snapshots).toEqual({
+      identityField: 'capability_snapshot_pk',
+      position: { field: 'stable_turn_index', sourceId: 'source_snapshot_id' },
+    });
+    expect(AGENT_FACT_IDENTITY_METADATA.pull_request_links).toEqual({
+      identityField: 'pull_request_link_pk',
+      position: { field: 'stable_turn_index', sourceId: 'source_event_id' },
+    });
+    expect(AGENT_FACT_IDENTITY_METADATA.review_unit_attributions).toEqual({
+      identityField: 'review_unit_attribution_pk',
+    });
+  });
+
+  it('validates every shared semantic identity vector against the wire envelope contract', () => {
+    const fixture = readFixture('agent-fact-identity-vectors.json') as {
+      version: number;
+      batch: Omit<AgentIngestBatch, 'source'>;
+      vectors: SharedIdentityVector[];
+    };
+
+    expect(fixture.version).toBe(1);
+    expect(fixture.vectors.length).toBeGreaterThan(0);
+
+    const coveredCategories = new Set<string>();
+    const coveredScenarios = new Set<string>();
+
+    for (const vector of fixture.vectors) {
+      coveredCategories.add(vector.category);
+      coveredScenarios.add(vector.scenario);
+      expect(isSource(vector.source)).toBe(true);
+      expect(AGENT_QUEUE_FACT_CATEGORIES).toContain(vector.category);
+
+      const batch: AgentIngestBatch = { ...fixture.batch, source: vector.source };
+      expect(validateAgentIngestEnvelope({ batch, facts: vector.first })).toBeNull();
+      expect(validateAgentIngestEnvelope({ batch, facts: vector.second })).toBeNull();
+      expect(
+        validateAgentIngestEnvelope({
+          batch,
+          facts: {
+            messages: [...vector.first.messages, ...vector.second.messages],
+            tool_events: [...vector.first.tool_events, ...vector.second.tool_events],
+            file_events: [...vector.first.file_events, ...vector.second.file_events],
+            capability_snapshots: [
+              ...vector.first.capability_snapshots,
+              ...vector.second.capability_snapshots,
+            ],
+            pull_request_links: [
+              ...vector.first.pull_request_links,
+              ...vector.second.pull_request_links,
+            ],
+          },
+        }),
+      ).toBeNull();
+    }
+
+    for (const category of AGENT_QUEUE_FACT_CATEGORIES) {
+      expect(coveredCategories.has(category)).toBe(true);
+    }
+    for (const scenario of [
+      'present_vendor_id_position_repeat',
+      'absent_vendor_id_position_repeat',
+      'correction_changed_content',
+      'server_review_unit_attribution',
+    ]) {
+      expect(coveredScenarios.has(scenario)).toBe(true);
     }
   });
 });

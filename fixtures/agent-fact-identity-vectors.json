@@ -1,0 +1,3421 @@
+{
+  "version": 1,
+  "batch": {
+    "collector_batch_id": "batch_01HZXIDENTITY000000000000",
+    "desktop_version": "0.1.0",
+    "parser_version": "0.1.0"
+  },
+  "vectors": [
+    {
+      "name": "message_present_vendor_id_position_repeat",
+      "scenario": "present_vendor_id_position_repeat",
+      "category": "messages",
+      "description": "Claude message with present vendor_message_id repeated at a later turn_index shares identity; Collector keeps first and flags cross-unit conflict, Ingest collapses to lowest turn_index regardless of order, Consumer groups under one row identity.",
+      "source": "claude",
+      "first": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-msg-01",
+            "vendor_message_id": "msg-vec-01",
+            "turn_index": 2,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-msg-01",
+            "vendor_message_id": "msg-vec-01",
+            "turn_index": 9,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "5eed41f6-834b-8b46-9619-d1f2d6bffd19",
+        "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+        "repo_source": "remote",
+        "collector": {
+          "first_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:claude|15:sess-vec-msg-01|10:msg-vec-01",
+                "pk": "1c4b2ad5-33b0-8088-b9e7-38591bc94f7c"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:claude|15:sess-vec-msg-01|10:msg-vec-01",
+                "pk": "1c4b2ad5-33b0-8088-b9e7-38591bc94f7c"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": true,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 1
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 1,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0,
+              "review_unit_attributions": 0
+            },
+            "winning_positions": [2],
+            "check_reverse_order": true
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "message_present_vendor_id_exact_duplicate",
+      "scenario": "present_vendor_id_exact_duplicate",
+      "category": "messages",
+      "description": "Identical message repeated across units or within one envelope shares identity and content hash; Collector neither conflicts nor resends after checkpoint, Ingest and Consumer collapse to one row.",
+      "source": "claude",
+      "first": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-msg-02",
+            "vendor_message_id": "msg-vec-02",
+            "turn_index": 3,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-msg-02",
+            "vendor_message_id": "msg-vec-02",
+            "turn_index": 3,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "0ea68757-9554-845a-9617-4618d84d3004",
+        "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+        "repo_source": "remote",
+        "collector": {
+          "first_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:claude|15:sess-vec-msg-02|10:msg-vec-02",
+                "pk": "afd90f0f-3378-8dcf-85af-d3ae40d15a6d"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:claude|15:sess-vec-msg-02|10:msg-vec-02",
+                "pk": "afd90f0f-3378-8dcf-85af-d3ae40d15a6d"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": true,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 1
+          },
+          "cross_unit_conflict": false,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0,
+              "review_unit_attributions": 0
+            },
+            "winning_positions": [3],
+            "check_reverse_order": false
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "accept",
+          "distinct_content_hash": false,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "message_absent_vendor_id_position_repeat",
+      "scenario": "absent_vendor_id_position_repeat",
+      "category": "messages",
+      "description": "Codex message without vendor_message_id falls back to turn_index; rows at turn 0 and turn 1 have distinct identities across Collector, Ingest, and Consumer.",
+      "source": "codex",
+      "first": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-msg-03",
+            "vendor_message_id": null,
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "gpt-5-codex",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-msg-03",
+            "vendor_message_id": null,
+            "turn_index": 1,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "gpt-5-codex",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "15dd90cd-9dec-8126-8bcb-060367c505fc",
+        "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+        "repo_source": "remote",
+        "collector": {
+          "first_identities": {
+            "messages": [
+              {
+                "fact_identity": "5:codex|15:sess-vec-msg-03|6:turn:0",
+                "pk": "940ba4c0-9caf-8ef9-8340-eda9b3fde235"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [
+              {
+                "fact_identity": "5:codex|15:sess-vec-msg-03|6:turn:1",
+                "pk": "c8070847-054f-852e-aaab-56237d9a6658"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": false,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 2,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 2
+          },
+          "cross_unit_conflict": false,
+          "after_checkpoint_unsent_counts": {
+            "messages": 1,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 2,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0,
+              "review_unit_attributions": 0
+            },
+            "winning_positions": [0, 1],
+            "check_reverse_order": false
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": false,
+          "same_revision_outcome": "accept",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "message_present_vendor_id_content_correction",
+      "scenario": "correction_changed_content",
+      "category": "messages",
+      "description": "Message correction with present vendor_message_id and changed output_tokens conflicts inside one envelope/revision, while cross-revision resends from Collector checkpoint and keeps stable identity across Ingest and Consumer.",
+      "source": "claude",
+      "first": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-msg-04",
+            "vendor_message_id": "msg-vec-04",
+            "turn_index": 2,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-msg-04",
+            "vendor_message_id": "msg-vec-04",
+            "turn_index": 9,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 410,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "329f189b-932d-8e9b-9186-5c85c3bd1c93",
+        "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+        "repo_source": "remote",
+        "collector": {
+          "first_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:claude|15:sess-vec-msg-04|10:msg-vec-04",
+                "pk": "66770a20-aa25-8ce4-a9f1-f29b28b54d67"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:claude|15:sess-vec-msg-04|10:msg-vec-04",
+                "pk": "66770a20-aa25-8ce4-a9f1-f29b28b54d67"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": true,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 1
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 1,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "conflict",
+            "conflict_category": "messages",
+            "vendor_session_ids": ["sess-vec-msg-04"],
+            "conflict_pks": ["66770a20-aa25-8ce4-a9f1-f29b28b54d67"]
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "message_absent_vendor_id_content_correction",
+      "scenario": "correction_changed_content",
+      "category": "messages",
+      "description": "Codex message correction without vendor_message_id at the same turn_index keeps the same positional identity, conflicts within one envelope/revision, and resends on revision 2.",
+      "source": "codex",
+      "first": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-msg-05",
+            "vendor_message_id": null,
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "gpt-5-codex",
+            "input_tokens": 1200,
+            "output_tokens": 120,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-msg-05",
+            "vendor_message_id": null,
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "gpt-5-codex",
+            "input_tokens": 1200,
+            "output_tokens": 185,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "d5fc0bb5-c152-8b61-b11d-7820f6ddf2b8",
+        "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+        "repo_source": "remote",
+        "collector": {
+          "first_identities": {
+            "messages": [
+              {
+                "fact_identity": "5:codex|15:sess-vec-msg-05|6:turn:0",
+                "pk": "a1719d45-063c-8675-8148-1310d13cbce5"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [
+              {
+                "fact_identity": "5:codex|15:sess-vec-msg-05|6:turn:0",
+                "pk": "a1719d45-063c-8675-8148-1310d13cbce5"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": true,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 1
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 1,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "conflict",
+            "conflict_category": "messages",
+            "vendor_session_ids": ["sess-vec-msg-05"],
+            "conflict_pks": ["a1719d45-063c-8675-8148-1310d13cbce5"]
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "tool_event_present_vendor_id_position_repeat",
+      "scenario": "present_vendor_id_position_repeat",
+      "category": "tool_events",
+      "description": "Tool event with present tool_use_id repeated at a different source_block_index shares identity; Collector keeps first and flags cross-unit conflict, Ingest collapses to lowest source_block_index, Consumer groups under one row identity.",
+      "source": "claude",
+      "first": {
+        "messages": [],
+        "tool_events": [
+          {
+            "vendor_session_id": "sess-vec-tool-01",
+            "vendor_message_id": "msg-vec-tool-01",
+            "tool_use_id": "toolu-vec-01",
+            "source_block_index": 1,
+            "event_at": 1748180001000,
+            "tool_name": "Bash",
+            "command_family": "git",
+            "command_program": "git",
+            "command_subcommand": "status",
+            "status": "success",
+            "error_category": "unknown",
+            "error_category_coverage": "not_applicable",
+            "exit_code": 0,
+            "duration_ms": 120,
+            "is_navigation": false,
+            "navigation_kind": "none",
+            "navigation_hint_coverage": "not_applicable",
+            "navigation_path_hint": "",
+            "navigation_pattern_hint": "",
+            "repo_relative_paths": ["src/main.rs"],
+            "extracted_provider": "",
+            "extracted_repo": "",
+            "extracted_pr_number": null,
+            "command_excerpt": "git status --short",
+            "error_excerpt": "",
+            "extracted_subagent_agent_id": "",
+            "extracted_subagent_model": "",
+            "extracted_subagent_input_tokens": 0,
+            "extracted_subagent_output_tokens": 0,
+            "extracted_subagent_cache_read_tokens": 0,
+            "extracted_subagent_cache_creation_tokens": 0,
+            "dropped_sensitive": 0
+          }
+        ],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [],
+        "tool_events": [
+          {
+            "vendor_session_id": "sess-vec-tool-01",
+            "vendor_message_id": "msg-vec-tool-01",
+            "tool_use_id": "toolu-vec-01",
+            "source_block_index": 5,
+            "event_at": 1748180001000,
+            "tool_name": "Bash",
+            "command_family": "git",
+            "command_program": "git",
+            "command_subcommand": "status",
+            "status": "success",
+            "error_category": "unknown",
+            "error_category_coverage": "not_applicable",
+            "exit_code": 0,
+            "duration_ms": 120,
+            "is_navigation": false,
+            "navigation_kind": "none",
+            "navigation_hint_coverage": "not_applicable",
+            "navigation_path_hint": "",
+            "navigation_pattern_hint": "",
+            "repo_relative_paths": ["src/main.rs"],
+            "extracted_provider": "",
+            "extracted_repo": "",
+            "extracted_pr_number": null,
+            "command_excerpt": "git status --short",
+            "error_excerpt": "",
+            "extracted_subagent_agent_id": "",
+            "extracted_subagent_model": "",
+            "extracted_subagent_input_tokens": 0,
+            "extracted_subagent_output_tokens": 0,
+            "extracted_subagent_cache_read_tokens": 0,
+            "extracted_subagent_cache_creation_tokens": 0,
+            "dropped_sensitive": 0
+          }
+        ],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "607b2e8a-1dd5-8bf6-91e5-8b1da497f969",
+        "repo_fingerprint": "8c7dff36-f0a6-8ff2-bc16-cd69fbdcff25",
+        "repo_source": "path",
+        "collector": {
+          "first_identities": {
+            "messages": [],
+            "tool_events": [
+              {
+                "fact_identity": "6:claude|16:sess-vec-tool-01|12:toolu-vec-01",
+                "pk": "6f098222-7c4e-814f-8b35-edd098edcaf2"
+              }
+            ],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [],
+            "tool_events": [
+              {
+                "fact_identity": "6:claude|16:sess-vec-tool-01|12:toolu-vec-01",
+                "pk": "6f098222-7c4e-814f-8b35-edd098edcaf2"
+              }
+            ],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": true,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 0,
+              "tool_events": 1,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 1
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 1,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 0,
+              "tool_events": 1,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0,
+              "review_unit_attributions": 0
+            },
+            "winning_positions": [1],
+            "check_reverse_order": true
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "tool_event_absent_vendor_id_position_repeat",
+      "scenario": "absent_vendor_id_position_repeat",
+      "category": "tool_events",
+      "description": "Tool event without tool_use_id falls back to (vendor_message_id, source_block_index); blocks 0 and 1 have distinct identities across Collector, Ingest, and Consumer.",
+      "source": "codex",
+      "first": {
+        "messages": [],
+        "tool_events": [
+          {
+            "vendor_session_id": "sess-vec-tool-02",
+            "vendor_message_id": null,
+            "tool_use_id": null,
+            "source_block_index": 0,
+            "event_at": 1748180001000,
+            "tool_name": "Bash",
+            "command_family": "git",
+            "command_program": "git",
+            "command_subcommand": "status",
+            "status": "success",
+            "error_category": "unknown",
+            "error_category_coverage": "not_applicable",
+            "exit_code": 0,
+            "duration_ms": 120,
+            "is_navigation": false,
+            "navigation_kind": "none",
+            "navigation_hint_coverage": "not_applicable",
+            "navigation_path_hint": "",
+            "navigation_pattern_hint": "",
+            "repo_relative_paths": ["src/main.rs"],
+            "extracted_provider": "",
+            "extracted_repo": "",
+            "extracted_pr_number": null,
+            "command_excerpt": "git status --short",
+            "error_excerpt": "",
+            "extracted_subagent_agent_id": "",
+            "extracted_subagent_model": "",
+            "extracted_subagent_input_tokens": 0,
+            "extracted_subagent_output_tokens": 0,
+            "extracted_subagent_cache_read_tokens": 0,
+            "extracted_subagent_cache_creation_tokens": 0,
+            "dropped_sensitive": 0
+          }
+        ],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [],
+        "tool_events": [
+          {
+            "vendor_session_id": "sess-vec-tool-02",
+            "vendor_message_id": null,
+            "tool_use_id": null,
+            "source_block_index": 1,
+            "event_at": 1748180001000,
+            "tool_name": "Bash",
+            "command_family": "git",
+            "command_program": "git",
+            "command_subcommand": "status",
+            "status": "success",
+            "error_category": "unknown",
+            "error_category_coverage": "not_applicable",
+            "exit_code": 0,
+            "duration_ms": 120,
+            "is_navigation": false,
+            "navigation_kind": "none",
+            "navigation_hint_coverage": "not_applicable",
+            "navigation_path_hint": "",
+            "navigation_pattern_hint": "",
+            "repo_relative_paths": ["src/main.rs"],
+            "extracted_provider": "",
+            "extracted_repo": "",
+            "extracted_pr_number": null,
+            "command_excerpt": "git status --short",
+            "error_excerpt": "",
+            "extracted_subagent_agent_id": "",
+            "extracted_subagent_model": "",
+            "extracted_subagent_input_tokens": 0,
+            "extracted_subagent_output_tokens": 0,
+            "extracted_subagent_cache_read_tokens": 0,
+            "extracted_subagent_cache_creation_tokens": 0,
+            "dropped_sensitive": 0
+          }
+        ],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "0b40d2e1-29da-872b-be01-ffe75b4d0001",
+        "repo_fingerprint": "8c7dff36-f0a6-8ff2-bc16-cd69fbdcff25",
+        "repo_source": "path",
+        "collector": {
+          "first_identities": {
+            "messages": [],
+            "tool_events": [
+              {
+                "fact_identity": "5:codex|16:sess-vec-tool-02|8:block::0",
+                "pk": "0dae1adc-cec6-89b1-972a-df981c4dfae2"
+              }
+            ],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [],
+            "tool_events": [
+              {
+                "fact_identity": "5:codex|16:sess-vec-tool-02|8:block::1",
+                "pk": "6e44ad08-d57d-84f4-8a64-dd37788a00f5"
+              }
+            ],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": false,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 0,
+              "tool_events": 2,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 2
+          },
+          "cross_unit_conflict": false,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 1,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 0,
+              "tool_events": 2,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0,
+              "review_unit_attributions": 0
+            },
+            "winning_positions": [0, 1],
+            "check_reverse_order": false
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": false,
+          "same_revision_outcome": "accept",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "tool_event_present_vendor_id_content_correction",
+      "scenario": "correction_changed_content",
+      "category": "tool_events",
+      "description": "Tool event correction with present tool_use_id changing status and exit_code conflicts within one envelope/revision, resends from Collector checkpoint, and preserves identity across revisions.",
+      "source": "claude",
+      "first": {
+        "messages": [],
+        "tool_events": [
+          {
+            "vendor_session_id": "sess-vec-tool-03",
+            "vendor_message_id": "msg-vec-tool-03",
+            "tool_use_id": "toolu-vec-03",
+            "source_block_index": 1,
+            "event_at": 1748180001000,
+            "tool_name": "Bash",
+            "command_family": "git",
+            "command_program": "git",
+            "command_subcommand": "status",
+            "status": "unknown",
+            "error_category": "unknown",
+            "error_category_coverage": "not_applicable",
+            "exit_code": null,
+            "duration_ms": 120,
+            "is_navigation": false,
+            "navigation_kind": "none",
+            "navigation_hint_coverage": "not_applicable",
+            "navigation_path_hint": "",
+            "navigation_pattern_hint": "",
+            "repo_relative_paths": ["src/main.rs"],
+            "extracted_provider": "",
+            "extracted_repo": "",
+            "extracted_pr_number": null,
+            "command_excerpt": "git status --short",
+            "error_excerpt": "",
+            "extracted_subagent_agent_id": "",
+            "extracted_subagent_model": "",
+            "extracted_subagent_input_tokens": 0,
+            "extracted_subagent_output_tokens": 0,
+            "extracted_subagent_cache_read_tokens": 0,
+            "extracted_subagent_cache_creation_tokens": 0,
+            "dropped_sensitive": 0
+          }
+        ],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [],
+        "tool_events": [
+          {
+            "vendor_session_id": "sess-vec-tool-03",
+            "vendor_message_id": "msg-vec-tool-03",
+            "tool_use_id": "toolu-vec-03",
+            "source_block_index": 1,
+            "event_at": 1748180001000,
+            "tool_name": "Bash",
+            "command_family": "git",
+            "command_program": "git",
+            "command_subcommand": "status",
+            "status": "failure",
+            "error_category": "runtime_env_mismatch",
+            "error_category_coverage": "classified",
+            "exit_code": 1,
+            "duration_ms": 120,
+            "is_navigation": false,
+            "navigation_kind": "none",
+            "navigation_hint_coverage": "not_applicable",
+            "navigation_path_hint": "",
+            "navigation_pattern_hint": "",
+            "repo_relative_paths": ["src/main.rs"],
+            "extracted_provider": "",
+            "extracted_repo": "",
+            "extracted_pr_number": null,
+            "command_excerpt": "git status --short",
+            "error_excerpt": "command exited with status 1",
+            "extracted_subagent_agent_id": "",
+            "extracted_subagent_model": "",
+            "extracted_subagent_input_tokens": 0,
+            "extracted_subagent_output_tokens": 0,
+            "extracted_subagent_cache_read_tokens": 0,
+            "extracted_subagent_cache_creation_tokens": 0,
+            "dropped_sensitive": 0
+          }
+        ],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "7e475807-7736-8829-83e1-2832ddd20b87",
+        "repo_fingerprint": "8c7dff36-f0a6-8ff2-bc16-cd69fbdcff25",
+        "repo_source": "path",
+        "collector": {
+          "first_identities": {
+            "messages": [],
+            "tool_events": [
+              {
+                "fact_identity": "6:claude|16:sess-vec-tool-03|12:toolu-vec-03",
+                "pk": "0a1e6b09-0250-8ad0-9ba9-75f56f2597a2"
+              }
+            ],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [],
+            "tool_events": [
+              {
+                "fact_identity": "6:claude|16:sess-vec-tool-03|12:toolu-vec-03",
+                "pk": "0a1e6b09-0250-8ad0-9ba9-75f56f2597a2"
+              }
+            ],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": true,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 0,
+              "tool_events": 1,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 1
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 1,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "conflict",
+            "conflict_category": "tool_events",
+            "vendor_session_ids": ["sess-vec-tool-03"],
+            "conflict_pks": ["0a1e6b09-0250-8ad0-9ba9-75f56f2597a2"]
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "file_event_present_vendor_id_position_repeat",
+      "scenario": "present_vendor_id_position_repeat",
+      "category": "file_events",
+      "description": "File events always include source_block_index in their identity even when vendor_message_id is present; blocks 2 and 4 produce distinct identities across Collector, Ingest, and Consumer.",
+      "source": "claude",
+      "first": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [
+          {
+            "vendor_session_id": "sess-vec-file-01",
+            "vendor_message_id": "msg-vec-file-01",
+            "source_block_index": 2,
+            "normalized_repo_path": "src/main.rs",
+            "operation": "edit",
+            "event_at": 1748180002000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [
+          {
+            "vendor_session_id": "sess-vec-file-01",
+            "vendor_message_id": "msg-vec-file-01",
+            "source_block_index": 4,
+            "normalized_repo_path": "src/main.rs",
+            "operation": "edit",
+            "event_at": 1748180002000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "4630e00c-5a0f-821c-a458-f8dd6cd005b4",
+        "repo_fingerprint": "8c7dff36-f0a6-8ff2-bc16-cd69fbdcff25",
+        "repo_source": "path",
+        "collector": {
+          "first_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [
+              {
+                "fact_identity": "6:claude|16:sess-vec-file-01|15:msg-vec-file-01|11:src/main.rs|4:edit|1:2",
+                "pk": "8d66da2d-5d33-88f1-829a-2fc1254e6368"
+              }
+            ],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [
+              {
+                "fact_identity": "6:claude|16:sess-vec-file-01|15:msg-vec-file-01|11:src/main.rs|4:edit|1:4",
+                "pk": "ee2c3a8b-31ee-8d38-9746-47d9bf02d553"
+              }
+            ],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": false,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 2,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 2
+          },
+          "cross_unit_conflict": false,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 1,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 2,
+              "capability_snapshots": 0,
+              "pull_request_links": 0,
+              "review_unit_attributions": 0
+            },
+            "winning_positions": [2, 4],
+            "check_reverse_order": false
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": false,
+          "same_revision_outcome": "accept",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "file_event_absent_vendor_id_position_repeat",
+      "scenario": "absent_vendor_id_position_repeat",
+      "category": "file_events",
+      "description": "File events without vendor_message_id encode an empty message-id segment and distinct source_block_index values as distinct identities across Collector, Ingest, and Consumer.",
+      "source": "codex",
+      "first": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [
+          {
+            "vendor_session_id": "sess-vec-file-02",
+            "vendor_message_id": null,
+            "source_block_index": 0,
+            "normalized_repo_path": "src/main.rs",
+            "operation": "edit",
+            "event_at": 1748180002000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [
+          {
+            "vendor_session_id": "sess-vec-file-02",
+            "vendor_message_id": null,
+            "source_block_index": 1,
+            "normalized_repo_path": "src/main.rs",
+            "operation": "edit",
+            "event_at": 1748180002000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "0db3aa42-03dd-8ca5-abb0-78a7561888d4",
+        "repo_fingerprint": "8c7dff36-f0a6-8ff2-bc16-cd69fbdcff25",
+        "repo_source": "path",
+        "collector": {
+          "first_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [
+              {
+                "fact_identity": "5:codex|16:sess-vec-file-02|0:|11:src/main.rs|4:edit|1:0",
+                "pk": "f2eb7905-490f-8957-9272-f960d41cf5ff"
+              }
+            ],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [
+              {
+                "fact_identity": "5:codex|16:sess-vec-file-02|0:|11:src/main.rs|4:edit|1:1",
+                "pk": "de4ae5aa-de33-8acc-ad03-ef77f000947d"
+              }
+            ],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": false,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 2,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 2
+          },
+          "cross_unit_conflict": false,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 1,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 2,
+              "capability_snapshots": 0,
+              "pull_request_links": 0,
+              "review_unit_attributions": 0
+            },
+            "winning_positions": [0, 1],
+            "check_reverse_order": false
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": false,
+          "same_revision_outcome": "accept",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "file_event_same_identity_content_correction",
+      "scenario": "correction_changed_content",
+      "category": "file_events",
+      "description": "File event correction sharing all natural-key parts with a changed event_at conflicts within one envelope/revision, resends from Collector checkpoint, and updates under the same row identity across revisions.",
+      "source": "claude",
+      "first": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [
+          {
+            "vendor_session_id": "sess-vec-file-03",
+            "vendor_message_id": "msg-vec-file-03",
+            "source_block_index": 2,
+            "normalized_repo_path": "src/main.rs",
+            "operation": "edit",
+            "event_at": 1748180002000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [
+          {
+            "vendor_session_id": "sess-vec-file-03",
+            "vendor_message_id": "msg-vec-file-03",
+            "source_block_index": 2,
+            "normalized_repo_path": "src/main.rs",
+            "operation": "edit",
+            "event_at": 1748180002500,
+            "dropped_sensitive": 0
+          }
+        ],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "40154a59-0f0e-8b0b-af8a-cbd7a08f01bd",
+        "repo_fingerprint": "8c7dff36-f0a6-8ff2-bc16-cd69fbdcff25",
+        "repo_source": "path",
+        "collector": {
+          "first_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [
+              {
+                "fact_identity": "6:claude|16:sess-vec-file-03|15:msg-vec-file-03|11:src/main.rs|4:edit|1:2",
+                "pk": "2917d750-eb1d-8e22-82ff-14d90bc3215c"
+              }
+            ],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [
+              {
+                "fact_identity": "6:claude|16:sess-vec-file-03|15:msg-vec-file-03|11:src/main.rs|4:edit|1:2",
+                "pk": "2917d750-eb1d-8e22-82ff-14d90bc3215c"
+              }
+            ],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": true,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 1,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 1
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 1,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "conflict",
+            "conflict_category": "file_events",
+            "vendor_session_ids": ["sess-vec-file-03"],
+            "conflict_pks": ["2917d750-eb1d-8e22-82ff-14d90bc3215c"]
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "capability_snapshot_present_id_position_repeat",
+      "scenario": "present_vendor_id_position_repeat",
+      "category": "capability_snapshots",
+      "description": "Capability snapshot with present source_snapshot_id repeated at a later stable_turn_index shares identity; Ingest collapses to lowest stable_turn_index, Consumer groups under one row identity.",
+      "source": "claude",
+      "first": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [
+          {
+            "vendor_session_id": "sess-vec-cap-01",
+            "source_snapshot_id": "snap-vec-01",
+            "stable_turn_index": 0,
+            "event_at": 1748179500000,
+            "capability_kind": "dynamic_tools",
+            "item_count": 12,
+            "total_size_bytes": 4096,
+            "total_tokens_estimate": 1024,
+            "content_hash": "sha256:aaaa1111",
+            "redacted_label": "12 dynamic tools",
+            "dropped_sensitive": 0
+          }
+        ],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [
+          {
+            "vendor_session_id": "sess-vec-cap-01",
+            "source_snapshot_id": "snap-vec-01",
+            "stable_turn_index": 5,
+            "event_at": 1748179500000,
+            "capability_kind": "dynamic_tools",
+            "item_count": 12,
+            "total_size_bytes": 4096,
+            "total_tokens_estimate": 1024,
+            "content_hash": "sha256:aaaa1111",
+            "redacted_label": "12 dynamic tools",
+            "dropped_sensitive": 0
+          }
+        ],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "bd2f462a-4b53-8150-b5a2-5a7a6670b2c7",
+        "repo_fingerprint": "8c7dff36-f0a6-8ff2-bc16-cd69fbdcff25",
+        "repo_source": "path",
+        "collector": {
+          "first_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [
+              {
+                "fact_identity": "6:claude|15:sess-vec-cap-01|11:snap-vec-01",
+                "pk": "644df321-105b-89e9-89e7-67c5dd6f51d4"
+              }
+            ],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [
+              {
+                "fact_identity": "6:claude|15:sess-vec-cap-01|11:snap-vec-01",
+                "pk": "644df321-105b-89e9-89e7-67c5dd6f51d4"
+              }
+            ],
+            "pull_request_links": []
+          },
+          "same_target_identity": true,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 1,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 1
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 1,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 1,
+              "pull_request_links": 0,
+              "review_unit_attributions": 0
+            },
+            "winning_positions": [0],
+            "check_reverse_order": true
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "capability_snapshot_absent_id_position_repeat",
+      "scenario": "absent_vendor_id_position_repeat",
+      "category": "capability_snapshots",
+      "description": "Capability snapshot without source_snapshot_id falls back to stable_turn_index; turns 0 and 2 produce distinct identities across Collector, Ingest, and Consumer.",
+      "source": "codex",
+      "first": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [
+          {
+            "vendor_session_id": "sess-vec-cap-02",
+            "source_snapshot_id": null,
+            "stable_turn_index": 0,
+            "event_at": 1748179500000,
+            "capability_kind": "dynamic_tools",
+            "item_count": 12,
+            "total_size_bytes": 4096,
+            "total_tokens_estimate": 1024,
+            "content_hash": "sha256:aaaa1111",
+            "redacted_label": "12 dynamic tools",
+            "dropped_sensitive": 0
+          }
+        ],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [
+          {
+            "vendor_session_id": "sess-vec-cap-02",
+            "source_snapshot_id": null,
+            "stable_turn_index": 2,
+            "event_at": 1748179500000,
+            "capability_kind": "dynamic_tools",
+            "item_count": 12,
+            "total_size_bytes": 4096,
+            "total_tokens_estimate": 1024,
+            "content_hash": "sha256:aaaa1111",
+            "redacted_label": "12 dynamic tools",
+            "dropped_sensitive": 0
+          }
+        ],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "db66d704-752e-8345-a132-6b5568d711ef",
+        "repo_fingerprint": "8c7dff36-f0a6-8ff2-bc16-cd69fbdcff25",
+        "repo_source": "path",
+        "collector": {
+          "first_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [
+              {
+                "fact_identity": "5:codex|15:sess-vec-cap-02|6:turn:0",
+                "pk": "2b9b47b2-9069-82cc-9b8d-b6fd031ce59d"
+              }
+            ],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [
+              {
+                "fact_identity": "5:codex|15:sess-vec-cap-02|6:turn:2",
+                "pk": "c36efd60-fbf7-816f-ae50-d85391cff226"
+              }
+            ],
+            "pull_request_links": []
+          },
+          "same_target_identity": false,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 2,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 2
+          },
+          "cross_unit_conflict": false,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 1,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 2,
+              "pull_request_links": 0,
+              "review_unit_attributions": 0
+            },
+            "winning_positions": [0, 2],
+            "check_reverse_order": false
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": false,
+          "same_revision_outcome": "accept",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "capability_snapshot_present_id_content_correction",
+      "scenario": "correction_changed_content",
+      "category": "capability_snapshots",
+      "description": "Capability snapshot correction with present source_snapshot_id and changed item_count/content_hash conflicts within one envelope/revision and resends under the same identity across revisions.",
+      "source": "claude",
+      "first": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [
+          {
+            "vendor_session_id": "sess-vec-cap-03",
+            "source_snapshot_id": "snap-vec-03",
+            "stable_turn_index": 0,
+            "event_at": 1748179500000,
+            "capability_kind": "dynamic_tools",
+            "item_count": 12,
+            "total_size_bytes": 4096,
+            "total_tokens_estimate": 1024,
+            "content_hash": "sha256:aaaa1111",
+            "redacted_label": "12 dynamic tools",
+            "dropped_sensitive": 0
+          }
+        ],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [
+          {
+            "vendor_session_id": "sess-vec-cap-03",
+            "source_snapshot_id": "snap-vec-03",
+            "stable_turn_index": 0,
+            "event_at": 1748179500000,
+            "capability_kind": "dynamic_tools",
+            "item_count": 14,
+            "total_size_bytes": 4096,
+            "total_tokens_estimate": 1024,
+            "content_hash": "sha256:bbbb2222",
+            "redacted_label": "12 dynamic tools",
+            "dropped_sensitive": 0
+          }
+        ],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "60fa2fea-e4c4-8f36-9780-49691962d50a",
+        "repo_fingerprint": "8c7dff36-f0a6-8ff2-bc16-cd69fbdcff25",
+        "repo_source": "path",
+        "collector": {
+          "first_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [
+              {
+                "fact_identity": "6:claude|15:sess-vec-cap-03|11:snap-vec-03",
+                "pk": "6d68b133-44c6-8272-a758-b07a0fd1f34c"
+              }
+            ],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [
+              {
+                "fact_identity": "6:claude|15:sess-vec-cap-03|11:snap-vec-03",
+                "pk": "6d68b133-44c6-8272-a758-b07a0fd1f34c"
+              }
+            ],
+            "pull_request_links": []
+          },
+          "same_target_identity": true,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 1,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 1
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 1,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "conflict",
+            "conflict_category": "capability_snapshots",
+            "vendor_session_ids": ["sess-vec-cap-03"],
+            "conflict_pks": ["6d68b133-44c6-8272-a758-b07a0fd1f34c"]
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
+      "name": "pull_request_link_present_id_position_repeat_attributed",
+      "scenario": "present_vendor_id_position_repeat",
+      "category": "pull_request_links",
+      "description": "Pull request link with present source_event_id repeated at a different stable_turn_index collapses to lowest stable_turn_index and derives one attributed review unit at the server boundary.",
+      "source": "claude",
+      "first": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-pr-01",
+            "vendor_message_id": "msg-vec-pr-01",
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-pr-01",
+            "source_event_id": "evt-vec-01",
+            "stable_turn_index": 6,
+            "event_at": 1748180003000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "trace-flow",
+            "number": 123,
+            "url": "https://github.com/acme/trace-flow/pull/123",
+            "confidence": "high",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "second": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-pr-01",
+            "vendor_message_id": "msg-vec-pr-01",
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-pr-01",
+            "source_event_id": "evt-vec-01",
+            "stable_turn_index": 11,
+            "event_at": 1748180003000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "trace-flow",
+            "number": 123,
+            "url": "https://github.com/acme/trace-flow/pull/123",
+            "confidence": "high",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "expected": {
+        "session_pk": "431ada15-7a72-8d01-8940-40864f8961c6",
+        "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+        "repo_source": "remote",
+        "collector": {
+          "first_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:claude|14:sess-vec-pr-01|13:msg-vec-pr-01",
+                "pk": "bc981aa5-5cff-8bc5-8579-616478f039f9"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "6:claude|14:sess-vec-pr-01|10:evt-vec-01|43:https://github.com/acme/trace-flow/pull/123",
+                "pk": "939093fb-8ad9-88ae-a3e2-0fb71ec261be"
+              }
+            ]
+          },
+          "second_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:claude|14:sess-vec-pr-01|13:msg-vec-pr-01",
+                "pk": "bc981aa5-5cff-8bc5-8579-616478f039f9"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "6:claude|14:sess-vec-pr-01|10:evt-vec-01|43:https://github.com/acme/trace-flow/pull/123",
+                "pk": "939093fb-8ad9-88ae-a3e2-0fb71ec261be"
+              }
+            ]
+          },
+          "same_target_identity": true,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 1
+            },
+            "committed_cursors": 2
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 1
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 1,
+              "review_unit_attributions": 1
+            },
+            "winning_positions": [6],
+            "check_reverse_order": true
+          },
+          "first_review_unit_attributions": [
+            {
+              "session_pk": "431ada15-7a72-8d01-8940-40864f8961c6",
+              "review_unit_attribution_pk": "71bf7e45-e3e8-8669-b6ba-02ee945f4b77",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-pr-01",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:123",
+              "review_url": "https://github.com/acme/trace-flow/pull/123",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 123,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "high",
+              "status": "attributed",
+              "ambiguity_reason": "",
+              "evidence_pull_request_link_pk": "939093fb-8ad9-88ae-a3e2-0fb71ec261be",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "second_review_unit_attributions": [
+            {
+              "session_pk": "431ada15-7a72-8d01-8940-40864f8961c6",
+              "review_unit_attribution_pk": "71bf7e45-e3e8-8669-b6ba-02ee945f4b77",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-pr-01",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:123",
+              "review_url": "https://github.com/acme/trace-flow/pull/123",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 123,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "high",
+              "status": "attributed",
+              "ambiguity_reason": "",
+              "evidence_pull_request_link_pk": "939093fb-8ad9-88ae-a3e2-0fb71ec261be",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "combined_review_unit_attributions": [
+            {
+              "session_pk": "431ada15-7a72-8d01-8940-40864f8961c6",
+              "review_unit_attribution_pk": "71bf7e45-e3e8-8669-b6ba-02ee945f4b77",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-pr-01",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:123",
+              "review_url": "https://github.com/acme/trace-flow/pull/123",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 123,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "high",
+              "status": "attributed",
+              "ambiguity_reason": "",
+              "evidence_pull_request_link_pk": "939093fb-8ad9-88ae-a3e2-0fb71ec261be",
+              "rule_version": "direct_link_v1"
+            }
+          ]
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": ["2025-05-25"]
+        }
+      }
+    },
+    {
+      "name": "pull_request_link_absent_id_same_url_attributed",
+      "scenario": "absent_vendor_id_position_repeat",
+      "category": "pull_request_links",
+      "description": "Pull request links without source_event_id at different stable_turn_index values keep distinct pull_request_link_pk identities while server-derived review-unit attribution deduplicates by URL with max event_at.",
+      "source": "codex",
+      "first": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-pr-02",
+            "vendor_message_id": null,
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "gpt-5-codex",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-pr-02",
+            "source_event_id": null,
+            "stable_turn_index": 2,
+            "event_at": 1748180003000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "trace-flow",
+            "number": 123,
+            "url": "https://github.com/acme/trace-flow/pull/123",
+            "confidence": "high",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "second": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-pr-02",
+            "vendor_message_id": null,
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "gpt-5-codex",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-pr-02",
+            "source_event_id": null,
+            "stable_turn_index": 5,
+            "event_at": 1748180009000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "trace-flow",
+            "number": 123,
+            "url": "https://github.com/acme/trace-flow/pull/123",
+            "confidence": "high",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "expected": {
+        "session_pk": "cfc25209-ed56-87ff-87e1-4587a447e79c",
+        "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+        "repo_source": "remote",
+        "collector": {
+          "first_identities": {
+            "messages": [
+              {
+                "fact_identity": "5:codex|14:sess-vec-pr-02|6:turn:0",
+                "pk": "363fa43e-54df-8160-ba42-bc46e6459f34"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "5:codex|14:sess-vec-pr-02|6:turn:2|43:https://github.com/acme/trace-flow/pull/123",
+                "pk": "8a2f82d4-28c0-8bb5-8320-2a477b19c767"
+              }
+            ]
+          },
+          "second_identities": {
+            "messages": [
+              {
+                "fact_identity": "5:codex|14:sess-vec-pr-02|6:turn:0",
+                "pk": "363fa43e-54df-8160-ba42-bc46e6459f34"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "5:codex|14:sess-vec-pr-02|6:turn:5|43:https://github.com/acme/trace-flow/pull/123",
+                "pk": "2d5dd956-0b5c-8c1f-823b-c0f90538fc41"
+              }
+            ]
+          },
+          "same_target_identity": false,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 2
+            },
+            "committed_cursors": 3
+          },
+          "cross_unit_conflict": false,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 1
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 2,
+              "review_unit_attributions": 1
+            },
+            "winning_positions": [2, 5],
+            "check_reverse_order": false
+          },
+          "first_review_unit_attributions": [
+            {
+              "session_pk": "cfc25209-ed56-87ff-87e1-4587a447e79c",
+              "review_unit_attribution_pk": "f9f29a8c-7dfc-851a-b397-293cf546c04d",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-pr-02",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:123",
+              "review_url": "https://github.com/acme/trace-flow/pull/123",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 123,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "high",
+              "status": "attributed",
+              "ambiguity_reason": "",
+              "evidence_pull_request_link_pk": "8a2f82d4-28c0-8bb5-8320-2a477b19c767",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "second_review_unit_attributions": [
+            {
+              "session_pk": "cfc25209-ed56-87ff-87e1-4587a447e79c",
+              "review_unit_attribution_pk": "e3d6699f-ca8b-80ee-96f6-ecdc553f5023",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-pr-02",
+              "decided_at": 1748180009000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:123",
+              "review_url": "https://github.com/acme/trace-flow/pull/123",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 123,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "high",
+              "status": "attributed",
+              "ambiguity_reason": "",
+              "evidence_pull_request_link_pk": "2d5dd956-0b5c-8c1f-823b-c0f90538fc41",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "combined_review_unit_attributions": [
+            {
+              "session_pk": "cfc25209-ed56-87ff-87e1-4587a447e79c",
+              "review_unit_attribution_pk": "1918203b-4ee6-8bd7-9f18-77fd17663fb3",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-pr-02",
+              "decided_at": 1748180009000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:123",
+              "review_url": "https://github.com/acme/trace-flow/pull/123",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 123,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "high",
+              "status": "attributed",
+              "ambiguity_reason": "",
+              "evidence_pull_request_link_pk": "8a2f82d4-28c0-8bb5-8320-2a477b19c767",
+              "rule_version": "direct_link_v1"
+            }
+          ]
+        },
+        "consumer": {
+          "same_target_row_identity": false,
+          "same_revision_outcome": "accept",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": ["2025-05-25"]
+        }
+      }
+    },
+    {
+      "name": "pull_request_link_present_id_content_correction",
+      "scenario": "correction_changed_content",
+      "category": "pull_request_links",
+      "description": "Pull request link correction with present source_event_id and changed confidence conflicts within one envelope/revision, resends across revisions with stable pull_request_link_pk, and keeps review_unit_attribution_pk idempotent.",
+      "source": "claude",
+      "first": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-pr-03",
+            "vendor_message_id": "msg-vec-pr-03",
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-pr-03",
+            "source_event_id": "evt-vec-03",
+            "stable_turn_index": 6,
+            "event_at": 1748180003000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "trace-flow",
+            "number": 123,
+            "url": "https://github.com/acme/trace-flow/pull/123",
+            "confidence": "medium",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "second": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-pr-03",
+            "vendor_message_id": "msg-vec-pr-03",
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-pr-03",
+            "source_event_id": "evt-vec-03",
+            "stable_turn_index": 6,
+            "event_at": 1748180003000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "trace-flow",
+            "number": 123,
+            "url": "https://github.com/acme/trace-flow/pull/123",
+            "confidence": "high",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "expected": {
+        "session_pk": "a2d9fa77-f3b4-8972-bc6f-0a0c7f8323ae",
+        "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+        "repo_source": "remote",
+        "collector": {
+          "first_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:claude|14:sess-vec-pr-03|13:msg-vec-pr-03",
+                "pk": "6221ebdd-0970-839a-87ba-3defbfdf5395"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "6:claude|14:sess-vec-pr-03|10:evt-vec-03|43:https://github.com/acme/trace-flow/pull/123",
+                "pk": "84048761-e501-8331-b866-b228e8931d49"
+              }
+            ]
+          },
+          "second_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:claude|14:sess-vec-pr-03|13:msg-vec-pr-03",
+                "pk": "6221ebdd-0970-839a-87ba-3defbfdf5395"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "6:claude|14:sess-vec-pr-03|10:evt-vec-03|43:https://github.com/acme/trace-flow/pull/123",
+                "pk": "84048761-e501-8331-b866-b228e8931d49"
+              }
+            ]
+          },
+          "same_target_identity": true,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 1
+            },
+            "committed_cursors": 2
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 1
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "conflict",
+            "conflict_category": "pull_request_links",
+            "vendor_session_ids": ["sess-vec-pr-03"],
+            "conflict_pks": ["84048761-e501-8331-b866-b228e8931d49"]
+          },
+          "first_review_unit_attributions": [
+            {
+              "session_pk": "a2d9fa77-f3b4-8972-bc6f-0a0c7f8323ae",
+              "review_unit_attribution_pk": "daf6cb77-42fd-8d80-b352-303a00e7c6c3",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-pr-03",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:123",
+              "review_url": "https://github.com/acme/trace-flow/pull/123",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 123,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "high",
+              "status": "attributed",
+              "ambiguity_reason": "",
+              "evidence_pull_request_link_pk": "84048761-e501-8331-b866-b228e8931d49",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "second_review_unit_attributions": [
+            {
+              "session_pk": "a2d9fa77-f3b4-8972-bc6f-0a0c7f8323ae",
+              "review_unit_attribution_pk": "daf6cb77-42fd-8d80-b352-303a00e7c6c3",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-pr-03",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:123",
+              "review_url": "https://github.com/acme/trace-flow/pull/123",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 123,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "high",
+              "status": "attributed",
+              "ambiguity_reason": "",
+              "evidence_pull_request_link_pk": "84048761-e501-8331-b866-b228e8931d49",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": ["2025-05-25"]
+        }
+      }
+    },
+    {
+      "name": "review_unit_attribution_ambiguous_multiple_links",
+      "scenario": "server_review_unit_attribution",
+      "category": "review_unit_attributions",
+      "description": "Two distinct same-repo pull request links in one session keep distinct pull_request_link_pks and derive an ambiguous server-side review_unit_attribution with multiple_review_units when combined.",
+      "source": "codex",
+      "first": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-rua-01",
+            "vendor_message_id": null,
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "gpt-5-codex",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-rua-01",
+            "source_event_id": null,
+            "stable_turn_index": 2,
+            "event_at": 1748180003000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "trace-flow",
+            "number": 201,
+            "url": "https://github.com/acme/trace-flow/pull/201",
+            "confidence": "high",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "second": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-rua-01",
+            "vendor_message_id": null,
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "gpt-5-codex",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-rua-01",
+            "source_event_id": null,
+            "stable_turn_index": 4,
+            "event_at": 1748180010000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "trace-flow",
+            "number": 202,
+            "url": "https://github.com/acme/trace-flow/pull/202",
+            "confidence": "high",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "expected": {
+        "session_pk": "5e9d984c-4f0a-855c-84e6-239ed761c7d6",
+        "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+        "repo_source": "remote",
+        "collector": {
+          "first_identities": {
+            "messages": [
+              {
+                "fact_identity": "5:codex|15:sess-vec-rua-01|6:turn:0",
+                "pk": "9f8e031c-13a7-804f-8acd-1ec368268c2a"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "5:codex|15:sess-vec-rua-01|6:turn:2|43:https://github.com/acme/trace-flow/pull/201",
+                "pk": "68064a19-584b-86d2-af10-1d0448b41a2a"
+              }
+            ]
+          },
+          "second_identities": {
+            "messages": [
+              {
+                "fact_identity": "5:codex|15:sess-vec-rua-01|6:turn:0",
+                "pk": "9f8e031c-13a7-804f-8acd-1ec368268c2a"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "5:codex|15:sess-vec-rua-01|6:turn:4|43:https://github.com/acme/trace-flow/pull/202",
+                "pk": "8f0c5311-56d8-87a0-bedc-26f11e4c1e6d"
+              }
+            ]
+          },
+          "same_target_identity": null,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 2
+            },
+            "committed_cursors": 3
+          },
+          "cross_unit_conflict": false,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 1
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 2,
+              "review_unit_attributions": 1
+            },
+            "check_reverse_order": false
+          },
+          "first_review_unit_attributions": [
+            {
+              "session_pk": "5e9d984c-4f0a-855c-84e6-239ed761c7d6",
+              "review_unit_attribution_pk": "9da5f3f1-f526-8556-b46b-015d0600f581",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-rua-01",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:201",
+              "review_url": "https://github.com/acme/trace-flow/pull/201",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 201,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "high",
+              "status": "attributed",
+              "ambiguity_reason": "",
+              "evidence_pull_request_link_pk": "68064a19-584b-86d2-af10-1d0448b41a2a",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "second_review_unit_attributions": [
+            {
+              "session_pk": "5e9d984c-4f0a-855c-84e6-239ed761c7d6",
+              "review_unit_attribution_pk": "0d5083ec-277c-8d6b-a526-b5642dbb0993",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-rua-01",
+              "decided_at": 1748180010000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:202",
+              "review_url": "https://github.com/acme/trace-flow/pull/202",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 202,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "high",
+              "status": "attributed",
+              "ambiguity_reason": "",
+              "evidence_pull_request_link_pk": "8f0c5311-56d8-87a0-bedc-26f11e4c1e6d",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "combined_review_unit_attributions": [
+            {
+              "session_pk": "5e9d984c-4f0a-855c-84e6-239ed761c7d6",
+              "review_unit_attribution_pk": "49389e2e-fffa-8d39-bf8b-4a663e3f3ee7",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-rua-01",
+              "decided_at": 1748180010000,
+              "review_unit_key": "",
+              "review_url": "",
+              "review_host": "",
+              "review_owner": "",
+              "review_repo": "",
+              "review_number": 0,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "low",
+              "status": "ambiguous",
+              "ambiguity_reason": "multiple_review_units",
+              "evidence_pull_request_link_pk": "",
+              "rule_version": "direct_link_v1"
+            }
+          ]
+        },
+        "consumer": {
+          "same_target_row_identity": false,
+          "same_revision_outcome": "accept",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": ["2025-05-25"]
+        }
+      }
+    },
+    {
+      "name": "review_unit_attribution_rejected_repo_mismatch_and_branch_change",
+      "scenario": "server_review_unit_attribution",
+      "category": "review_unit_attributions",
+      "description": "A pull request link whose repo differs from the session git remote is rejected with repo_mismatch at the server boundary; changing git_branch in revision 2 mints a new review_unit_attribution_pk.",
+      "source": "cursor",
+      "first": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-rua-02",
+            "vendor_message_id": "bubble-vec-01",
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/original",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-rua-02",
+            "source_event_id": "evt-vec-rua-02",
+            "stable_turn_index": 3,
+            "event_at": 1748180003000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "other-repo",
+            "number": 77,
+            "url": "https://github.com/acme/other-repo/pull/77",
+            "confidence": "high",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "second": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-rua-02",
+            "vendor_message_id": "bubble-vec-01",
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "github.com/acme/trace-flow",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/renamed",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-rua-02",
+            "source_event_id": "evt-vec-rua-02",
+            "stable_turn_index": 3,
+            "event_at": 1748180003000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "other-repo",
+            "number": 77,
+            "url": "https://github.com/acme/other-repo/pull/77",
+            "confidence": "high",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "expected": {
+        "session_pk": "757432d5-c70e-8980-ab21-edc34b2f0141",
+        "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+        "repo_source": "remote",
+        "collector": {
+          "first_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:cursor|15:sess-vec-rua-02|13:bubble-vec-01",
+                "pk": "b1f24c90-0b9c-8beb-8b9e-b267dc9b9d7c"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "6:cursor|15:sess-vec-rua-02|14:evt-vec-rua-02|42:https://github.com/acme/other-repo/pull/77",
+                "pk": "25128a98-1aa1-88fe-968f-b58d7bfdc2ac"
+              }
+            ]
+          },
+          "second_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:cursor|15:sess-vec-rua-02|13:bubble-vec-01",
+                "pk": "b1f24c90-0b9c-8beb-8b9e-b267dc9b9d7c"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "6:cursor|15:sess-vec-rua-02|14:evt-vec-rua-02|42:https://github.com/acme/other-repo/pull/77",
+                "pk": "25128a98-1aa1-88fe-968f-b58d7bfdc2ac"
+              }
+            ]
+          },
+          "same_target_identity": null,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 1
+            },
+            "committed_cursors": 2
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 1,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "conflict",
+            "conflict_category": "messages",
+            "vendor_session_ids": ["sess-vec-rua-02"],
+            "conflict_pks": ["b1f24c90-0b9c-8beb-8b9e-b267dc9b9d7c"]
+          },
+          "first_review_unit_attributions": [
+            {
+              "session_pk": "757432d5-c70e-8980-ab21-edc34b2f0141",
+              "review_unit_attribution_pk": "affe53dc-5bb7-8f2f-ab26-b46bdcd38ae7",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-rua-02",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/other-repo:pull_request:77",
+              "review_url": "https://github.com/acme/other-repo/pull/77",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "other-repo",
+              "review_number": 77,
+              "git_branch": "feat/original",
+              "attribution_method": "direct_link",
+              "confidence": "low",
+              "status": "rejected",
+              "ambiguity_reason": "repo_mismatch",
+              "evidence_pull_request_link_pk": "25128a98-1aa1-88fe-968f-b58d7bfdc2ac",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "second_review_unit_attributions": [
+            {
+              "session_pk": "757432d5-c70e-8980-ab21-edc34b2f0141",
+              "review_unit_attribution_pk": "898992c5-3d2d-89dd-9aae-3a177cfcec47",
+              "repo_fingerprint": "72da7568-99e5-8ebc-9a5b-3317693db2cd",
+              "repo_source": "remote",
+              "vendor_session_id": "sess-vec-rua-02",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/other-repo:pull_request:77",
+              "review_url": "https://github.com/acme/other-repo/pull/77",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "other-repo",
+              "review_number": 77,
+              "git_branch": "feat/renamed",
+              "attribution_method": "direct_link",
+              "confidence": "low",
+              "status": "rejected",
+              "ambiguity_reason": "repo_mismatch",
+              "evidence_pull_request_link_pk": "25128a98-1aa1-88fe-968f-b58d7bfdc2ac",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": false,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": ["2025-05-25"]
+        }
+      }
+    },
+    {
+      "name": "review_unit_attribution_rejected_missing_remote",
+      "scenario": "server_review_unit_attribution",
+      "category": "review_unit_attributions",
+      "description": "A session without a resolved git remote uses repo_source=path and rejects hosted review-unit attribution with missing_remote at the server boundary while still collapsing repeated pull_request_link positions.",
+      "source": "cursor",
+      "first": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-rua-03",
+            "vendor_message_id": "bubble-vec-02",
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-rua-03",
+            "source_event_id": "evt-vec-rua-03",
+            "stable_turn_index": 1,
+            "event_at": 1748180003000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "trace-flow",
+            "number": 88,
+            "url": "https://github.com/acme/trace-flow/pull/88",
+            "confidence": "high",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "second": {
+        "messages": [
+          {
+            "vendor_session_id": "sess-vec-rua-03",
+            "vendor_message_id": "bubble-vec-02",
+            "turn_index": 0,
+            "role": "assistant",
+            "event_at": 1748180000000,
+            "model": "claude-opus-4-7",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_read_tokens": 8000,
+            "cache_creation_tokens": 512,
+            "cache_creation_5m_tokens": 384,
+            "cache_creation_1h_tokens": 128,
+            "reasoning_tokens": 64,
+            "token_coverage": "full",
+            "cache_coverage": "full",
+            "agent_depth": 0,
+            "is_subagent_spawn": false,
+            "is_sidechain": false,
+            "agent_id": "",
+            "normalized_git_remote": "",
+            "repo_path_fallback": "trace-flow",
+            "git_branch": "feat/identity-contract",
+            "git_head_sha": "9fceb02d",
+            "vendor_started_at": 1748179000000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "tool_events": [],
+        "file_events": [],
+        "capability_snapshots": [],
+        "pull_request_links": [
+          {
+            "vendor_session_id": "sess-vec-rua-03",
+            "source_event_id": "evt-vec-rua-03",
+            "stable_turn_index": 4,
+            "event_at": 1748180003000,
+            "host": "github.com",
+            "owner": "acme",
+            "repo": "trace-flow",
+            "number": 88,
+            "url": "https://github.com/acme/trace-flow/pull/88",
+            "confidence": "high",
+            "evidence": "assistant_text",
+            "dropped_sensitive": 0
+          }
+        ]
+      },
+      "expected": {
+        "session_pk": "25698ef0-8448-8fc7-a54c-88f8cf9c7269",
+        "repo_fingerprint": "38781bda-33bd-833d-89e7-759d6d067ce7",
+        "repo_source": "path",
+        "collector": {
+          "first_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:cursor|15:sess-vec-rua-03|13:bubble-vec-02",
+                "pk": "e91d0cbf-9456-8a32-aa3d-d01afbc98d03"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "6:cursor|15:sess-vec-rua-03|14:evt-vec-rua-03|42:https://github.com/acme/trace-flow/pull/88",
+                "pk": "26f7ccd5-56bf-8585-9ba7-af3edb8e3b23"
+              }
+            ]
+          },
+          "second_identities": {
+            "messages": [
+              {
+                "fact_identity": "6:cursor|15:sess-vec-rua-03|13:bubble-vec-02",
+                "pk": "e91d0cbf-9456-8a32-aa3d-d01afbc98d03"
+              }
+            ],
+            "tool_events": [],
+            "file_events": [],
+            "capability_snapshots": [],
+            "pull_request_links": [
+              {
+                "fact_identity": "6:cursor|15:sess-vec-rua-03|14:evt-vec-rua-03|42:https://github.com/acme/trace-flow/pull/88",
+                "pk": "26f7ccd5-56bf-8585-9ba7-af3edb8e3b23"
+              }
+            ]
+          },
+          "same_target_identity": null,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 1
+            },
+            "committed_cursors": 2
+          },
+          "cross_unit_conflict": true,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 0,
+            "capability_snapshots": 0,
+            "pull_request_links": 1
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 1,
+              "tool_events": 0,
+              "file_events": 0,
+              "capability_snapshots": 0,
+              "pull_request_links": 1,
+              "review_unit_attributions": 1
+            },
+            "check_reverse_order": true
+          },
+          "first_review_unit_attributions": [
+            {
+              "session_pk": "25698ef0-8448-8fc7-a54c-88f8cf9c7269",
+              "review_unit_attribution_pk": "5db65ab7-f556-8064-b1c7-0958df243574",
+              "repo_fingerprint": "38781bda-33bd-833d-89e7-759d6d067ce7",
+              "repo_source": "path",
+              "vendor_session_id": "sess-vec-rua-03",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:88",
+              "review_url": "https://github.com/acme/trace-flow/pull/88",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 88,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "low",
+              "status": "rejected",
+              "ambiguity_reason": "missing_remote",
+              "evidence_pull_request_link_pk": "26f7ccd5-56bf-8585-9ba7-af3edb8e3b23",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "second_review_unit_attributions": [
+            {
+              "session_pk": "25698ef0-8448-8fc7-a54c-88f8cf9c7269",
+              "review_unit_attribution_pk": "5db65ab7-f556-8064-b1c7-0958df243574",
+              "repo_fingerprint": "38781bda-33bd-833d-89e7-759d6d067ce7",
+              "repo_source": "path",
+              "vendor_session_id": "sess-vec-rua-03",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:88",
+              "review_url": "https://github.com/acme/trace-flow/pull/88",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 88,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "low",
+              "status": "rejected",
+              "ambiguity_reason": "missing_remote",
+              "evidence_pull_request_link_pk": "26f7ccd5-56bf-8585-9ba7-af3edb8e3b23",
+              "rule_version": "direct_link_v1"
+            }
+          ],
+          "combined_review_unit_attributions": [
+            {
+              "session_pk": "25698ef0-8448-8fc7-a54c-88f8cf9c7269",
+              "review_unit_attribution_pk": "5db65ab7-f556-8064-b1c7-0958df243574",
+              "repo_fingerprint": "38781bda-33bd-833d-89e7-759d6d067ce7",
+              "repo_source": "path",
+              "vendor_session_id": "sess-vec-rua-03",
+              "decided_at": 1748180003000,
+              "review_unit_key": "hosted:github.com/acme/trace-flow:pull_request:88",
+              "review_url": "https://github.com/acme/trace-flow/pull/88",
+              "review_host": "github.com",
+              "review_owner": "acme",
+              "review_repo": "trace-flow",
+              "review_number": 88,
+              "git_branch": "feat/identity-contract",
+              "attribution_method": "direct_link",
+              "confidence": "low",
+              "status": "rejected",
+              "ambiguity_reason": "missing_remote",
+              "evidence_pull_request_link_pk": "26f7ccd5-56bf-8585-9ba7-af3edb8e3b23",
+              "rule_version": "direct_link_v1"
+            }
+          ]
+        },
+        "consumer": {
+          "same_target_row_identity": true,
+          "same_revision_outcome": "conflict",
+          "distinct_content_hash": false,
+          "review_unit_partition_days": ["2025-05-25"]
+        }
+      }
+    }
+  ]
+}
