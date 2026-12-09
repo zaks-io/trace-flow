@@ -149,7 +149,7 @@ views 'Cloudflare limits' {
     group 'Outside Cloudflare' {
       include
         traceflow.convex with {
-          summary 'Writes every KV record through the Cloudflare API, one call per key. The API allows 1,200 calls per 5 minutes per user, across all of that user\'s tokens, or per account-owned token. Admin analytics queries spend the quota of whichever token they use. Over it, every call on that quota fails for 5 minutes, revocation writes included'
+          summary 'Batches pricing changes and paginated admin reconciliation through the KV bulk API. Individual credential and subscription updates retry throttling and transient failures past the 5-minute lockout. The API allows 1,200 calls per 5 minutes per user, across all of that user\'s tokens, or per account-owned token. Admin analytics queries spend the quota of whichever token they use. Over it, every call on that quota fails for 5 minutes, revocation writes included'
           color red
         }
       include

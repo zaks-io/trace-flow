@@ -1,16 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, internal } from '../_generated/api';
 import { initConvexTest } from './convexTest.setup';
+import { KV_BATCH_SIZE } from '../integrations/cloudflareApi';
 
 beforeEach(() => {
   vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'test-account');
   vi.stubEnv('CLOUDFLARE_API_TOKEN', 'test-token');
   vi.stubEnv('CLOUDFLARE_KV_NAMESPACE_ID', 'subscription-namespace');
   vi.stubEnv('CLOUDFLARE_COLLECTOR_CREDS_NAMESPACE_ID', 'collector-namespace');
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('')));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'GET') return new Response('');
+      return Response.json({
+        success: true,
+        result: { successful_key_count: JSON.parse(String(init?.body)).length },
+      });
+    }),
+  );
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -48,28 +59,37 @@ describe('Cloudflare live KV sync', () => {
         orgId,
         expiresAt: Date.now() + 60_000,
       });
-      for (const status of ['active', 'revoked'] as const) {
+      for (let i = 0; i <= KV_BATCH_SIZE; i++) {
         await ctx.db.insert('collectorCredentials', {
           orgId,
           userId,
-          hashedSecret: `${status}-hash`,
+          hashedSecret: `active-hash-${i}`,
           collectorId: 'collector',
-          status,
+          status: 'active',
         });
       }
+      await ctx.db.insert('collectorCredentials', {
+        orgId,
+        userId,
+        hashedSecret: 'revoked-hash',
+        collectorId: 'collector',
+        status: 'revoked',
+      });
       return orgId;
     });
 
     await expect(
       t.withIdentity({ tokenIdentifier }).action(api.integrations.cloudflare.syncAll, {}),
-    ).resolves.toEqual({ subSynced: 1, collectorCredSynced: 1 });
+    ).resolves.toEqual({ subSynced: 1, collectorCredSynced: KV_BATCH_SIZE + 1 });
 
     const calls = vi.mocked(fetch).mock.calls;
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(3);
     const subscription = calls.find(([url]) => String(url).includes('subscription-namespace'))!;
-    expect(decodeURIComponent(String(subscription[0]))).toContain(`/values/sub:${orgId}`);
+    expect(String(subscription[0])).toMatch(/\/bulk$/);
     expect(subscription[1]?.method).toBe('PUT');
-    expect(JSON.parse(subscription[1]?.body as string)).toEqual({
+    const [sub] = JSON.parse(String(subscription[1]?.body));
+    expect(sub.key).toBe(`sub:${orgId}`);
+    expect(JSON.parse(sub.value)).toEqual({
       tier: 'pro',
       status: 'active',
       monthlyUnits: 50_000,
@@ -80,16 +100,113 @@ describe('Cloudflare live KV sync', () => {
       overageCapCents: 500,
       cancelAtPeriodEnd: true,
     });
-    const collector = calls.find(([url]) => String(url).includes('collector-namespace'))!;
-    expect(decodeURIComponent(String(collector[0]))).toContain('/values/collector:active-hash');
-    expect(collector[1]?.method).toBe('PUT');
-    expect(JSON.parse(collector[1]?.body as string)).toMatchObject({
+    const collectorBatches = calls
+      .filter(([url]) => String(url).includes('collector-namespace'))
+      .map(([url, init]) => {
+        expect(String(url)).toMatch(/\/bulk$/);
+        expect(init?.method).toBe('PUT');
+        return JSON.parse(String(init?.body)) as { key: string; value: string }[];
+      });
+    expect(collectorBatches.map((batch) => batch.length)).toEqual([KV_BATCH_SIZE, 1]);
+    const collectors = collectorBatches.flat();
+    expect(new Set(collectors.map(({ key }) => key))).toEqual(
+      new Set(Array.from({ length: KV_BATCH_SIZE + 1 }, (_, i) => `collector:active-hash-${i}`)),
+    );
+    expect(JSON.parse(collectors[0]!.value)).toMatchObject({
       orgId,
       collectorId: 'collector',
       status: 'active',
       createdAt: expect.any(Number),
       userId: expect.any(String),
     });
+  });
+
+  it('clears a Collector Credential revoked while a bulk write is in flight', async () => {
+    vi.useFakeTimers();
+    const t = initConvexTest();
+    const tokenIdentifier = 'racing-admin';
+    const hashedSecret = 'racing-credential-hash';
+    const credentialId = await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', {
+        tokenIdentifier,
+        email: 'admin@example.test',
+        enabled: true,
+        isAdmin: true,
+      });
+      const orgId = await ctx.db.insert('organizations', { name: 'Org', ownerId: userId });
+      await ctx.db.patch(userId, { orgId });
+      return ctx.db.insert('collectorCredentials', {
+        orgId,
+        userId,
+        hashedSecret,
+        collectorId: 'collector',
+        status: 'active',
+      });
+    });
+
+    const kv = new Set<string>();
+    const mock = vi.mocked(fetch);
+    mock.mockImplementationOnce(async (input, init) => {
+      expect(String(input)).toMatch(/\/bulk$/);
+      await t.run((ctx) => ctx.db.patch(credentialId, { status: 'revoked' }));
+      for (const { key } of JSON.parse(String(init?.body))) kv.add(key);
+      return Response.json({ success: true, result: { successful_key_count: 1 } });
+    });
+    mock.mockImplementationOnce(async (input, init) => {
+      expect(String(input)).toMatch(/\/bulk\/delete$/);
+      expect(init?.method).toBe('POST');
+      for (const key of JSON.parse(String(init?.body))) kv.delete(key);
+      return Response.json({ success: true, result: { successful_key_count: 1 } });
+    });
+
+    await t.withIdentity({ tokenIdentifier }).action(api.integrations.cloudflare.syncAll, {});
+    expect(kv.has(`collector:${hashedSecret}`)).toBe(true);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(kv.has(`collector:${hashedSecret}`)).toBe(false);
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+
+  it('restores a suspension that races with a bulk subscription write', async () => {
+    vi.useFakeTimers();
+    const t = initConvexTest();
+    const tokenIdentifier = 'subscription-admin';
+    const subId = await t.run(async (ctx) => {
+      const ownerId = await ctx.db.insert('users', {
+        tokenIdentifier,
+        email: 'admin@example.test',
+        enabled: true,
+        isAdmin: true,
+      });
+      const orgId = await ctx.db.insert('organizations', { name: 'Org', ownerId });
+      return ctx.db.insert('subscriptions', {
+        orgId,
+        tier: 'pro',
+        status: 'active',
+        monthlyUnits: 50_000,
+        addonUnits: 0,
+        currentPeriodStart: 100,
+        currentPeriodEnd: 200,
+        currentPeriodOverageSpentCents: 0,
+        addonPurchaseCount: 0,
+      });
+    });
+
+    const mock = vi.mocked(fetch);
+    mock.mockImplementationOnce(async (input, init) => {
+      expect(String(input)).toMatch(/\/bulk$/);
+      expect(JSON.parse(JSON.parse(String(init?.body))[0].value).status).toBe('active');
+      await t.run((ctx) => ctx.db.patch(subId, { status: 'suspended' }));
+      return Response.json({ success: true, result: { successful_key_count: 1 } });
+    });
+    mock.mockImplementationOnce(async (input, init) => {
+      expect(decodeURIComponent(String(input))).toContain('/values/sub:');
+      expect(JSON.parse(String(init?.body)).status).toBe('suspended');
+      return new Response(null);
+    });
+
+    await t.withIdentity({ tokenIdentifier }).action(api.integrations.cloudflare.syncAll, {});
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(mock).toHaveBeenCalledTimes(2);
   });
 
   it('checks the subscription key for admin activation and reports missing records', async () => {

@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OPENROUTER_PRICING_TTL_SECONDS } from '@trace-flow/pricing';
-import { internal } from '../_generated/api';
+import { OPENROUTER_MODELS_URL, OPENROUTER_PRICING_TTL_SECONDS } from '@trace-flow/pricing';
+import { api, internal } from '../_generated/api';
+import { KV_BATCH_SIZE } from '../integrations/cloudflareApi';
 import { initConvexTest } from './convexTest.setup';
 
 const key = { provider: 'openrouter', model: 'example/model' };
@@ -19,6 +20,7 @@ beforeEach(() => {
   vi.stubEnv('CLOUDFLARE_PRICING_KV_NAMESPACE_ID', 'test-namespace');
   vi.stubEnv('CLOUDFLARE_API_BASE_URL', 'https://cloudflare.test');
   vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -46,11 +48,8 @@ describe('pricing KV synchronization', () => {
       else fetchMock.mockResolvedValueOnce(new Response('', { status: failure }));
       vi.stubGlobal('fetch', fetchMock);
 
-      const action = t.action(internal.billing.pricingSync.syncToKV, key);
-      const completed = expect(action).resolves.toBeNull();
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
-      await vi.runAllTimersAsync();
-      await completed;
+      await expect(t.action(internal.billing.pricingSync.syncToKV, key)).resolves.toBeNull();
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
       expect(fetchMock).toHaveBeenCalledTimes(2);
       const [url, request] = fetchMock.mock.calls[1]!;
       expect(decodeURIComponent(new URL(String(url)).pathname)).toContain(
@@ -73,12 +72,10 @@ describe('pricing KV synchronization', () => {
     const t = await setup();
     const fetchMock = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
     vi.stubGlobal('fetch', fetchMock);
-    const action = t.action(internal.billing.pricingSync.syncToKV, key);
-    const failed = expect(action).rejects.toThrow('Cloudflare pricing KV request did not complete');
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    await vi.runAllTimersAsync();
-    await failed;
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    await t.action(internal.billing.pricingSync.syncToKV, key);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('"retryExhausted":true'));
   });
 
   it.each([400, 401, 403])('does not retry a permanent HTTP %s rejection', async (status) => {
@@ -114,12 +111,8 @@ describe('pricing KV synchronization', () => {
       throw new TypeError('fetch failed');
     });
     vi.stubGlobal('fetch', fetchMock);
-    const completed = expect(
-      t.action(internal.billing.pricingSync.syncToKV, key),
-    ).resolves.toBeNull();
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    await vi.runAllTimersAsync();
-    await completed;
+    await expect(t.action(internal.billing.pricingSync.syncToKV, key)).resolves.toBeNull();
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
     const [url, request] = fetchMock.mock.calls[1]!;
     expect(JSON.parse(request.body)).toMatchObject({ promptCostPerMillion: 9, source: 'manual' });
     expect(new URL(String(url)).searchParams.has('expiration_ttl')).toBe(false);
@@ -135,17 +128,12 @@ describe('pricing KV synchronization', () => {
       throw new TypeError('fetch failed');
     });
     vi.stubGlobal('fetch', fetchMock);
-    const completed = expect(
-      t.action(internal.billing.pricingSync.syncToKV, key),
-    ).resolves.toBeNull();
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    await vi.runAllTimersAsync();
-    await completed;
+    await expect(t.action(internal.billing.pricingSync.syncToKV, key)).resolves.toBeNull();
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('writes pricing through a real HTTP endpoint after a transient failure', async () => {
-    vi.useRealTimers();
     const t = await setup();
     const writes: unknown[] = [];
     const server = createServer((request, response) => {
@@ -163,6 +151,7 @@ describe('pricing KV synchronization', () => {
     vi.stubEnv('CLOUDFLARE_API_BASE_URL', `http://127.0.0.1:${address.port}`);
     try {
       await expect(t.action(internal.billing.pricingSync.syncToKV, key)).resolves.toBeNull();
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
       expect(writes).toHaveLength(2);
       expect(writes[1]).toMatchObject({
         promptCostPerMillion: 2,
@@ -175,5 +164,168 @@ describe('pricing KV synchronization', () => {
         server.close((error) => (error ? reject(error) : resolve())),
       );
     }
+  });
+});
+
+describe('pricing import KV batches', () => {
+  function result(count: number, unsuccessfulKeys: string[] = []) {
+    return Response.json({
+      success: true,
+      result: { successful_key_count: count, unsuccessful_keys: unsuccessfulKeys },
+    });
+  }
+
+  it.each(['OpenRouter', 'models.dev'] as const)(
+    'batches changed %s models and makes zero KV writes for unchanged rates',
+    async (source) => {
+      const t = initConvexTest();
+      const models = Array.from({ length: KV_BATCH_SIZE + 1 }, (_, i) => `model-${i}`);
+      const isOpenRouter = source === 'OpenRouter';
+      const importPrices = isOpenRouter
+        ? internal.billing.modelPricing.importFromOpenRouterInternal
+        : internal.billing.modelPricing.importFromModelsDevInternal;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === OPENROUTER_MODELS_URL) {
+          return Response.json({
+            data: models.map((model) => ({
+              id: `test/${model}`,
+              pricing: { prompt: '0.000001', completion: '0.000002' },
+            })),
+          });
+        }
+        if (String(input) === 'https://models.dev/api.json') {
+          return Response.json({
+            openai: {
+              models: Object.fromEntries(
+                models.map((model) => [model, { cost: { input: 1, output: 2, cache_read: 0.1 } }]),
+              ),
+            },
+          });
+        }
+        expect(String(input)).toMatch(/\/bulk$/);
+        expect(init?.method).toBe('PUT');
+        return result(JSON.parse(String(init?.body)).length);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(t.action(importPrices, {})).resolves.toMatchObject({ imported: models.length });
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      const writes = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+      expect(
+        writes.map(([, init]) => JSON.parse(String(init?.body)).length).sort((a, b) => a - b),
+      ).toEqual([1, KV_BATCH_SIZE]);
+      const before = await t.query(internal.billing.modelPricing.listAll, {});
+
+      fetchMock.mockClear();
+      vi.setSystemTime(Date.now() + 60_000);
+      await expect(t.action(importPrices, {})).resolves.toMatchObject({ imported: 0 });
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect(
+        fetchMock.mock.calls.filter(([url]) => String(url).startsWith('https://cloudflare.test')),
+      ).toHaveLength(0);
+      expect(await t.query(internal.billing.modelPricing.listAll, {})).toEqual(before);
+    },
+  );
+
+  it('retries a partially applied 429 and a partial bulk envelope without deleting prices', async () => {
+    const t = await setup();
+    const other = { provider: 'openai', model: 'example-other' };
+    await t.mutation(internal.billing.modelPricing.upsertInternal, {
+      ...pricing,
+      ...other,
+      source: 'models.dev',
+    });
+    const keyA = 'pricing:openrouter:example/model';
+    const keyB = 'pricing:openai:example-other';
+    const mirror = new Map([
+      [keyA, 'old A'],
+      [keyB, 'old B'],
+      ['unrelated', 'keep'],
+    ]);
+    vi.stubEnv('AXIOM_TOKEN', 'test-axiom-private-token');
+    vi.stubEnv('AXIOM_DOMAIN', 'https://axiom.test');
+    const axiomEvents: unknown[] = [];
+    let calls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith('https://axiom.test/')) {
+        axiomEvents.push(...JSON.parse(String(init?.body)));
+        return new Response(null);
+      }
+      expect(String(input)).toMatch(/\/bulk$/);
+      expect(init?.method).toBe('PUT');
+      calls++;
+      const batch = JSON.parse(String(init?.body)) as { key: string; value: string }[];
+      if (calls <= 2) {
+        const applied = batch.find(({ key }) => key === keyA)!;
+        mirror.set(applied.key, applied.value);
+        return calls === 1
+          ? new Response('test-kv-private-token', { status: 429 })
+          : result(1, [keyB]);
+      }
+      for (const entry of batch) mirror.set(entry.key, entry.value);
+      return result(batch.length);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await t.action(internal.billing.pricingSync.syncBatchToKV, { keys: [key, other] });
+    expect(mirror.get(keyB)).toBe('old B');
+    expect(mirror.get('unrelated')).toBe('keep');
+
+    await t.mutation(internal.billing.modelPricing.upsertInternal, {
+      ...pricing,
+      ...other,
+      promptCostPerMillion: 99,
+      source: 'models.dev',
+    });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(calls).toBe(3);
+    expect(JSON.parse(mirror.get(keyB)!)).toMatchObject({ promptCostPerMillion: 99 });
+    expect(mirror.get('unrelated')).toBe('keep');
+    expect(axiomEvents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          event: 'convex.cloudflare_kv_sync_retry',
+          data: expect.objectContaining({
+            httpStatus: 429,
+            attempt: 1,
+            keyKind: 'pricing',
+            cloudflareApiCalls: 1,
+          }),
+        }),
+      ]),
+    );
+    expect(JSON.stringify(axiomEvents)).not.toMatch(
+      /test-kv-private-token|test-axiom-private-token|test-token|example-other/,
+    );
+  });
+
+  it('publishes changed default rows through bulk writes', async () => {
+    const t = initConvexTest();
+    const tokenIdentifier = 'pricing-admin';
+    await t.run((ctx) =>
+      ctx.db.insert('users', {
+        tokenIdentifier,
+        email: 'admin@example.test',
+        enabled: true,
+        isAdmin: true,
+      }),
+    );
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toMatch(/\/bulk$/);
+      expect(init?.method).toBe('PUT');
+      return result(JSON.parse(String(init?.body)).length);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const admin = t.withIdentity({ tokenIdentifier });
+    const { synced } = await admin.action(api.billing.modelPricing.syncDefaults, {});
+    expect(synced).toBeGreaterThan(0);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock).toHaveBeenCalledTimes(Math.ceil(synced / KV_BATCH_SIZE));
+
+    fetchMock.mockClear();
+    await expect(admin.action(api.billing.modelPricing.syncDefaults, {})).resolves.toEqual({
+      synced: 0,
+    });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

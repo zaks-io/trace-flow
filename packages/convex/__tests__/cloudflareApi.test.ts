@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cloudflareKvValuesUrl } from '../integrations/cloudflareApi';
+import { CloudflareKvClient, cloudflareKvValuesUrl } from '../integrations/cloudflareApi';
 
 describe('cloudflareKvValuesUrl', () => {
   afterEach(() => {
@@ -19,4 +19,34 @@ describe('cloudflareKvValuesUrl', () => {
       'http://host.docker.internal:8791/accounts/local/storage/kv/namespaces/ns_456/values',
     );
   });
+});
+
+it('splits serialized bulk payloads by UTF-8 bytes', async () => {
+  const config = { accountId: 'test-account', namespaceId: 'test-ns', apiToken: 'test-token' };
+  const lengths: number[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = String(init?.body);
+      lengths.push(new TextEncoder().encode(body).byteLength);
+      return Response.json({
+        success: true,
+        result: { successful_key_count: JSON.parse(body).length },
+      });
+    }),
+  );
+  try {
+    const kv = new CloudflareKvClient();
+    await kv.bulkWrite(
+      config,
+      ['first', 'second'].map((key) => ({
+        key,
+        value: 'é'.repeat(1_100_000),
+      })),
+    );
+    expect(lengths).toHaveLength(2);
+    expect(lengths.every((length) => length <= 4 * 1024 * 1024)).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -38,9 +38,10 @@ export const pricingSourceValidator = v.union(
   v.literal('models.dev'),
 );
 
+export const pricingKeyValidator = v.object({ provider: v.string(), model: v.string() });
+
 export const pricingUpsertArgs = {
-  provider: v.string(),
-  model: v.string(),
+  ...pricingKeyValidator.fields,
   ...modelRateFields,
   serviceTiers: v.optional(serviceTiersValidator),
   source: pricingSourceValidator,

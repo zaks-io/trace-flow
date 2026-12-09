@@ -7,6 +7,7 @@ import {
   query,
   type ActionCtx,
   type MutationCtx,
+  type QueryCtx,
 } from '../_generated/server';
 import {
   convertOpenRouterModelRates,
@@ -15,12 +16,14 @@ import {
   parseModelPricing,
   type OpenRouterModel,
 } from '@trace-flow/pricing';
-import { v, type Infer } from 'convex/values';
+import { convexToJson, v, type Infer } from 'convex/values';
 import { requireAuthenticated } from '../auth/auth';
 import { requireAdmin, requireEnabledUser } from '../auth/users';
 import { internal } from '../_generated/api';
+import type { Doc } from '../_generated/dataModel';
 import { DEFAULT_PRICING } from './defaultPricing';
-import { modelPricingDoc, pricingUpsertArgs } from './pricingSchema';
+import { modelPricingDoc, pricingKeyValidator, pricingUpsertArgs } from './pricingSchema';
+import { KV_BATCH_SIZE } from '../integrations/cloudflareApi';
 
 async function requireAdminAction(ctx: ActionCtx) {
   await requireAuthenticated(ctx);
@@ -28,22 +31,28 @@ async function requireAdminAction(ctx: ActionCtx) {
   if (!isAdmin) throw new Error('Admin access required');
 }
 
-type ModelPricingWrite = Omit<Infer<typeof modelPricingDoc>, '_id' | '_creationTime' | 'updatedAt'>;
+const pricingUpsertValidator = v.object(pricingUpsertArgs);
+type ModelPricingWrite = Infer<typeof pricingUpsertValidator>;
+type PricingKey = Infer<typeof pricingKeyValidator>;
+
+function findPricing(ctx: QueryCtx, { provider, model }: PricingKey) {
+  return ctx.db
+    .query('modelPricing')
+    .withIndex('by_provider_model', (q) => q.eq('provider', provider).eq('model', model))
+    .first();
+}
 
 async function writeModelPricing(
   ctx: MutationCtx,
   args: ModelPricingWrite,
   preserveManual = false,
 ) {
-  const existing = await ctx.db
-    .query('modelPricing')
-    .withIndex('by_provider_model', (q) => q.eq('provider', args.provider).eq('model', args.model))
-    .first();
+  const existing = await findPricing(ctx, args);
 
   if (preserveManual && existing?.source === 'manual' && args.source !== 'manual')
     return { id: existing._id, written: false };
   const { provider, model, ...rates } = args;
-  const data = {
+  const data: Omit<Doc<'modelPricing'>, '_id' | '_creationTime'> = {
     provider,
     model,
     ...parseModelPricing({
@@ -54,7 +63,14 @@ async function writeModelPricing(
   };
 
   if (existing) {
-    await ctx.db.replace(existing._id, data);
+    const { _id, _creationTime, ...current } = existing;
+    if (
+      JSON.stringify(convexToJson(current)) ===
+      JSON.stringify(convexToJson({ ...data, updatedAt: current.updatedAt }))
+    ) {
+      return { id: _id, written: false };
+    }
+    await ctx.db.replace(_id, data);
     return { id: existing._id, written: true };
   }
 
@@ -87,13 +103,15 @@ export const getInternal = internalQuery({
     model: v.string(),
   },
   returns: v.union(modelPricingDoc, v.null()),
-  handler: async (ctx, args) => {
-    return ctx.db
-      .query('modelPricing')
-      .withIndex('by_provider_model', (q) =>
-        q.eq('provider', args.provider).eq('model', args.model),
-      )
-      .first();
+  handler: (ctx, args) => findPricing(ctx, args),
+});
+
+export const getBatchInternal = internalQuery({
+  args: { keys: v.array(pricingKeyValidator) },
+  returns: v.array(modelPricingDoc),
+  handler: async (ctx, { keys }) => {
+    const rows = await Promise.all(keys.map((key) => findPricing(ctx, key)));
+    return rows.filter((row) => row !== null);
   },
 });
 
@@ -103,11 +121,13 @@ export const upsert = mutation({
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
 
-    const { id } = await writeModelPricing(ctx, args);
-    await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncToKV, {
-      provider: args.provider,
-      model: args.model,
-    });
+    const { id, written } = await writeModelPricing(ctx, args);
+    if (written) {
+      await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncToKV, {
+        provider: args.provider,
+        model: args.model,
+      });
+    }
     return id;
   },
 });
@@ -118,6 +138,25 @@ export const upsertInternal = internalMutation({
   handler: async (ctx, args) => {
     const { id, written } = await writeModelPricing(ctx, args, true);
     return written ? id : null;
+  },
+});
+
+export const upsertBatchInternal = internalMutation({
+  args: { prices: v.array(pricingUpsertValidator) },
+  returns: v.number(),
+  handler: async (ctx, { prices }) => {
+    const results = await Promise.all(prices.map((price) => writeModelPricing(ctx, price, true)));
+    const changed = prices.flatMap(({ provider, model }, index) =>
+      results[index]?.written ? [{ provider, model }] : [],
+    );
+
+    // Schedule writes in the same transaction so unchanged imports cannot strand a committed price.
+    for (let i = 0; i < changed.length; i += KV_BATCH_SIZE) {
+      await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncBatchToKV, {
+        keys: changed.slice(i, i + KV_BATCH_SIZE),
+      });
+    }
+    return changed.length;
   },
 });
 
@@ -145,21 +184,42 @@ export const remove = mutation({
 export const syncAllToKV = action({
   args: {},
   returns: v.object({ synced: v.number() }),
-  handler: async (ctx) => {
+  handler: async (ctx): Promise<{ synced: number }> => {
     await requireAdminAction(ctx);
 
-    const allPricing = await ctx.runQuery(internal.billing.modelPricing.listAll);
+    let cursor: string | null = null;
     let synced = 0;
-
-    for (const pricing of allPricing) {
-      await ctx.runAction(internal.billing.pricingSync.syncToKV, {
-        provider: pricing.provider,
-        model: pricing.model,
-      });
-      synced++;
+    while (true) {
+      const page: { keys: PricingKey[]; continueCursor: string; isDone: boolean } =
+        await ctx.runQuery(internal.billing.modelPricing.getKeyPage, { cursor });
+      if (page.keys.length) {
+        await ctx.runAction(internal.billing.pricingSync.syncBatchToKV, { keys: page.keys });
+        synced += page.keys.length;
+      }
+      if (page.isDone) break;
+      cursor = page.continueCursor;
     }
 
     return { synced };
+  },
+});
+
+export const getKeyPage = internalQuery({
+  args: { cursor: v.union(v.string(), v.null()) },
+  returns: v.object({
+    keys: v.array(pricingKeyValidator),
+    continueCursor: v.string(),
+    isDone: v.boolean(),
+  }),
+  handler: async (ctx, { cursor }) => {
+    const { page, continueCursor, isDone } = await ctx.db
+      .query('modelPricing')
+      .paginate({ cursor, numItems: KV_BATCH_SIZE });
+    return {
+      keys: page.map(({ provider, model }) => ({ provider, model })),
+      continueCursor,
+      isDone,
+    };
   },
 });
 
@@ -183,31 +243,20 @@ export async function fetchOpenRouterModels() {
   return data.data;
 }
 
-async function importOpenRouterModel(ctx: ActionCtx, model: string, orModel: OpenRouterModel) {
-  return ctx.runMutation(internal.billing.modelPricing.upsertInternal, {
-    provider: 'openrouter',
-    model,
-    ...convertOpenRouterModelRates(orModel),
-    source: 'openrouter',
-  });
-}
-
 export const importFromOpenRouterInternal = internalAction({
   args: {},
   returns: v.object({ imported: v.number() }),
   handler: async (ctx) => {
-    const catalog = await fetchOpenRouterModels();
-    const index = indexOpenRouterModels(catalog);
-    let imported = 0;
-
-    for (const [model, resolved] of index) {
-      if (!(await importOpenRouterModel(ctx, model, resolved))) continue;
-      await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncToKV, {
-        provider: 'openrouter',
-        model,
-      });
-      imported++;
-    }
+    const index = indexOpenRouterModels(await fetchOpenRouterModels());
+    const prices = Array.from(index, ([model, resolved]): ModelPricingWrite => ({
+      provider: 'openrouter',
+      model,
+      ...convertOpenRouterModelRates(resolved),
+      source: 'openrouter',
+    }));
+    const imported = await ctx.runMutation(internal.billing.modelPricing.upsertBatchInternal, {
+      prices,
+    });
     return { imported };
   },
 });
@@ -227,29 +276,19 @@ export const syncDefaults = action({
   handler: async (ctx) => {
     await requireAdminAction(ctx);
 
-    let synced = 0;
-    for (const pricing of DEFAULT_PRICING) {
-      const written = await ctx.runMutation(internal.billing.modelPricing.upsertInternal, {
-        provider: pricing.provider,
-        model: pricing.model,
-        promptCostPerMillion: pricing.promptCostPerMillion,
-        completionCostPerMillion: pricing.completionCostPerMillion,
-        cacheReadCostPerMillion: pricing.cacheReadCostPerMillion,
-        cacheWriteCostPerMillion: pricing.cacheWriteCostPerMillion,
-        cacheWrite1hCostPerMillion: pricing.cacheWrite1hCostPerMillion,
-        source: 'default',
-      });
-      if (written) synced++;
-    }
-
-    // Sync all pricing to KV (including any existing entries)
-    const allPricing = await ctx.runQuery(internal.billing.modelPricing.listAll);
-    for (const p of allPricing) {
-      await ctx.runAction(internal.billing.pricingSync.syncToKV, {
-        provider: p.provider,
-        model: p.model,
-      });
-    }
+    const prices = DEFAULT_PRICING.map((price): ModelPricingWrite => ({
+      provider: price.provider,
+      model: price.model,
+      promptCostPerMillion: price.promptCostPerMillion,
+      completionCostPerMillion: price.completionCostPerMillion,
+      cacheReadCostPerMillion: price.cacheReadCostPerMillion,
+      cacheWriteCostPerMillion: price.cacheWriteCostPerMillion,
+      cacheWrite1hCostPerMillion: price.cacheWrite1hCostPerMillion,
+      source: 'default',
+    }));
+    const synced = await ctx.runMutation(internal.billing.modelPricing.upsertBatchInternal, {
+      prices,
+    });
 
     return { synced };
   },
@@ -387,7 +426,7 @@ export const importFromModelsDevInternal = internalAction({
     }
 
     const data: ModelsDevApi = await response.json();
-    let imported = 0;
+    const prices: ModelPricingWrite[] = [];
     let skipped = 0;
 
     for (const provider of MODELS_DEV_FIRST_PARTY_PROVIDERS) {
@@ -401,25 +440,13 @@ export const importFromModelsDevInternal = internalAction({
           continue;
         }
 
-        const written = await ctx.runMutation(internal.billing.modelPricing.upsertInternal, {
-          provider,
-          model,
-          promptCostPerMillion: converted.promptCostPerMillion,
-          completionCostPerMillion: converted.completionCostPerMillion,
-          cacheReadCostPerMillion: converted.cacheReadCostPerMillion,
-          cacheWriteCostPerMillion: converted.cacheWriteCostPerMillion,
-          contextTier: converted.contextTier,
-          source: 'models.dev',
-        });
-        if (!written) {
-          skipped++;
-          continue;
-        }
-        await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncToKV, { provider, model });
-        imported++;
+        prices.push({ provider, model, ...converted, source: 'models.dev' });
       }
     }
 
-    return { imported, skipped };
+    const imported = await ctx.runMutation(internal.billing.modelPricing.upsertBatchInternal, {
+      prices,
+    });
+    return { imported, skipped: skipped + prices.length - imported };
   },
 });
