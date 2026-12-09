@@ -272,12 +272,25 @@ describe('shared cross-language agent fact identity contract (agent-consumer)', 
           revision: 3,
           expiresAt: EXPIRES_AT_MS,
         });
-        const uniqueTargetIds = new Set(
-          versioned.rows[vector.category].map((row) =>
-            rowIdentity(row, ROW_IDENTITY_FIELDS[vector.category]),
-          ),
+        const targetRowIds = versioned.rows[vector.category].map((row) =>
+          rowIdentity(row, ROW_IDENTITY_FIELDS[vector.category]),
         );
-        expect(uniqueTargetIds.size).toBe(expected.consumer.same_target_row_identity ? 1 : 2);
+        expect(targetRowIds).toEqual(
+          expected.consumer.same_target_row_identity ? [firstRowId] : [firstRowId, secondRowId],
+        );
+        for (const category of CATEGORIES) {
+          const actualIds = versioned.rows[category].map((row) =>
+            rowIdentity(row, ROW_IDENTITY_FIELDS[category]),
+          );
+          const expectedIds = [
+            ...new Set(
+              mergedSameRevision[category].map((row) =>
+                rowIdentity(row, ROW_IDENTITY_FIELDS[category]),
+              ),
+            ),
+          ];
+          expect(actualIds).toEqual(expectedIds);
+        }
       }
 
       // 4. Server-derived review-unit attribution rows: identity grouping and DecidedAt partitioning.
