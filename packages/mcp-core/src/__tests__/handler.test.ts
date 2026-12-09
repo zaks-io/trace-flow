@@ -460,6 +460,53 @@ describe('dispatchToolCall', () => {
     );
   });
 
+  it('dispatches context_health queries with validated thresholds through query_agent_analytics', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      headers: new Headers(),
+      json: async () => ({
+        data: [
+          {
+            group_value: '',
+            attention_threshold_tokens: 180000,
+            model_call_count: 8,
+            calls_over_threshold: 2,
+          },
+        ],
+      }),
+    } as Response);
+
+    const mintToken = vi.fn(async () => 'tb-token');
+    const backend = createBackend({
+      mintToken,
+      resolveKeyIds: vi.fn(async () => ({ ok: true as const, keyIds: [] })),
+    });
+
+    const response = await dispatchToolCall(
+      backend,
+      'https://api.tinybird.test',
+      1,
+      {
+        name: 'query_agent_analytics',
+        arguments: {
+          view: 'context_health',
+          attention_threshold_tokens: 180_000,
+        },
+      },
+      undefined,
+      'mcp',
+    );
+
+    expect(response.error).toBeUndefined();
+    expect(mintToken).toHaveBeenCalledWith(
+      [{ type: 'PIPES:READ', resource: 'agent_context_health' }],
+      [],
+    );
+    const callUrl = new URL(fetchSpy.mock.calls[0]![0] as string);
+    expect(callUrl.pathname).toBe('/v0/pipes/agent_context_health.json');
+    expect(callUrl.searchParams.get('attention_threshold_tokens')).toBe('180000');
+  });
+
   it('dispatches agent analytics description through the sandbox data API', async () => {
     const mintToken = vi.fn(async () => 'tb-token');
     const backend = createBackend({

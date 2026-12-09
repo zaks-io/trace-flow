@@ -1,3 +1,8 @@
+import {
+  DEFAULT_ATTENTION_THRESHOLD_TOKENS,
+  MAX_ATTENTION_THRESHOLD_TOKENS,
+  MIN_ATTENTION_THRESHOLD_TOKENS,
+} from '@trace-flow/types';
 import type { ToolDefinition } from '../protocol';
 import {
   DEFAULT_ANALYTICS_HOURS,
@@ -477,8 +482,7 @@ export const TOOL_DEFINITIONS_BY_NAME = {
         },
         attention_threshold_tokens: {
           type: 'number',
-          description:
-            'For view="context_health", context-token threshold for attention pressure. Defaults to 140000.',
+          description: `For view="context_health", context-token threshold for attention pressure (default ${DEFAULT_ATTENTION_THRESHOLD_TOKENS}, min ${MIN_ATTENTION_THRESHOLD_TOKENS}, max ${MAX_ATTENTION_THRESHOLD_TOKENS}).`,
         },
         min_events: {
           type: 'number',

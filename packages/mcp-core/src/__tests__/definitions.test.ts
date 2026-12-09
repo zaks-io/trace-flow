@@ -1,4 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import {
+  DEFAULT_ATTENTION_THRESHOLD_TOKENS,
+  MAX_ATTENTION_THRESHOLD_TOKENS,
+  MIN_ATTENTION_THRESHOLD_TOKENS,
+} from '@trace-flow/types';
+import { buildStaticContract } from '../tools/agentAnalyticsContract';
 import { TOOL_DEFINITIONS } from '../tools/registry';
 import { DEFAULT_SPAN_LIMIT } from '../tools/shared';
 
@@ -462,10 +468,40 @@ describe('query_agent_analytics tool definition', () => {
     expect(props.order_by?.enum).toContain('recent');
     expect(props.sort).toBeUndefined();
     expect(props.attention_threshold_tokens?.type).toBe('number');
+    expect(props.attention_threshold_tokens?.description).toContain(
+      `default ${DEFAULT_ATTENTION_THRESHOLD_TOKENS}`,
+    );
+    expect(props.attention_threshold_tokens?.description).toContain(
+      `min ${MIN_ATTENTION_THRESHOLD_TOKENS}`,
+    );
+    expect(props.attention_threshold_tokens?.description).toContain(
+      `max ${MAX_ATTENTION_THRESHOLD_TOKENS}`,
+    );
     expect(props.limit?.type).toBe('number');
     expect(props.limit?.description).toContain('default 25');
     expect(props.limit?.description).toContain('max 100');
     expect(props.limit?.description).toContain('timeseries default/max 50');
+  });
+
+  it('advertises the same context_health attention threshold contract as describe_agent_analytics', () => {
+    const props = agentAnalyticsTool.inputSchema.properties as Record<string, JsonSchemaProperty>;
+    const staticContract = buildStaticContract({
+      start_time_ms: 0,
+      end_time_ms: 1,
+      hours: 1,
+      retention_days: 7,
+    });
+    const thresholdContract =
+      staticContract.view_parameters.context_health.attention_threshold_tokens;
+
+    expect(thresholdContract).toEqual({
+      default: DEFAULT_ATTENTION_THRESHOLD_TOKENS,
+      max: MAX_ATTENTION_THRESHOLD_TOKENS,
+    });
+    expect(props.attention_threshold_tokens?.description).toContain(
+      `default ${thresholdContract.default}`,
+    );
+    expect(props.attention_threshold_tokens?.description).toContain(`max ${thresholdContract.max}`);
   });
 });
 
