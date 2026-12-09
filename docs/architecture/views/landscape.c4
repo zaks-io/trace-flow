@@ -19,7 +19,7 @@ views {
 
       | Folder | Views |
       | --- | --- |
-      | Containers | [[view:containers]], [[view:llmCapturePath]], [[view:agentAnalyticsPath]], [[view:readPath]], [[view:controlPlane]], [[view:observability]], [[view:secretBoundaries]] |
+      | Containers | [[view:containers]], [[view:llmCapturePath]], [[view:agentAnalyticsPath]], [[view:readPath]], [[view:controlPlane]], [[view:observability]] |
       | Components | [[view:webComponents]], [[view:proxyComponents]], [[view:proxyConsumerComponents]], [[view:rawApiComponents]], [[view:pipesApiComponents]], [[view:mcpComponents]], [[view:convexComponents]], [[view:agentIngestComponents]], [[view:agentConsumerComponents]], [[view:desktopComponents]], [[view:cliComponents]], [[view:providerDetail]], [[view:codingAgentDetail]] |
       | Routes | [[view:proxyRoutes]], [[view:rawApiRoutes]], [[view:pipesApiRoutes]], [[view:mcpRoutes]], [[view:agentIngestRoutes]], [[view:webWorkerEntryRoutes]], [[view:webAgentDiscoveryRoutes]], [[view:webAuthGateRoutes]], [[view:webPublicSiteRoutes]], [[view:webTraceViewsRoutes]], [[view:webUsageViewsRoutes]], [[view:webAgentViewsRoutes]], [[view:webSettingsViewsRoutes]], [[view:webAdminViewsRoutes]], [[view:webPricingViewRoutes]], [[view:webInviteViewRoutes]], [[view:webConvexClientRoutes]], [[view:convexApiKeysRoutes]], [[view:convexBillingRoutes]], [[view:convexUsageRoutes]], [[view:convexReadGrantsRoutes]], [[view:convexBodyAccessRoutes]], [[view:convexCollectorControlRoutes]], [[view:convexMcpConnectRoutes]], [[view:convexMcpBackendRoutes]] |
       | Data | [[view:dataStores]], [[view:convexData]], [[view:convexAccessData]], [[view:convexMaintenanceData]], [[view:convexReferences]], [[view:tinybirdComponents]], [[view:messageSchemas]], [[view:llmDataLineage]], [[view:agentDataLineage]] |
@@ -29,6 +29,7 @@ views {
       | Scenarios: Reading data | [[view:dashboardQuery]], [[view:bodyRetrieval]], [[view:exploreUsage]], [[view:exploreAgentSessions]], [[view:mcpToolCall]], [[view:analystQuestion]], [[view:publicMarkdown]] |
       | Scenarios: Operations | [[view:adminOperations]], [[view:organizationDeletion]], [[view:deadLetterRecovery]], [[view:traceCorrelation]], [[view:scheduledWork]] |
       | Cloudflare limits | [[view:cloudflareLimits]], [[view:llmCaptureLimits]], [[view:agentAnalyticsLimits]], [[view:readPathLimits]], [[view:externalLimits]] |
+      | Security | [[view:securityBoundaries]], [[view:readSideSecretBoundaries]] |
       | Code | [[view:typescriptPackages]], [[view:collectorCrates]], [[view:packageDependencies]] |
       | Deployment | [[view:deployPipeline]], [[view:production]], [[view:preview]], [[view:development]], [[view:local]] |
       | Decisions and specs | [[view:decisionRecords]], [[view:specIndex]] |

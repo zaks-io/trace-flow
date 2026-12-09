@@ -47,7 +47,7 @@ opens a diagram by name. On a node, **Open details** shows its source, specs, AD
 | Why a component works the way it does       | **Architecture decision records** or **Specs** maps each document to the elements it governs.                                                                                                               |
 | A failing client or Worker                  | Open its **Components** view, then **Observability** for telemetry destinations, **Follow an LLM Request in Sentry** for trace IDs and **Deployment** for each environment's names.                         |
 | A throughput ceiling                        | **Cloudflare limits** and **Convex and Tinybird limits**. Red marks a single object, fixed shard count, platform-wide queue or account-wide quota. Open a Worker for its Durable Objects and rate limiters. |
-| Who holds which secret or credential        | **Trust and secret boundaries** maps non-secret binding/key classes by container and the boundaries that must stay separate.                                                                                |
+| Which secrets or stores a surface can reach | **Security boundaries** maps trust zones, credential separation and encryption at rest. Open **Read-side secret boundaries** for the ADR 0020 split across Web, Pipes API, Raw API, MCP and Convex.         |
 | A deploy that failed partway                | **Deploy a merge to production** shows which job waits on which, and why.                                                                                                                                   |
 
 **All containers** shows every app, Worker and queue except dead-letter queues, by layer; the
@@ -73,28 +73,28 @@ otherwise enables its AI layout features and installs an adapter package wheneve
 
 ## Layout
 
-| Path                         | Contents                                                                                                                                |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `likec4.config.json`         | Project settings and the theme colors behind every kind's `color`                                                                       |
-| `likec4.app.config.ts`       | Site title, dark default, the logo customization and the favicon directory                                                              |
-| `wrangler.jsonc`             | The public static-assets Worker that serves the built site at `specs.trace-flow.dev`                                                    |
-| `theme/`                     | Fonts and app chrome tokens (`trace-flow.css`), the Trace Flow logo, and a link to the Web favicon                                      |
-| `specification.c4`           | Element, relationship, tag and deployment node kinds, each with a notation                                                              |
-| `model/landscape.c4`         | People, the Trace Flow system and external systems                                                                                      |
-| `model/llm-capture.c4`       | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine                                                                    |
-| `model/read-apis.c4`         | Raw API and Pipes API                                                                                                                   |
-| `model/web.c4`, `mcp.c4`     | Web and the MCP server                                                                                                                  |
-| `model/control-plane.c4`     | Convex components and the services only Convex calls                                                                                    |
-| `model/convex-data.c4`       | Convex table groups and what each Convex component reads or writes                                                                      |
-| `model/data-plane.c4`        | Tinybird datasource groups and pipes                                                                                                    |
-| `model/agent-analytics.c4`   | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                                                                             |
-| `model/packages.c4`          | Workspace packages                                                                                                                      |
-| `deployment/environments.c4` | Worker names, routes, queues, buckets and Convex and Tinybird deployments                                                               |
-| `views/`                     | System context, containers, components, routes, data and lineage, code, scenarios (one file per folder), limits, deployments, decisions |
-| `scan/`                      | Reads the repository, including manifests, Tinybird pipes, Wrangler bindings, Convex schemas and HTTP routes                            |
-| `generate/`                  | Maps code to model elements and writes relationships                                                                                    |
-| `generated/`                 | Committed workspace imports, Tinybird pipe edges, Convex table access and Worker binding edges                                          |
-| `test/`                      | Reader fixtures, model coverage, scenario step and generated-file checks                                                                |
+| Path                         | Contents                                                                                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `likec4.config.json`         | Project settings and the theme colors behind every kind's `color`                                                                                 |
+| `likec4.app.config.ts`       | Site title, dark default, the logo customization and the favicon directory                                                                        |
+| `wrangler.jsonc`             | The public static-assets Worker that serves the built site at `specs.trace-flow.dev`                                                              |
+| `theme/`                     | Fonts and app chrome tokens (`trace-flow.css`), the Trace Flow logo, and a link to the Web favicon                                                |
+| `specification.c4`           | Element, relationship, tag and deployment node kinds, each with a notation                                                                        |
+| `model/landscape.c4`         | People, the Trace Flow system and external systems                                                                                                |
+| `model/llm-capture.c4`       | Proxy, Proxy Consumer, their queues, bucket, KV and Analytics Engine                                                                              |
+| `model/read-apis.c4`         | Raw API and Pipes API                                                                                                                             |
+| `model/web.c4`, `mcp.c4`     | Web and the MCP server                                                                                                                            |
+| `model/control-plane.c4`     | Convex components and the services only Convex calls                                                                                              |
+| `model/convex-data.c4`       | Convex table groups and what each Convex component reads or writes                                                                                |
+| `model/data-plane.c4`        | Tinybird datasource groups and pipes                                                                                                              |
+| `model/agent-analytics.c4`   | Desktop, CLI, Agent Ingest, Agent Consumer and their stores                                                                                       |
+| `model/packages.c4`          | Workspace packages                                                                                                                                |
+| `deployment/environments.c4` | Worker names, routes, queues, buckets and Convex and Tinybird deployments                                                                         |
+| `views/`                     | System context, containers, components, routes, data and lineage, code, scenarios (one file per folder), limits, security, deployments, decisions |
+| `scan/`                      | Reads the repository, including manifests, Tinybird pipes, Wrangler bindings, Convex schemas and HTTP routes                                      |
+| `generate/`                  | Maps code to model elements and writes relationships                                                                                              |
+| `generated/`                 | Committed workspace imports, Tinybird pipe edges, Convex table access and Worker binding edges                                                    |
+| `test/`                      | Reader fixtures, model coverage, scenario step and generated-file checks                                                                          |
 
 ## Conventions
 
