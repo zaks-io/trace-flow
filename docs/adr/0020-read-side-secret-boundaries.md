@@ -113,13 +113,13 @@ Archive API is a Desktop-facing API rather than a Web data API, so it is not add
    - Raw Worker for `raw.trace-flow.dev`.
 4. Update CSP, CORS, Wrangler config, local-dev scripts, docs, and tests.
 5. Remove `TINYBIRD_ADMIN_TOKEN` from any public Worker secret set.
-6. Remove `BODY_ACCESS_JWT_SECRET` from Web build and preview Worker provisioning. Because Wrangler's `--secrets-file` and `secret bulk` apply additively and do not remove omitted keys, `scripts/ci/deploy-preview-workers.sh` prunes any stale `BODY_ACCESS_JWT_SECRET` binding from `trace-flow-web-preview` before deploying Web. Operators can also remove a previously provisioned binding immediately with:
+6. Remove `BODY_ACCESS_JWT_SECRET` from Web build and preview Worker provisioning. Because Wrangler's `--secrets-file` and `secret bulk` apply additively and do not remove omitted keys, `scripts/ci/deploy-preview-workers.sh` deploys Web first (clearing any undeployed newer Worker version so script-level secret deletion does not hit Cloudflare `10214`/`10215`), prunes any stale `BODY_ACCESS_JWT_SECRET` binding from `trace-flow-web-preview` afterward, and re-deploys Web once when a binding was removed so the final Wrangler deploy receipt matches the active 100% version. Operators can also remove a previously provisioned binding manually:
 
    ```sh
    bunx wrangler secret delete BODY_ACCESS_JWT_SECRET --name trace-flow-web-preview
    ```
 
-   If `BODY_ACCESS_JWT_SECRET` was ever provisioned manually on the production Web Worker, remove it with `--name trace-flow-web`.
+   If Cloudflare rejects script-level secret deletion with error `10214` or `10215` (latest Worker version is not deployed), deploy the reviewed Web Worker first so the latest version serves 100% of traffic, then rerun `bunx wrangler secret delete BODY_ACCESS_JWT_SECRET --name ...`. If `BODY_ACCESS_JWT_SECRET` was ever provisioned manually on the production Web Worker, apply the same sequence with `--name trace-flow-web`.
 
 ## Done
 

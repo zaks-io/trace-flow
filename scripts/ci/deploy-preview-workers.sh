@@ -58,12 +58,25 @@ while IFS= read -r app; do
   (
     cd "apps/$app"
     if [[ "$app" == "web" ]]; then
-      # Wrangler `--secrets-file` is additive and does not remove omitted keys. Prune any stale
-      # retired binding before deploying Web (manual equivalent:
-      # `bunx wrangler secret delete BODY_ACCESS_JWT_SECRET --name trace-flow-web-preview`).
-      bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" prune-web-secrets
-      bun --no-env-file x opennextjs-cloudflare deploy --env preview --config .wrangler/preview.json \
+      # Deploy Web first so the latest Worker version is deployed at 100% (avoiding Cloudflare
+      # 10214/10215 rejections on script-level secret deletion when a prior upload stayed
+      # undeployed). Because Wrangler `--secrets-file` is additive, prune any stale retired
+      # binding afterward; if a secret was deleted, Cloudflare creates a new version, so
+      # re-deploy once so the final Wrangler receipt matches the active 100% version checked by
+      # `preview-cloud.mjs versions`. Manual operator equivalent (after deploying the reviewed Web
+      # Worker): `bunx wrangler secret delete BODY_ACCESS_JWT_SECRET --name trace-flow-web-preview`.
+      web_receipt="$secrets/web-deploy.jsonl"
+      : > "$web_receipt"
+      WRANGLER_OUTPUT_FILE_PATH="$web_receipt" \
+        bun --no-env-file x opennextjs-cloudflare deploy --env preview --config .wrangler/preview.json \
         --secrets-file "$secrets/$app.env"
+      pruned="$(bun --no-env-file "$PREVIEW_POLICY/preview-cloud.mjs" prune-web-secrets)"
+      if [[ -n "$pruned" ]]; then
+        bun --no-env-file x opennextjs-cloudflare deploy --env preview --config .wrangler/preview.json \
+          --secrets-file "$secrets/$app.env"
+      else
+        cat "$web_receipt" >> "$receipts"
+      fi
     else
       bun --no-env-file x wrangler deploy --env preview --config .wrangler/preview.json \
         --secrets-file "$secrets/$app.env"

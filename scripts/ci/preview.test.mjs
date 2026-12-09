@@ -334,6 +334,52 @@ test('prunes retired BODY_ACCESS_JWT_SECRET from existing preview Web Worker ide
   await expect(deleteRetiredPreviewWebSecrets(cfEnv, fetchDeleteError)).rejects.toThrow(
     'BODY_ACCESS_JWT_SECRET failed: HTTP 500',
   );
+
+  for (const code of [10214, 10215]) {
+    const fetchVersionNotDeployed = async (_url, init = {}) => {
+      if ((init.method ?? 'GET') === 'GET') {
+        return Response.json({
+          success: true,
+          result: [{ name: 'BODY_ACCESS_JWT_SECRET', type: 'secret_text' }],
+        });
+      }
+      return Response.json(
+        { success: false, errors: [{ code, message: 'latest version not deployed' }] },
+        { status: 400 },
+      );
+    };
+    await expect(deleteRetiredPreviewWebSecrets(cfEnv, fetchVersionNotDeployed)).rejects.toThrow(
+      new RegExp(
+        `HTTP 400 \\(codes: ${code}\\): latest Worker version is not deployed; deploy the reviewed Web Worker first`,
+      ),
+    );
+  }
+
+  const fetchSuccessFalse10215 = async (_url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET') {
+      return Response.json({
+        success: true,
+        result: [{ name: 'BODY_ACCESS_JWT_SECRET', type: 'secret_text' }],
+      });
+    }
+    return Response.json({ success: false, errors: [{ code: 10215 }] }, { status: 200 });
+  };
+  await expect(deleteRetiredPreviewWebSecrets(cfEnv, fetchSuccessFalse10215)).rejects.toThrow(
+    'API error (codes: 10215): latest Worker version is not deployed; deploy the reviewed Web Worker first',
+  );
+
+  const fetchOtherCode = async (_url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET') {
+      return Response.json({
+        success: true,
+        result: [{ name: 'BODY_ACCESS_JWT_SECRET', type: 'secret_text' }],
+      });
+    }
+    return Response.json({ success: false, errors: [{ code: 10000 }] }, { status: 403 });
+  };
+  await expect(deleteRetiredPreviewWebSecrets(cfEnv, fetchOtherCode)).rejects.toThrow(
+    'BODY_ACCESS_JWT_SECRET failed: HTTP 403 (codes: 10000)',
+  );
 });
 
 test('deploys both consumers before publishers and fails without advancing after an error', () => {
@@ -351,6 +397,7 @@ test('deploys both consumers before publishers and fails without advancing after
           'if [[ "$1" == */preview-cloud.mjs && "${2:-}" == "prune-web-secrets" ]]; then',
           '  app="$(basename "$PWD")"',
           '  printf "%s prune-web-secrets\\n" "$app" >> "$MOCK_LOG"',
+          '  if [[ -n "${MOCK_PRUNED_SECRETS:-}" ]]; then printf "%s\\n" "$MOCK_PRUNED_SECRETS"; fi',
           '  exit 0',
           'fi',
           'if [[ "$1" == "x" ]]; then',
@@ -364,7 +411,11 @@ test('deploys both consumers before publishers and fails without advancing after
           '    fi',
           '    prev="$arg"',
           '  done',
-          '  [[ "$app" != "$MOCK_FAIL_APP" ]]',
+          '  if [[ "$app" == "$MOCK_FAIL_APP" ]]; then exit 1; fi',
+          '  if [[ -n "${WRANGLER_OUTPUT_FILE_PATH:-}" ]]; then',
+          '    seq_num="$(wc -l < "$MOCK_LOG" | tr -d " ")";',
+          '    printf "{\\"type\\":\\"deploy\\",\\"app\\":\\"%s\\",\\"seq\\":%s}\\n" "$app" "$seq_num" >> "$WRANGLER_OUTPUT_FILE_PATH"',
+          '  fi',
           'fi',
           '',
         ].join('\n'),
@@ -390,6 +441,7 @@ test('deploys both consumers before publishers and fails without advancing after
     const script = join(root, 'scripts/ci/deploy-preview-workers.sh');
     const log = join(scratch, 'commands');
     const secretKeysLog = join(scratch, 'secret-keys');
+    const receiptsFile = join(scratch, 'preview-deployments.jsonl');
     const head = Bun.spawnSync({ cmd: ['git', 'rev-parse', 'HEAD'], cwd: root })
       .stdout.toString()
       .trim();
@@ -403,14 +455,20 @@ test('deploys both consumers before publishers and fails without advancing after
       PREVIEW_SHA: head,
       ...Object.fromEntries(secrets.map((name) => [name, 'test-placeholder'])),
     };
-    const run = (MOCK_FAIL_APP, PREVIEW_SHA = head) =>
+    const run = (MOCK_FAIL_APP, PREVIEW_SHA = head, MOCK_PRUNED_SECRETS = '') =>
       Bun.spawnSync({
         cmd: ['bash', script],
         cwd: root,
-        env: { ...env, MOCK_FAIL_APP, PREVIEW_SHA },
+        env: { ...env, MOCK_FAIL_APP, PREVIEW_SHA, MOCK_PRUNED_SECRETS },
       });
     const commands = () => readFileSync(log, 'utf8').trim().split('\n');
+    const receipts = () =>
+      readFileSync(receiptsFile, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
 
+    // Normal deploy (no stale secret present): deploys Web once before pruning, then records receipt.
     expect(run('').exitCode).toBe(0);
     const sent = commands();
     const deployCommands = sent.filter((line) => line.includes('deploy --env preview'));
@@ -418,7 +476,10 @@ test('deploys both consumers before publishers and fails without advancing after
     for (const line of deployCommands)
       expect(line).toContain('deploy --env preview --config .wrangler/preview.json');
     expect(deployCommands.at(-1)).toContain('opennextjs-cloudflare');
-    expect(sent.indexOf('web prune-web-secrets')).toBe(sent.length - 2);
+    const webDeployIdx = sent.findIndex((line) => line.startsWith('web x opennextjs-cloudflare'));
+    expect(webDeployIdx).toBe(sent.length - 2);
+    expect(sent.indexOf('web prune-web-secrets')).toBe(sent.length - 1);
+    expect(receipts().map(({ app }) => app)).toEqual(apps);
 
     const provisionedSecretKeys = Object.fromEntries(
       readFileSync(secretKeysLog, 'utf8')
@@ -440,6 +501,26 @@ test('deploys both consumers before publishers and fails without advancing after
     expect(provisionedSecretKeys.api).toContain('BODY_ACCESS_JWT_SECRET');
     expect(provisionedSecretKeys['pipes-api']).not.toContain('BODY_ACCESS_JWT_SECRET');
 
+    // Stale binding + undeployed-version recovery path: deploys Web first (clearing 10214/10215),
+    // prunes BODY_ACCESS_JWT_SECRET, then re-deploys Web so the single recorded receipt is post-prune.
+    writeFileSync(log, '');
+    writeFileSync(secretKeysLog, '');
+    expect(run('', head, 'BODY_ACCESS_JWT_SECRET').exitCode).toBe(0);
+    const recoverySent = commands();
+    const firstWebDeploy = recoverySent.findIndex((line) =>
+      line.startsWith('web x opennextjs-cloudflare'),
+    );
+    const pruneIdx = recoverySent.indexOf('web prune-web-secrets');
+    const secondWebDeploy = recoverySent.findLastIndex((line) =>
+      line.startsWith('web x opennextjs-cloudflare'),
+    );
+    expect(firstWebDeploy).toBe(apps.length - 1);
+    expect(pruneIdx).toBe(firstWebDeploy + 1);
+    expect(secondWebDeploy).toBe(pruneIdx + 1);
+    const recoveryReceipts = receipts();
+    expect(recoveryReceipts.map(({ app }) => app)).toEqual(apps);
+    expect(recoveryReceipts.at(-1).seq).toBe(secondWebDeploy + 1);
+
     writeFileSync(log, '');
     writeFileSync(secretKeysLog, '');
     expect(run('agent-consumer').exitCode).not.toBe(0);
@@ -448,6 +529,11 @@ test('deploys both consumers before publishers and fails without advancing after
       'agent-consumer',
     ]);
     expect(commands()).not.toContain('web prune-web-secrets');
+
+    writeFileSync(log, '');
+    expect(run('web').exitCode).not.toBe(0);
+    expect(commands()).not.toContain('web prune-web-secrets');
+
     writeFileSync(log, '');
     expect(run('', 'b'.repeat(40)).exitCode).not.toBe(0);
     expect(readFileSync(log, 'utf8')).toBe('');

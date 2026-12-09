@@ -12,6 +12,7 @@ import {
 const CLOUDFLARE_API = 'https://api.cloudflare.com/client/v4';
 const TINYBIRD_WORKSPACE = 'trace_flow_preview';
 const FOUR_DAYS_SECONDS = 4 * 24 * 60 * 60;
+const CLOUDFLARE_VERSION_NOT_DEPLOYED_CODES = new Set([10214, 10215]);
 export const RETIRED_PREVIEW_WEB_SECRETS = ['BODY_ACCESS_JWT_SECRET'];
 const namespaceVariables = {
   PREVIEW_API_KEYS_NAMESPACE_ID: 'trace-flow-api-keys-preview',
@@ -119,6 +120,31 @@ export function checkPreviewConvex(env) {
   }
 }
 
+function extractCloudflareErrorCodes(body) {
+  return Array.isArray(body?.errors)
+    ? body.errors
+        .map((entry) => entry?.code)
+        .filter((code) => typeof code === 'number' || typeof code === 'string')
+    : [];
+}
+
+async function readCloudflareErrorCodes(response) {
+  try {
+    return extractCloudflareErrorCodes(await response.json());
+  } catch {
+    return [];
+  }
+}
+
+function formatCloudflareSecretDeleteError(workerName, name, status, codes) {
+  const statusPart = status ? `HTTP ${status}` : 'API error';
+  const codeSuffix = codes.length ? ` (codes: ${codes.join(', ')})` : '';
+  if (codes.some((code) => CLOUDFLARE_VERSION_NOT_DEPLOYED_CODES.has(Number(code)))) {
+    return `Cloudflare DELETE /workers/scripts/${workerName}/secrets/${name} failed: ${statusPart}${codeSuffix}: latest Worker version is not deployed; deploy the reviewed Web Worker first, then retry secret deletion`;
+  }
+  return `Cloudflare DELETE /workers/scripts/${workerName}/secrets/${name} failed: ${statusPart}${codeSuffix}`;
+}
+
 export async function deleteRetiredPreviewWebSecrets(env = process.env, fetchImpl = fetch) {
   const account = required(env, 'CLOUDFLARE_ACCOUNT_ID', /^[0-9a-f]{32}$/);
   const token = required(env, 'CLOUDFLARE_API_TOKEN');
@@ -129,13 +155,17 @@ export async function deleteRetiredPreviewWebSecrets(env = process.env, fetchImp
   const listResponse = await fetchImpl(baseUrl, { headers, redirect: 'error' });
   if (listResponse.status === 404) return [];
   if (!listResponse.ok) {
+    const codes = await readCloudflareErrorCodes(listResponse);
+    const codeSuffix = codes.length ? ` (codes: ${codes.join(', ')})` : '';
     throw new Error(
-      `Cloudflare GET /workers/scripts/${workerName}/secrets failed: HTTP ${listResponse.status}`,
+      `Cloudflare GET /workers/scripts/${workerName}/secrets failed: HTTP ${listResponse.status}${codeSuffix}`,
     );
   }
   const listBody = await listResponse.json();
   if (!listBody.success || !Array.isArray(listBody.result)) {
-    throw new Error(`Cloudflare GET /workers/scripts/${workerName}/secrets failed`);
+    const codes = extractCloudflareErrorCodes(listBody);
+    const codeSuffix = codes.length ? ` (codes: ${codes.join(', ')})` : '';
+    throw new Error(`Cloudflare GET /workers/scripts/${workerName}/secrets failed${codeSuffix}`);
   }
 
   const present = new Set(listBody.result.map((entry) => entry?.name));
@@ -152,13 +182,15 @@ export async function deleteRetiredPreviewWebSecrets(env = process.env, fetchImp
       continue;
     }
     if (!deleteResponse.ok) {
+      const codes = await readCloudflareErrorCodes(deleteResponse);
       throw new Error(
-        `Cloudflare DELETE /workers/scripts/${workerName}/secrets/${name} failed: HTTP ${deleteResponse.status}`,
+        formatCloudflareSecretDeleteError(workerName, name, deleteResponse.status, codes),
       );
     }
     const deleteBody = await deleteResponse.json();
     if (!deleteBody.success) {
-      throw new Error(`Cloudflare DELETE /workers/scripts/${workerName}/secrets/${name} failed`);
+      const codes = extractCloudflareErrorCodes(deleteBody);
+      throw new Error(formatCloudflareSecretDeleteError(workerName, name, undefined, codes));
     }
     deleted.push(name);
   }
@@ -217,9 +249,11 @@ if (import.meta.main) {
     case 'tinybird':
       await checkPreviewTinybird(process.env);
       break;
-    case 'prune-web-secrets':
-      await deleteRetiredPreviewWebSecrets(process.env);
+    case 'prune-web-secrets': {
+      const deleted = await deleteRetiredPreviewWebSecrets(process.env);
+      if (deleted.length > 0) console.log(deleted.join('\n'));
       break;
+    }
     case 'versions': {
       const lines = (await readFile(receiptPath, 'utf8')).trim().split('\n');
       await checkPreviewVersions(
