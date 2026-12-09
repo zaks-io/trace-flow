@@ -5,11 +5,12 @@ import {
 import * as Sentry from '@sentry/cloudflare';
 import { TRACE_FLOW_PROPAGATION_TARGETS } from '@trace-flow/utils/sentry-tracing';
 import { DurableObject } from 'cloudflare:workers';
+import { axiomConfigFromEnv, createLogger, type AxiomEnvLike } from '@trace-flow/logging';
 import type { AgentDeliveryCoordinatorInstance } from './agent-delivery-coordinator';
 import { traceSnapshotRpc } from './snapshot-tracing';
 import { sentryTracesSampleRate } from '@trace-flow/utils';
 
-export interface SnapshotCapacityEnv {
+export interface SnapshotCapacityEnv extends AxiomEnvLike {
   AGENT_DELIVERY_COORDINATOR: DurableObjectNamespace<AgentDeliveryCoordinatorInstance>;
   SENTRY_DSN?: string;
   SENTRY_ENVIRONMENT?: string;
@@ -64,7 +65,10 @@ class SnapshotCapacityBase extends DurableObject<SnapshotCapacityEnv> {
     const key = validateKey(input);
     return this.ctx.blockConcurrencyWhile(async () => {
       // The coordinator owns snapshot lifetime. Check it before reserving a global slot.
-      if (!(await this.isActive(key))) return false;
+      if (!(await this.isActive(key))) {
+        this.logDenied(key, this.readSlots().length, 'inactive_generation');
+        return false;
+      }
       if (
         this.readSlots().some(
           (slot) => slot.orgId === key.orgId && slot.generation === key.generation,
@@ -78,7 +82,10 @@ class SnapshotCapacityBase extends DurableObject<SnapshotCapacityEnv> {
       const freeSlot = Array.from({ length: MAX_SNAPSHOTS }, (_, index) => index + 1).find(
         (slot) => !slots.some((resident) => resident.slot === slot),
       );
-      if (freeSlot === undefined) return false;
+      if (freeSlot === undefined) {
+        this.logDenied(key, slots.length, 'all_slots_in_use');
+        return false;
+      }
       this.ctx.storage.sql.exec(
         'INSERT INTO snapshot_capacity_slots (slot, org_id, generation) VALUES (?, ?, ?)',
         freeSlot,
@@ -103,6 +110,26 @@ class SnapshotCapacityBase extends DurableObject<SnapshotCapacityEnv> {
         key.generation,
       );
     });
+  }
+
+  private logDenied(
+    key: SnapshotKey,
+    activeSlots: number,
+    reason: 'inactive_generation' | 'all_slots_in_use',
+  ): void {
+    const logger = createLogger({
+      service: 'agent-consumer',
+      runtime: 'durable-object',
+      component: 'snapshot-capacity',
+      axiom: axiomConfigFromEnv(this.env),
+    });
+    logger.warn('agent_snapshot.capacity_saturated', {
+      ...key,
+      activeSlots,
+      reason,
+      environment: this.env.SENTRY_ENVIRONMENT ?? 'development',
+    });
+    this.ctx.waitUntil(logger.flush());
   }
 
   private readSlots(): Slot[] {

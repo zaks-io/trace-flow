@@ -23,10 +23,16 @@ describe('trace delivery sweep throttling', () => {
     vi.useFakeTimers();
     const list = vi
       .fn()
-      .mockResolvedValueOnce({ objects: [oldObject('first')], truncated: true })
+      .mockResolvedValueOnce({
+        objects: [{ key: 'first', uploaded: new Date(300_001) }],
+        truncated: true,
+      })
       .mockRejectedValueOnce(throttle)
       .mockRejectedValueOnce(throttle)
-      .mockResolvedValueOnce({ objects: [oldObject('second')], truncated: false });
+      .mockResolvedValueOnce({
+        objects: [oldObject('second'), { key: 'young', uploaded: new Date(600_000) }],
+        truncated: false,
+      });
     const queue = { sendBatch: vi.fn().mockResolvedValue(undefined) };
     const state = progress();
     const sweep = sweepTraceDeliveries(
@@ -49,6 +55,7 @@ describe('trace delivery sweep throttling', () => {
       pages: 2,
       listAttempts: 4,
       throttles: 2,
+      oldestEnvelopeAgeMs: 600_000,
       stopReason: 'complete',
     });
     expect(queue.sendBatch.mock.calls).toEqual([

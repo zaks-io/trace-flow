@@ -364,7 +364,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-ingestion-erasure.ts 'SQLite schema'
         metadata {
           sqliteTables ['coordinator_state', 'active_deliveries', 'active_delivery_days', 'dirty_days', 'dirty_day_links', 'incomplete_days', 'snapshot_days', 'snapshot_producer_traces', 'snapshot_progress', 'snapshot_timing', 'snapshot_checks', 'snapshot_failure', 'snapshot_copy_intents', 'agent_ingestion_erasure']
-          storageKeys ['snapshot_org_id', 'snapshot_dirty_since_ms', 'snapshot_wake_at_ms', 'snapshot_recovery_reason']
+          storageKeys ['snapshot_org_id', 'snapshot_dirty_since_ms', 'snapshot_wake_at_ms', 'snapshot_recovery_reason', 'snapshot_drain_timing']
         }
       }
 

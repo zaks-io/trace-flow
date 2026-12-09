@@ -75,6 +75,7 @@ class TraceDeliverySweepBase extends DurableObject<TraceDeliverySweepEnv> {
       } finally {
         metrics.passAgeMs = Date.now() - position.passStartedAt;
       }
+      // The oldest envelope age covers pages scanned in this run, including a resumed run.
       logger.info('proxy.delivery_sweep_completed', { ...context, ...metrics });
     } catch (error) {
       logger.error('proxy.delivery_sweep_failed', error, { ...context, ...metrics });

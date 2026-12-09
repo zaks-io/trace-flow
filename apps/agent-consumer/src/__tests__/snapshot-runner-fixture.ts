@@ -16,7 +16,10 @@ import { AgentDeliveryCoordinator } from '../agent-delivery-coordinator';
 import { MAX_AGENT_DELIVERY_RETENTION_MS } from '../agent-delivery-coordinator-contract';
 import { runAgentSnapshot } from '../snapshot-runner';
 
-export async function makeSnapshotRunner(dirtyDays = [new Date().toISOString().slice(0, 10)]) {
+export async function makeSnapshotRunner(
+  dirtyDays = [new Date().toISOString().slice(0, 10)],
+  overrides?: Partial<AgentConsumerEnv>,
+) {
   const orgId = `snapshot-${crypto.randomUUID()}`;
   const queueSend = vi.fn().mockResolvedValue(undefined);
   const capacity = {
@@ -27,6 +30,7 @@ export async function makeSnapshotRunner(dirtyDays = [new Date().toISOString().s
   const bindings = {
     ...workerEnv,
     AGENT_SNAPSHOT_QUEUE: { send: queueSend },
+    ...overrides,
   } as unknown as AgentConsumerEnv;
   // Real SQLite coordinator state survives every runner invocation; only external services are fake.
   const coordinator = new Proxy({} as DurableObjectStub<AgentDeliveryCoordinatorInstance>, {

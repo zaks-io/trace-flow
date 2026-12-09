@@ -180,7 +180,7 @@ export function checkWorker(app, config) {
     preview.vars,
     {
       SENTRY_ENVIRONMENT: 'preview',
-      ...(['agent-ingest', 'agent-consumer'].includes(app) ? {} : { AXIOM_DATASET: 'cloudflare' }),
+      AXIOM_DATASET: 'cloudflare',
       ...expected.vars,
     },
     'variables',

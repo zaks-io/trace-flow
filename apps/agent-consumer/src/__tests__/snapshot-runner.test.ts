@@ -10,6 +10,7 @@ import {
   startSnapshotCopy,
 } from '../snapshot-tinybird';
 import { makeSnapshotRunner } from './snapshot-runner-fixture';
+import { axiomBindings, captureAxiomRecords } from './axiom-telemetry-fixture';
 
 vi.mock('../snapshot-tinybird', async (importOriginal) => ({
   ...(await importOriginal<typeof SnapshotTinybird>()),
@@ -30,7 +31,10 @@ describe('durable snapshot runner', () => {
     vi.mocked(publishSnapshotManifest).mockReset().mockResolvedValue(undefined);
     vi.mocked(discoverSnapshotCopy).mockReset().mockResolvedValue(null);
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it('retries the losing concurrent start without starting a second Copy or releasing the owner', async () => {
     const f = await makeSnapshotRunner();
@@ -88,6 +92,50 @@ describe('durable snapshot runner', () => {
     expect(f.queueSend).not.toHaveBeenCalled();
     expect(f.capacity.release).toHaveBeenCalledWith({ orgId: f.orgId, generation: 1 });
     expect(await f.coordinator.getStats({})).toMatchObject({ gatePhase: 'open', dirtyDays: 0 });
+  });
+
+  it('flushes Copy checks and publication timing across separate drain and snapshot runs', async () => {
+    const records = captureAxiomRecords();
+    const f = await makeSnapshotRunner(undefined, axiomBindings);
+    await f.coordinator.scheduleSnapshot({ orgId: f.orgId });
+    const dirtySinceMs = Date.now();
+    vi.setSystemTime(dirtySinceMs + 60_000);
+    const drainStartedAt = Date.now();
+    await f.coordinator.requestSnapshot({});
+    vi.setSystemTime(drainStartedAt + 12_000);
+    expect(await f.finish()).toMatchObject({ status: 'complete' });
+
+    const { databaseSizeBytes } = await f.coordinator.getStats({});
+    const checks = records.filter(({ event }) => event === 'agent_snapshot.check');
+    expect(checks).toHaveLength(9);
+    expect(checks[0]).toMatchObject({
+      service: 'agent-consumer',
+      runtime: 'cloudflare-worker',
+      data: {
+        orgId: f.orgId,
+        generation: 1,
+        copyIndex: 0,
+        status: 'done',
+        recovery: false,
+        statusChecks: 1,
+        recoveryChecks: 0,
+      },
+    });
+    const published = records.filter(({ event }) => event === 'agent_snapshot.published');
+    expect(published).toHaveLength(1);
+    expect(published[0]).toMatchObject({
+      service: 'agent-consumer',
+      runtime: 'durable-object',
+      data: {
+        orgId: f.orgId,
+        generation: 1,
+        capturedDays: 1,
+        drainDurationMs: 12_000,
+        gateDurationMs: Date.now() - drainStartedAt,
+        dirtyAgeMs: Date.now() - dirtySinceMs,
+        databaseSizeBytes,
+      },
+    });
   });
 
   it('returns without polling and fences duplicate wake-ups for a running job', async () => {

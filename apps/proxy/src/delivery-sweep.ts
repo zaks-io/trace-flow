@@ -15,6 +15,7 @@ export interface SweepMetrics {
   throttles: number;
   queueBatchAttempts: number;
   passAgeMs: number;
+  oldestEnvelopeAgeMs: number;
   scanned: number;
   enqueued: number;
   enqueueFailures: number;
@@ -31,6 +32,7 @@ export function createSweepMetrics(resumed: boolean): SweepMetrics {
     throttles: 0,
     queueBatchAttempts: 0,
     passAgeMs: 0,
+    oldestEnvelopeAgeMs: 0,
     scanned: 0,
     enqueued: 0,
     enqueueFailures: 0,
@@ -76,9 +78,12 @@ export async function sweepTraceDeliveries(
         throw new Error('Trace delivery sweep position did not advance');
       }
 
-      const pending = page.objects.filter(
-        (object) => now - object.uploaded.getTime() >= SWEEP_MIN_AGE_MS,
-      );
+      const pending = page.objects.filter((object) => {
+        const ageMs = now - object.uploaded.getTime();
+        if (!(ageMs >= SWEEP_MIN_AGE_MS)) return false;
+        metrics.oldestEnvelopeAgeMs = Math.max(metrics.oldestEnvelopeAgeMs, ageMs);
+        return true;
+      });
       for (let offset = 0; offset < pending.length; offset += QUEUE_BATCH_SIZE) {
         const batch = pending.slice(offset, offset + QUEUE_BATCH_SIZE);
         metrics.queueBatchAttempts++;
