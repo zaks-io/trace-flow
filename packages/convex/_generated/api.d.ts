@@ -773,7 +773,7 @@ export declare const api: {
         "action",
         "public",
         {},
-        { synced: number }
+        { pending: number; synced: number }
       >;
       syncDefaults: FunctionReference<
         "action",
@@ -2245,7 +2245,7 @@ export declare const internal: {
         "action",
         "internal",
         { keys: Array<{ model: string; provider: string }>; retryCount?: number },
-        null
+        { pending: number; synced: number }
       >;
       syncToKV: FunctionReference<
         "action",

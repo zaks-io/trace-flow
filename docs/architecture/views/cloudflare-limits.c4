@@ -239,17 +239,17 @@ views 'Cloudflare limits' {
 
     include
       traceflow.convex -> traceflow.apiKeysKv with {
-        title 'one Cloudflare API call per key'
+        title 'one call per change; bulk 200-key reconciliation'
         color red
       }
     include
       traceflow.convex -> traceflow.collectorCreds with {
-        title 'one Cloudflare API call per key'
+        title 'one call per change; bulk 200-key reconciliation'
         color red
       }
     include
       traceflow.convex -> traceflow.modelPricing with {
-        title 'one Cloudflare API call per key'
+        title 'bulk 200-key batches; one call per manual change'
         color red
       }
     include
@@ -366,12 +366,12 @@ views 'Cloudflare limits' {
       }
     include
       traceflow.convex -> traceflow.apiKeysKv with {
-        title 'one Cloudflare API call per key'
+        title 'one call per change; bulk 200-key reconciliation'
         color red
       }
     include
       traceflow.convex -> traceflow.modelPricing with {
-        title 'one Cloudflare API call per key'
+        title 'bulk 200-key batches; one call per manual change'
         color red
       }
     include
@@ -471,12 +471,12 @@ views 'Cloudflare limits' {
       }
     include
       traceflow.convex -> traceflow.collectorCreds with {
-        title 'one Cloudflare API call per key'
+        title 'one call per change; bulk 200-key reconciliation'
         color red
       }
     include
       traceflow.convex -> traceflow.modelPricing with {
-        title 'one Cloudflare API call per key'
+        title 'bulk 200-key batches; one call per manual change'
         color red
       }
     include

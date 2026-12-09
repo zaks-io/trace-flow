@@ -13,6 +13,7 @@ import {
   convertOpenRouterModelRates,
   indexOpenRouterModels,
   OPENROUTER_MODELS_URL,
+  OPENROUTER_PRICING_TTL_SECONDS,
   parseModelPricing,
   type OpenRouterModel,
 } from '@trace-flow/pricing';
@@ -42,6 +43,8 @@ function findPricing(ctx: QueryCtx, { provider, model }: PricingKey) {
     .first();
 }
 
+const OPENROUTER_RENEWAL_AGE_MS = (OPENROUTER_PRICING_TTL_SECONDS - 60 * 60) * 1_000;
+
 async function writeModelPricing(
   ctx: MutationCtx,
   args: ModelPricingWrite,
@@ -50,15 +53,16 @@ async function writeModelPricing(
   const existing = await findPricing(ctx, args);
 
   if (preserveManual && existing?.source === 'manual' && args.source !== 'manual')
-    return { id: existing._id, written: false };
+    return { id: existing._id, written: false, syncKv: false };
   const { provider, model, ...rates } = args;
+  const now = Date.now();
   const data: Omit<Doc<'modelPricing'>, '_id' | '_creationTime'> = {
     provider,
     model,
     ...parseModelPricing({
       ...rates,
       serviceTiers: args.serviceTiers ?? existing?.serviceTiers,
-      updatedAt: Date.now(),
+      updatedAt: now,
     }),
   };
 
@@ -68,13 +72,21 @@ async function writeModelPricing(
       JSON.stringify(convexToJson(current)) ===
       JSON.stringify(convexToJson({ ...data, updatedAt: current.updatedAt }))
     ) {
-      return { id: _id, written: false };
+      // Renew unchanged OpenRouter keys before their 24h KV TTL expires so imported pricing stays warm.
+      if (
+        existing.source === 'openrouter' &&
+        now - current.updatedAt >= OPENROUTER_RENEWAL_AGE_MS
+      ) {
+        await ctx.db.patch(_id, { updatedAt: now });
+        return { id: _id, written: false, syncKv: true };
+      }
+      return { id: _id, written: false, syncKv: false };
     }
     await ctx.db.replace(_id, data);
-    return { id: existing._id, written: true };
+    return { id: existing._id, written: true, syncKv: true };
   }
 
-  return { id: await ctx.db.insert('modelPricing', data), written: true };
+  return { id: await ctx.db.insert('modelPricing', data), written: true, syncKv: true };
 }
 
 export const list = query({
@@ -121,8 +133,8 @@ export const upsert = mutation({
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
 
-    const { id, written } = await writeModelPricing(ctx, args);
-    if (written) {
+    const { id, syncKv } = await writeModelPricing(ctx, args);
+    if (syncKv) {
       await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncToKV, {
         provider: args.provider,
         model: args.model,
@@ -146,17 +158,18 @@ export const upsertBatchInternal = internalMutation({
   returns: v.number(),
   handler: async (ctx, { prices }) => {
     const results = await Promise.all(prices.map((price) => writeModelPricing(ctx, price, true)));
-    const changed = prices.flatMap(({ provider, model }, index) =>
-      results[index]?.written ? [{ provider, model }] : [],
+    const changedCount = results.filter((result) => result.written).length;
+    const toSync = prices.flatMap(({ provider, model }, index) =>
+      results[index]?.syncKv ? [{ provider, model }] : [],
     );
 
     // Schedule writes in the same transaction so unchanged imports cannot strand a committed price.
-    for (let i = 0; i < changed.length; i += KV_BATCH_SIZE) {
+    for (let i = 0; i < toSync.length; i += KV_BATCH_SIZE) {
       await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncBatchToKV, {
-        keys: changed.slice(i, i + KV_BATCH_SIZE),
+        keys: toSync.slice(i, i + KV_BATCH_SIZE),
       });
     }
-    return changed.length;
+    return changedCount;
   },
 });
 
@@ -183,24 +196,29 @@ export const remove = mutation({
 
 export const syncAllToKV = action({
   args: {},
-  returns: v.object({ synced: v.number() }),
-  handler: async (ctx): Promise<{ synced: number }> => {
+  returns: v.object({ synced: v.number(), pending: v.number() }),
+  handler: async (ctx): Promise<{ synced: number; pending: number }> => {
     await requireAdminAction(ctx);
 
     let cursor: string | null = null;
     let synced = 0;
+    let pending = 0;
     while (true) {
       const page: { keys: PricingKey[]; continueCursor: string; isDone: boolean } =
         await ctx.runQuery(internal.billing.modelPricing.getKeyPage, { cursor });
       if (page.keys.length) {
-        await ctx.runAction(internal.billing.pricingSync.syncBatchToKV, { keys: page.keys });
-        synced += page.keys.length;
+        const result: { synced: number; pending: number } = await ctx.runAction(
+          internal.billing.pricingSync.syncBatchToKV,
+          { keys: page.keys },
+        );
+        synced += result.synced;
+        pending += result.pending;
       }
       if (page.isDone) break;
       cursor = page.continueCursor;
     }
 
-    return { synced };
+    return { synced, pending };
   },
 });
 

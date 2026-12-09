@@ -512,7 +512,9 @@ export default function AdminPage() {
             description="Push all model pricing entries to Cloudflare KV"
             onRun={async () => {
               const r = await syncAllToKV();
-              return `Synced ${r.synced} entries`;
+              return r.pending > 0
+                ? `Synced ${r.synced} entries (${r.pending} queued for retry)`
+                : `Synced ${r.synced} entries`;
             }}
           />
           <SyncActionRow

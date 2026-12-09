@@ -66,9 +66,9 @@ export const syncToKV = internalAction({
 
 export const syncBatchToKV = internalAction({
   args: { keys: v.array(pricingKeyValidator), retryCount: v.optional(v.number()) },
-  returns: v.null(),
+  returns: v.object({ synced: v.number(), pending: v.number() }),
   handler: async (ctx, { keys, retryCount }) => {
-    await runCloudflareKvSync(
+    const synced = await runCloudflareKvSync(
       {
         functionName: 'pricingSync.syncBatchToKV',
         keyKind: 'pricing',
@@ -84,9 +84,10 @@ export const syncBatchToKV = internalAction({
         const rows = await ctx.runQuery(internal.billing.modelPricing.getBatchInternal, { keys });
         // A retry publishes current prices. A failed or removed row must never trigger a bulk delete.
         if (rows.length) await kv.bulkWrite(getPricingKvConfig(), rows.map(pricingEntry));
+        return rows.length;
       },
     );
-    return null;
+    return synced === undefined ? { synced: 0, pending: keys.length } : { synced, pending: 0 };
   },
 });
 

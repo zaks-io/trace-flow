@@ -93,7 +93,11 @@ export default function Pricing({
 
     try {
       const result = await syncAllToKV();
-      setSuccess(`Synced ${result.synced} pricing entries to KV`);
+      setSuccess(
+        result.pending > 0
+          ? `Synced ${result.synced} pricing entries to KV (${result.pending} queued for retry)`
+          : `Synced ${result.synced} pricing entries to KV`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to sync to KV');
     } finally {

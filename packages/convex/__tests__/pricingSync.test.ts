@@ -224,6 +224,30 @@ describe('pricing import KV batches', () => {
         fetchMock.mock.calls.filter(([url]) => String(url).startsWith('https://cloudflare.test')),
       ).toHaveLength(0);
       expect(await t.query(internal.billing.modelPricing.listAll, {})).toEqual(before);
+
+      // Renew expiring OpenRouter keys before their 24h KV TTL while keeping non-expiring rows write-free.
+      fetchMock.mockClear();
+      vi.setSystemTime(Date.now() + (OPENROUTER_PRICING_TTL_SECONDS - 60 * 60) * 1_000);
+      await expect(t.action(importPrices, {})).resolves.toMatchObject({ imported: 0 });
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      const renewalWrites = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+      if (isOpenRouter) {
+        expect(
+          renewalWrites
+            .map(([, init]) => JSON.parse(String(init?.body)).length)
+            .sort((a, b) => a - b),
+        ).toEqual([1, KV_BATCH_SIZE]);
+        fetchMock.mockClear();
+        vi.setSystemTime(Date.now() + 60_000);
+        await expect(t.action(importPrices, {})).resolves.toMatchObject({ imported: 0 });
+        await t.finishAllScheduledFunctions(vi.runAllTimers);
+        expect(
+          fetchMock.mock.calls.filter(([url]) => String(url).startsWith('https://cloudflare.test')),
+        ).toHaveLength(0);
+      } else {
+        expect(renewalWrites).toHaveLength(0);
+        expect(await t.query(internal.billing.modelPricing.listAll, {})).toEqual(before);
+      }
     },
   );
 
@@ -327,5 +351,47 @@ describe('pricing import KV batches', () => {
     });
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('reports throttled pages as pending rather than synced in syncAllToKV', async () => {
+    const t = initConvexTest();
+    const tokenIdentifier = 'pricing-admin-sync-all';
+    await t.run(async (ctx) => {
+      await ctx.db.insert('users', {
+        tokenIdentifier,
+        email: 'admin@example.test',
+        enabled: true,
+        isAdmin: true,
+      });
+      for (let i = 0; i < KV_BATCH_SIZE + 1; i++) {
+        await ctx.db.insert('modelPricing', {
+          provider: 'openai',
+          model: `model-${i}`,
+          promptCostPerMillion: 1_000,
+          completionCostPerMillion: 2_000,
+          source: 'models.dev',
+          updatedAt: Date.now(),
+        });
+      }
+    });
+
+    let calls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toMatch(/\/bulk$/);
+      expect(init?.method).toBe('PUT');
+      calls++;
+      if (calls === 2) return new Response('throttled', { status: 429 });
+      return result(JSON.parse(String(init?.body)).length);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const admin = t.withIdentity({ tokenIdentifier });
+    await expect(admin.action(api.billing.modelPricing.syncAllToKV, {})).resolves.toEqual({
+      synced: KV_BATCH_SIZE,
+      pending: 1,
+    });
+
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(calls).toBe(3);
   });
 });
