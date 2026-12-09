@@ -1,4 +1,6 @@
-import { AGENT_SNAPSHOT_TARGETS, fetchPipe, insertRows } from '@trace-flow/tinybird-client';
+import { AGENT_SNAPSHOT_TARGETS } from '@trace-flow/tinybird-client/agent-datasources';
+import { fetchPipe } from '@trace-flow/tinybird-client/read';
+import { insertRows } from '@trace-flow/tinybird-client/ingest';
 import { readBodyWithLimit } from '@trace-flow/utils';
 import {
   AGENT_SNAPSHOT_COPY_ATTEMPT_MULTIPLIER,
@@ -8,7 +10,7 @@ import {
 import { toClickhouseDateTime64 } from './rows';
 import type { AgentSnapshotCopyIntent } from './agent-ingestion-erasure';
 
-export { AGENT_SNAPSHOT_TARGETS } from '@trace-flow/tinybird-client';
+export { AGENT_SNAPSHOT_TARGETS } from '@trace-flow/tinybird-client/agent-datasources';
 
 export interface SnapshotTinybirdEnv {
   TINYBIRD_HOST: string;

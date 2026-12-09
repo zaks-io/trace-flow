@@ -29,6 +29,50 @@ export default {
       },
     },
     {
+      name: 'pipes-api-tinybird-read-only',
+      comment:
+        'ADR 0020: the Pipes API only forwards Tinybird Pipe reads, so it must not load recovery store, admin SQL/deletion, or ingest modules. Import @trace-flow/tinybird-client/read.',
+      severity: 'error',
+      from: { path: '^apps/pipes-api/src/index[.]ts$' },
+      to: {
+        path: '^packages/tinybird-client/src/(recovery|deleteRows|runAdminSql|insertRows)[.]ts$',
+        reachable: true,
+      },
+    },
+    {
+      name: 'web-tinybird-read-only',
+      comment:
+        'Web only executes Tinybird Pipe reads, so it must not load recovery store, admin SQL/deletion, or ingest modules. Import @trace-flow/tinybird-client/read.',
+      severity: 'error',
+      from: { path: '^apps/web/', pathNot: TEST_CODE },
+      to: {
+        path: '^packages/tinybird-client/src/(recovery|deleteRows|runAdminSql|insertRows)[.]ts$',
+        reachable: true,
+      },
+    },
+    {
+      name: 'mcp-core-tinybird-read-only',
+      comment:
+        'MCP core only executes Tinybird Pipe reads, so it must not load recovery store, admin SQL/deletion, or ingest modules. Import @trace-flow/tinybird-client/read.',
+      severity: 'error',
+      from: { path: '^packages/mcp-core/src/', pathNot: TEST_CODE },
+      to: {
+        path: '^packages/tinybird-client/src/(recovery|deleteRows|runAdminSql|insertRows)[.]ts$',
+        reachable: true,
+      },
+    },
+    {
+      name: 'otel-conventions-no-utils-root',
+      comment:
+        'otel-conventions only needs narrow @trace-flow/utils subpaths (such as @trace-flow/utils/ids), not the full package root.',
+      severity: 'error',
+      from: { path: '^packages/otel-conventions/src/', pathNot: TEST_CODE },
+      to: {
+        path: '^packages/utils/src/index[.]ts$',
+        reachable: true,
+      },
+    },
+    {
       name: 'raw-api-no-tinybird',
       comment: 'ADR 0020: the Raw API must not contain Tinybird Pipe forwarding.',
       severity: 'error',

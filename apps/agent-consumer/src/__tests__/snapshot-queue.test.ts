@@ -1,5 +1,5 @@
 import * as Sentry from '@sentry/cloudflare';
-import { TinybirdQueryError } from '@trace-flow/tinybird-client';
+import { TinybirdQueryError } from '@trace-flow/tinybird-client/read';
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConsumerEnv } from '../context';

@@ -55,8 +55,8 @@ import type {
   RecoveryPageOptions,
   RecoveryRecord,
   ReplayDlqInput,
-} from '@trace-flow/tinybird-client';
-import { requireRecoveryReason } from '@trace-flow/tinybird-client';
+} from '@trace-flow/tinybird-client/recovery';
+import { requireRecoveryReason } from '@trace-flow/tinybird-client/recovery';
 
 const DEFAULT_NUM_SHARDS = 10;
 const TRACE_BATCHER_STALE_BACKLOG_THRESHOLD_MS = 10 * 60 * 1000;

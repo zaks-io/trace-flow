@@ -17,7 +17,7 @@ import type {
   RecoveryPage,
   RecoveryPageOptions,
   RecoveryRecord,
-} from '@trace-flow/tinybird-client';
+} from '@trace-flow/tinybird-client/recovery';
 import type { AgentDeliveryStagedReference, AgentIngestQueueMessage } from '@trace-flow/types';
 import { validateAgentIngestQueueMessage } from '@trace-flow/types';
 import { validateAgentDeliveryKey, validateAgentDeliveryStagedReference } from '@trace-flow/utils';

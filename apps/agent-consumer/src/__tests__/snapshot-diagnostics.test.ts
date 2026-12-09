@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureSafeException } from '@trace-flow/utils/sentry-tracing';
 import type * as SentryTracing from '@trace-flow/utils/sentry-tracing';
-import { AGENT_SNAPSHOT_TARGETS, TinybirdQueryError } from '@trace-flow/tinybird-client';
+import { AGENT_SNAPSHOT_TARGETS } from '@trace-flow/tinybird-client/agent-datasources';
+import { TinybirdQueryError } from '@trace-flow/tinybird-client/read';
 import type * as SnapshotTinybird from '../snapshot-tinybird';
 import {
   SnapshotCopyStartRejectedError,

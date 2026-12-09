@@ -1,4 +1,5 @@
-import { insertRows, fetchPipe } from '@trace-flow/tinybird-client';
+import { fetchPipe } from '@trace-flow/tinybird-client/read';
+import { insertRows } from '@trace-flow/tinybird-client/ingest';
 import {
   DATASOURCES,
   ROW_IDENTITY_FIELDS,
