@@ -99,7 +99,10 @@ describe('service tier pricing storage', () => {
       }),
     );
     const admin = t.withIdentity({ tokenIdentifier });
-    await admin.mutation(api.billing.modelPricing.upsert, pricing);
+    await admin.mutation(api.billing.modelPricing.upsert, {
+      ...pricing,
+      promptCostPerMillion: 123,
+    });
     expect(
       (await admin.query(api.billing.modelPricing.list, { provider: pricing.provider }))[0]
         ?.serviceTiers,

@@ -12,8 +12,10 @@ const modules = (
 
 export type ConvexTest = ReturnType<typeof initConvexTest>;
 
-export function initConvexTest() {
-  const t = convexTest(schema, modules);
+export function initConvexTest(
+  transactionLimits?: Parameters<typeof convexTest>[0]['transactionLimits'],
+) {
+  const t = convexTest({ schema, modules, transactionLimits });
   agent.register(t);
   const generic = t as unknown as TestConvex<SchemaDefinition<GenericSchema, boolean>>;
   rateLimiter.register(generic);

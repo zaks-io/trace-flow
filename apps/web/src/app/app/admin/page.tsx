@@ -494,7 +494,7 @@ export default function AdminPage() {
             description="Upsert built-in model pricing from defaults"
             onRun={async () => {
               const r = await syncDefaults();
-              return `Synced ${r.synced} entries`;
+              return `Updated ${r.synced} default pricing entries`;
             }}
           />
           <SyncActionRow
@@ -503,7 +503,7 @@ export default function AdminPage() {
             description="Fetch latest model pricing from OpenRouter API"
             onRun={async () => {
               const r = await importFromOpenRouter();
-              return `Imported ${r.imported} models`;
+              return `Updated pricing for ${r.imported} models`;
             }}
           />
           <SyncActionRow
@@ -512,7 +512,9 @@ export default function AdminPage() {
             description="Push all model pricing entries to Cloudflare KV"
             onRun={async () => {
               const r = await syncAllToKV();
-              return `Synced ${r.synced} entries`;
+              return r.pending > 0
+                ? `Synced ${r.synced} entries (${r.pending} queued for retry)`
+                : `Synced ${r.synced} entries`;
             }}
           />
           <SyncActionRow
@@ -521,7 +523,10 @@ export default function AdminPage() {
             description="Push all subscriptions and collector credentials to Cloudflare KV"
             onRun={async () => {
               const r = await syncAll();
-              return `Synced ${r.subSynced} subscriptions, ${r.collectorCredSynced} collector credentials`;
+              const completed = `Synced ${r.subSynced} subscriptions, ${r.collectorCredSynced} collector credentials`;
+              return r.retryScheduled
+                ? `${completed}. Remaining work queued for retry.`
+                : completed;
             }}
           />
         </div>

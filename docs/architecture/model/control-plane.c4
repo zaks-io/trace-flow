@@ -83,7 +83,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/modelPricing.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Daily 06:30 UTC: imports first-party prices from models.dev', 'Daily 06:45 UTC: imports OpenRouter prices', 'Each changed model schedules a KV sync']
+          schedule ['Daily 06:30 UTC: imports first-party prices from models.dev', 'Daily 06:45 UTC: imports OpenRouter prices', 'Changed models sync to KV through the bulk write API']
         }
       }
 
@@ -123,13 +123,13 @@ model {
 
       kvSync = component 'Cloudflare KV sync' {
         #scheduled
-        summary 'Publishes sub:<orgId> subscription snapshots, collector:<hash> credential records and model prices to Workers KV. Publishes an OpenRouter fallback catalog every five minutes'
+        summary 'Publishes sub:<orgId> subscription snapshots, collector:<hash> credential records and model prices to Workers KV. Checks the OpenRouter fallback catalog every five minutes and writes KV when changed or nearing expiry'
         technology 'Cloudflare KV REST API'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/cloudflare.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/pricingSync.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Every 5 minutes: publishes the OpenRouter fallback catalog', 'Failed credential and subscription syncs retry every 30 seconds, up to three times']
+          schedule ['Every 5 minutes: checks the OpenRouter fallback catalog and writes KV when changed or nearing TTL expiry', 'Credential, subscription and pricing syncs retry transient failures at 30 s, 2 m, 6 m and 10 m plus jitter (honoring Retry-After) to outlast the 5-minute API lockout']
         }
       }
 
