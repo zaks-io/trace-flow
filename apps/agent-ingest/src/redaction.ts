@@ -114,9 +114,12 @@ const QUOTED_LEADING_SPACE_ASSIGN = new RegExp(
 );
 
 // Matches a POSIX shell `-c` invocation immediately preceding the opening quote of a script
-// argument (e.g., `sh -c `, `bash -lc `, `/bin/sh -e -c `, `sh -c -- `).
-const SHELL_C_PREFIX =
-  /(?:^|[\s;&|(])(?:[^\s;&|("']*\/)?(?:sh|bash|zsh|dash|ksh|ash|mksh)(?:[ \t]+--?[a-zA-Z0-9-]+)*[ \t]+-[a-zA-Z]*c[a-zA-Z]*[ \t]+(?:--[ \t]+)?$/i;
+// argument (e.g., `sh -c `, `bash -lc `, `bash -o pipefail -c `, `bash -co pipefail `,
+// `/bin/sh -e -c -- `).
+const SHELL_OPT = String.raw`(?:--(?:rcfile|init-file)(?:[ \t]+[^\s;&|]+|=[^\s;&|]+)|[+-][a-zA-Z]*[oO][ \t]+[a-zA-Z0-9_-]+|--?[a-zA-Z0-9-]+|\+[a-zA-Z0-9]+)`;
+const SHELL_C_PREFIX = new RegExp(
+  String.raw`(?:^|[\s;&|(])(?:[^\s;&|("']*\/)?(?:sh|bash|zsh|dash|ksh|ash|mksh)(?:[ \t]+${SHELL_OPT})*[ \t]+-(?:[a-zA-Z]*c[a-zA-Z]*[oO][ \t]+[a-zA-Z0-9_-]+|[a-zA-Z]*c[a-zA-Z]*)(?:[ \t]+${SHELL_OPT})*[ \t]+(?:--[ \t]+)?$`,
+);
 
 interface RedactionResult {
   value: string;

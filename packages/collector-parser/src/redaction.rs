@@ -120,11 +120,13 @@ static QUOTED_LEADING_SPACE_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Matches a POSIX shell `-c` invocation immediately preceding the opening quote of a script
-/// argument (e.g., `sh -c `, `bash -lc `, `/bin/sh -e -c `, `sh -c -- `).
+/// argument (e.g., `sh -c `, `bash -lc `, `bash -o pipefail -c `, `bash -co pipefail `,
+/// `/bin/sh -e -c -- `).
 static SHELL_C_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?i)(?:^|[\s;&|(])(?:[^\s;&|("']*/)?(?:sh|bash|zsh|dash|ksh|ash|mksh)(?:[ \t]+--?[a-zA-Z0-9-]+)*[ \t]+-[a-zA-Z]*c[a-zA-Z]*[ \t]+(?:--[ \t]+)?$"#,
-    )
+    const SHELL_OPT: &str = r"(?:--(?:rcfile|init-file)(?:[ \t]+[^\s;&|]+|=[^\s;&|]+)|[+-][a-zA-Z]*[oO][ \t]+[a-zA-Z0-9_-]+|--?[a-zA-Z0-9-]+|\+[a-zA-Z0-9]+)";
+    Regex::new(&format!(
+        r#"(?:^|[\s;&|(])(?:[^\s;&|("']*/)?(?:sh|bash|zsh|dash|ksh|ash|mksh)(?:[ \t]+{SHELL_OPT})*[ \t]+-(?:[a-zA-Z]*c[a-zA-Z]*[oO][ \t]+[a-zA-Z0-9_-]+|[a-zA-Z]*c[a-zA-Z]*)(?:[ \t]+{SHELL_OPT})*[ \t]+(?:--[ \t]+)?$"#
+    ))
     .expect("shell -c prefix matcher")
 });
 
@@ -352,6 +354,9 @@ mod tests {
             "sh -c 'PGPASSWORD= psql'",
             r#"sh -c "PGPASSWORD= psql""#,
             "bash -lc 'PGPASSWORD= psql -c \"select 1\"'",
+            "bash -o pipefail -c 'PGPASSWORD= psql'",
+            "bash -co pipefail 'PGPASSWORD= psql'",
+            "bash -c -o pipefail 'PGPASSWORD= psql'",
             "echo ok && sh -c 'PGPASSWORD= psql'",
             r#"PGPASSWORD="" psql -c "select 1""#,
             "set PGPASSWORD= && psql",
