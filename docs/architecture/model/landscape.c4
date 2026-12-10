@@ -34,7 +34,7 @@ model {
   otelExporter = external 'OpenTelemetry exporter' {
     summary 'Any OpenTelemetry client, collector or local proxy exporting OTLP/HTTP spans to the generic POST /v1/traces endpoint with an org API Key'
     link https://github.com/zaks-io/trace-flow/blob/main/apps/web/public/docs/opentelemetry.md 'OpenTelemetry guide'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'Imported execution contract'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI v2 execution contract'
   }
 
   codingAgents = external 'Local coding agents' {
@@ -116,9 +116,6 @@ model {
     }
   }
 
-  codingAgents -> otelExporter 'optionally exports session telemetry over OpenTelemetry' {
-    navigateTo importExecution
-  }
   operator -> github 'merges to main and dispatches previews' {
     navigateTo deployPipeline
   }

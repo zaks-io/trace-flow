@@ -54,7 +54,7 @@ views 'Security' {
         }
       include
         otelExporter with {
-          summary 'Sends Proxy API Keys and OTLP/HTTP spans to POST /v1/traces; never uses Collector Credentials or stores bodies'
+          summary 'Sends Proxy API Keys and OTLP/HTTP spans to POST /v1/traces; never uses Collector Credentials, and OTLP ingest never creates bodies/{requestId}'
         }
       include
         mcpClient with {

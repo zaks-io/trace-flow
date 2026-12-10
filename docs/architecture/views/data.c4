@@ -174,17 +174,17 @@ views 'Data' {
       navigateTo importExecution
     }
     traceflow.proxy -> traceflow.workersAnalytics 'request datapoint: latency, tokens and bytes'
-    traceflow.proxy -> traceflow.storage 'Trace Delivery Envelope with encrypted bodies' {
+    traceflow.proxy -> traceflow.storage 'Trace Delivery Envelope (encrypted bodies for proxy; prebuilt spans only for OTLP)' {
       navigateTo llmRequestCapture
     }
     traceflow.proxy -> traceflow.requestQueue 'Trace Delivery Message'
     traceflow.requestQueue -> traceflow.proxyConsumer 'delivery reference' {
       navigateTo spanHandoff
     }
-    traceflow.proxyConsumer -> traceflow.storage 'copies bodies/{requestId} and deletes the envelope'
-    traceflow.proxyConsumer -> traceflow.tinybird.spans 'priced Root and child spans'
+    traceflow.proxyConsumer -> traceflow.storage 'copies bodies/{requestId} (proxy only) and deletes the envelope'
+    traceflow.proxyConsumer -> traceflow.tinybird.spans 'priced Root and child spans (proxy) or prebuilt spans (OTLP)'
     traceflow.tinybird.spans -> traceflow.tinybird.materializations 'new span rows'
-    traceflow.tinybird.materializations -> traceflow.tinybird.llmUsage 'request facts and usage rollups'
+    traceflow.tinybird.materializations -> traceflow.tinybird.llmUsage 'request facts (proxy and imported v2) and usage rollups (proxy only)'
     traceflow.tinybird.llmUsage -> traceflow.tinybird.endpoints 'row-filtered usage pipes'
     traceflow.tinybird.spans -> traceflow.tinybird.endpoints 'trace list and trace detail pipes read span rows directly'
     traceflow.tinybird.endpoints -> traceflow.pipesApi 'JSON rows'
@@ -205,11 +205,11 @@ views 'Data' {
     #agent-analytics #gated #lineage
     title 'Agent session data lineage'
     description '''
-      Where coding-agent data goes. Transcripts stay on the user\'s machine; only redacted, typed
-      facts leave it. Coding-agent telemetry exported over OpenTelemetry instead hits the
-      [[traceflow.proxy|Proxy]]\'s generic `POST /v1/traces` OTLP endpoint and follows
-      [[view:llmDataLineage]] into `otel_*` tables. Select a step to open its sequence. Compare
-      [[view:llmDataLineage]].
+      Where coding-agent Collector data goes. With the Trace Flow Collector, source transcripts
+      stay on the user\'s machine and only redacted, typed facts leave it. By contrast, generic
+      OpenTelemetry exporters send caller-supplied spans and attributes to the
+      [[traceflow.proxy|Proxy]]\'s `POST /v1/traces` endpoint and follow [[view:llmDataLineage]]
+      into `otel_*` tables. Select a step to open its sequence.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/README.md 'Agent Conversation Analytics guide'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'

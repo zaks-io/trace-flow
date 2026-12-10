@@ -160,7 +160,7 @@ views 'Components' {
 
   view codingAgentDetail of codingAgents {
     title 'Local coding agents'
-    description 'Transcript stores the Collector reads on the user\'s machine, plus optional OpenTelemetry export to the generic POST /v1/traces endpoint.'
+    description 'Transcript stores the Collector reads on the user\'s machine.'
     order 13
 
     include *

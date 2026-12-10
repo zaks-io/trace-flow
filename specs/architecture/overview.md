@@ -18,7 +18,7 @@ Client/SDK ------------------------------> Proxy Worker (/{provider}/*) -> LLM P
                                                ^
 OpenTelemetry exporters (apps, agents) --------+ (POST /v1/traces, OTLP/HTTP spans)
                                                |
-                                               | durable intake before terminal EOF / 200
+                                               | durable intake before terminal EOF / 200 (recorded traffic)
                                                v
                                         R2 Trace Delivery Envelope
                                                |
@@ -30,7 +30,7 @@ OpenTelemetry exporters (apps, agents) --------+ (POST /v1/traces, OTLP/HTTP spa
                                     R2 Body Object   TraceBatcher Durable Object
                                     (proxy only)            |
                                                             v
-                                                   Tinybird otel_* & llm_* tables
+                                                   Tinybird otel_* tables
 ```
 
 Agent conversation path (local Collector; agent telemetry exported over OpenTelemetry instead hits the Proxy Worker's generic `POST /v1/traces` endpoint above using an org API Key):
