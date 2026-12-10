@@ -70,7 +70,7 @@ jobs:
     concurrency:
       group: trace-flow-preview
       cancel-in-progress: false
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     needs: [prepare]
     environment: Preview
     env:

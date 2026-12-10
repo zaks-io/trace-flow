@@ -1,5 +1,5 @@
 # This file is based on cargo-dist output, with repo-specific hardening and
-# Blacksmith runner labels applied by hand. Re-run `dist generate` only when
+# GitHub-hosted runner labels applied by hand. Re-run `dist generate` only when
 # bumping cargo-dist-version in dist-workspace.toml.
 name: CLI Release
 
@@ -18,7 +18,7 @@ permissions:
 jobs:
   plan:
     name: Plan CLI release
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-latest
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -159,7 +159,7 @@ jobs:
       - plan
       - build-local-artifacts
     if: ${{ always() && needs.plan.result == 'success' && needs.build-local-artifacts.result == 'success' && (needs.plan.outputs.publishing == 'true' || inputs.tag == 'dry-run') }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       BUILD_MANIFEST_NAME: target/distrib/global-dist-manifest.json
@@ -217,7 +217,7 @@ jobs:
       - build-local-artifacts
       - build-global-artifacts
     if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.publishing == 'true' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     env:

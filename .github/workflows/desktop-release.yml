@@ -7,10 +7,12 @@ on:
       - '.github/workflows/desktop-release.yml'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'package.json'
-      - 'bun.lock'
       - 'packages/collector-*/**'
       - 'apps/desktop/**'
+      - '!packages/collector-*/tests/**'
+      - '!packages/collector-*/**/*_tests.rs'
+      - '!packages/collector-*/**/*_test.rs'
+      - '!apps/desktop/**/*.md'
   workflow_dispatch:
     inputs:
       platform:
@@ -41,7 +43,7 @@ env:
 jobs:
   setup:
     name: Resolve matrix
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       include: ${{ steps.matrix.outputs.include }}
@@ -70,8 +72,8 @@ jobs:
           PLATFORM: ${{ steps.platform.outputs.platform }}
         run: |
           set -euo pipefail
-          macos='{"name":"macos","runner":"blacksmith-6vcpu-macos-latest","target":"aarch64-apple-darwin"}'
-          windows='{"name":"windows","runner":"blacksmith-4vcpu-windows-2025","target":"x86_64-pc-windows-msvc"}'
+          macos='{"name":"macos","runner":"macos-latest","target":"aarch64-apple-darwin"}'
+          windows='{"name":"windows","runner":"windows-latest","target":"x86_64-pc-windows-msvc"}'
           case "$PLATFORM" in
             macos) include="[$macos]" ;;
             windows) include="[$windows]" ;;
@@ -126,8 +128,9 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Cache Rust
-        uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          prefix-key: v1-rust
           workspaces: . -> target
 
       - name: Import Apple Developer certificate
@@ -274,7 +277,7 @@ jobs:
     name: Publish to R2
     needs: [setup, build]
     if: needs.setup.outputs.platform == 'both' && github.ref == 'refs/heads/main'
-    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: Production
     env:
