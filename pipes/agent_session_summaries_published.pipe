@@ -23,3 +23,5 @@ SQL >
       ON s.SnapshotDay = m.SnapshotDay
       AND s.SnapshotGeneration = m.SnapshotGeneration
     WHERE s.OrgId = {{ String(org_id, '') }}
+      -- Older generations can still carry the retired contributor.
+      AND s.SourceContributor != 'session_pull_requests'

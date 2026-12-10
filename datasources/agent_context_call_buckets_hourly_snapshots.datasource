@@ -11,9 +11,6 @@ SCHEMA >
     `session_pk` String,
     `context_tokens` UInt64,
     `CallCount` AggregateFunction(count),
-    `ContextP50` AggregateFunction(quantileExact(0.5), UInt64),
-    `ContextP90` AggregateFunction(quantileExact(0.9), UInt64),
-    `ContextP95` AggregateFunction(quantileExact(0.95), UInt64),
     `FirstTurnIndex` AggregateFunction(min, UInt32),
     `OutputTokens` AggregateFunction(sum, UInt64),
     `CostUsd` AggregateFunction(sum, Float64),
@@ -22,11 +19,30 @@ SCHEMA >
     `CopyAttempt` UInt64,
     `SourceContributor` LowCardinality(String)
 
+FORWARD_QUERY >
+    SELECT
+        BucketStart,
+        OrgId,
+        source,
+        model,
+        repo_fingerprint,
+        session_pk,
+        context_tokens,
+        CallCount,
+        FirstTurnIndex,
+        OutputTokens,
+        CostUsd,
+        SnapshotDay,
+        SnapshotGeneration,
+        CopyAttempt,
+        SourceContributor
+
 ENGINE "ReplacingMergeTree"
 ENGINE_SORTING_KEY "OrgId, SnapshotDay, SnapshotGeneration, SourceContributor, BucketStart, source, model, repo_fingerprint, session_pk, context_tokens"
 ENGINE_VER "CopyAttempt"
 ENGINE_PARTITION_KEY "toYYYYMM(SnapshotDay)"
 ENGINE_TTL "toDateTime(SnapshotDay) + toIntervalYear(1) + toIntervalDay(1)"
+ENGINE_SETTINGS "ttl_only_drop_parts=1"
 
 TOKEN "agent_snapshot_worker" APPEND
 TOKEN trace_flow_agent_snapshot_worker APPEND

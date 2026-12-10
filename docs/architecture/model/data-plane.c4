@@ -72,7 +72,7 @@ model {
 
       agentSnapshots = tables 'Agent snapshots' {
         #agent-analytics
-        summary 'Generations of the nine hourly and daily snapshot datasources, and agent_snapshot_manifest, which publishes a generation for an organization\'s rebuilt days'
+        summary 'Nine hourly and daily snapshot datasources and the manifest that publishes rebuilt days together. Context snapshots group calls in 1,000-token bins'
         technology 'Tinybird datasources'
         link https://github.com/zaks-io/trace-flow/blob/main/datasources/agent_snapshot_manifest.datasource 'agent_snapshot_manifest'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'

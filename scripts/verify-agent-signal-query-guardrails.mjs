@@ -190,6 +190,14 @@ function checkEndpoint(relativePath) {
       'public signal endpoint must not use FINAL; broad FINAL scans are admin diagnostics only',
     );
   }
+  if (
+    name === 'agent_review_unit_costs' &&
+    !/\bPREWHERE\b[^;]*\btoDate\(rua\.DecidedAt\) >= [^;]*\btoDate\(rua\.DecidedAt\) <= today\(\)/i.test(
+      sql,
+    )
+  ) {
+    fail(relativePath, 'review-unit attribution must prune DecidedAt before merging versions');
+  }
 }
 
 for (const file of listFiles('pipes', '.pipe')) {

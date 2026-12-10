@@ -33,3 +33,11 @@
   expected_http_status: 200
   parameters: org_id=org_1c&start_time_ms=1779235200000&end_time_ms=1779408000000&retention_days=7
   expected_result: ''
+
+- name: review_unit_costs_decisions_outside_activity_window
+  description: PR link decisions before and after the selected session day still attribute its activity and cost
+  expected_http_status: 200
+  parameters: org_id=org_review_window&start_time_ms=1779235200000&end_time_ms=1779321600000&retention_days=20000
+  expected_result: |
+    {"review_unit_key":"hosted:github.com\/o\/r:pull_request:1","review_url":"https:\/\/github.com\/o\/r\/pull\/1","review_host":"github.com","review_owner":"o","review_repo":"r","review_number":1,"repo_fingerprint":"repo_1c","git_branch":"feature\/direct-cost","attribution_method":"direct_link","confidence":"high","rule_version":"direct_link_v1","session_count":1,"message_count":1,"priced_message_count":1,"coverage_pct":1,"estimated_cost_usd":0.25,"last_event_ms":1779271200000}
+    {"review_unit_key":"hosted:github.com\/o\/r:pull_request:2","review_url":"https:\/\/github.com\/o\/r\/pull\/2","review_host":"github.com","review_owner":"o","review_repo":"r","review_number":2,"repo_fingerprint":"repo_1c","git_branch":"feature\/direct-cost","attribution_method":"direct_link","confidence":"high","rule_version":"direct_link_v1","session_count":1,"message_count":1,"priced_message_count":1,"coverage_pct":1,"estimated_cost_usd":0.25,"last_event_ms":1779271200000}
