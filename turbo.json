@@ -64,7 +64,11 @@
     },
     "@trace-flow/types#test": {
       "dependsOn": ["transit"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/fixtures/agent-fact-identity-vectors.json"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/fixtures/agent-fact-identity-vectors.json",
+        "$TURBO_ROOT$/pipes/agent_context_health.pipe"
+      ]
     },
     "@trace-flow/agent-ingest#test": {
       "dependsOn": ["transit"],

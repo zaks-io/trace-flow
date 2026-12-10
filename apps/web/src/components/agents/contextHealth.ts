@@ -1,8 +1,12 @@
+import {
+  DEFAULT_ATTENTION_THRESHOLD_TOKENS,
+  MAX_ATTENTION_THRESHOLD_TOKENS,
+  MIN_ATTENTION_THRESHOLD_TOKENS,
+} from '@trace-flow/types';
 import { formatNumber } from '../../lib/format';
 import type { AgentContextBreakdownDimension, AgentContextHealthRow } from './types';
 
-export const DEFAULT_ATTENTION_THRESHOLD_TOKENS = 140_000;
-export const MAX_ATTENTION_THRESHOLD_TOKENS = 2_000_000;
+export { DEFAULT_ATTENTION_THRESHOLD_TOKENS, MAX_ATTENTION_THRESHOLD_TOKENS };
 
 type ContextHealthBand = 'empty' | 'normal' | 'pressured';
 
@@ -10,7 +14,10 @@ export function resolveAttentionThreshold(value: string | null | undefined): num
   if (!value) return DEFAULT_ATTENTION_THRESHOLD_TOKENS;
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return DEFAULT_ATTENTION_THRESHOLD_TOKENS;
-  return Math.max(1, Math.min(Math.floor(parsed), MAX_ATTENTION_THRESHOLD_TOKENS));
+  return Math.max(
+    MIN_ATTENTION_THRESHOLD_TOKENS,
+    Math.min(Math.floor(parsed), MAX_ATTENTION_THRESHOLD_TOKENS),
+  );
 }
 
 export function formatContextTokens(value: number): string {

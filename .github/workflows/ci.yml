@@ -191,6 +191,7 @@ jobs:
           const graph = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/turbo-affected.json`, 'utf8'));
           console.log(`architecture=${graph.packages.includes('@trace-flow/architecture')}`);
           console.log(`mcp=${graph.packages.includes('@trace-flow/mcp')}`);
+          console.log(`types=${graph.packages.includes('@trace-flow/types')}`);
           console.log(`web=${graph.packages.includes('@trace-flow/web')}`);
           NODE
       - name: Check affected packages
@@ -200,6 +201,11 @@ jobs:
       - name: Check architecture map coverage
         if: steps.graph.outputs.architecture == 'false'
         run: bun run --filter @trace-flow/architecture test
+      # The context-health parity test reads pipes/agent_context_health.pipe, which --affected does
+      # not attribute to @trace-flow/types on pipe-only diffs (turbo.json still keys its cache).
+      - name: Check types contract against Tinybird pipes
+        if: needs.changes.outputs.tinybird == 'true' && steps.graph.outputs.types == 'false'
+        run: bun run --filter @trace-flow/types test
       - name: Verify affected web Worker build
         if: steps.graph.outputs.web == 'true'
         working-directory: apps/web

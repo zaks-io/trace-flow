@@ -9,6 +9,7 @@ import { BentoCell } from './BentoCell';
 import { computeDelta } from './delta';
 import { DeltaBadge } from './DeltaBadge';
 import { buildContextBins } from './contextDistribution';
+import { DEFAULT_ATTENTION_THRESHOLD_TOKENS } from './contextHealth';
 import type { AgentContextHealthRow } from './types';
 
 const CHART_CONFIG = {
@@ -31,7 +32,7 @@ export function ContextDistributionCell({
   contextReference?: AnalystPageContextReference;
 }) {
   const hasData = row != null && row.model_call_count > 0;
-  const threshold = row?.attention_threshold_tokens ?? 140_000;
+  const threshold = row?.attention_threshold_tokens ?? DEFAULT_ATTENTION_THRESHOLD_TOKENS;
 
   const medianDelta = row ? computeDelta(row.context_p50, row.prior_context_p50) : null;
   const bins = useMemo(() => (row ? buildContextBins(row) : []), [row]);
