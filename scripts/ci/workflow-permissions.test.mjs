@@ -535,6 +535,7 @@ describe('affected package CI', () => {
       ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
     );
     expect(Object.keys(filters).sort()).toEqual([
+      'agent_identity_vectors',
       'desktop',
       'duplicates',
       'root',
@@ -594,6 +595,35 @@ describe('affected package CI', () => {
     }
     expect(matchesFilter(filters, 'root', 'docs/agents/repo-navigation.md')).toBe(false);
     expect(matchesFilter(filters, 'root', '.github/workflows/ci.yml')).toBe(false);
+  });
+
+  test('shared identity fixture changes run the Rust contract and both Worker test tasks', () => {
+    const filters = YAML.parse(
+      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
+    );
+    const fixture = 'fixtures/agent-fact-identity-vectors.json';
+    expect(ci.jobs.changes.outputs.agent_identity_vectors).toBe(
+      '${{ steps.filter.outputs.agent_identity_vectors }}',
+    );
+    expect(filters.agent_identity_vectors).toEqual([fixture]);
+    expect(matchesFilter(filters, 'rust', fixture)).toBe(true);
+    expect(matchesFilter(filters, 'root', fixture)).toBe(false);
+    expect(matchesFilter(filters, 'tinybird', fixture)).toBe(true);
+
+    for (const [worker, name, output] of [
+      ['agent-ingest', 'Agent Ingest', 'agent_ingest'],
+      ['agent-consumer', 'Agent Consumer', 'agent_consumer'],
+    ]) {
+      const step = ci.jobs.affected.steps.find(
+        (step) => step.name === `Check ${name} identity fixture`,
+      );
+      expect(step.if).toBe(
+        `needs.changes.outputs.agent_identity_vectors == 'true' && steps.graph.outputs.${output} == 'false'`,
+      );
+      expect(step.run.trim()).toBe(
+        `bun turbo run test --filter=@trace-flow/${worker} --concurrency=2`,
+      );
+    }
   });
 
   test.each([
@@ -755,16 +785,15 @@ describe('affected package CI', () => {
     const source = selection.run.match(
       /node --input-type=module <<'NODE' >> "\$GITHUB_OUTPUT"\n([\s\S]*?)\nNODE/,
     )[1];
-    for (const [packages, expected] of [
-      [['@trace-flow/mcp'], ['architecture=false', 'mcp=true', 'types=false', 'web=false']],
-      [['@trace-flow/web'], ['architecture=false', 'mcp=false', 'types=false', 'web=true']],
-      [
-        ['@trace-flow/architecture'],
-        ['architecture=true', 'mcp=false', 'types=false', 'web=false'],
-      ],
-      [['@trace-flow/types'], ['architecture=false', 'mcp=false', 'types=true', 'web=false']],
-      [[], ['architecture=false', 'mcp=false', 'types=false', 'web=false']],
-      [['@trace-flow/proxy'], ['architecture=false', 'mcp=false', 'types=false', 'web=false']],
+    for (const [packages, enabled] of [
+      [['@trace-flow/mcp'], ['mcp']],
+      [['@trace-flow/web'], ['web']],
+      [['@trace-flow/architecture'], ['architecture']],
+      [['@trace-flow/types'], ['types']],
+      [['@trace-flow/agent-ingest'], ['agent_ingest']],
+      [['@trace-flow/agent-consumer'], ['agent_consumer']],
+      [[], []],
+      [['@trace-flow/proxy'], []],
     ]) {
       const evaluate = new Function(
         'readFileSync',
@@ -778,7 +807,11 @@ describe('affected package CI', () => {
         { env: { RUNNER_TEMP: '/tmp' } },
         { log: (value) => output.push(value) },
       );
-      expect(output).toEqual(expected);
+      expect(output).toEqual(
+        ['agent_ingest', 'agent_consumer', 'architecture', 'mcp', 'types', 'web'].map(
+          (name) => `${name}=${enabled.includes(name)}`,
+        ),
+      );
     }
     const mapCoverage = ci.jobs.affected.steps.find(
       (step) => step.name === 'Check architecture map coverage',

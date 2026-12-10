@@ -1574,6 +1574,120 @@
       }
     },
     {
+      "name": "file_event_unicode_path_distinguishes_normalization_forms",
+      "scenario": "distinct_unicode_paths",
+      "category": "file_events",
+      "description": "The composed and decomposed filenames remain distinct. The paths contain BMP and supplementary characters and an embedded length-like delimiter. Collector byte lengths and Ingest UTF-16 lengths produce distinct encodings of the same parts.",
+      "source": "claude",
+      "first": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [
+          {
+            "vendor_session_id": "sess-vec-file-04",
+            "vendor_message_id": "msg-vec-file-04",
+            "source_block_index": 2,
+            "normalized_repo_path": "src/café|2:🦀.rs",
+            "operation": "edit",
+            "event_at": 1748180002000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "second": {
+        "messages": [],
+        "tool_events": [],
+        "file_events": [
+          {
+            "vendor_session_id": "sess-vec-file-04",
+            "vendor_message_id": "msg-vec-file-04",
+            "source_block_index": 2,
+            "normalized_repo_path": "src/cafe\u0301|2:🦀.rs",
+            "operation": "edit",
+            "event_at": 1748180002000,
+            "dropped_sensitive": 0
+          }
+        ],
+        "capability_snapshots": [],
+        "pull_request_links": []
+      },
+      "expected": {
+        "session_pk": "74e252e2-1600-8c3c-bbad-52c4247e4392",
+        "repo_fingerprint": "8c7dff36-f0a6-8ff2-bc16-cd69fbdcff25",
+        "repo_source": "path",
+        "collector": {
+          "first_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [
+              {
+                "fact_identity": "6:claude|16:sess-vec-file-04|15:msg-vec-file-04|19:src/café|2:🦀.rs|4:edit|1:2",
+                "pk": "e0542bf5-dfa0-892f-9106-773f0f08fa1b"
+              }
+            ],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "second_identities": {
+            "messages": [],
+            "tool_events": [],
+            "file_events": [
+              {
+                "fact_identity": "6:claude|16:sess-vec-file-04|15:msg-vec-file-04|20:src/cafe\u0301|2:🦀.rs|4:edit|1:2",
+                "pk": "68583702-2b0f-8519-856d-7311c7cafbd1"
+              }
+            ],
+            "capability_snapshots": [],
+            "pull_request_links": []
+          },
+          "same_target_identity": false,
+          "same_envelope_dedupe": {
+            "kept_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 2,
+              "capability_snapshots": 0,
+              "pull_request_links": 0
+            },
+            "committed_cursors": 2
+          },
+          "cross_unit_conflict": false,
+          "after_checkpoint_unsent_counts": {
+            "messages": 0,
+            "tool_events": 0,
+            "file_events": 1,
+            "capability_snapshots": 0,
+            "pull_request_links": 0
+          }
+        },
+        "ingest": {
+          "same_envelope": {
+            "outcome": "accept",
+            "normalized_counts": {
+              "messages": 0,
+              "tool_events": 0,
+              "file_events": 2,
+              "capability_snapshots": 0,
+              "pull_request_links": 0,
+              "review_unit_attributions": 0
+            },
+            "check_reverse_order": false
+          },
+          "first_review_unit_attributions": [],
+          "second_review_unit_attributions": [],
+          "combined_review_unit_attributions": []
+        },
+        "consumer": {
+          "same_target_row_identity": false,
+          "same_revision_outcome": "accept",
+          "distinct_content_hash": true,
+          "review_unit_partition_days": []
+        }
+      }
+    },
+    {
       "name": "capability_snapshot_present_id_position_repeat",
       "scenario": "present_vendor_id_position_repeat",
       "category": "capability_snapshots",
