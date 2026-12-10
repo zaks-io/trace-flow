@@ -58,11 +58,16 @@ const DROP_MATCHERS: RegExp[] = [
   /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/g,
   // `$HOME`-rooted path (home dir + the file it points at must not survive).
   /\$HOME(?:\/\S+)?/g,
-  // Credential-bearing shell/env assignments (POSIX, cmd.exe, and PowerShell `$env:` / `${env:}`,
-  // including multiword quoted values such as `PGPASSWORD="fixture phrase" psql` and
-  // `$env:PGPASSWORD="fixture phrase"; psql`). Excludes benign vars like `PWD`, `NODE_ENV`, and
-  // `MAX_TOKENS`.
-  /(?:^|[\s;&|("'{])(?:\$env:|\$\{env:)?(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\}?\s*=\s*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|(?:[^\s"';&|}]|\}+[^\s"';&|}])[^\s"';&|]*)/gi,
+  // Credential-bearing POSIX / cmd.exe assignments (including multiword quoted values and
+  // brace-prefixed values such as `PGPASSWORD=}"fixture phrase" psql`). Excludes `{` as a
+  // leading delimiter so `${PGPASSWORD=}` empty parameter defaults are handled separately.
+  /(?:^|[\s;&|("'])(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\s*=\s*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|]+)/gi,
+  // PowerShell `$env:` / `${env:}` credential assignments (including compact script blocks
+  // like `&{$env:PGPASSWORD="fixture phrase";psql}` while preserving empty `&{$env:PGPASSWORD=}`).
+  /(?:^|[\s;&|("'{])(?:\$env:|\$\{env:)(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\}?\s*=\s*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|(?:[^\s"';&|}]|\}+[^\s"';&|}])[^\s"';&|]*)/gi,
+  // POSIX parameter-expansion default assignments with a non-empty default (`${PGPASSWORD=secret}`),
+  // preserving empty defaults (`: "${PGPASSWORD=}"`).
+  /\$\{(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\s*=\s*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|}]+)/gi,
 ];
 
 interface RedactionResult {

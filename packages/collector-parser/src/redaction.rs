@@ -62,11 +62,16 @@ static DROP_MATCHERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----",
         // `$HOME`-rooted path (home dir and the file it points at must not survive).
         r"\$HOME(?:/\S+)?",
-        // Credential-bearing shell/env assignments (POSIX, cmd.exe, and PowerShell `$env:` /
-        // `${env:}`, including multiword quoted values such as `PGPASSWORD="fixture phrase" psql`
-        // and `$env:PGPASSWORD="fixture phrase"; psql`). Excludes benign vars like `PWD`,
-        // `NODE_ENV`, and `MAX_TOKENS`.
-        r#"(?i)(?:^|[\s;&|("'{])(?:\$env:|\$\{env:)?(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\}?\s*=\s*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|(?:[^\s"';&|}]|\}+[^\s"';&|}])[^\s"';&|]*)"#,
+        // Credential-bearing POSIX / cmd.exe assignments (including multiword quoted values and
+        // brace-prefixed values such as `PGPASSWORD=}"fixture phrase" psql`). Excludes `{` as a
+        // leading delimiter so `${PGPASSWORD=}` empty parameter defaults are handled separately.
+        r#"(?i)(?:^|[\s;&|("'])(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\s*=\s*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|]+)"#,
+        // PowerShell `$env:` / `${env:}` credential assignments (including compact script blocks
+        // like `&{$env:PGPASSWORD="fixture phrase";psql}` while preserving empty `&{$env:PGPASSWORD=}`).
+        r#"(?i)(?:^|[\s;&|("'{])(?:\$env:|\$\{env:)(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\}?\s*=\s*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|(?:[^\s"';&|}]|\}+[^\s"';&|}])[^\s"';&|]*)"#,
+        // POSIX parameter-expansion default assignments with a non-empty default (`${PGPASSWORD=secret}`),
+        // preserving empty defaults (`: "${PGPASSWORD=}"`).
+        r#"(?i)\$\{(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\s*=\s*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|}]+)"#,
     ]
     .into_iter()
     .map(|src| Regex::new(src).expect("drop matcher"))
@@ -251,7 +256,10 @@ mod tests {
         for sensitive in [
             r#"PGPASSWORD="fixture phrase" psql -c "select 1""#,
             "PGPASSWORD='two words' psql",
+            r#"PGPASSWORD=}"fixture phrase" psql"#,
+            r#": "${PGPASSWORD=fallback_secret}""#,
             r#"$env:PGPASSWORD="fixture phrase"; psql -c "select 1""#,
+            r#"&{$env:PGPASSWORD=secret}"#,
             r#"${env:API_KEY}='secret value'; curl https://api.example.com"#,
             "CUSTOM_SECRET=plainval curl https://api.example.com",
             r#"export API_TOKEN="alpha beta" && curl https://api.example.com"#,
