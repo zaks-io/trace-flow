@@ -41,43 +41,66 @@ static HOME_PATH_PATTERN: LazyLock<Regex> =
 // --- Drop matchers (a match withholds the whole field; high-confidence, low-false-positive only) ---
 
 static DROP_MATCHERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    const CRED_VAR: &str = r"(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)";
+    const VAL_ANY: &str = r#"(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|]+)"#;
+    const VAL_IN_DQUOTE: &str = r#"(?:""|'')*(?:'(?:[^'\\]|\\.)+'|[^\s"';&|]+)"#;
+    const VAL_IN_SQUOTE: &str = r#"(?:""|'')*(?:"(?:[^"\\]|\\.)+"|[^\s"';&|]+)"#;
+
     [
         // AWS access key id (AKIA/ASIA + 16 base32 chars).
-        r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
+        r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b".to_string(),
         // AWS secret access key assignment (40-char base64-ish value).
-        r"(?i)aws_secret_access_key\s*[=:]\s*[A-Za-z0-9/+]{40}",
+        r"(?i)aws_secret_access_key\s*[=:]\s*[A-Za-z0-9/+]{40}".to_string(),
         // GitHub fine-grained PAT (distinct prefix, may contain `_`).
-        r"\bgithub_pat_[A-Za-z0-9_]{20,}\b",
+        r"\bgithub_pat_[A-Za-z0-9_]{20,}\b".to_string(),
         // GitHub classic PAT / OAuth / refresh / server tokens.
-        r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b",
+        r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b".to_string(),
         // OpenAI-style API key (`sk-` + >= 20 chars). Bearer masking runs first so headers are kept.
-        r"\bsk-[A-Za-z0-9-]{20,}\b",
+        r"\bsk-[A-Za-z0-9-]{20,}\b".to_string(),
         // Slack tokens (bot/user/app/refresh/legacy).
-        r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b",
+        r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b".to_string(),
         // Credentials embedded in a URL userinfo (`scheme://user:password@host`).
-        r"://[^:/?#@\s]+:[^@/?#\s]+@",
+        r"://[^:/?#@\s]+:[^@/?#\s]+@".to_string(),
         // JWT (three base64url segments).
-        r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b",
+        r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b".to_string(),
         // PEM private key header (RSA/EC/OPENSSH/PKCS8).
-        r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----",
+        r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----".to_string(),
         // `$HOME`-rooted path (home dir and the file it points at must not survive).
-        r"\$HOME(?:/\S+)?",
-        // Credential-bearing POSIX / cmd.exe assignments (including multiword quoted values,
-        // concatenated quotes like `PGPASSWORD=""'secret'`, and brace-prefixed values like
-        // `PGPASSWORD=}"fixture phrase"`). Requires `=` directly adjacent to the variable and
-        // value so an empty POSIX assignment (`PGPASSWORD= psql`) does not consume the command.
-        // Excludes `{` as a leading delimiter so `${PGPASSWORD=}` defaults are handled separately.
-        r#"(?i)(?:^|[\s;&|("'])(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)=(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|]+)"#,
+        r"\$HOME(?:/\S+)?".to_string(),
+        // Direct POSIX / cmd.exe / dotenv credential assignments (`VAR=VALUE`, no space around `=`,
+        // including multiword quoted values, concatenated quotes like `PGPASSWORD=""'secret'`, and
+        // brace-prefixed values like `PGPASSWORD=}"fixture phrase"`). Excludes whitespace after `=`
+        // so empty POSIX assignments (`PGPASSWORD= psql`) do not consume the command, and excludes
+        // `{` as a leading delimiter so `${PGPASSWORD=}` defaults are handled separately.
+        format!(
+            r#"(?i)(?:(?:^|[\s;&|(]){CRED_VAR}={VAL_ANY}|"{CRED_VAR}={VAL_IN_DQUOTE}|'{CRED_VAR}={VAL_IN_SQUOTE})"#
+        ),
+        // Spaced assignments (`VAR = VALUE`, e.g., dotenv / INI / TOML / Python / SQL). Requires
+        // horizontal whitespace before `=` so empty POSIX `PGPASSWORD= psql` never matches.
+        format!(
+            r#"(?i)(?:(?:^|[\s;&|(]){CRED_VAR}[ \t]+=[ \t]*{VAL_ANY}|"{CRED_VAR}[ \t]+=[ \t]*{VAL_IN_DQUOTE}|'{CRED_VAR}[ \t]+=[ \t]*{VAL_IN_SQUOTE})"#
+        ),
+        // `cmd.exe` `set` assignments whose value starts with leading whitespace (`set VAR= value`,
+        // `set "VAR= value"`) or quoted shell metacharacters (`set "VAR=&secret"`). Preserves empty
+        // clears (`set VAR= && psql`, `set "VAR=" && echo "ok"`).
+        format!(
+            r#"(?i)(?:(?:^|[\s;&|(@])set[ \t]+{CRED_VAR}=[ \t]+{VAL_ANY}|"@?set[ \t]+{CRED_VAR}=[ \t]+{VAL_IN_DQUOTE}|'@?set[ \t]+{CRED_VAR}=[ \t]+{VAL_IN_SQUOTE}|(?:^|[\s;&|('@])set[ \t]+"{CRED_VAR}=(?:[ \t]+[^"\s]|[;&|][^"\s]*))"#
+        ),
         // PowerShell `$env:` / `${env:}` credential assignments (permits whitespace around `=`,
         // handles compact script blocks `&{$env:PGPASSWORD="fixture phrase";psql}`, preserves
         // empty `&{$env:PGPASSWORD=}`).
-        r#"(?i)(?:^|[\s;&|("'{])(?:\$env:|\$\{env:)(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\}?\s*=\s*(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|(?:[^\s"';&|}]|\}+[^\s"';&|}])[^\s"';&|]*)"#,
-        // POSIX parameter-expansion default assignments (`${PGPASSWORD=secret}` and
-        // `${PGPASSWORD:=secret}`), preserving empty defaults (`: "${PGPASSWORD=}"` / `:=`).
-        r#"(?i)\$\{(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?):?=(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|}]+)"#,
+        format!(
+            r#"(?i)(?:^|[\s;&|("'{{])(?:\$env:|\$\{{env:){CRED_VAR}\}}?\s*=\s*(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|(?:[^\s"';&|}}]|\}}+[^\s"';&|}}])[^\s"';&|]*)"#
+        ),
+        // POSIX parameter-expansion default assignments (`${PGPASSWORD=secret}`,
+        // `${PGPASSWORD:=secret}`, and leading-space defaults like `${PGPASSWORD= secret}`),
+        // preserving empty/whitespace-only defaults (`: "${PGPASSWORD=}"`, `:=`, `=   `).
+        format!(
+            r#"(?i)\$\{{{CRED_VAR}:?=\s*(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"'}}]+)"#
+        ),
     ]
     .into_iter()
-    .map(|src| Regex::new(src).expect("drop matcher"))
+    .map(|src| Regex::new(&src).expect("drop matcher"))
     .collect()
 });
 
@@ -261,8 +284,16 @@ mod tests {
             "PGPASSWORD='two words' psql",
             r#"PGPASSWORD=""'fixture_secret' psql -c "select 1""#,
             r#"PGPASSWORD=}"fixture phrase" psql"#,
+            "echo 'PGPASSWORD = fixture_phrase' >> .env",
+            r#"echo "PGPASSWORD = fixture_phrase" >> .env"#,
+            r#"PGPASSWORD = "fixture phrase""#,
+            r#"set PGPASSWORD= fixture_phrase && psql -c "select 1""#,
+            r#"set "PGPASSWORD= fixture_phrase" && psql"#,
+            r#"cmd /c "set PGPASSWORD= fixture_phrase && psql""#,
             r#": "${PGPASSWORD=fallback_secret}""#,
             r#": "${PGPASSWORD:=fixture_phrase}""#,
+            r#": "${PGPASSWORD= fixture_phrase}""#,
+            r#": "${PGPASSWORD:= fixture_phrase}""#,
             r#"$env:PGPASSWORD = "fixture phrase"; psql -c "select 1""#,
             r#"&{$env:PGPASSWORD=secret}"#,
             r#"${env:API_KEY}='secret value'; curl https://api.example.com"#,
@@ -281,8 +312,15 @@ mod tests {
             r#"APP_LABEL="two words" psql"#,
             r#"PGPASSWORD= psql -c "select 1""#,
             r#"PGPASSWORD="" psql -c "select 1""#,
+            "set PGPASSWORD= && psql",
+            r#"set "PGPASSWORD=" && echo "ok""#,
+            r#"cmd /c "set PGPASSWORD= && psql""#,
+            "echo 'PGPASSWORD =' >> .env",
+            r#"echo "PGPASSWORD =" && echo "ok""#,
             r#": "${PGPASSWORD=}""#,
             r#": "${PGPASSWORD:=}""#,
+            r#": "${PGPASSWORD=   }""#,
+            "&{$env:PGPASSWORD=}",
         ] {
             let r = redact_field(benign);
             assert_eq!(r.value, benign, "unexpected redaction for `{benign}`");

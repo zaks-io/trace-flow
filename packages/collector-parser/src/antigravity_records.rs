@@ -279,35 +279,33 @@ pub fn parse_exit_code(content: &str) -> Option<i64> {
     None
 }
 
-/// Parses the `Created At: <RFC3339>` header emitted at the top of Antigravity `GENERIC` tool
-/// result content, returning epoch milliseconds.
-pub fn parse_header_created_at_ms(content: &str) -> Option<i64> {
-    for line in content.lines().take(12) {
-        if let Some(rest) = line.strip_prefix("Created At:") {
-            if let Some(ts) = rfc3339_to_epoch_ms(rest.trim()) {
-                return Some(ts);
-            }
-        }
-    }
-    None
+/// Parses the leading two-line Antigravity `GENERIC` metadata block:
+/// line 1 `Created At: <RFC3339>` and line 2 `Completed At: <RFC3339>`.
+/// Anchored to lines 1–2 so unframed tool output (such as a `read_file` result containing a
+/// dated report) cannot spoof event timestamps or durations.
+fn parse_header_timestamps(content: &str) -> Option<(i64, i64)> {
+    let mut lines = content.lines();
+    let created_line = lines.next()?;
+    let completed_line = lines.next()?;
+    let created_ms = created_line
+        .strip_prefix("Created At:")
+        .and_then(|rest| rfc3339_to_epoch_ms(rest.trim()))?;
+    let completed_ms = completed_line
+        .strip_prefix("Completed At:")
+        .and_then(|rest| rfc3339_to_epoch_ms(rest.trim()))?;
+    Some((created_ms, completed_ms))
 }
 
-/// Parses `Created At: <RFC3339>` and `Completed At: <RFC3339>` headers emitted at the top of
-/// Antigravity `GENERIC` tool result content, returning elapsed milliseconds.
+/// Parses the `Created At: <RFC3339>` timestamp from the leading Antigravity `GENERIC` metadata
+/// block, returning epoch milliseconds.
+pub fn parse_header_created_at_ms(content: &str) -> Option<i64> {
+    parse_header_timestamps(content).map(|(created_ms, _)| created_ms)
+}
+
+/// Parses `Created At: <RFC3339>` and `Completed At: <RFC3339>` from the leading Antigravity
+/// `GENERIC` metadata block, returning elapsed milliseconds.
 pub fn parse_header_duration_ms(content: &str) -> Option<i64> {
-    let mut created_ms = None;
-    let mut completed_ms = None;
-    for line in content.lines().take(12) {
-        if let Some(rest) = line.strip_prefix("Created At:") {
-            created_ms = rfc3339_to_epoch_ms(rest.trim());
-        } else if let Some(rest) = line.strip_prefix("Completed At:") {
-            completed_ms = rfc3339_to_epoch_ms(rest.trim());
-        }
-        if created_ms.is_some() && completed_ms.is_some() {
-            break;
-        }
-    }
-    let (start, end) = (created_ms?, completed_ms?);
+    let (start, end) = parse_header_timestamps(content)?;
     Some((end - start).max(0))
 }
 
@@ -415,5 +413,40 @@ mod tests {
 
         // Second tool has no top-level timestamp or header, so it falls back to planner_at (01:00:00Z).
         assert_eq!(paired[1].event_at, 1_796_864_400_000);
+    }
+
+    #[test]
+    fn unframed_file_content_cannot_spoof_header_timestamp_or_duration() {
+        let records = [
+            json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": 10,
+                "created_at": "2026-12-10T01:00:00.000Z",
+                "tool_calls": [
+                    { "name": "read_file", "args": { "Path": "\"/repo/report.md\"" } },
+                    { "name": "read_file", "args": { "Path": "\"/repo/single-line.txt\"" } }
+                ]
+            }),
+            json!({
+                "type": "GENERIC",
+                "step_index": 11,
+                "status": "DONE",
+                "content": "# Incident Report\nCreated At: 2020-01-01T00:00:00Z\nCompleted At: 2020-01-01T00:05:00Z\n"
+            }),
+            json!({
+                "type": "GENERIC",
+                "step_index": 12,
+                "status": "DONE",
+                "content": "Created At: 2020-01-01T00:00:00Z\nAuthor: Alice\n"
+            }),
+        ];
+        let paired = paired_tool_calls(&records, &SessionContext::default());
+        assert_eq!(paired.len(), 2);
+
+        // Neither headerless result has a leading Antigravity metadata block, so both keep planner_at.
+        assert_eq!(paired[0].event_at, 1_796_864_400_000);
+        assert_eq!(paired[0].duration_ms, None);
+        assert_eq!(paired[1].event_at, 1_796_864_400_000);
+        assert_eq!(paired[1].duration_ms, None);
     }
 }

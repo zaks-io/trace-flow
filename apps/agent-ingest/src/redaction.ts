@@ -33,6 +33,11 @@ const HOME_PATH_PATTERN = /(\/(?:Users|home)\/)([^/\s]+)/g;
 // `Authorization: Bearer <token>` — masked in place so the token can't trip a drop matcher.
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9\-._~+/]+=*(?=\s|$|[^A-Za-z0-9\-._~+/=])/gi;
 
+const CRED_VAR = String.raw`(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)`;
+const VAL_ANY = String.raw`(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|]+)`;
+const VAL_IN_DQUOTE = String.raw`(?:""|'')*(?:'(?:[^'\\]|\\.)+'|[^\s"';&|]+)`;
+const VAL_IN_SQUOTE = String.raw`(?:""|'')*(?:"(?:[^"\\]|\\.)+"|[^\s"';&|]+)`;
+
 /**
  * Drop matchers withhold the entire field on any match (a credential surviving anywhere in the
  * string means the field is untrustworthy). High-confidence, low-false-positive patterns only.
@@ -58,19 +63,42 @@ const DROP_MATCHERS: RegExp[] = [
   /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/g,
   // `$HOME`-rooted path (home dir + the file it points at must not survive).
   /\$HOME(?:\/\S+)?/g,
-  // Credential-bearing POSIX / cmd.exe assignments (including multiword quoted values,
-  // concatenated quotes like `PGPASSWORD=""'secret'`, and brace-prefixed values like
-  // `PGPASSWORD=}"fixture phrase"`). Requires `=` directly adjacent to the variable and value so
-  // an empty POSIX assignment (`PGPASSWORD= psql`) does not consume the command. Excludes `{` as
+  // Direct POSIX / cmd.exe / dotenv credential assignments (`VAR=VALUE`, no space around `=`,
+  // including multiword quoted values, concatenated quotes like `PGPASSWORD=""'secret'`, and
+  // brace-prefixed values like `PGPASSWORD=}"fixture phrase"`). Excludes whitespace after `=` so
+  // empty POSIX assignments (`PGPASSWORD= psql`) do not consume the command, and excludes `{` as
   // a leading delimiter so `${PGPASSWORD=}` defaults are handled separately.
-  /(?:^|[\s;&|("'])(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)=(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|]+)/gi,
+  new RegExp(
+    String.raw`(?:(?:^|[\s;&|(])${CRED_VAR}=${VAL_ANY}|"${CRED_VAR}=${VAL_IN_DQUOTE}|'${CRED_VAR}=${VAL_IN_SQUOTE})`,
+    'gi',
+  ),
+  // Spaced assignments (`VAR = VALUE`, e.g., dotenv / INI / TOML / Python / SQL). Requires
+  // horizontal whitespace before `=` so empty POSIX `PGPASSWORD= psql` never matches.
+  new RegExp(
+    String.raw`(?:(?:^|[\s;&|(])${CRED_VAR}[ \t]+=[ \t]*${VAL_ANY}|"${CRED_VAR}[ \t]+=[ \t]*${VAL_IN_DQUOTE}|'${CRED_VAR}[ \t]+=[ \t]*${VAL_IN_SQUOTE})`,
+    'gi',
+  ),
+  // `cmd.exe` `set` assignments whose value starts with leading whitespace (`set VAR= value`,
+  // `set "VAR= value"`) or quoted shell metacharacters (`set "VAR=&secret"`). Preserves empty
+  // clears (`set VAR= && psql`, `set "VAR=" && echo "ok"`).
+  new RegExp(
+    String.raw`(?:(?:^|[\s;&|(@])set[ \t]+${CRED_VAR}=[ \t]+${VAL_ANY}|"@?set[ \t]+${CRED_VAR}=[ \t]+${VAL_IN_DQUOTE}|'@?set[ \t]+${CRED_VAR}=[ \t]+${VAL_IN_SQUOTE}|(?:^|[\s;&|('@])set[ \t]+"${CRED_VAR}=(?:[ \t]+[^"\s]|[;&|][^"\s]*))`,
+    'gi',
+  ),
   // PowerShell `$env:` / `${env:}` credential assignments (permits whitespace around `=`,
   // handles compact script blocks `&{$env:PGPASSWORD="fixture phrase";psql}`, preserves
   // empty `&{$env:PGPASSWORD=}`).
-  /(?:^|[\s;&|("'{])(?:\$env:|\$\{env:)(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\}?\s*=\s*(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|(?:[^\s"';&|}]|\}+[^\s"';&|}])[^\s"';&|]*)/gi,
-  // POSIX parameter-expansion default assignments (`${PGPASSWORD=secret}` and
-  // `${PGPASSWORD:=secret}`), preserving empty defaults (`: "${PGPASSWORD=}"` / `:=`).
-  /\$\{(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?):?=(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|}]+)/gi,
+  new RegExp(
+    String.raw`(?:^|[\s;&|("'{])(?:\$env:|\$\{env:)${CRED_VAR}\}?\s*=\s*(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|(?:[^\s"';&|}]|\}+[^\s"';&|}])[^\s"';&|]*)`,
+    'gi',
+  ),
+  // POSIX parameter-expansion default assignments (`${PGPASSWORD=secret}`,
+  // `${PGPASSWORD:=secret}`, and leading-space defaults like `${PGPASSWORD= secret}`),
+  // preserving empty/whitespace-only defaults (`: "${PGPASSWORD=}"`, `:=`, `=   `).
+  new RegExp(
+    String.raw`\$\{${CRED_VAR}:?=\s*(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"'}]+)`,
+    'gi',
+  ),
 ];
 
 interface RedactionResult {
