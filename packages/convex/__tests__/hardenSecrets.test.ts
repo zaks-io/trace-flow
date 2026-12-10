@@ -761,6 +761,91 @@ describe('migrations/hardenSecrets:hardenSecretsBatch', () => {
     expect(personalOrgId).toBeTruthy();
   });
 
+  it('records conflict for a legacy key when the creator was removed from Org A and later owns Org B', async () => {
+    const { t, userId, orgId: orgBId } = await seedOrgAndOwner();
+    const rawKey = '880e8400-e29b-41d4-a716-446655440000';
+
+    const legacyKeyId = await t.run(async (ctx) => {
+      const orgAOwnerId = await ctx.db.insert('users', {
+        tokenIdentifier: 'https://auth.example/|auth0|org-a-owner',
+        email: 'org-a-owner@example.com',
+        enabled: true,
+      });
+      const orgAId = await ctx.db.insert('organizations', {
+        name: 'Prior Org A',
+        ownerId: orgAOwnerId,
+      });
+      await ctx.db.insert('organizationMembers', {
+        orgId: orgAId,
+        userId,
+        role: 'member',
+        status: 'removed',
+        joinedAt: 1,
+        removedAt: 2,
+      });
+
+      return ctx.db.insert('apiKeys', {
+        key: rawKey,
+        expiresAt: Date.now() + 86_400_000,
+        userId,
+        name: 'Pre-Removal Key',
+      });
+    });
+
+    const result = await t.mutation(internal.migrations.hardenSecrets.hardenSecretsBatch, {
+      table: 'apiKeys',
+      dryRun: false,
+    });
+    expect(result).toMatchObject({ scanned: 1, patched: 0, conflicts: 1, isDone: true });
+    const untouched = await t.run((ctx) => ctx.db.get(legacyKeyId));
+    expect(untouched?.orgId).toBeUndefined();
+    expect(untouched?.key).toBe(rawKey);
+    expect(orgBId).toBeTruthy();
+  });
+
+  it('rejects non-finite batchSize before pagination and rejects stale webhook channel updates', async () => {
+    const { t, tokenIdentifier } = await seedOrgAndOwner();
+    await expect(
+      t.mutation(internal.migrations.hardenSecrets.hardenSecretsBatch, {
+        table: 'apiKeys',
+        batchSize: Number.NaN,
+      }),
+    ).rejects.toThrow('batchSize must be a finite number');
+
+    const owner = t.withIdentity({ tokenIdentifier });
+    const channelId = await owner.mutation(api.costAlerts.createChannel, {
+      name: 'Concurrent Webhook',
+      config: {
+        type: 'webhook',
+        url: 'https://hooks.example.com/v1',
+        secret: 'secret-v1',
+      },
+    });
+    const initial = await t.run((ctx) => ctx.db.get(channelId));
+    await owner.mutation(api.costAlerts.updateChannel, {
+      id: channelId,
+      config: {
+        type: 'webhook',
+        url: 'https://hooks.example.com/v2',
+        secret: 'secret-v2',
+      },
+      expectedUpdatedAt: initial!.updatedAt,
+    });
+
+    // Stale tab with initial.updatedAt must fail before resolving masked secret against v2
+    await expect(
+      owner.mutation(api.costAlerts.updateChannel, {
+        id: channelId,
+        config: {
+          type: 'webhook',
+          url: 'https://hooks.example.com/v1',
+          secret: WEBHOOK_SECRET_PLACEHOLDER,
+        },
+        expectedUpdatedAt: initial!.updatedAt - 1,
+      }),
+    ).rejects.toThrow('This channel was updated elsewhere. Reload and try again.');
+  });
+
   it('encrypts legacy webhook values that literally resemble enc:v1: ciphertext during backfill', async () => {
     const { t, userId, orgId } = await seedOrgAndOwner();
     const lookalikeSecret = 'enc:v1:AAAA.BBBB';

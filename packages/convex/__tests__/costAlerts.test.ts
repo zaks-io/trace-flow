@@ -191,8 +191,9 @@ describe('cost alert helpers', () => {
   });
 
   it('rejects redirect responses instead of following them and omits remote body from error', async () => {
-    await expect(
-      sendCostAlertWebhookNotification(
+    let redirectError: Error | null = null;
+    try {
+      await sendCostAlertWebhookNotification(
         {
           url: 'https://receiver.example/hook',
         },
@@ -202,8 +203,11 @@ describe('cost alert helpers', () => {
           resolveAddresses: async () => ['93.184.216.34'],
           sendRequest: async () => ({ ok: false, status: 302, body: 'Moved' }),
         },
-      ),
-    ).rejects.toThrow('Webhook delivery failed with HTTP 302');
+      );
+    } catch (error) {
+      redirectError = error as Error;
+    }
+    expect(redirectError?.message).toBe('Webhook delivery failed with HTTP 302');
 
     let caughtError: Error | null = null;
     try {
@@ -238,13 +242,21 @@ describe('cost alert helpers', () => {
       'secret\x7fwith-del',
       'secret-emoji-\u{1f600}',
     ]) {
-      expect(() =>
+      let validationError: (Error & { data?: unknown }) | null = null;
+      try {
         normalizeChannelConfig({
           type: 'webhook',
           url: 'https://receiver.example/hook',
           headers: [{ key: 'X-Api-Token', value: badValue }],
-        }),
-      ).toThrow('Webhook header "X-Api-Token" contains invalid characters');
+        });
+      } catch (error) {
+        validationError = error as Error & { data?: unknown };
+      }
+      expect(validationError?.data).toBe(
+        'Webhook header "X-Api-Token" contains invalid characters',
+      );
+      expect(String(validationError?.data)).not.toContain('secret');
+      expect(validationError?.message).not.toContain('secret');
 
       let deliveryError: Error | null = null;
       try {

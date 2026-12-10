@@ -640,6 +640,7 @@ export const updateChannel = mutation({
     id: v.id('costAlertChannels'),
     name: v.optional(v.string()),
     config: v.optional(costAlertChannelConfigValidator),
+    expectedUpdatedAt: v.optional(v.number()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -648,6 +649,9 @@ export const updateChannel = mutation({
     const channel = await ctx.db.get(args.id);
     if (channel?.orgId !== org._id) {
       throw new ConvexError('Channel not found');
+    }
+    if (args.expectedUpdatedAt !== undefined && args.expectedUpdatedAt !== channel.updatedAt) {
+      throw new ConvexError('This channel was updated elsewhere. Reload and try again.');
     }
 
     const prepared = args.config

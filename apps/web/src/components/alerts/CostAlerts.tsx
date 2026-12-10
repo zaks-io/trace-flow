@@ -49,6 +49,9 @@ export default function CostAlerts({
   const [channelDialogOpen, setChannelDialogOpen] = useState(false);
   const [alertDialogOpen, setAlertDialogOpen] = useState(false);
   const [editingChannelId, setEditingChannelId] = useState<Id<'costAlertChannels'> | null>(null);
+  const [editingChannelUpdatedAt, setEditingChannelUpdatedAt] = useState<number | undefined>(
+    undefined,
+  );
   const [editingAlertId, setEditingAlertId] = useState<Id<'costAlerts'> | null>(null);
   const [channelForm, setChannelForm] = useState<ChannelFormData>(DEFAULT_CHANNEL_FORM_DATA);
   const [alertForm, setAlertForm] = useState<AlertFormData>(DEFAULT_ALERT_FORM_DATA);
@@ -94,6 +97,7 @@ export default function CostAlerts({
 
   const openCreateChannel = () => {
     setEditingChannelId(null);
+    setEditingChannelUpdatedAt(undefined);
     setChannelForm(DEFAULT_CHANNEL_FORM_DATA);
     clearMessages();
     setChannelDialogOpen(true);
@@ -101,6 +105,7 @@ export default function CostAlerts({
 
   const openEditChannel = (channel: (typeof settings.channels)[number]) => {
     setEditingChannelId(channel._id);
+    setEditingChannelUpdatedAt(channel.updatedAt);
     setChannelForm(channelFormFromChannel(channel));
     clearMessages();
     setChannelDialogOpen(true);
@@ -138,6 +143,7 @@ export default function CostAlerts({
           id: editingChannelId,
           name: channelForm.name,
           config,
+          expectedUpdatedAt: editingChannelUpdatedAt,
         });
         setSuccess('Channel updated successfully');
       } else {

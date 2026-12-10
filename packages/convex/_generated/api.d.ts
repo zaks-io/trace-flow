@@ -1272,6 +1272,7 @@ export declare const api: {
               type: "webhook";
               url: string;
             };
+        expectedUpdatedAt?: number;
         id: Id<"costAlertChannels">;
         name?: string;
       },

@@ -14,6 +14,9 @@ import {
 
 const DEFAULT_BATCH_SIZE = 100;
 const MAX_BATCH_SIZE = 250;
+// Stay comfortably below Convex's 1 MiB document size limit so an oversize legacy
+// webhook secret/header row is reported as a conflict rather than rolling back a page.
+const MAX_WEBHOOK_CONFIG_BYTES = 900_000;
 
 const hardenSecretsTableValidator = v.union(
   v.literal('apiKeys'),
@@ -55,6 +58,9 @@ export const hardenSecretsBatch = internalMutation({
   }),
   handler: async (ctx, args) => {
     const dryRun = args.dryRun ?? true;
+    if (args.batchSize !== undefined && !Number.isFinite(args.batchSize)) {
+      throw new Error('batchSize must be a finite number');
+    }
     const numItems = Math.max(
       1,
       Math.min(MAX_BATCH_SIZE, Math.floor(args.batchSize ?? DEFAULT_BATCH_SIZE)),
@@ -108,14 +114,23 @@ export const hardenSecretsBatch = internalMutation({
               .collect(),
           ]);
 
+          const invites = user?.email
+            ? await ctx.db
+                .query('invites')
+                .withIndex('by_email', (q) => q.eq('email', user.email.toLowerCase().trim()))
+                .collect()
+            : [];
+
           const candidateOrgIds = new Set<Id<'organizations'>>();
           if (user?.orgId) candidateOrgIds.add(user.orgId);
           for (const ownedOrg of ownedOrgs) candidateOrgIds.add(ownedOrg._id);
           for (const membership of memberships) candidateOrgIds.add(membership.orgId);
+          for (const invite of invites) {
+            if (invite.orgId) candidateOrgIds.add(invite.orgId);
+          }
 
           // Only infer `orgId` when the user has a single unambiguous live organization
-          // that they own. Users who joined another org (e.g. via invite) have a
-          // current `user.orgId` that may not match the org that created this legacy key.
+          // that they own, with no prior owned/removed/invited organization associations.
           if (candidateOrgIds.size === 1 && user?.orgId && candidateOrgIds.has(user.orgId)) {
             const soleOrg = await ctx.db.get(user.orgId);
             if (isLiveOrganization(soleOrg) && soleOrg.ownerId === doc.userId) {
@@ -365,15 +380,23 @@ export const hardenSecretsBatch = internalMutation({
           nextHeaders = encryptedHeaders;
         }
 
+        const nextConfig = {
+          type: 'webhook' as const,
+          url: doc.config.url,
+          ...(nextSecret !== undefined ? { secret: nextSecret } : {}),
+          ...(nextHeaders !== undefined ? { headers: nextHeaders } : {}),
+        };
+        if (
+          new TextEncoder().encode(JSON.stringify(nextConfig)).byteLength > MAX_WEBHOOK_CONFIG_BYTES
+        ) {
+          conflicts++;
+          continue;
+        }
+
         wouldPatch++;
         if (!dryRun) {
           await ctx.db.patch(doc._id, {
-            config: {
-              type: 'webhook',
-              url: doc.config.url,
-              ...(nextSecret !== undefined ? { secret: nextSecret } : {}),
-              ...(nextHeaders !== undefined ? { headers: nextHeaders } : {}),
-            },
+            config: nextConfig,
             encryptionVersion: FIELD_ENCRYPTION_VERSION,
           });
           patched++;
