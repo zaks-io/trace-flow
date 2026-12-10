@@ -1,5 +1,5 @@
 import { internalMutation } from '../_generated/server';
-import { v } from 'convex/values';
+import { getDocumentSize, v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
 import { analyticsKeyId, sha256Hex } from '@trace-flow/utils';
 import { isLiveOrganization } from '../auth/userHelpers';
@@ -14,9 +14,9 @@ import {
 
 const DEFAULT_BATCH_SIZE = 100;
 const MAX_BATCH_SIZE = 250;
-// Stay comfortably below Convex's 1 MiB document size limit so an oversize legacy
-// webhook secret/header row is reported as a conflict rather than rolling back a page.
-const MAX_WEBHOOK_CONFIG_BYTES = 900_000;
+// Convex rejects documents larger than 1 MiB. Measuring the full patched document with
+// `getDocumentSize` prevents an oversize legacy webhook row from rolling back a page.
+const MAX_CONVEX_DOCUMENT_BYTES = 1_048_576;
 
 const hardenSecretsTableValidator = v.union(
   v.literal('apiKeys'),
@@ -126,7 +126,9 @@ export const hardenSecretsBatch = internalMutation({
           for (const ownedOrg of ownedOrgs) candidateOrgIds.add(ownedOrg._id);
           for (const membership of memberships) candidateOrgIds.add(membership.orgId);
           for (const invite of invites) {
-            if (invite.orgId) candidateOrgIds.add(invite.orgId);
+            if (invite.orgId && (invite.status === 'accepted' || invite.acceptedAt !== undefined)) {
+              candidateOrgIds.add(invite.orgId);
+            }
           }
 
           // Only infer `orgId` when the user has a single unambiguous live organization
@@ -386,9 +388,12 @@ export const hardenSecretsBatch = internalMutation({
           ...(nextSecret !== undefined ? { secret: nextSecret } : {}),
           ...(nextHeaders !== undefined ? { headers: nextHeaders } : {}),
         };
-        if (
-          new TextEncoder().encode(JSON.stringify(nextConfig)).byteLength > MAX_WEBHOOK_CONFIG_BYTES
-        ) {
+        const patchedDoc = {
+          ...doc,
+          config: nextConfig,
+          encryptionVersion: FIELD_ENCRYPTION_VERSION,
+        };
+        if (getDocumentSize(patchedDoc) > MAX_CONVEX_DOCUMENT_BYTES) {
           conflicts++;
           continue;
         }

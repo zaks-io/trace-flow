@@ -666,7 +666,7 @@ export const updateChannel = mutation({
       name: args.name?.trim() ?? channel.name,
       config: prepared.config,
       encryptionVersion: prepared.encryptionVersion,
-      updatedAt: Date.now(),
+      updatedAt: Math.max(Date.now(), channel.updatedAt + 1),
     });
 
     await updateMonitorSchedule(ctx, org._id, CONFIG_CHANGE_RECHECK_MS);
@@ -687,7 +687,7 @@ export const toggleChannel = mutation({
 
     await ctx.db.patch(args.id, {
       enabled: !channel.enabled,
-      updatedAt: Date.now(),
+      updatedAt: Math.max(Date.now(), channel.updatedAt + 1),
     });
 
     await updateMonitorSchedule(ctx, org._id, CONFIG_CHANGE_RECHECK_MS);

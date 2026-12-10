@@ -832,7 +832,7 @@ describe('migrations/hardenSecrets:hardenSecretsBatch', () => {
       expectedUpdatedAt: initial!.updatedAt,
     });
 
-    // Stale tab with initial.updatedAt must fail before resolving masked secret against v2
+    // Stale tab with the actual initial.updatedAt must fail even if both writes ran in the same ms
     await expect(
       owner.mutation(api.costAlerts.updateChannel, {
         id: channelId,
@@ -841,9 +841,123 @@ describe('migrations/hardenSecrets:hardenSecretsBatch', () => {
           url: 'https://hooks.example.com/v1',
           secret: WEBHOOK_SECRET_PLACEHOLDER,
         },
-        expectedUpdatedAt: initial!.updatedAt - 1,
+        expectedUpdatedAt: initial!.updatedAt,
       }),
     ).rejects.toThrow('This channel was updated elsewhere. Reload and try again.');
+  });
+
+  it('ignores pending invites during legacy apiKey org inference but conflicts on accepted or post-removal invites', async () => {
+    const { t, userId, orgId } = await seedOrgAndOwner();
+    const rawKey = '990e8400-e29b-41d4-a716-446655440000';
+
+    const { legacyKeyId, otherOrgId, otherOwnerId } = await t.run(async (ctx) => {
+      const otherOwnerId = await ctx.db.insert('users', {
+        tokenIdentifier: 'https://auth.example/|auth0|pending-inviter',
+        email: 'inviter@example.com',
+        enabled: true,
+      });
+      const otherOrgId = await ctx.db.insert('organizations', {
+        name: 'Inviting Org',
+        ownerId: otherOwnerId,
+      });
+      // Unaccepted pending invite must NOT block migration of the owner's own legacy key
+      await ctx.db.insert('invites', {
+        email: 'owner@example.com',
+        invitedBy: otherOwnerId,
+        orgId: otherOrgId,
+        status: 'pending',
+        token: 'pending-invite-token',
+        expiresAt: Date.now() + 86_400_000,
+      });
+      const legacyKeyId = await ctx.db.insert('apiKeys', {
+        key: rawKey,
+        expiresAt: Date.now() + 86_400_000,
+        userId,
+        name: 'Sole Owner Legacy Key',
+      });
+      return { legacyKeyId, otherOrgId, otherOwnerId };
+    });
+
+    const migrated = await t.mutation(internal.migrations.hardenSecrets.hardenSecretsBatch, {
+      table: 'apiKeys',
+      dryRun: false,
+    });
+    expect(migrated).toMatchObject({ scanned: 1, patched: 1, conflicts: 0, isDone: true });
+    expect((await t.run((ctx) => ctx.db.get(legacyKeyId)))?.orgId).toBe(orgId);
+
+    // An expired invite that retains acceptedAt (post-removal) MUST conflict
+    const rawKey2 = 'aa0e8400-e29b-41d4-a716-446655440000';
+    const key2Id = await t.run(async (ctx) => {
+      await ctx.db.insert('invites', {
+        email: 'owner@example.com',
+        invitedBy: otherOwnerId,
+        orgId: otherOrgId,
+        status: 'expired',
+        token: 'removed-member-invite-token',
+        acceptedAt: 100,
+        expiresAt: 200,
+      });
+      return ctx.db.insert('apiKeys', {
+        key: rawKey2,
+        expiresAt: Date.now() + 86_400_000,
+        userId,
+        name: 'Ambiguous Post-Invite Key',
+      });
+    });
+
+    const conflicted = await t.mutation(internal.migrations.hardenSecrets.hardenSecretsBatch, {
+      table: 'apiKeys',
+      dryRun: false,
+    });
+    expect(conflicted).toMatchObject({ scanned: 2, patched: 0, skipped: 1, conflicts: 1 });
+    expect((await t.run((ctx) => ctx.db.get(key2Id)))?.orgId).toBeUndefined();
+    expect((await t.run((ctx) => ctx.db.get(key2Id)))?.key).toBe(rawKey2);
+  });
+
+  it('reports oversize legacy webhook documents as conflicts without rolling back sibling rows', async () => {
+    const { t, userId, orgId } = await seedOrgAndOwner();
+
+    const { oversizeId, normalId } = await t.run(async (ctx) => {
+      // ~650 KB secret expands to ~867 KB encrypted, plus ~200 KB name pushes the full
+      // document past Convex's 1 MiB limit even though `config` alone is under 900 KB.
+      const oversizeId = await ctx.db.insert('costAlertChannels', {
+        orgId,
+        name: 'x'.repeat(200_000),
+        enabled: true,
+        config: {
+          type: 'webhook',
+          url: 'https://hooks.example.com/oversize',
+          secret: 's'.repeat(650_000),
+        },
+        createdByUserId: userId,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      const normalId = await ctx.db.insert('costAlertChannels', {
+        orgId,
+        name: 'Normal Legacy Webhook',
+        enabled: true,
+        config: {
+          type: 'webhook',
+          url: 'https://hooks.example.com/normal',
+          secret: 'normal-secret',
+        },
+        createdByUserId: userId,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      return { oversizeId, normalId };
+    });
+
+    const result = await t.mutation(internal.migrations.hardenSecrets.hardenSecretsBatch, {
+      table: 'costAlertChannels',
+      dryRun: false,
+    });
+    expect(result).toMatchObject({ scanned: 2, patched: 1, conflicts: 1, isDone: true });
+    expect((await t.run((ctx) => ctx.db.get(oversizeId)))?.encryptionVersion).toBeUndefined();
+    expect((await t.run((ctx) => ctx.db.get(normalId)))?.encryptionVersion).toBe(
+      FIELD_ENCRYPTION_VERSION,
+    );
   });
 
   it('encrypts legacy webhook values that literally resemble enc:v1: ciphertext during backfill', async () => {
