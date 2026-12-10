@@ -53,6 +53,7 @@ it.each([200, 429])('retries a failed repair after an HTTP %i write', async (sta
         ),
     );
     expect(repair).toHaveBeenCalledOnce();
+    expect(repair).toHaveBeenCalledWith(status === 200);
     expect(scheduleRetry).toHaveBeenCalledOnce();
     expect(scheduleRetry.mock.calls[0]![0]).toBeGreaterThanOrEqual(
       status === 429 ? 180_000 : 30_000,

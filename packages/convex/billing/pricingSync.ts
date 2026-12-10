@@ -11,7 +11,12 @@ import { sha256Hex } from '@trace-flow/utils';
 import { v } from 'convex/values';
 import { fetchOpenRouterModels } from './modelPricing';
 import { internal } from '../_generated/api';
-import { runCloudflareKvSync, type KvConfig, type KvEntry } from '../integrations/cloudflareApi';
+import {
+  reconcileKvWrite,
+  runCloudflareKvSync,
+  type KvConfig,
+  type KvEntry,
+} from '../integrations/cloudflareApi';
 import { pricingKeyValidator } from './pricingSchema';
 
 function getPricingKvConfig(): KvConfig {
@@ -57,10 +62,20 @@ export const syncToKV = internalAction({
         const pricing = await ctx.runQuery(internal.billing.modelPricing.getInternal, key);
         if (!pricing) return;
         const entry = pricingEntry(pricing);
-        await kv.value(getPricingKvConfig(), entry.key, 'PUT', entry.value, entry.expiration_ttl);
-        await ctx.runMutation(internal.billing.modelPricing.markKvPublishedInternal, {
-          published: [{ id: pricing._id, updatedAt: pricing.updatedAt }],
-        });
+        await reconcileKvWrite(
+          kv.value(getPricingKvConfig(), entry.key, 'PUT', entry.value, entry.expiration_ttl),
+          (succeeded) =>
+            ctx.runMutation(internal.billing.modelPricing.reconcileKvSyncInternal, {
+              records: [
+                {
+                  provider,
+                  model,
+                  written: { id: pricing._id, updatedAt: pricing.updatedAt },
+                },
+              ],
+              succeeded,
+            }),
+        );
       },
     );
     return null;
@@ -87,10 +102,18 @@ export const syncBatchToKV = internalAction({
         const rows = await ctx.runQuery(internal.billing.modelPricing.getBatchInternal, { keys });
         // A retry publishes current prices. A failed or removed row must never trigger a bulk delete.
         if (rows.length) {
-          await kv.bulkWrite(getPricingKvConfig(), rows.map(pricingEntry));
-          await ctx.runMutation(internal.billing.modelPricing.markKvPublishedInternal, {
-            published: rows.map(({ _id, updatedAt }) => ({ id: _id, updatedAt })),
-          });
+          await reconcileKvWrite(
+            kv.bulkWrite(getPricingKvConfig(), rows.map(pricingEntry)),
+            (succeeded) =>
+              ctx.runMutation(internal.billing.modelPricing.reconcileKvSyncInternal, {
+                records: rows.map(({ provider, model, _id, updatedAt }) => ({
+                  provider,
+                  model,
+                  written: { id: _id, updatedAt },
+                })),
+                succeeded,
+              }),
+          );
         }
         return rows.length;
       },
@@ -118,7 +141,14 @@ export const deleteFromKV = internalAction({
       },
       async (kv) => {
         if (await ctx.runQuery(internal.billing.modelPricing.getInternal, key)) return;
-        await kv.value(getPricingKvConfig(), pricingKvKey(provider, model), 'DELETE');
+        await reconcileKvWrite(
+          kv.value(getPricingKvConfig(), pricingKvKey(provider, model), 'DELETE'),
+          (succeeded) =>
+            ctx.runMutation(internal.billing.modelPricing.reconcileKvSyncInternal, {
+              records: [{ provider, model, written: null }],
+              succeeded,
+            }),
+        );
       },
     );
     return null;

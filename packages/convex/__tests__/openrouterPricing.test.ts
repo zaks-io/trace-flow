@@ -167,7 +167,7 @@ describe('OpenRouter catalog refresh', () => {
     ).toMatchObject({ ...pricing, source: 'manual' });
   });
 
-  it('preserves a manual override during refresh', async () => {
+  it('preserves a manual override during refresh, republishing existing manual content once if unconfirmed', async () => {
     const t = initConvexTest();
     await t.mutation(internal.billing.modelPricing.upsertInternal, {
       provider: 'openrouter',
@@ -178,15 +178,38 @@ describe('OpenRouter catalog refresh', () => {
     });
     await t.action(internal.billing.modelPricing.importFromOpenRouterInternal, {});
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(
-      await t.query(internal.billing.modelPricing.getInternal, {
-        provider: 'openrouter',
-        model: alias.id,
-      }),
-    ).toMatchObject({ promptCostPerMillion: 21_000, source: 'manual' });
+    const manualRow = await t.query(internal.billing.modelPricing.getInternal, {
+      provider: 'openrouter',
+      model: alias.id,
+    });
+    expect(manualRow).toMatchObject({
+      promptCostPerMillion: 21_000,
+      source: 'manual',
+      kvPublishedUpdatedAt: manualRow?.updatedAt,
+    });
     const batch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PUT');
+    const entries = JSON.parse(String(batch?.[1]?.body)) as {
+      key: string;
+      value: string;
+      expiration_ttl?: number;
+    }[];
+    const manualEntry = entries.find((entry) => entry.key === `pricing:openrouter:${alias.id}`);
+    expect(manualEntry).toBeDefined();
+    expect(manualEntry?.expiration_ttl).toBeUndefined();
+    expect(JSON.parse(manualEntry!.value)).toMatchObject({
+      promptCostPerMillion: 21_000,
+      completionCostPerMillion: 0,
+      source: 'manual',
+    });
+
+    // Once confirmed, subsequent catalog refreshes (even OpenRouter TTL renewals) must not rewrite the manual override.
+    vi.mocked(fetch).mockClear();
+    vi.setSystemTime(Date.now() + 22 * 60 * 60_000);
+    await t.action(internal.billing.modelPricing.importFromOpenRouterInternal, {});
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const renewalBatch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PUT');
     expect(
-      JSON.parse(String(batch?.[1]?.body)).map((entry: { key: string }) => entry.key),
+      JSON.parse(String(renewalBatch?.[1]?.body)).map((entry: { key: string }) => entry.key),
     ).not.toContain(`pricing:openrouter:${alias.id}`);
   });
 });

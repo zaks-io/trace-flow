@@ -1275,7 +1275,7 @@ export declare const api: {
         "action",
         "public",
         {},
-        { collectorCredSynced: number; subSynced: number }
+        { collectorCredSynced: number; retryScheduled: boolean; subSynced: number }
       >;
     };
     splitch: {
@@ -2067,10 +2067,17 @@ export declare const internal: {
           updatedAt: number;
         }>
       >;
-      markKvPublishedInternal: FunctionReference<
+      reconcileKvSyncInternal: FunctionReference<
         "mutation",
         "internal",
-        { published: Array<{ id: Id<"modelPricing">; updatedAt: number }> },
+        {
+          records: Array<{
+            model: string;
+            provider: string;
+            written: { id: Id<"modelPricing">; updatedAt: number } | null;
+          }>;
+          succeeded: boolean;
+        },
         null
       >;
       upsertBatchInternal: FunctionReference<
@@ -2785,7 +2792,7 @@ export declare const internal: {
           keyKind: "collector_credential" | "subscription";
           retryCount?: number;
         },
-        { collectorCredSynced: number; subSynced: number }
+        { collectorCredSynced: number; retryScheduled: boolean; subSynced: number }
       >;
       syncCollectorCredToKV: FunctionReference<
         "action",

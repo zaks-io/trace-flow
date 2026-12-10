@@ -118,19 +118,39 @@ describe('pricing KV synchronization', () => {
     expect(new URL(String(url)).searchParams.has('expiration_ttl')).toBe(false);
   });
 
-  it('stops retrying if pricing was removed', async () => {
+  it('stops retrying if pricing was removed before retry runs', async () => {
     const t = await setup();
-    const fetchMock = vi.fn(async () => {
-      await t.run(async (ctx) => {
-        const row = await ctx.db.query('modelPricing').first();
-        await ctx.db.delete(row!._id);
-      });
+    const fetchMock = vi.fn().mockRejectedValueOnce(new TypeError('fetch failed'));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(t.action(internal.billing.pricingSync.syncToKV, key)).resolves.toBeNull();
+    await t.run(async (ctx) => {
+      const row = await ctx.db.query('modelPricing').first();
+      await ctx.db.delete(row!._id);
+    });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds guarded delete retries when an ambiguously failed PUT races with row deletion', async () => {
+    const t = await setup();
+    let deleted = false;
+    const methods: string[] = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      methods.push(init?.method ?? 'GET');
+      if (!deleted) {
+        deleted = true;
+        await t.run(async (ctx) => {
+          const row = await ctx.db.query('modelPricing').first();
+          await ctx.db.delete(row!._id);
+        });
+      }
       throw new TypeError('fetch failed');
     });
     vi.stubGlobal('fetch', fetchMock);
     await expect(t.action(internal.billing.pricingSync.syncToKV, key)).resolves.toBeNull();
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(methods).toEqual(['PUT', 'DELETE', 'DELETE', 'DELETE', 'DELETE', 'DELETE']);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('"retryExhausted":true'));
   });
 
   it('writes pricing through a real HTTP endpoint after a transient failure', async () => {
@@ -478,7 +498,7 @@ describe('pricing import KV batches', () => {
     expect(await t.query(internal.billing.modelPricing.listAll, {})).toEqual(afterRecovery);
   });
 
-  it('repairs a manual override on unchanged admin re-save while preserving manual overrides during catalog imports', async () => {
+  it('republishes existing manual content during catalog import if unconfirmed, and repairs unconfirmed manual rows on unchanged admin re-save', async () => {
     const t = initConvexTest();
     const tokenIdentifier = 'pricing-admin-resave';
     await t.run((ctx) =>
@@ -490,15 +510,23 @@ describe('pricing import KV batches', () => {
       }),
     );
     const admin = t.withIdentity({ tokenIdentifier });
-    const manualRow = {
+    const catalogManualRow = {
       provider: 'openai',
       model: 'manual-recovery-model',
       promptCostPerMillion: 7_000_000,
       completionCostPerMillion: 14_000_000,
       source: 'manual' as const,
     };
+    const customManualRow = {
+      provider: 'openai',
+      model: 'custom-manual-only-model',
+      promptCostPerMillion: 8_000_000,
+      completionCostPerMillion: 16_000_000,
+      source: 'manual' as const,
+    };
 
     let failKv = true;
+    const published = new Map<string, Record<string, unknown>>();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === 'https://models.dev/api.json') {
         return Response.json({
@@ -511,13 +539,17 @@ describe('pricing import KV batches', () => {
       }
       if (failKv) return new Response('unavailable', { status: 503 });
       if (String(input).endsWith('/bulk')) {
-        return result(JSON.parse(String(init?.body)).length);
+        const batch = JSON.parse(String(init?.body)) as { key: string; value: string }[];
+        for (const entry of batch) published.set(entry.key, JSON.parse(entry.value));
+        return result(batch.length);
       }
+      const kvKey = decodeURIComponent(new URL(String(input)).pathname.split('/values/')[1]!);
+      published.set(kvKey, JSON.parse(String(init?.body)));
       return new Response('');
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    await admin.mutation(api.billing.modelPricing.upsert, manualRow);
+    await admin.mutation(api.billing.modelPricing.upsert, catalogManualRow);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(5);
 
@@ -527,25 +559,50 @@ describe('pricing import KV batches', () => {
       t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
     ).resolves.toEqual({ imported: 0, skipped: 1 });
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
-
-    await admin.mutation(api.billing.modelPricing.upsert, manualRow);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    const resavePuts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
-    expect(resavePuts).toHaveLength(1);
-    expect(JSON.parse(String(resavePuts[0]?.[1]?.body))).toMatchObject({
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+    expect(published.get('pricing:openai:manual-recovery-model')).toMatchObject({
       promptCostPerMillion: 7_000_000,
       completionCostPerMillion: 14_000_000,
       source: 'manual',
     });
+    const confirmedCatalogManual = await t.query(internal.billing.modelPricing.getInternal, {
+      provider: 'openai',
+      model: 'manual-recovery-model',
+    });
+    expect(confirmedCatalogManual?.kvPublishedUpdatedAt).toBe(confirmedCatalogManual?.updatedAt);
+
+    // Once confirmed, neither subsequent catalog imports nor unchanged admin re-saves write to KV.
+    fetchMock.mockClear();
+    await expect(
+      t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
+    ).resolves.toEqual({ imported: 0, skipped: 1 });
+    await admin.mutation(api.billing.modelPricing.upsert, catalogManualRow);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
+
+    // A manual model absent from catalogs still repairs on unchanged admin re-save.
+    failKv = true;
+    await admin.mutation(api.billing.modelPricing.upsert, customManualRow);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    failKv = false;
+    fetchMock.mockClear();
+    await admin.mutation(api.billing.modelPricing.upsert, customManualRow);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const resavePuts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(resavePuts).toHaveLength(1);
+    expect(published.get('pricing:openai:custom-manual-only-model')).toMatchObject({
+      promptCostPerMillion: 8_000_000,
+      completionCostPerMillion: 16_000_000,
+      source: 'manual',
+    });
 
     fetchMock.mockClear();
-    await admin.mutation(api.billing.modelPricing.upsert, manualRow);
+    await admin.mutation(api.billing.modelPricing.upsert, customManualRow);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
   });
 
-  it('does not confirm a concurrent rate update when an older in-flight KV write finishes', async () => {
+  it('does not confirm a concurrent rate update when an older in-flight KV write finishes and repairs immediately', async () => {
     const t = initConvexTest();
     const target = { provider: 'openai', model: 'concurrent-model' };
     await t.mutation(internal.billing.modelPricing.upsertInternal, {
@@ -556,7 +613,7 @@ describe('pricing import KV batches', () => {
     });
 
     let updatedConcurrently = false;
-    const published: Record<string, unknown>[] = [];
+    const mirror = new Map<string, Record<string, unknown>>();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === 'https://models.dev/api.json') {
         return Response.json({
@@ -576,11 +633,17 @@ describe('pricing import KV batches', () => {
           completionCostPerMillion: 4_000_000,
           source: 'models.dev',
         });
+        mirror.set('pricing:openai:concurrent-model', JSON.parse(String(init?.body)));
         return new Response('');
       }
-      const batch = JSON.parse(String(init?.body)) as { value: string }[];
-      for (const entry of batch) published.push(JSON.parse(entry.value));
-      return result(batch.length);
+      if (String(input).endsWith('/bulk')) {
+        const batch = JSON.parse(String(init?.body)) as { key: string; value: string }[];
+        for (const entry of batch) mirror.set(entry.key, JSON.parse(entry.value));
+        return result(batch.length);
+      }
+      const kvKey = decodeURIComponent(new URL(String(input)).pathname.split('/values/')[1]!);
+      mirror.set(kvKey, JSON.parse(String(init?.body)));
+      return new Response('');
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -589,17 +652,13 @@ describe('pricing import KV batches', () => {
     expect(afterStaleWrite?.promptCostPerMillion).toBe(9_000_000);
     expect(afterStaleWrite?.kvPublishedUpdatedAt).toBeUndefined();
 
-    fetchMock.mockClear();
-    await expect(
-      t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
-    ).resolves.toEqual({ imported: 0, skipped: 1 });
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(published).toEqual([
-      expect.objectContaining({
-        promptCostPerMillion: 9_000_000,
-        completionCostPerMillion: 4_000_000,
-      }),
-    ]);
+    expect(mirror.get('pricing:openai:concurrent-model')).toMatchObject({
+      promptCostPerMillion: 9_000_000,
+      completionCostPerMillion: 4_000_000,
+    });
+    const repaired = await t.query(internal.billing.modelPricing.getInternal, target);
+    expect(repaired?.kvPublishedUpdatedAt).toBe(repaired?.updatedAt);
 
     fetchMock.mockClear();
     await expect(

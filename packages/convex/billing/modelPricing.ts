@@ -20,7 +20,7 @@ import { convexToJson, v, type Infer } from 'convex/values';
 import { requireAuthenticated } from '../auth/auth';
 import { requireAdmin, requireEnabledUser } from '../auth/users';
 import { internal } from '../_generated/api';
-import type { Doc, Id } from '../_generated/dataModel';
+import type { Doc } from '../_generated/dataModel';
 import { DEFAULT_PRICING } from './defaultPricing';
 import { modelPricingDoc, pricingKeyValidator, pricingUpsertArgs } from './pricingSchema';
 import { KV_BATCH_SIZE } from '../integrations/cloudflareApi';
@@ -53,8 +53,13 @@ async function writeModelPricing(
 ) {
   const existing = await findPricing(ctx, args);
 
-  if (preserveManual && existing?.source === 'manual' && args.source !== 'manual')
-    return { id: existing._id, written: false, syncKv: false };
+  if (preserveManual && existing?.source === 'manual' && args.source !== 'manual') {
+    return {
+      id: existing._id,
+      written: false,
+      syncKv: existing.kvPublishedUpdatedAt !== existing.updatedAt,
+    };
+  }
   const { provider, model, ...rates } = args;
   const now = Date.now();
   // Ensure every write advances updatedAt so concurrent KV confirmations cannot match a newer edit.
@@ -156,29 +161,81 @@ export const upsertInternal = internalMutation({
   },
 });
 
-export const markKvPublishedInternal = internalMutation({
+const kvSyncRecordValidator = v.object({
+  ...pricingKeyValidator.fields,
+  written: v.union(
+    v.object({
+      id: v.id('modelPricing'),
+      updatedAt: v.number(),
+    }),
+    v.null(),
+  ),
+});
+
+export const reconcileKvSyncInternal = internalMutation({
   args: {
-    published: v.array(
-      v.object({
-        id: v.id('modelPricing'),
-        updatedAt: v.number(),
-      }),
-    ),
+    records: v.array(kvSyncRecordValidator),
+    succeeded: v.boolean(),
   },
   returns: v.null(),
-  handler: async (ctx, { published }) => {
-    const latestById = new Map<Id<'modelPricing'>, number>();
-    for (const { id, updatedAt } of published) {
-      const current = latestById.get(id);
-      if (current === undefined || updatedAt > current) latestById.set(id, updatedAt);
-    }
-    await Promise.all(
-      Array.from(latestById, async ([id, updatedAt]) => {
-        const row = await ctx.db.get(id);
-        if (row?.updatedAt !== updatedAt || row.kvPublishedUpdatedAt === updatedAt) return;
-        await ctx.db.patch(id, { kvPublishedUpdatedAt: updatedAt });
-      }),
+  handler: async (ctx, { records, succeeded }) => {
+    const latest = await Promise.all(
+      records.map(({ provider, model }) => findPricing(ctx, { provider, model })),
     );
+
+    const seen = new Set<string>();
+    const writesToRepair: PricingKey[] = [];
+    const deletesToSchedule: PricingKey[] = [];
+    const patches: Promise<void>[] = [];
+
+    for (const [index, { provider, model, written }] of records.entries()) {
+      const keyId = `${provider}\0${model}`;
+      if (seen.has(keyId)) continue;
+      seen.add(keyId);
+
+      const current = latest[index] ?? null;
+      const matches =
+        written === null
+          ? current === null
+          : current !== null &&
+            current._id === written.id &&
+            current.updatedAt === written.updatedAt;
+
+      if (matches) {
+        if (succeeded && current && current.kvPublishedUpdatedAt !== current.updatedAt) {
+          patches.push(ctx.db.patch(current._id, { kvPublishedUpdatedAt: current.updatedAt }));
+        }
+        continue;
+      }
+
+      if (current) {
+        // An out-of-order write or late delete may have overwritten a newer confirmed version in KV.
+        if (current.kvPublishedUpdatedAt !== undefined) {
+          patches.push(ctx.db.patch(current._id, { kvPublishedUpdatedAt: undefined }));
+        }
+        writesToRepair.push({ provider, model });
+      } else {
+        deletesToSchedule.push({ provider, model });
+      }
+    }
+
+    await Promise.all(patches);
+
+    // Absent rows always use guarded single deletes; never schedule bulk deletes.
+    await Promise.all(
+      deletesToSchedule.map((key) =>
+        ctx.scheduler.runAfter(0, internal.billing.pricingSync.deleteFromKV, key),
+      ),
+    );
+
+    if (writesToRepair.length === 1) {
+      await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncToKV, writesToRepair[0]!);
+    } else if (writesToRepair.length > 1) {
+      await ctx.scheduler.runAfter(0, internal.billing.pricingSync.syncBatchToKV, {
+        keys: writesToRepair,
+      });
+    }
+
     return null;
   },
 });

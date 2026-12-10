@@ -41,10 +41,13 @@ class KvError extends Error {
 
 // A partially applied write still needs a race check. If both operations fail, preserve
 // Cloudflare's retry delay; a failed race check alone also requires a fresh reconciliation.
-export async function reconcileKvWrite(write: Promise<unknown>, repair: () => Promise<unknown>) {
+export async function reconcileKvWrite(
+  write: Promise<unknown>,
+  repair: (succeeded: boolean) => Promise<unknown>,
+) {
   const [result] = await Promise.allSettled([write]);
   try {
-    await repair();
+    await repair(result.status === 'fulfilled');
   } catch {
     if (
       result.status === 'rejected' &&
