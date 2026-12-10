@@ -66,7 +66,7 @@ static DROP_MATCHERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         // `${env:}`, including multiword quoted values such as `PGPASSWORD="fixture phrase" psql`
         // and `$env:PGPASSWORD="fixture phrase"; psql`). Excludes benign vars like `PWD`,
         // `NODE_ENV`, and `MAX_TOKENS`.
-        r#"(?i)(?:^|[\s;&|("'])(?:\$env:|\$\{env:)?(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\}?\s*=\s*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|]+)"#,
+        r#"(?i)(?:^|[\s;&|("'{])(?:\$env:|\$\{env:)?(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\}?\s*=\s*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|}]+)"#,
     ]
     .into_iter()
     .map(|src| Regex::new(src).expect("drop matcher"))

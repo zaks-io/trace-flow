@@ -68,10 +68,15 @@ fn is_env_assignment(token: &str) -> bool {
     let Some((raw_name, _)) = token.split_once('=') else {
         return false;
     };
-    let name = if raw_name.len() > 5 && raw_name[..5].eq_ignore_ascii_case("$env:") {
+    // Use boundary-checked `.get(..)` so non-ASCII variable names can never panic on slicing.
+    let name = if raw_name
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("$env:"))
+    {
         &raw_name[5..]
-    } else if raw_name.len() > 7
-        && raw_name[..6].eq_ignore_ascii_case("${env:")
+    } else if raw_name
+        .get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("${env:"))
         && raw_name.ends_with('}')
     {
         &raw_name[6..raw_name.len() - 1]
@@ -317,5 +322,11 @@ mod tests {
         let oversized = classify_redacted_command(&long_arg);
         assert_eq!(oversized.program, "echo");
         assert_eq!(oversized.subcommand, "");
+
+        // Non-ASCII assignment names must never panic during prefix inspection.
+        let unicode_var = classify_redacted_command("設計値=hello git status");
+        assert_eq!(unicode_var, CommandClassification::default());
+        let unicode_ps = classify_redacted_command("$env:設計=1 psql");
+        assert_eq!(unicode_ps, CommandClassification::default());
     }
 }

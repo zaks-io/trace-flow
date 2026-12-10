@@ -99,6 +99,13 @@
       "input": "$env:PGPASSWORD=\"fixture phrase\"; psql -c \"select 1\"",
       "secret": "fixture phrase",
       "expect": "drop"
+    },
+    {
+      "name": "powershell-scriptblock-password",
+      "category": "env_value",
+      "input": "&{$env:PGPASSWORD=\"fixture phrase\";psql}",
+      "secret": "fixture phrase",
+      "expect": "drop"
     }
   ]
 }
