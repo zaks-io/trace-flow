@@ -14,10 +14,13 @@ Legacy queue retries keep their original shard routing so their message ledger
 still applies.
 
 Convex derives the same identifiers for analytics tokens, filters, body ownership
-queries, alerts, deletion, and retention updates. Read pipes normalize historical
-raw-key rows and old token parameters, and return identifiers. This preserves
-access to retained traces without including credentials in newly minted analytics
-tokens. Credential management and proxy authentication still need the credential.
+queries, alerts, deletion, and retention updates. After historical rows are
+migrated to `sha256:<lowercase SHA-256 digest>` identifiers (TRA-511), read pipes
+match stored `ApiKey` identifiers directly against `api_keys` so ClickHouse can
+prune on the `(ApiKey, ...)` primary key. Rows still stored with raw keys and
+raw-key token parameters are not matched until historical remediation migrates
+or expires them. Credential management and proxy authentication still need the
+credential.
 
 ## Release and historical remediation
 
@@ -55,5 +58,6 @@ the producer reintroduces raw-key writes and is not a safe privacy rollback.
 
 The code fix is verified when proxy and OTLP queue messages exclude credentials,
 legacy durable batches are normalized before insertion, analytics JWTs contain
-identifiers, and legacy/current rows remain correctly tenant-scoped. Historical
-remediation is complete only after the production checks above, not after unit tests.
+identifiers, and migrated identifier rows remain correctly tenant-scoped. Historical
+remediation is complete only after the production checks above confirm zero
+remaining raw-key rows, not after unit tests.
