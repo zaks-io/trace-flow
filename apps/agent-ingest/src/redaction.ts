@@ -114,9 +114,9 @@ const QUOTED_LEADING_SPACE_ASSIGN = new RegExp(
 );
 
 const POSIX_SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'mksh']);
-const ENV_LONG_VALUE_FLAGS = new Set(['--unset', '--chdir', '--split-string', '--argv0']);
+const ENV_LONG_VALUE_FLAGS = new Set(['--unset', '--chdir', '--argv0']);
 const ENV_BOOL_FLAGS = new Set(['-', '--ignore-environment', '--null', '--debug']);
-const ENV_PREFIX_FLAGS = ['--unset=', '--chdir=', '--split-string=', '--argv0='];
+const ENV_PREFIX_FLAGS = ['--unset=', '--chdir=', '--argv0='];
 const NICE_VALUE_FLAGS = new Set(['-n', '--adjustment']);
 const TIMEOUT_LONG_VALUE_FLAGS = new Set(['--kill-after', '--signal']);
 const TIMEOUT_BOOL_FLAGS = new Set(['--verbose', '--preserve-status', '--foreground']);
@@ -239,7 +239,7 @@ function unwrapCommandWrappers(words: readonly string[]): number | null {
           ) {
             idx += 1;
           } else {
-            const next = consumeShortWrapperFlag(words, idx, 'i0v', 'uCSa');
+            const next = consumeShortWrapperFlag(words, idx, 'i0v', 'uCa');
             if (next !== null) {
               idx = next;
             } else if (w.startsWith('-')) {

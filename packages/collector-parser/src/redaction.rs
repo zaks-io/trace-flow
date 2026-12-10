@@ -217,7 +217,7 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                         idx += 1;
                         break;
                     }
-                    if matches!(w, "--unset" | "--chdir" | "--split-string" | "--argv0") {
+                    if matches!(w, "--unset" | "--chdir" | "--argv0") {
                         if idx + 1 >= words.len() {
                             return None;
                         }
@@ -226,13 +226,12 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                         || matches!(w, "--ignore-environment" | "--null" | "--debug")
                         || w.starts_with("--unset=")
                         || w.starts_with("--chdir=")
-                        || w.starts_with("--split-string=")
                         || w.starts_with("--argv0=")
                         || is_env_assignment_word(w)
                     {
                         idx += 1;
                     } else if let Some(next) =
-                        consume_short_wrapper_flag(words, idx, b"i0v", b"uCSa")
+                        consume_short_wrapper_flag(words, idx, b"i0v", b"uCa")
                     {
                         idx = next;
                     } else if w.starts_with('-') {
@@ -757,6 +756,9 @@ mod tests {
             r#"echo "PGPASSWORD = fixture_phrase" >> .env"#,
             r#"echo "PGPASSWORD= fixture_phrase" >> .env"#,
             "env 'PGPASSWORD= fixture_phrase' psql -c 'select 1'",
+            "env -S echo sh -c 'PGPASSWORD= fixture_phrase'",
+            "env -Secho sh -c 'PGPASSWORD= fixture_phrase'",
+            "env --split-string=echo sh -c 'PGPASSWORD= fixture_phrase'",
             "echo sh -c 'PGPASSWORD= fixture_phrase' >> .env",
             "command -v sh -c 'PGPASSWORD= fixture_phrase'",
             "sudo -l sh -c 'PGPASSWORD= fixture_phrase'",
