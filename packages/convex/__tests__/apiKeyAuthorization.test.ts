@@ -41,9 +41,10 @@ async function seedMember(
       status: 'active',
       joinedAt: 1,
     });
-    const keyIds = await Promise.all(
-      keys.map(async ({ key, expiresAt, permissions }) =>
-        ctx.db.insert('apiKeys', {
+    const keyIds = [];
+    for (const { key, expiresAt, permissions } of keys) {
+      keyIds.push(
+        await ctx.db.insert('apiKeys', {
           analyticsKeyId: await analyticsKeyId(key),
           keyPrefix: deriveApiKeyPrefix(key),
           expiresAt: expiresAt ?? Date.now() + 60_000,
@@ -51,8 +52,8 @@ async function seedMember(
           orgId,
           ...(permissions === undefined ? {} : { permissions }),
         }),
-      ),
-    );
+      );
+    }
     return { userId, orgId, keyIds };
   });
 }
