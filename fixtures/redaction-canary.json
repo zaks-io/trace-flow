@@ -162,6 +162,13 @@
       "input": "cmd /c \"set \"PGPASSWORD= fixture_phrase\" && psql\"",
       "secret": "fixture_phrase",
       "expect": "drop"
+    },
+    {
+      "name": "cmd-quoted-set-apostrophe-password",
+      "category": "env_value",
+      "input": "set \"PGPASSWORD= 'fixture_phrase\" && psql",
+      "secret": "'fixture_phrase",
+      "expect": "drop"
     }
   ]
 }
