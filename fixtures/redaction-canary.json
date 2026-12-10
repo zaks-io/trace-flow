@@ -106,6 +106,13 @@
       "input": "&{$env:PGPASSWORD=\"fixture phrase\";psql}",
       "secret": "fixture phrase",
       "expect": "drop"
+    },
+    {
+      "name": "brace-prefixed-shell-password",
+      "category": "env_value",
+      "input": "PGPASSWORD=}fixture psql -c \"select 1\"",
+      "secret": "}fixture",
+      "expect": "drop"
     }
   ]
 }
