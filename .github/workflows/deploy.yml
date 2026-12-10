@@ -411,13 +411,21 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
+      - name: Prepare agent telemetry binding
+        env:
+          AXIOM_TOKEN: ${{ secrets.AXIOM_TOKEN }}
+        run: |
+          : "${AXIOM_TOKEN:?Set the Production environment AXIOM_TOKEN}"
+          umask 077
+          jq -n '{AXIOM_TOKEN: env.AXIOM_TOKEN}' > "$RUNNER_TEMP/agent-telemetry.json"
+
       - name: Deploy Agent Ingest Worker
         uses: cloudflare/wrangler-action@ebbaa1584979971c8614a24965b4405ff95890e0 # v4.0.0
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/agent-ingest
-          command: deploy --env production --var CONVEX_SITE_URL:${{ needs.deploy-convex.outputs.convex_site_url }}
+          command: deploy --env production --secrets-file "${{ runner.temp }}/agent-telemetry.json" --var CONVEX_SITE_URL:${{ needs.deploy-convex.outputs.convex_site_url }}
           packageManager: bun
 
   deploy-agent-consumer:
@@ -441,13 +449,21 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
+      - name: Prepare agent telemetry binding
+        env:
+          AXIOM_TOKEN: ${{ secrets.AXIOM_TOKEN }}
+        run: |
+          : "${AXIOM_TOKEN:?Set the Production environment AXIOM_TOKEN}"
+          umask 077
+          jq -n '{AXIOM_TOKEN: env.AXIOM_TOKEN}' > "$RUNNER_TEMP/agent-telemetry.json"
+
       - name: Deploy Agent Consumer Worker
         uses: cloudflare/wrangler-action@ebbaa1584979971c8614a24965b4405ff95890e0 # v4.0.0
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/agent-consumer
-          command: deploy --env production
+          command: deploy --env production --secrets-file "${{ runner.temp }}/agent-telemetry.json"
           packageManager: bun
 
   # The architecture map is public: it shows only what this repository already contains.

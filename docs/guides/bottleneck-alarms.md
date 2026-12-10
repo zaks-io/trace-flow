@@ -288,8 +288,9 @@ run every five minutes. Check the data scanned in Axiom after setup.
 
 Before routing alerts:
 
-1. Provision the `AXIOM_TOKEN` Worker secret on both `trace-flow-agent-ingest` and
-   `trace-flow-agent-consumer` (`--env production`; see
+1. Set the GitHub `Production` environment secret `AXIOM_TOKEN` to a token with ingest access to
+   the `cloudflare` dataset. The production deploy binds it to `trace-flow-agent-ingest` and
+   `trace-flow-agent-consumer` with the Worker version (see
    [Worker secrets and deploy vars](agent-conversation-analytics/runbook.md#worker-secrets-and-deploy-vars)).
    Without `AXIOM_TOKEN`, `@trace-flow/logging` cannot ship structured `service` / `event` /
    `data.environment` rows to Axiom and all agent-pipeline monitors above will return zero rows.
