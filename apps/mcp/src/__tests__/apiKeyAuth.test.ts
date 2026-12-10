@@ -150,13 +150,16 @@ describe('MCP API key authentication', () => {
 
   it('rate-limits DELETE before any API key lookup', async () => {
     const ip = '203.0.113.72';
-    for (let i = 0; i < 120; i++) await env.MCP_LIMITER.limit({ key: ip });
+    // The simulated limiter counts in wall-clock windows, so exhausting it for real
+    // fails whenever the run crosses a window boundary.
+    const limitSpy = vi.spyOn(env.MCP_LIMITER, 'limit').mockResolvedValue({ success: false });
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const res = await SELF.fetch('http://localhost/mcp', {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${KEY}`, 'cf-connecting-ip': ip },
     });
     expect(res.status).toBe(429);
+    expect(limitSpy).toHaveBeenCalledExactlyOnceWith({ key: ip });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

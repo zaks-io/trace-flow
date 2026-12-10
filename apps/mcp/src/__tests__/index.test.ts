@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SELF } from 'cloudflare:test';
+import { SELF, env } from 'cloudflare:test';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import { JWKS_PATH, MCP_ACCESS_TOKEN_ALG, MCP_ACCESS_TOKEN_KID } from '@trace-flow/mcp-core';
 
@@ -313,36 +313,31 @@ describe('MCP worker auth discovery', () => {
   });
 
   it('rate-limits registration per Cloudflare client IP', async () => {
+    const limitedIp = '198.51.100.42';
+    const allowedIp = '198.51.100.43';
+    // The simulated limiter counts in wall-clock windows, so exhausting it for real
+    // fails whenever the run crosses a window boundary.
+    const limitSpy = vi
+      .spyOn(env.MCP_REGISTRATION_LIMITER, 'limit')
+      .mockImplementation(async ({ key }) => ({ success: key !== limitedIp }));
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockImplementation(async () => jsonResponse({ client_id: 'client-1' }, 201));
-    const request = () =>
+    const register = (ip: string) =>
       SELF.fetch('http://localhost/mcp/register', {
         method: 'POST',
-        headers: {
-          'cf-connecting-ip': '198.51.100.42',
-          'Content-Type': 'application/json',
-        },
+        headers: { 'cf-connecting-ip': ip, 'Content-Type': 'application/json' },
         body: JSON.stringify({ client_name: 'Claude Code' }),
       });
 
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      expect((await request()).status).toBe(201);
-    }
-    const limited = await request();
-    const otherClient = await SELF.fetch('http://localhost/mcp/register', {
-      method: 'POST',
-      headers: {
-        'cf-connecting-ip': '198.51.100.43',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ client_name: 'Claude Code' }),
-    });
+    const limited = await register(limitedIp);
+    const otherClient = await register(allowedIp);
 
     expect(limited.status).toBe(429);
     expect(limited.headers.get('Retry-After')).toBe('60');
     expect(otherClient.status).toBe(201);
-    expect(fetchSpy).toHaveBeenCalledTimes(11);
+    expect(limitSpy.mock.calls).toEqual([[{ key: limitedIp }], [{ key: allowedIp }]]);
+    expect(fetchSpy).toHaveBeenCalledOnce();
   });
 
   it('redirects authorization requests to Connect', async () => {
