@@ -53,6 +53,10 @@ views 'Security' {
           summary 'Sends Proxy API Keys and provider keys; never receives backend admin tokens'
         }
       include
+        otelExporter with {
+          summary 'Sends Proxy API Keys and OTLP/HTTP spans to POST /v1/traces; never uses Collector Credentials, and OTLP ingest never creates bodies/{requestId}'
+        }
+      include
         mcpClient with {
           summary 'Authenticates via OAuth 2.1 PKCE (RS256) or a Trace Flow API key'
         }
@@ -152,6 +156,10 @@ views 'Security' {
     include
       clientApp -> traceflow.proxy with {
         title 'Proxy API Key + provider key'
+      }
+    include
+      otelExporter -> traceflow.proxy with {
+        title 'Proxy API Key; OTLP/HTTP spans (POST /v1/traces)'
       }
     include
       traceflow.proxy -> providers with {

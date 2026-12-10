@@ -38,7 +38,7 @@ model {
         }
 
         traces = route 'POST /v1/traces' {
-          summary 'OTLP/HTTP trace export in JSON or protobuf, authenticated by X-Trace-Flow-Api-Key'
+          summary 'Generic OTLP/HTTP trace export endpoint in JSON or protobuf, authenticated by X-Trace-Flow-Api-Key'
           link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/otlp/routes.ts 'Route contract'
           metadata {
             methods ['POST']
@@ -136,7 +136,7 @@ model {
       }
 
       otlpIngest = component 'OTLP ingest' {
-        summary 'Decodes OTLP JSON or protobuf, optionally compressed, into prebuilt spans that cross the same recording and delivery boundary'
+        summary 'Decodes OTLP JSON or protobuf exports (optionally compressed) into prebuilt spans that cross the same recording and delivery boundary'
         technology 'OTLP/HTTP'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/otlp/index.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI execution contract'
@@ -357,12 +357,22 @@ model {
     navigateTo llmRequestCapture
   }
   clientApp -> traceflow.proxy.router.traces 'exports OpenTelemetry traces' {
+    #llm-capture
     technology 'OTLP/HTTP POST /v1/traces'
+    navigateTo importExecution
+  }
+  otelExporter -> traceflow.proxy.router.traces 'exports OpenTelemetry traces to the generic OTLP endpoint' {
+    #llm-capture
+    technology 'OTLP/HTTP POST /v1/traces, X-Trace-Flow-Api-Key'
     navigateTo importExecution
   }
   traceflow.proxy.validateRequest -> traceflow.convex.apiKeys.authorizeApiKey 'authorizes the API Key and its ingest permission' {
     technology 'HTTPS POST /worker/authorize-api-key'
     navigateTo llmRequestCapture
+  }
+  traceflow.proxy.otlpIngest -> traceflow.convex.apiKeys.authorizeApiKey 'authorizes the API Key and its ingest permission' {
+    technology 'HTTPS POST /worker/authorize-api-key'
+    navigateTo importExecution
   }
   traceflow.proxy.recordingPolicy -> traceflow.apiKeysKv 'reads the sub:{orgId} subscription snapshot' {
     navigateTo subscriptionChange

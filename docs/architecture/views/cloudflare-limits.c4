@@ -275,7 +275,7 @@ views 'Cloudflare limits' {
     link https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/ 'Rate Limiting binding'
     order 2
 
-    include clientApp
+    include clientApp, otelExporter
     group 'Cloudflare' {
       include traceflow.proxy, traceflow.proxy.router
       include
@@ -341,6 +341,10 @@ views 'Cloudflare limits' {
     include
       clientApp -> traceflow.proxy.router with {
         title 'sends LLM Requests and OTLP exports'
+      }
+    include
+      otelExporter -> traceflow.proxy.router with {
+        title 'sends OTLP/HTTP exports (POST /v1/traces)'
       }
     include
       traceflow.proxy.recordingPolicy -> traceflow.proxy.usageTracker with {

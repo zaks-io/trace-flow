@@ -135,29 +135,49 @@ views 'Scenarios' {
   }
 
   dynamic view importExecution {
-    title 'LLM capture / Import a CLIProxyAPI execution'
-    description 'CLIProxyAPI exports one metadata-only OTLP root span per execution attempt. Exact replays retain the same identity.'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI execution contract'
+    title 'LLM capture / Ingest OpenTelemetry traces (OTLP)'
+    description '''
+      Any OpenTelemetry exporter sends OTLP/HTTP spans (JSON or protobuf) to the Proxy\'s generic
+      POST /v1/traces endpoint. The handler rate-limits and authorizes the API Key before reading
+      or decoding the body. Recorded exports persist an R2 envelope before returning 200; empty
+      exports return 200 without writing, billing or quota denials schedule deletion of any
+      provisional envelope and return 200 with X-Trace-Flow-Recording: false, and usage-check
+      failures schedule the same cleanup and return retryable 503 with Retry-After: 1. Imported v2
+      execution exports receive a contract marker once durable and retain the same identity across
+      exact replays.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/public/docs/opentelemetry.md 'OpenTelemetry guide'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI v2 execution contract'
     order 3
     variant sequence
-    clientApp -> traceflow.proxy.router 'POST /v1/traces'
-    traceflow.proxy.router -> traceflow.proxy.otlpIngest 'decodes and validates the v2 export'
-    traceflow.proxy.otlpIngest -> traceflow.proxy.recordingPolicy 'checks recording eligibility'
-    traceflow.proxy.otlpIngest -> traceflow.proxy.delivery 'stages the validated spans'
-    traceflow.proxy.delivery -> traceflow.storage 'persists the envelope'
-    clientApp <- traceflow.proxy.router '200 with contract marker, recording true and no rejected spans' {
-      notes 'Only this acknowledgement permits the exporter to clear its outbox. Missing markers or persistence failures leave the record pending.'
+    otelExporter -> traceflow.proxy.router 'POST /v1/traces with X-Trace-Flow-Api-Key'
+    traceflow.proxy.router -> traceflow.proxy.otlpIngest 'routes to the OTLP handler'
+    traceflow.proxy.otlpIngest -> traceflow.proxy.ipLimiter 'checks cf-connecting-ip before authorization'
+    traceflow.proxy.otlpIngest -> traceflow.convex.apiKeys 'POST /worker/authorize-api-key' {
+      notes 'Successful grants are cached in isolate memory for up to 30 seconds; Convex is called only on a cache miss.'
     }
-    traceflow.proxy.delivery -> traceflow.requestQueue 'publishes the envelope reference' {
-      navigateTo spanHandoff
+    traceflow.proxy.otlpIngest -> traceflow.proxy.otlpIngest 'reads, decompresses and decodes the OTLP payload'
+    traceflow.proxy.otlpIngest -> traceflow.proxy.orgLimiter 'checks the organization'
+    traceflow.proxy.otlpIngest -> traceflow.proxy.otlpIngest 'validates the OTLP payload and any imported v2 contract'
+    traceflow.proxy.otlpIngest -> traceflow.proxy.recordingPolicy 'checks recording eligibility'
+    traceflow.proxy.otlpIngest -> traceflow.proxy.delivery 'stages prebuilt spans (no Body Object)'
+    traceflow.proxy.delivery -> traceflow.storage 'persists the envelope for recorded exports'
+    par {
+      traceflow.proxy.delivery -> traceflow.requestQueue 'publishes the envelope reference in waitUntil' {
+        navigateTo spanHandoff
+      }
+      otelExporter <- traceflow.proxy.router '200 with X-Trace-Flow-Recording: true and no rejected spans' {
+        notes 'Valid CLIProxyAPI v2 exports also receive X-Trace-Flow-Contract once persisted so exporters only clear their outbox after durable acknowledgement. Empty exports return 200 without writing; billing or quota denials return 200 with X-Trace-Flow-Recording: false and usage-check failures return 503 with Retry-After: 1, both scheduling deletion of any provisional envelope.'
+      }
     }
   }
 
   dynamic view spanHandoff {
     title 'LLM capture / Hand off spans and the Body Object'
     description '''
-      The Proxy Consumer turns one delivery reference into a canonical Body Object and staged spans,
-      and acknowledges only after both are durable. A full shard flushes inline; otherwise its alarm flushes later.
+      The Proxy Consumer turns one delivery reference into staged spans (plus a canonical Body
+      Object when the envelope carries one from a proxied LLM request), and acknowledges only after
+      handoff is durable. A full shard flushes inline; otherwise its alarm flushes later.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/components/consumer.md 'Proxy Consumer spec'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
@@ -169,10 +189,14 @@ views 'Scenarios' {
     traceflow.requestQueue -> traceflow.proxyConsumer.queueRouter 'delivers the reference'
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.envelopeResolver 'resolves the reference'
     traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads the envelope'
-    traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies bodies/{requestId}'
-    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.spanBuilder 'builds Root and child spans'
-    traceflow.proxyConsumer.spanBuilder -> traceflow.proxyConsumer.pricing 'prices the Root Span'
-    traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
+    opt 'when the envelope carries a body (proxied LLM requests)' {
+      traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies bodies/{requestId}'
+    }
+    traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.spanBuilder 'builds spans (proxy) or passes prebuilt spans through (OTLP)'
+    opt 'proxied LLM request or imported v2 execution' {
+      traceflow.proxyConsumer.spanBuilder -> traceflow.proxyConsumer.pricing 'prices the Root Span'
+      traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
+    }
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher 'stages spans on the shard'
     alt {
       when 'the shard holds 10,000 staged traces' {

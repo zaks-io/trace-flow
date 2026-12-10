@@ -2,36 +2,38 @@
 
 Trace Flow is an LLM observability platform that captures, processes, and visualizes two kinds of data:
 
-- proxied LLM request/response traces
+- proxied LLM request/response traces and OpenTelemetry exports (`POST /v1/traces`)
 - local AI-agent conversation facts from the Trace Flow collector
 
-The LLM proxy path is designed around a single guiding principle: **never add latency to the user's LLM requests**. The agent conversation path uses the same edge, queue, and Tinybird posture, but it is a separate Collector Credential-authenticated ingest path with its own workers and `agent_*` tables.
+The LLM proxy path is designed around a single guiding principle: **never add latency to the user's LLM requests**. OpenTelemetry exporters (from applications, local proxies, or coding agents) share the Proxy Worker's generic `POST /v1/traces` endpoint and API-key auth. The local collector's agent conversation path uses the same edge, queue, and Tinybird posture, but it is a separate Collector Credential-authenticated ingest path with its own workers and `agent_*` tables.
 
 Agent Conversation Analytics is not production-ready until the gates in `docs/guides/agent-conversation-analytics/ROADMAP.md` are complete.
 
 ## System Diagram
 
-LLM request path:
+LLM request and OpenTelemetry ingest path:
 
 ```text
-Client/SDK -> Proxy Worker -> LLM Provider
-                 |
-                 | durable intake before terminal EOF
-                 v
-          R2 Trace Delivery Envelope
-                 |
-                 | queue reference + scheduled recovery
-                 v
-          Proxy Consumer Worker
-             |              |
-             v              v
-      R2 Body Object   TraceBatcher Durable Object
-                             |
-                             v
-                    Tinybird otel_* tables
+Client/SDK ------------------------------> Proxy Worker (/{provider}/*) -> LLM Provider
+                                               ^
+OpenTelemetry exporters (apps, agents) --------+ (POST /v1/traces, OTLP/HTTP spans)
+                                               |
+                                               | durable intake before terminal EOF / 200 (recorded traffic)
+                                               v
+                                        R2 Trace Delivery Envelope
+                                               |
+                                               | queue reference + scheduled recovery
+                                               v
+                                        Proxy Consumer Worker
+                                           |              |
+                                           v              v
+                                    R2 Body Object   TraceBatcher Durable Object
+                                    (proxy only)            |
+                                                            v
+                                                   Tinybird otel_* tables
 ```
 
-Agent conversation path:
+Agent conversation path (local Collector; agent telemetry exported over OpenTelemetry instead hits the Proxy Worker's generic `POST /v1/traces` endpoint above using an org API Key):
 
 ```text
 Trace Flow CLI/Desktop -> Agent Ingest Worker
