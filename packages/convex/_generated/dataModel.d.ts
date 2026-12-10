@@ -357,8 +357,10 @@ export type DataModel = {
   };
   apiKeys: {
     document: {
+      analyticsKeyId?: string;
       expiresAt: number;
-      key: string;
+      key?: string;
+      keyPrefix?: string;
       name?: string;
       orgId?: Id<"organizations">;
       permissions?: Array<"ingest" | "mcp:read">;
@@ -369,8 +371,10 @@ export type DataModel = {
     fieldPaths:
       | "_creationTime"
       | "_id"
+      | "analyticsKeyId"
       | "expiresAt"
       | "key"
+      | "keyPrefix"
       | "name"
       | "orgId"
       | "permissions"
@@ -378,6 +382,7 @@ export type DataModel = {
     indexes: {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
+      by_analytics_key_id: ["analyticsKeyId", "_creationTime"];
       by_key: ["key", "_creationTime"];
       by_org_id: ["orgId", "_creationTime"];
       by_user_id: ["userId", "_creationTime"];
@@ -486,6 +491,7 @@ export type DataModel = {
       createdAt: number;
       createdByUserId: Id<"users">;
       enabled: boolean;
+      encryptionVersion?: number;
       name: string;
       orgId: Id<"organizations">;
       updatedAt: number;
@@ -504,6 +510,7 @@ export type DataModel = {
       | "createdAt"
       | "createdByUserId"
       | "enabled"
+      | "encryptionVersion"
       | "name"
       | "orgId"
       | "updatedAt";
@@ -764,9 +771,11 @@ export type DataModel = {
     document: {
       auth0RefreshToken: string;
       clientId?: string;
-      code: string;
+      code?: string;
       codeChallenge?: string;
       codeChallengeMethod?: string;
+      codeHash?: string;
+      encryptionVersion?: number;
       expiresAt: number;
       redirectUri: string;
       resource?: string;
@@ -783,6 +792,8 @@ export type DataModel = {
       | "code"
       | "codeChallenge"
       | "codeChallengeMethod"
+      | "codeHash"
+      | "encryptionVersion"
       | "expiresAt"
       | "redirectUri"
       | "resource"
@@ -792,6 +803,7 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_code: ["code", "_creationTime"];
+      by_code_hash: ["codeHash", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};
@@ -818,6 +830,7 @@ export type DataModel = {
     document: {
       auth0RefreshToken: string;
       clientId?: string;
+      encryptionVersion?: number;
       expiresAt: number;
       hashedTokenId: string;
       resource?: string;
@@ -833,6 +846,7 @@ export type DataModel = {
       | "_id"
       | "auth0RefreshToken"
       | "clientId"
+      | "encryptionVersion"
       | "expiresAt"
       | "hashedTokenId"
       | "resource"

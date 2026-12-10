@@ -142,6 +142,7 @@ subscriptions, and Tinybird JWT signing. Required environment values include:
 - `AGENT_INGEST_SHARED_SECRET` for the ingest control-plane endpoints
 - `OPENROUTER_API_KEY` for Analyst model calls
 - `BODY_ACCESS_JWT_SECRET` for short-lived Body Object access tokens shared with the Raw API Worker
+- `CONVEX_FIELD_ENCRYPTION_KEY` (32-byte base64 AES-256-GCM root key, e.g. `openssl rand -base64 32`) for encrypting stored OAuth refresh tokens (`mcpAuthCodes`, `mcpRefreshTokens`) and webhook channel secrets/headers (`costAlertChannels`) at rest. Must be set in dev, preview, and production Convex deployments before encrypted writes or the `migrations/hardenSecrets:hardenSecretsBatch` backfill run; missing or malformed keys fail closed.
 
 Use `convex dev` for local/dev control-plane work. Do not run `convex deploy` or production secret
 changes without explicit approval.

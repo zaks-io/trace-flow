@@ -14,7 +14,7 @@ import {
 } from '@trace-flow/types';
 import { extractSub, getActiveOrganizationMembership, requireEnabledUser } from './auth/users';
 import { rateLimiter } from './rateLimits';
-import { analyticsKeyId } from '@trace-flow/utils';
+import { resolveApiKeyAnalyticsId } from './lib/apiKeyHelpers';
 import { NORMALIZED_API_KEY_SQL, sanitizeAnalyticsKeyIds, sqlStringLiteral } from './tinybirdSql';
 
 import { getSubscriptionByOrgId } from './billing/currentPeriod';
@@ -74,9 +74,12 @@ async function assertRequestVisibleToSubject(
   const apiKeys = await ctx.runQuery(internal.apiKeys.listForUser, {
     userId: subject.userId,
   });
+  const resolvedIds = (
+    await Promise.all(apiKeys.map((apiKey) => resolveApiKeyAnalyticsId(apiKey)))
+  ).filter((id): id is string => id !== null);
   const sql = buildBodyAccessOwnershipSql({
     requestId,
-    analyticsKeyIds: await Promise.all(apiKeys.map((apiKey) => analyticsKeyId(apiKey.key))),
+    analyticsKeyIds: resolvedIds,
   });
 
   if (!sql) {

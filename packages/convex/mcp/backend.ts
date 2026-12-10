@@ -9,7 +9,7 @@ import {
   type McpUserContext,
 } from '@trace-flow/mcp-core';
 import { AGENT_VISIBILITY_DAYS, RETENTION_DAYS, type SubscriptionTier } from '@trace-flow/types';
-import { analyticsKeyId } from '@trace-flow/utils';
+import { resolveApiKeyAnalyticsId } from '../lib/apiKeyHelpers';
 import type { Scope } from '@sentry/core';
 import { serializeConvexTraceContext } from '../convexTracing';
 
@@ -59,13 +59,16 @@ export function createMcpBackend(
       const keys = await getKeys();
       const now = Date.now();
       const ids = new Set(apiKeyIds);
-      const analyticsKeyIds = await Promise.all(
-        keys
-          .filter(
-            (key) => ids.has(key._id) && key.expiresAt > now && hasApiKeyPermission(key, 'ingest'),
-          )
-          .map((key) => analyticsKeyId(key.key)),
-      );
+      const analyticsKeyIds = (
+        await Promise.all(
+          keys
+            .filter(
+              (key) =>
+                ids.has(key._id) && key.expiresAt > now && hasApiKeyPermission(key, 'ingest'),
+            )
+            .map((key) => resolveApiKeyAnalyticsId(key)),
+        )
+      ).filter((id): id is string => id !== null);
       const user = await ctx.runQuery(internal.auth.users.getUserById, { id: userId });
       if (expectedOrgId && (!user?.enabled || user.orgId !== expectedOrgId)) {
         throw new Error('Active organization membership required');

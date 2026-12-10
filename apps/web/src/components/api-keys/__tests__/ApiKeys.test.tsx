@@ -11,19 +11,32 @@ import { SidebarProvider } from '@/components/ui/sidebar';
 import ApiKeys from '../ApiKeys';
 
 const mocks = vi.hoisted(() => ({
-  keys: [] as Doc<'apiKeys'>[],
+  keys: [] as Array<{
+    _id: Doc<'apiKeys'>['_id'];
+    _creationTime: number;
+    keyPrefix: string;
+    permissions?: Array<'ingest' | 'mcp:read'>;
+    name?: string;
+    expiresAt: number;
+  }>,
   update: vi.fn(),
   create: vi.fn(),
   remove: vi.fn(),
+  createdDefaultKey: null as string | null,
+  clearCreatedDefaultKey: vi.fn(),
 }));
 
 vi.mock('convex/react', () => ({
   usePreloadedQuery: () => mocks.keys,
   useQuery: () => ({ user: { enabled: true } }),
+  useAction: (reference: Parameters<typeof getFunctionName>[0]) => {
+    const name = getFunctionName(reference);
+    if (name === 'apiKeys:createKey') return mocks.create;
+    throw new Error(`Unexpected action ${name}`);
+  },
   useMutation: (reference: Parameters<typeof getFunctionName>[0]) => {
     const name = getFunctionName(reference);
     if (name === 'apiKeys:update') return mocks.update;
-    if (name === 'apiKeys:create') return mocks.create;
     if (name === 'apiKeys:remove') return mocks.remove;
     throw new Error(`Unexpected mutation ${name}`);
   },
@@ -32,6 +45,9 @@ vi.mock('convex/react', () => ({
 vi.mock('@/hooks/useDefaultApiKey', () => ({
   useDefaultApiKey: () => ({
     primaryApiKey: mocks.keys[0] ?? null,
+    createdDefaultKey: mocks.createdDefaultKey,
+    createdDefaultKeyId: mocks.createdDefaultKey ? (mocks.keys[0]?._id ?? null) : null,
+    clearCreatedDefaultKey: mocks.clearCreatedDefaultKey,
     isCreatingDefaultKey: false,
     defaultKeyError: null,
   }),
@@ -47,13 +63,19 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   mocks.update.mockReset().mockResolvedValue(null);
-  mocks.create.mockReset().mockResolvedValue('created-key');
+  mocks.create.mockReset().mockResolvedValue({
+    id: 'created-key',
+    key: '550e8400-e29b-41d4-a716-446655440000',
+    keyPrefix: '550e8400',
+  });
   mocks.remove.mockReset().mockResolvedValue(null);
+  mocks.createdDefaultKey = null;
+  mocks.clearCreatedDefaultKey.mockReset();
   mocks.keys = [
     {
       _id: 'test-key' as Doc<'apiKeys'>['_id'],
       _creationTime: Date.now(),
-      key: 'test-ingest-key',
+      keyPrefix: 'abcd1234',
       permissions: ['ingest'],
       name: 'Production',
       expiresAt: Date.now() + 90 * 86_400_000,
@@ -86,9 +108,10 @@ function button(label: string): HTMLButtonElement {
 }
 
 describe('API keys controls', () => {
-  it('shows create, edit, and delete for ingest keys without a sync control', async () => {
+  it('shows masked prefix for existing keys and displays a newly created key once', async () => {
     await render();
     expect(container.querySelector('tbody')?.textContent).toContain('Production');
+    expect(container.querySelector('tbody')?.textContent).toContain('abcd1234••••••••');
     expect(
       [...container.querySelectorAll('button')].some((element) =>
         /sync/i.test(element.textContent ?? ''),
@@ -109,7 +132,7 @@ describe('API keys controls', () => {
     expect(container.textContent).toContain('API key updated successfully');
   });
 
-  it('keeps key creation available with an empty list', async () => {
+  it('keeps key creation available with an empty list and displays the secret once', async () => {
     mocks.keys = [];
     await render();
     expect(container.querySelector('tbody')).toBeNull();
@@ -122,5 +145,60 @@ describe('API keys controls', () => {
       expiresAt: expect.any(Number),
     });
     expect(container.textContent).toContain('API key created successfully');
+    expect(container.textContent).toContain('550e8400-e29b-41d4-a716-446655440000');
+    expect(container.textContent).toContain('TRACE_FLOW_API_KEY');
+    await act(async () => button('I have saved this key').click());
+    expect(container.textContent).not.toContain('550e8400-e29b-41d4-a716-446655440000');
+  });
+
+  it('shows MCP-only setup instructions instead of ingest env snippets when creating an MCP-only key', async () => {
+    await render();
+    await act(async () => button('Create API Key').click());
+
+    const checkboxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(checkboxes).toHaveLength(2);
+    // Uncheck "Send traces" and check "MCP read access"
+    await act(async () => {
+      checkboxes[0]!.click();
+      checkboxes[1]!.click();
+    });
+
+    await act(async () => button('Create').click());
+    expect(mocks.create).toHaveBeenCalledWith({
+      name: undefined,
+      permissions: ['mcp:read'],
+      expiresAt: expect.any(Number),
+    });
+    expect(container.textContent).toContain('550e8400-e29b-41d4-a716-446655440000');
+    expect(container.textContent).toContain('New MCP API key');
+    expect(container.textContent).toContain('Open MCP setup instructions');
+    expect(container.textContent).not.toContain('export TRACE_FLOW_API_KEY=');
+    expect(container.textContent).not.toContain('OPENAI_API_KEY=');
+  });
+
+  it('clears the one-time key display when the newly created or default key is deleted', async () => {
+    mocks.create.mockResolvedValue({
+      id: 'test-key',
+      key: '550e8400-e29b-41d4-a716-446655440000',
+      keyPrefix: '550e8400',
+    });
+    mocks.createdDefaultKey = 'default-auto-secret-key';
+
+    await render();
+    await act(async () => button('Create API Key').click());
+    await act(async () => button('Create').click());
+    expect(container.textContent).toContain('550e8400-e29b-41d4-a716-446655440000');
+
+    // Open delete confirmation for `test-key` and confirm deletion in the portal dialog
+    await act(async () => button('Delete').click());
+    const deleteButtons = [...document.body.querySelectorAll('button')].filter(
+      (element) => element.textContent?.trim() === 'Delete',
+    );
+    expect(deleteButtons.length).toBeGreaterThanOrEqual(2);
+    await act(async () => deleteButtons[deleteButtons.length - 1]!.click());
+
+    expect(mocks.remove).toHaveBeenCalledWith({ id: 'test-key' });
+    expect(mocks.clearCreatedDefaultKey).toHaveBeenCalledWith('test-key');
+    expect(container.textContent).not.toContain('550e8400-e29b-41d4-a716-446655440000');
   });
 });

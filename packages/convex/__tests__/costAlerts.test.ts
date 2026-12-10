@@ -1,3 +1,4 @@
+import type { Id } from '../_generated/dataModel';
 import { describe, expect, it, vi } from 'vitest';
 import {
   normalizeAlertScope,
@@ -11,12 +12,18 @@ import {
   buildCostAlertPipeParams,
   buildHighCostRequestPipeParams,
   buildModelApprovalPipeParams,
+  decryptWebhookConfig,
   resolveScopedApiKeys,
   shouldNotify,
   summarizeHighCostRequests,
   summarizeModelApprovalAnomalies,
   evaluateOrg,
 } from '../integrations/costAlerts';
+import {
+  encryptField,
+  FIELD_ENCRYPTION_PURPOSES,
+  FIELD_ENCRYPTION_VERSION,
+} from '../lib/fieldEncryption';
 import {
   assertCostAlertWebhookDeliveryTarget,
   createPinnedLookup,
@@ -183,9 +190,10 @@ describe('cost alert helpers', () => {
     expect(headers.get('X-Trace-Flow-Signature')).toBeTruthy();
   });
 
-  it('rejects redirect responses instead of following them', async () => {
-    await expect(
-      sendCostAlertWebhookNotification(
+  it('rejects redirect responses instead of following them and omits remote body from error', async () => {
+    let redirectError: Error | null = null;
+    try {
+      await sendCostAlertWebhookNotification(
         {
           url: 'https://receiver.example/hook',
         },
@@ -195,8 +203,84 @@ describe('cost alert helpers', () => {
           resolveAddresses: async () => ['93.184.216.34'],
           sendRequest: async () => ({ ok: false, status: 302, body: 'Moved' }),
         },
-      ),
-    ).rejects.toThrow('Webhook delivery failed: 302 Moved');
+      );
+    } catch (error) {
+      redirectError = error as Error;
+    }
+    expect(redirectError?.message).toBe('Webhook delivery failed with HTTP 302');
+
+    let caughtError: Error | null = null;
+    try {
+      await sendCostAlertWebhookNotification(
+        {
+          url: 'https://receiver.example/hook',
+          headers: [{ key: 'X-Api-Token', value: 'decrypted-secret-header' }],
+        },
+        { ok: true },
+        'delivery-2',
+        {
+          resolveAddresses: async () => ['93.184.216.34'],
+          sendRequest: async () => ({
+            ok: false,
+            status: 401,
+            body: 'Invalid X-Api-Token: decrypted-secret-header',
+          }),
+        },
+      );
+    } catch (error) {
+      caughtError = error as Error;
+    }
+
+    expect(caughtError?.message).toBe('Webhook delivery failed with HTTP 401');
+    expect(caughtError?.message).not.toContain('decrypted-secret-header');
+  });
+
+  it('rejects control, NUL, and non-Latin1 webhook header values without leaking the value', async () => {
+    for (const badValue of [
+      'secret\0with-nul',
+      'secret\x07with-bel',
+      'secret\x7fwith-del',
+      'secret-emoji-\u{1f600}',
+    ]) {
+      let validationError: (Error & { data?: unknown }) | null = null;
+      try {
+        normalizeChannelConfig({
+          type: 'webhook',
+          url: 'https://receiver.example/hook',
+          headers: [{ key: 'X-Api-Token', value: badValue }],
+        });
+      } catch (error) {
+        validationError = error as Error & { data?: unknown };
+      }
+      expect(validationError?.data).toBe(
+        'Webhook header "X-Api-Token" contains invalid characters',
+      );
+      expect(String(validationError?.data)).not.toContain('secret');
+      expect(validationError?.message).not.toContain('secret');
+
+      let deliveryError: Error | null = null;
+      try {
+        await sendCostAlertWebhookNotification(
+          {
+            url: 'https://receiver.example/hook',
+            headers: [{ key: 'X-Api-Token', value: badValue }],
+          },
+          { ok: true },
+          'delivery-bad-header',
+          {
+            resolveAddresses: async () => ['93.184.216.34'],
+            sendRequest: async () => ({ ok: true, status: 204, body: '' }),
+          },
+        );
+      } catch (error) {
+        deliveryError = error as Error;
+      }
+
+      expect(deliveryError?.message).toBe(
+        'Webhook header "X-Api-Token" contains invalid characters',
+      );
+      expect(deliveryError?.message).not.toContain('secret');
+    }
   });
 
   it('pins delivery to the validated address to prevent DNS rebinding during send', async () => {
@@ -786,4 +870,70 @@ describe('cost alert evaluator lifecycle', () => {
       });
     },
   );
+
+  it('decrypts encrypted webhook secret and headers for delivery and rejects cross-org ciphertext', async () => {
+    const orgId = 'org_delivery_1' as Id<'organizations'>;
+    const encryptedSecret = await encryptField('whsec_delivery', {
+      purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+      binding: String(orgId),
+    });
+    const encryptedHeader = await encryptField('bearer-header-secret', {
+      purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+      binding: `${orgId}:x-delivery-token`,
+    });
+
+    await expect(
+      decryptWebhookConfig(
+        orgId,
+        {
+          type: 'webhook',
+          url: 'https://hooks.example.com/alerts',
+          secret: encryptedSecret,
+          headers: [{ key: 'X-Delivery-Token', value: encryptedHeader }],
+        },
+        FIELD_ENCRYPTION_VERSION,
+      ),
+    ).resolves.toEqual({
+      type: 'webhook',
+      url: 'https://hooks.example.com/alerts',
+      secret: 'whsec_delivery',
+      headers: [{ key: 'X-Delivery-Token', value: 'bearer-header-secret' }],
+    });
+
+    await expect(
+      decryptWebhookConfig(
+        'org_other' as Id<'organizations'>,
+        {
+          type: 'webhook',
+          url: 'https://hooks.example.com/alerts',
+          secret: encryptedSecret,
+        },
+        FIELD_ENCRYPTION_VERSION,
+      ),
+    ).rejects.toThrow('Failed to decrypt encrypted field');
+
+    // Legacy pre-backfill channel without encryptionVersion passes literal values verbatim
+    await expect(
+      decryptWebhookConfig(orgId, {
+        type: 'webhook',
+        url: 'https://hooks.example.com/alerts',
+        secret: 'enc:v1:legacy-literal-secret',
+        headers: [{ key: 'X-Delivery-Token', value: 'enc:v1:legacy.header' }],
+      }),
+    ).resolves.toEqual({
+      type: 'webhook',
+      url: 'https://hooks.example.com/alerts',
+      secret: 'enc:v1:legacy-literal-secret',
+      headers: [{ key: 'X-Delivery-Token', value: 'enc:v1:legacy.header' }],
+    });
+  });
+
+  it('resolves hashed-only API keys directly via analyticsKeyId without raw key', async () => {
+    const hashed = `sha256:${'a'.repeat(64)}`;
+    await expect(
+      resolveScopedApiKeys({ apiKeyIds: ['api_hashed'] }, [
+        { _id: 'api_hashed', analyticsKeyId: hashed },
+      ]),
+    ).resolves.toEqual([hashed]);
+  });
 });

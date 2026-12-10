@@ -10,6 +10,7 @@ import { v, type Infer } from 'convex/values';
 import { internal } from '../_generated/api';
 import { requireAuthenticated } from '../auth/auth';
 import { collectorCredentialValidator, subscriptionValidator } from '../validators';
+import { analyticsKeyId } from '@trace-flow/utils';
 import { getActiveOrganizationMembership, isLiveOrganization } from '../auth/userHelpers';
 import type { Doc, Id } from '../_generated/dataModel';
 import {
@@ -59,15 +60,23 @@ export const getApiKeyAuthorizationData = internalQuery({
   args: { key: v.string() },
   returns: v.any(),
   handler: async (ctx, args) => {
-    const apiKey = await ctx.db
-      .query('apiKeys')
-      .withIndex('by_key', (q) => q.eq('key', args.key))
-      .first();
+    if (!args.key) return null;
+    const hashedId = await analyticsKeyId(args.key);
+    const apiKey =
+      (await ctx.db
+        .query('apiKeys')
+        .withIndex('by_analytics_key_id', (q) => q.eq('analyticsKeyId', hashedId))
+        .first()) ??
+      (await ctx.db
+        .query('apiKeys')
+        .withIndex('by_key', (q) => q.eq('key', args.key))
+        .first());
     if (!apiKey?.orgId || !apiKey.userId) return null;
     const user = await ctx.db.get(apiKey.userId);
     const active = user ? await getActiveOrganizationMembership(ctx, user) : null;
     if (active?.orgId !== apiKey.orgId) return null;
-    return apiKey;
+    const { key: _plaintextKey, ...safeApiKey } = apiKey;
+    return safeApiKey;
   },
 });
 

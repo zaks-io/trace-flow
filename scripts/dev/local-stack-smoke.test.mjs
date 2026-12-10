@@ -145,6 +145,15 @@ for (const [name, options, message] of [
     /unexpired ingest/,
   ],
   ['CLI failure', { cliFails: true }, /local Convex command failed/],
+  [
+    'hashed-only keys without TRACE_FLOW_SMOKE_API_KEY',
+    {
+      keys: [
+        { analyticsKeyId: analyticsKey, keyPrefix: '00000000', expiresAt: Date.now() + 60_000 },
+      ],
+    },
+    /TRACE_FLOW_SMOKE_API_KEY/,
+  ],
 ]) {
   test(`runtime smoke rejects ${name} without posting or exposing keys`, (t) => {
     const { result, requests } = smoke(t, [], options);

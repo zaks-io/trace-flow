@@ -72,8 +72,10 @@ export async function sendCostAlertWebhookNotification(
   });
 
   if (!response.ok) {
-    const message = response.body.slice(0, 500);
-    throw new Error(`Webhook delivery failed: ${response.status} ${message}`);
+    // Never include remote response bodies in thrown or persisted delivery errors:
+    // a receiver that echoes rejected request headers would expose decrypted secrets
+    // to org members reading delivery logs.
+    throw new Error(`Webhook delivery failed with HTTP ${response.status}`);
   }
 }
 
@@ -148,16 +150,10 @@ export async function sendPinnedWebhookRequest({
     const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(
       requestOptions,
       (response) => {
-        let responseBody = '';
-        response.setEncoding('utf8');
-        response.on('data', (chunk: string) => {
-          if (responseBody.length < 500) {
-            responseBody += chunk.slice(0, 500 - responseBody.length);
-          }
-        });
+        response.resume();
         response.on('end', () => {
           const status = response.statusCode ?? 0;
-          resolve({ ok: status >= 200 && status < 300, status, body: responseBody });
+          resolve({ ok: status >= 200 && status < 300, status, body: '' });
         });
       },
     );
@@ -210,7 +206,12 @@ function buildCostAlertWebhookHeaders(
   });
 
   for (const header of normalizeWebhookHeaders(config.headers)) {
-    headers.set(header.key, header.value);
+    try {
+      headers.set(header.key, header.value);
+    } catch {
+      // Never propagate Node's Headers TypeError verbatim: it includes the raw header value.
+      throw new Error(`Invalid value for webhook header "${header.key}"`);
+    }
   }
 
   if (config.secret) {

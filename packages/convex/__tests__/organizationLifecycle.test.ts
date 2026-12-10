@@ -38,7 +38,7 @@ describe('deleted organization authorization', () => {
     const asUser = t.withIdentity({ tokenIdentifier });
 
     await expect(
-      asUser.mutation(api.apiKeys.create, {
+      asUser.action(api.apiKeys.createKey, {
         expiresAt: Date.now() + 60_000,
         name: 'live control',
       }),
@@ -68,7 +68,7 @@ describe('deleted organization authorization', () => {
     await t.run((ctx) => ctx.db.patch(orgId, { deletionStartedAt: Date.now() }));
 
     await expect(
-      asUser.mutation(api.apiKeys.create, {
+      asUser.action(api.apiKeys.createKey, {
         expiresAt: Date.now() + 60_000,
         name: 'stale org',
       }),
@@ -165,12 +165,12 @@ describe('deleted organization authorization', () => {
 
     const owner = t.withIdentity({ tokenIdentifier: ownerToken });
     const member = t.withIdentity({ tokenIdentifier: memberToken });
-    await expect(owner.query(api.apiKeys.list, {})).resolves.toMatchObject([
-      { key: 'owner-secret' },
-    ]);
-    await expect(member.query(api.apiKeys.list, {})).resolves.toMatchObject([
-      { key: 'member-secret' },
-    ]);
+    const ownerKeys = await owner.query(api.apiKeys.list, {});
+    expect(ownerKeys).toMatchObject([{ name: 'Owner key', keyPrefix: 'owner-se' }]);
+    expect(JSON.stringify(ownerKeys)).not.toContain('owner-secret');
+    const memberKeys = await member.query(api.apiKeys.list, {});
+    expect(memberKeys).toMatchObject([{ name: 'Member key', keyPrefix: 'member-s' }]);
+    expect(JSON.stringify(memberKeys)).not.toContain('member-secret');
     await expect(member.query(api.apiKeys.listAnalytics, {})).resolves.toHaveLength(2);
     await expect(
       t.query(internal.bodyAccess.authorizeSubject, {
@@ -206,7 +206,7 @@ describe('deleted organization authorization', () => {
     await owner.mutation(api.auth.users.removeMember, { memberId: memberMembershipId });
 
     await expect(owner.query(api.apiKeys.list, {})).resolves.toMatchObject([
-      { key: 'owner-secret' },
+      { name: 'Owner key', keyPrefix: 'owner-se' },
     ]);
     await expect(member.query(api.apiKeys.list, {})).resolves.toEqual([]);
     await expect(
@@ -223,9 +223,11 @@ describe('deleted organization authorization', () => {
         pipe: 'traces_list',
       }),
     ).resolves.toBeNull();
-    await expect(
-      t.query(internal.integrations.cloudflare.getApiKeyAuthorizationData, { key: 'owner-secret' }),
-    ).resolves.toMatchObject({ key: 'owner-secret' });
+    const ownerAuth = await t.query(internal.integrations.cloudflare.getApiKeyAuthorizationData, {
+      key: 'owner-secret',
+    });
+    expect(ownerAuth).toMatchObject({ name: 'Owner key' });
+    expect(ownerAuth).not.toHaveProperty('key');
     await expect(
       t.query(internal.integrations.cloudflare.getApiKeyAuthorizationData, {
         key: 'member-secret',

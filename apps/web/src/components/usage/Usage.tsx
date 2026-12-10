@@ -5,6 +5,7 @@ import { type Preloaded, useMutation, usePreloadedQuery, useQuery } from 'convex
 import { api } from '@trace-flow/convex/_generated/api';
 import { useTinybirdQuery } from '@/hooks/useTinybirdQuery';
 import { useDefaultApiKey } from '@/hooks/useDefaultApiKey';
+import { shouldAutoCreateDefaultApiKeyOnUsage } from '@/hooks/useDefaultApiKey.shared';
 import { GettingStarted } from '@/components/onboarding/GettingStarted';
 import { UsageAnalytics } from './UsageAnalytics';
 
@@ -28,11 +29,6 @@ export default function Usage({
 }) {
   const sessionContext = useQuery(api.app.sessionContext);
   const apiKeys = usePreloadedQuery(preloadedApiKeys);
-  const { primaryApiKey, isCreatingDefaultKey, defaultKeyError } = useDefaultApiKey(
-    apiKeys,
-    Boolean(sessionContext?.user),
-  );
-
   const onboardingCompleted = Boolean(sessionContext?.onboardingCompletedAt);
   const completeOnboarding = useMutation(api.auth.organizations.completeOnboarding);
 
@@ -45,6 +41,17 @@ export default function Usage({
   });
 
   const tinybirdHasTraces = (firstTraceQuery.data?.data?.length ?? 0) > 0;
+  const firstTraceResolved = firstTraceQuery.data !== null || Boolean(firstTraceQuery.error);
+  const { primaryApiKey, createdDefaultKey, isCreatingDefaultKey, defaultKeyError } =
+    useDefaultApiKey(
+      apiKeys,
+      shouldAutoCreateDefaultApiKeyOnUsage({
+        hasUser: Boolean(sessionContext?.user),
+        onboardingCompleted,
+        firstTraceResolved,
+        tinybirdHasTraces,
+      }),
+    );
 
   useEffect(() => {
     if (tinybirdHasTraces && !onboardingCompleted) {
@@ -62,7 +69,8 @@ export default function Usage({
 
   return (
     <GettingStarted
-      apiKey={primaryApiKey?.key ?? null}
+      apiKey={createdDefaultKey}
+      existingKeyPrefix={primaryApiKey?.keyPrefix ?? null}
       isPreparingApiKey={isCreatingDefaultKey}
       apiKeyError={defaultKeyError}
       isWaitingForFirstTrace={

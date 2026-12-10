@@ -1,5 +1,12 @@
-import { mutation, query, internalQuery, type QueryCtx } from './_generated/server';
-import { v } from 'convex/values';
+import {
+  action,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+  type QueryCtx,
+} from './_generated/server';
+import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
 import { requireAuthenticated } from './auth/auth';
 import {
@@ -7,16 +14,27 @@ import {
   getCurrentEnabledUser,
   requireActiveOrganizationMembership,
 } from './auth/users';
-import { apiKeyValidator } from './validators';
+import { apiKeyPublicValidator, apiKeyValidator } from './validators';
 import { apiKeyPermissionValidator, type ApiKeyPermission } from './apiKeyPermissions';
 import { rateLimiter } from './rateLimits';
 import { analyticsKeyId } from '@trace-flow/utils';
-import type { Doc } from './_generated/dataModel';
+import { deriveApiKeyPrefix, resolveApiKeyAnalyticsId } from './lib/apiKeyHelpers';
+import type { Doc, Id } from './_generated/dataModel';
 
 // Removing a key erases its analytics. The Proxy honors a key's grant for 30 seconds and the
 // trace batcher flushes stale spans within an hour, so a second pass erases spans that were
 // still in flight when the key was removed.
 export const API_KEY_ERASURE_SECOND_PASS_MS = 60 * 60_000;
+
+export { deriveApiKeyPrefix, resolveApiKeyAnalyticsId };
+
+export function toPublicApiKey(apiKey: Doc<'apiKeys'>) {
+  const { key, analyticsKeyId: _analyticsKeyId, ...rest } = apiKey;
+  return {
+    ...rest,
+    keyPrefix: apiKey.keyPrefix ?? (key ? deriveApiKeyPrefix(key) : ''),
+  };
+}
 
 export function canAccessApiKey(
   user: Pick<Doc<'users'>, '_id' | 'orgId'>,
@@ -61,10 +79,11 @@ async function listAnalyticsKeys(ctx: QueryCtx) {
 
 export const list = query({
   args: {},
-  returns: v.array(apiKeyValidator),
+  returns: v.array(apiKeyPublicValidator),
   handler: async (ctx) => {
     await requireAuthenticated(ctx);
-    return listAccessibleKeys(ctx);
+    const keys = await listAccessibleKeys(ctx);
+    return keys.map(toPublicApiKey);
   },
 });
 
@@ -80,18 +99,25 @@ export const listAnalytics = query({
   handler: async (ctx) => {
     await requireAuthenticated(ctx);
     const apiKeys = await listAnalyticsKeys(ctx);
-    return Promise.all(
-      apiKeys.map(async (apiKey) => ({
-        _id: apiKey._id,
-        name: apiKey.name,
-        identifier: await analyticsKeyId(apiKey.key),
-      })),
+    const resolved = await Promise.all(
+      apiKeys.map(async (apiKey) => {
+        const identifier = await resolveApiKeyAnalyticsId(apiKey);
+        if (!identifier) return null;
+        return {
+          _id: apiKey._id,
+          name: apiKey.name,
+          identifier,
+        };
+      }),
     );
+    return resolved.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   },
 });
 
-export const create = mutation({
+export const insertHashedKey = internalMutation({
   args: {
+    analyticsKeyId: v.string(),
+    keyPrefix: v.string(),
     permissions: v.optional(v.array(apiKeyPermissionValidator)),
     expiresAt: v.number(),
     name: v.optional(v.string()),
@@ -104,20 +130,74 @@ export const create = mutation({
     await rateLimiter.limit(ctx, 'createApiKey', { key: user._id, throws: true });
 
     const permissions = [...new Set<ApiKeyPermission>(args.permissions ?? ['ingest'])];
-    if (permissions.length === 0) throw new Error('Choose at least one API key permission');
+    if (permissions.length === 0) {
+      throw new ConvexError('Choose at least one API key permission');
+    }
 
-    const key = crypto.randomUUID();
-
-    const id = await ctx.db.insert('apiKeys', {
+    return await ctx.db.insert('apiKeys', {
       permissions,
-      key,
+      analyticsKeyId: args.analyticsKeyId,
+      keyPrefix: args.keyPrefix,
       expiresAt: args.expiresAt,
       userId: user._id,
       orgId,
       name: args.name,
     });
+  },
+});
 
-    return id;
+export const createKey = action({
+  args: {
+    permissions: v.optional(v.array(apiKeyPermissionValidator)),
+    expiresAt: v.number(),
+    name: v.optional(v.string()),
+  },
+  returns: v.object({
+    id: v.id('apiKeys'),
+    key: v.string(),
+    keyPrefix: v.string(),
+  }),
+  handler: async (ctx, args): Promise<{ id: Id<'apiKeys'>; key: string; keyPrefix: string }> => {
+    await requireAuthenticated(ctx);
+
+    const permissions = [...new Set<ApiKeyPermission>(args.permissions ?? ['ingest'])];
+    if (permissions.length === 0) {
+      throw new ConvexError('Choose at least one API key permission');
+    }
+
+    // Mint and hash the secret inside an action so Convex never records the plaintext
+    // bearer key in client mutation retry metadata (`_session_requests`).
+    const key = crypto.randomUUID();
+    const hashedId = await analyticsKeyId(key);
+    const keyPrefix = deriveApiKeyPrefix(key);
+
+    const id = await ctx.runMutation(internal.apiKeys.insertHashedKey, {
+      analyticsKeyId: hashedId,
+      keyPrefix,
+      permissions,
+      expiresAt: args.expiresAt,
+      name: args.name,
+    });
+
+    return { id, key, keyPrefix };
+  },
+});
+
+/**
+ * Retired in TRA-516 so pre-deploy browser tabs (which discard the create result
+ * and read plaintext keys from `list`) cannot mint an unrecoverable key during the
+ * Convex-before-Web rollout window.
+ */
+export const create = mutation({
+  args: {
+    permissions: v.optional(v.array(apiKeyPermissionValidator)),
+    expiresAt: v.number(),
+    name: v.optional(v.string()),
+  },
+  returns: v.id('apiKeys'),
+  handler: async (ctx) => {
+    await requireAuthenticated(ctx);
+    throw new ConvexError('This page is out of date. Reload the page to create an API key.');
   },
 });
 
@@ -166,13 +246,16 @@ export const remove = mutation({
     }
 
     await ctx.db.delete(args.id);
-    const erasure = { analyticsKeyId: await analyticsKeyId(apiKey.key) };
-    await ctx.scheduler.runAfter(0, internal.integrations.tinybird.deleteApiKeyTraces, erasure);
-    await ctx.scheduler.runAfter(
-      API_KEY_ERASURE_SECOND_PASS_MS,
-      internal.integrations.tinybird.deleteApiKeyTraces,
-      erasure,
-    );
+    const resolvedId = await resolveApiKeyAnalyticsId(apiKey);
+    if (resolvedId) {
+      const erasure = { analyticsKeyId: resolvedId };
+      await ctx.scheduler.runAfter(0, internal.integrations.tinybird.deleteApiKeyTraces, erasure);
+      await ctx.scheduler.runAfter(
+        API_KEY_ERASURE_SECOND_PASS_MS,
+        internal.integrations.tinybird.deleteApiKeyTraces,
+        erasure,
+      );
+    }
     return null;
   },
 });

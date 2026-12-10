@@ -20,7 +20,11 @@ const FACT_TIME_FIELDS = ['EventAt', 'IngestedAt', 'VendorStartedAt', 'DecidedAt
 const NEWEST_ROW_AGE_MS = 60 * 60 * 1000;
 
 const { user, apiKeys } = localStackAccount(email);
-const analyticsKey = `sha256:${createHash('sha256').update(apiKeys[0].key).digest('hex')}`;
+const analyticsKey =
+  apiKeys[0].analyticsKeyId ??
+  (apiKeys[0].key
+    ? `sha256:${createHash('sha256').update(apiKeys[0].key).digest('hex')}`
+    : fail('org API key is missing analyticsKeyId'));
 
 const fixturesDir = join(root, 'fixtures');
 const fixtures = readdirSync(fixturesDir)

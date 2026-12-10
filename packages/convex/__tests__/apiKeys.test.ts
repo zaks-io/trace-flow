@@ -105,7 +105,7 @@ describe('apiKeys.list handler logic', () => {
     expect(result).toEqual([]);
   });
 
-  it("returns only the current user's keys", async () => {
+  it("returns only the current user's keys without exposing plaintext key or hash", async () => {
     const user = makeUser();
     const ownKey = makeApiKey();
     const peerKey = makeApiKey({ _id: 'peer_key', userId: 'peer_user' });
@@ -121,7 +121,18 @@ describe('apiKeys.list handler logic', () => {
         _handler: (context: unknown, args: Record<string, never>) => Promise<unknown[]>;
       }
     )._handler(ctx, {});
-    expect(result).toEqual([ownKey]);
+    expect(result).toEqual([
+      {
+        _id: ownKey._id,
+        expiresAt: ownKey.expiresAt,
+        userId: ownKey.userId,
+        orgId: ownKey.orgId,
+        name: ownKey.name,
+        keyPrefix: 'uuid-key',
+      },
+    ]);
+    expect(result[0]).not.toHaveProperty('key');
+    expect(result[0]).not.toHaveProperty('analyticsKeyId');
   });
 
   it('queries by userId when user has no orgId', () => {
