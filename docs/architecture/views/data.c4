@@ -184,7 +184,7 @@ views 'Data' {
     traceflow.proxyConsumer -> traceflow.storage 'copies bodies/{requestId} (proxy only) and deletes the envelope'
     traceflow.proxyConsumer -> traceflow.tinybird.spans 'priced Root and child spans (proxy) or prebuilt spans (OTLP)'
     traceflow.tinybird.spans -> traceflow.tinybird.materializations 'new span rows'
-    traceflow.tinybird.materializations -> traceflow.tinybird.llmUsage 'request facts (proxy and imported v2) and usage rollups (proxy only)'
+    traceflow.tinybird.materializations -> traceflow.tinybird.llmUsage 'request facts (trace_flow.source in proxy, imported_execution) and usage rollups (Source = proxy)'
     traceflow.tinybird.llmUsage -> traceflow.tinybird.endpoints 'row-filtered usage pipes'
     traceflow.tinybird.spans -> traceflow.tinybird.endpoints 'trace list and trace detail pipes read span rows directly'
     traceflow.tinybird.endpoints -> traceflow.pipesApi 'JSON rows'

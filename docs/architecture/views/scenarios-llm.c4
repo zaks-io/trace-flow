@@ -139,9 +139,10 @@ views 'Scenarios' {
     description '''
       Any OpenTelemetry exporter sends OTLP/HTTP spans (JSON or protobuf) to the Proxy\'s generic
       POST /v1/traces endpoint. The handler rate-limits and authorizes the API Key before reading
-      or decoding the body. Recorded exports persist an R2 envelope before returning 200; empty or
-      recording-denied exports return 200 without persisting. Imported v2 execution exports receive
-      a contract marker once durable and retain the same identity across exact replays.
+      or decoding the body. Recorded exports persist an R2 envelope before returning 200; empty
+      exports return 200 without writing, and recording-denied exports schedule deletion of any
+      provisional envelope before returning 200. Imported v2 execution exports receive a contract
+      marker once durable and retain the same identity across exact replays.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/apps/web/public/docs/opentelemetry.md 'OpenTelemetry guide'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI v2 execution contract'
@@ -153,16 +154,19 @@ views 'Scenarios' {
     traceflow.proxy.otlpIngest -> traceflow.convex.apiKeys 'POST /worker/authorize-api-key' {
       notes 'Successful grants are cached in isolate memory for up to 30 seconds; Convex is called only on a cache miss.'
     }
-    traceflow.proxy.otlpIngest -> traceflow.proxy.otlpIngest 'reads, decompresses, decodes and validates the OTLP payload'
+    traceflow.proxy.otlpIngest -> traceflow.proxy.otlpIngest 'reads, decompresses and decodes the OTLP payload'
     traceflow.proxy.otlpIngest -> traceflow.proxy.orgLimiter 'checks the organization'
+    traceflow.proxy.otlpIngest -> traceflow.proxy.otlpIngest 'validates the OTLP payload and any imported v2 contract'
     traceflow.proxy.otlpIngest -> traceflow.proxy.recordingPolicy 'checks recording eligibility'
     traceflow.proxy.otlpIngest -> traceflow.proxy.delivery 'stages prebuilt spans (no Body Object)'
     traceflow.proxy.delivery -> traceflow.storage 'persists the envelope for recorded exports'
-    otelExporter <- traceflow.proxy.router '200 with X-Trace-Flow-Recording: true and no rejected spans' {
-      notes 'Valid CLIProxyAPI v2 exports also receive X-Trace-Flow-Contract once persisted so exporters only clear their outbox after durable acknowledgement. Empty exports or recording denials (X-Trace-Flow-Recording: false) return 200 without keeping an envelope.'
-    }
-    traceflow.proxy.delivery -> traceflow.requestQueue 'publishes the envelope reference in waitUntil' {
-      navigateTo spanHandoff
+    par {
+      traceflow.proxy.delivery -> traceflow.requestQueue 'publishes the envelope reference in waitUntil' {
+        navigateTo spanHandoff
+      }
+      otelExporter <- traceflow.proxy.router '200 with X-Trace-Flow-Recording: true and no rejected spans' {
+        notes 'Valid CLIProxyAPI v2 exports also receive X-Trace-Flow-Contract once persisted so exporters only clear their outbox after durable acknowledgement. Empty exports return 200 without writing, and recording denials (X-Trace-Flow-Recording: false) schedule deletion of any provisional envelope.'
+      }
     }
   }
 
