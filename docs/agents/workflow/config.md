@@ -122,8 +122,8 @@ workflow logic lives in the centrally managed org skills pinned by
 - Production deploy status check: `Deployment Status` on the default-branch HEAD
   after merge
 - Production approval required: yes
-- Dev deploy: `bun run deploy:dev`; do not run without user approval for the
-  hosted action
+- Dev deploy: `bun run deploy:dev` and `bunx convex dev --once` are allowed
+  without asking when dev credentials are available
 
 ## Issue Tracker
 
@@ -378,13 +378,14 @@ workflow logic lives in the centrally managed org skills pinned by
 
 - Local Codex: reads `.agents/skills`; no checked-in MCP servers; hooks via
   `.codex/hooks.json`
-- Workflow skill distribution: project skills, committed vendored generated
-  dependencies from `zaks-io/skills`; Claude imports `AGENTS.md` and does not
-  use `.claude/skills` symlink fanout
+- Workflow skill distribution: project skills managed by `vercel-labs/skills`
+  (`skills.config.yaml` + `skills-lock.json`) from `zaks-io/skills`. Canonical
+  files live in `.agents/skills/` and `npx skills` maintains `.claude/skills/`
+  symlinks pointing into `.agents/skills/`.
 - Workflow skill source: `zaks-io/skills`
 - Workflow skill lockfile: `skills-lock.json` with per-skill hashes
-- Workflow skill refresh command: unknown; use the central skills repo/update
-  process, do not hand-edit generated `ziw-*` copies
+- Workflow skill refresh command: `npx skills update -p -y` (pinned agents in
+  `skills.config.yaml`); do not hand-edit generated `ziw-*` copies
 - Project skill paths: `.agents/skills/`
 - Generated shared skill copies: committed dependency under `.agents/skills`.
   Do not hand-edit downstream generated copies.
@@ -408,8 +409,9 @@ workflow logic lives in the centrally managed org skills pinned by
   context from `AGENTS.md`
 - Claude Code source of truth: `AGENTS.md`
 - Claude Code imports: `CLAUDE.md` imports `@AGENTS.md`
-- Claude Code skills: no `.claude/skills` symlinks; use repo instructions and
-  `.agents/skills` as the shared source
+- Claude Code skills: `.claude/skills/` symlinks into `.agents/skills/` are
+  managed by `vercel-labs/skills` (`skills.config.yaml`); do not add ad-hoc
+  symlinks outside `npx skills`
 - Remote Cursor environment: no checked-in background stack bootstrap. The former image
   lacked Docker/Compose, required by either stack. Cursor editor rules remain;
   `.cursor/worktrees.json` runs `bash setup-worktree.sh`. Approved self-contained
@@ -475,12 +477,15 @@ workflow logic lives in the centrally managed org skills pinned by
   capacity
 - Preview purpose: review a change in a deployed environment
 - Production: explicit approval required
-- Production forbidden without approval: manual deploy, `convex deploy`,
-  `wrangler deploy`, `bun run deploy:dev` when it mutates hosted resources,
-  Cloudflare/Tinybird/Convex secret or environment mutations
+- Dev deploy allowed without asking: `bun run deploy:dev` and
+  `bunx convex dev --once` when dev credentials are available
+- Production forbidden without approval: manual production deploys (`convex deploy`,
+  `wrangler deploy --env production`, `apps/web`'s `deploy:prod` or unflagged
+  `opennextjs-cloudflare deploy`), and production Cloudflare/Tinybird/Convex
+  secret or environment mutations
 - Hosted checks allowed without approval: read-only GitHub/Linear queries and normal CI
 - Hosted checks requiring approval: production deploy, manual workflow dispatch,
-  Cloudflare/Tinybird/Convex mutations, production smoke that writes data
+  production Cloudflare/Tinybird/Convex mutations, production smoke that writes data
 - Credential rules: never put secrets, signed URLs, private logs, customer data,
   payload excerpts, or tokens into config, issues, PRs, or run summaries
 
@@ -512,8 +517,9 @@ escalation rubric. `ziw-code-review` must load it for this repo.
       labels.
 - [ ] Dedicated friction/review-debt intake route is not configured. Use
       metadata-only run summaries until the user gives a route.
-- [ ] Workflow skill refresh command/source tag is not recorded. `skills-lock.json`
-      pins hashes but not a source tag or commit.
+- [ ] Workflow skill source tag/commit: `skills-lock.json` is still lockfile v1
+      (content hashes without source commits); running `npx skills update -p -y`
+      upgrades it to v2 with pinned commits.
 - [ ] Live Cursor remote push-hook execution was not verified. Repo files verify
       install path and hooks, but not provider-side enforcement.
 - [ ] Local `ci:check` does not include all specialized hosted gates or knip;

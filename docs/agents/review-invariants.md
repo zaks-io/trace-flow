@@ -64,6 +64,15 @@ the skill's checklist when reviewing Trace Flow diffs or PRs.
 
 - Log errors before returning HTTP error responses — never return errors silently.
 
+## Trace propagation
+
+- Cloudflare Queues carry no HTTP headers; queue tracing travels in `sentry_trace_context`.
+- Match `enableRpcTracePropagation` on both the calling Worker and Durable Object RPC endpoint,
+  or DO methods receive a stray trailing argument.
+- Set `tracePropagationTargets` (`TRACE_FLOW_PROPAGATION_TARGETS`) so automatic trace headers
+  never leak to providers, Tinybird, or Convex; authenticated Convex endpoints we own receive
+  explicit minimal context with receiver continuation and never customer baggage.
+
 ## Architecture map
 
 - A change to an app, binding, store, table, cross-service call, route behavior, schedule, user

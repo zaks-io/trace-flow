@@ -37,7 +37,8 @@ Compose v2, Node 24, Bun 1.3.5, and the Tinybird CLI. See `local-environment.md`
 ## Repo-Local Skills
 
 Canonical skill files live under `.agents/skills`. Claude Code reads
-`CLAUDE.md`, which imports `@AGENTS.md`; do not add `.claude/skills` symlinks.
+`CLAUDE.md` (importing `@AGENTS.md`) and discovers skills via `.claude/skills/`
+symlinks managed by `vercel-labs/skills` (`skills.config.yaml`).
 
 - `.agents/skills/ziw-implement`
 - `.agents/skills/ziw-orchestrate`
@@ -87,12 +88,13 @@ Everyday development uses `bun run dev:web` against cloud dev.
 
 Remote Cursor agents should not receive production secrets by default.
 
-Do not run these commands unless the Linear issue explicitly says the required
-credentials are available and Isaac has approved the hosted action:
+Dev deploys (`bun run deploy:dev`, `bunx convex dev --once`) are allowed without
+asking when dev credentials are available (remote Cursor agents normally lack
+hosted credentials). Never run production deploy commands manually:
 
 ```sh
-bun run deploy:dev
-wrangler deploy
+wrangler deploy --env production
+bun run --filter @trace-flow/web deploy:prod
 convex deploy
 ```
 
