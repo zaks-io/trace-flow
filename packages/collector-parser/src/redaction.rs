@@ -135,10 +135,53 @@ fn is_env_assignment_word(word: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn is_short_flag_cluster(word: &str, allowed: &[u8]) -> bool {
-    word.starts_with('-')
-        && word.len() > 1
-        && word.as_bytes()[1..].iter().all(|b| allowed.contains(b))
+/// Consumes one GNU/POSIX short-option token (e.g. `-i`, `-u FOO`, `-uFOO`, `-sTERM`, `-vsTERM`,
+/// `-nu root`). Boolean letters in `bool_flags` may be combined; a letter in `value_flags` either
+/// takes the rest of the same token as its attached value or consumes the following word. Any
+/// unrecognized flag returns `None` so non-executing modes (`sudo -l`, `sudo -e`, etc.) fail closed.
+fn consume_short_wrapper_flag(
+    words: &[String],
+    idx: usize,
+    bool_flags: &[u8],
+    value_flags: &[u8],
+) -> Option<usize> {
+    let w = words.get(idx)?.as_str();
+    if !w.starts_with('-') || w.starts_with("--") || w.len() <= 1 {
+        return None;
+    }
+    let bytes = &w.as_bytes()[1..];
+    for (pos, b) in bytes.iter().enumerate() {
+        if bool_flags.contains(b) {
+            continue;
+        }
+        if value_flags.contains(b) {
+            return if pos + 1 < bytes.len() {
+                Some(idx + 1)
+            } else if idx + 1 < words.len() {
+                Some(idx + 2)
+            } else {
+                None
+            };
+        }
+        return None;
+    }
+    Some(idx + 1)
+}
+
+fn is_noexec_option_name(opt: &str) -> bool {
+    let mut normalized = [0u8; 6];
+    let mut len = 0;
+    for b in opt.bytes() {
+        if b == b'_' {
+            continue;
+        }
+        if len >= normalized.len() {
+            return false;
+        }
+        normalized[len] = b.to_ascii_lowercase();
+        len += 1;
+    }
+    len == 6 && &normalized == b"noexec"
 }
 
 fn is_nice_adjustment_flag(word: &str) -> bool {
@@ -174,23 +217,13 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                         idx += 1;
                         break;
                     }
-                    if matches!(
-                        w,
-                        "-u" | "-C"
-                            | "-S"
-                            | "-a"
-                            | "--unset"
-                            | "--chdir"
-                            | "--split-string"
-                            | "--argv0"
-                    ) {
+                    if matches!(w, "--unset" | "--chdir" | "--split-string" | "--argv0") {
                         if idx + 1 >= words.len() {
                             return None;
                         }
                         idx += 2;
                     } else if w == "-"
                         || matches!(w, "--ignore-environment" | "--null" | "--debug")
-                        || is_short_flag_cluster(w, b"i0v")
                         || w.starts_with("--unset=")
                         || w.starts_with("--chdir=")
                         || w.starts_with("--split-string=")
@@ -198,6 +231,10 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                         || is_env_assignment_word(w)
                     {
                         idx += 1;
+                    } else if let Some(next) =
+                        consume_short_wrapper_flag(words, idx, b"i0v", b"uCSa")
+                    {
+                        idx = next;
                     } else if w.starts_with('-') {
                         return None;
                     } else {
@@ -230,13 +267,8 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                         idx += 1;
                         break;
                     }
-                    if w == "-a" {
-                        if idx + 1 >= words.len() {
-                            return None;
-                        }
-                        idx += 2;
-                    } else if is_short_flag_cluster(w, b"cl") {
-                        idx += 1;
+                    if let Some(next) = consume_short_wrapper_flag(words, idx, b"cl", b"a") {
+                        idx = next;
                     } else if w.starts_with('-') {
                         return None;
                     } else {
@@ -300,16 +332,18 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                         idx += 1;
                         break;
                     }
-                    if matches!(w, "-k" | "-s" | "--kill-after" | "--signal") {
+                    if matches!(w, "--kill-after" | "--signal") {
                         if idx + 1 >= words.len() {
                             return None;
                         }
                         idx += 2;
-                    } else if matches!(w, "-v" | "--verbose" | "--preserve-status" | "--foreground")
+                    } else if matches!(w, "--verbose" | "--preserve-status" | "--foreground")
                         || w.starts_with("--kill-after=")
                         || w.starts_with("--signal=")
                     {
                         idx += 1;
+                    } else if let Some(next) = consume_short_wrapper_flag(words, idx, b"v", b"ks") {
+                        idx = next;
                     } else if w.starts_with('-') {
                         return None;
                     } else {
@@ -332,16 +366,7 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                     }
                     if matches!(
                         w,
-                        "-u" | "-g"
-                            | "-C"
-                            | "-D"
-                            | "-p"
-                            | "-r"
-                            | "-R"
-                            | "-t"
-                            | "-T"
-                            | "-U"
-                            | "--user"
+                        "--user"
                             | "--group"
                             | "--chdir"
                             | "--host"
@@ -366,8 +391,7 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                             | "--non-interactive"
                             | "--preserve-groups"
                             | "--stdin"
-                    ) || is_short_flag_cluster(w, b"AbEHknNPS")
-                        || w.starts_with("--user=")
+                    ) || w.starts_with("--user=")
                         || w.starts_with("--group=")
                         || w.starts_with("--chdir=")
                         || w.starts_with("--host=")
@@ -381,6 +405,10 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                         || is_env_assignment_word(w)
                     {
                         idx += 1;
+                    } else if let Some(next) =
+                        consume_short_wrapper_flag(words, idx, b"AbEHknNPS", b"ugCDprRtTU")
+                    {
+                        idx = next;
                     } else if w.starts_with('-') {
                         return None;
                     } else {
@@ -507,20 +535,29 @@ fn is_shell_c_prefix(prefix: &str) -> bool {
         } else if (w.starts_with('-') || w.starts_with('+')) && w.len() > 1 && !w.starts_with("--")
         {
             let flags = &w[1..];
+            let enabling = w.starts_with('-');
             if !flags
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() && b != b'D')
+                .all(|b| b.is_ascii_alphanumeric() && b != b'D' && !(enabling && b == b'n'))
             {
                 return false;
             }
-            if w.starts_with('-') && flags.contains('c') {
+            if enabling && flags.contains('c') {
                 saw_c = true;
             }
-            let option_args = flags.bytes().filter(|&b| b == b'o' || b == b'O').count();
-            if i + 1 + option_args > words.len() {
-                return false;
+            let mut next_arg = i + 1;
+            for b in flags.bytes() {
+                if b == b'o' || b == b'O' {
+                    let Some(opt) = words.get(next_arg) else {
+                        return false;
+                    };
+                    if enabling && b == b'o' && is_noexec_option_name(opt) {
+                        return false;
+                    }
+                    next_arg += 1;
+                }
             }
-            i += 1 + option_args;
+            i = next_arg;
         } else {
             return false;
         }
@@ -727,6 +764,9 @@ mod tests {
             "sudo -e sh -c 'PGPASSWORD= fixture_phrase'",
             "bash --version -c 'PGPASSWORD= fixture_phrase'",
             "bash -D -c 'PGPASSWORD= fixture_phrase'",
+            "bash -n -c 'PGPASSWORD= fixture_phrase'",
+            "bash -o noexec -c 'PGPASSWORD= fixture_phrase'",
+            "bash -co noexec 'PGPASSWORD= fixture_phrase'",
             r#"export "PGPASSWORD= fixture_phrase""#,
             r#"sh -c 'env "PGPASSWORD= fixture_phrase" psql'"#,
             r#"PGPASSWORD = "fixture phrase""#,
@@ -763,7 +803,10 @@ mod tests {
             "command -p bash -o pipefail -c 'PGPASSWORD= psql'",
             "exec sh -c 'PGPASSWORD= psql'",
             "sudo -u postgres bash -c 'PGPASSWORD= psql'",
+            "sudo -upostgres bash -c 'PGPASSWORD= psql'",
             "timeout 30 bash -c 'PGPASSWORD= psql'",
+            "timeout -sTERM 30 bash -c 'PGPASSWORD= psql'",
+            "timeout -k5s -sTERM 30 bash -c 'PGPASSWORD= psql'",
             "bash -lc 'PGPASSWORD= psql -c \"select 1\"'",
             "bash -o pipefail -c 'PGPASSWORD= psql'",
             "bash -co pipefail 'PGPASSWORD= psql'",
