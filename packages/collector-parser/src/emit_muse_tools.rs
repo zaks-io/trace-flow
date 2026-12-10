@@ -8,7 +8,7 @@ use collector_contracts::facts::AgentToolEventFact;
 use serde_json::Value;
 
 use crate::command::{classify_redacted_command, CommandClassification};
-use crate::muse_records::{arg_string, collect_tool_calls, MuseToolCall};
+use crate::muse_records::{arg_string, collect_tool_calls, is_shell_tool, MuseToolCall};
 use crate::redaction::redact_field;
 use crate::session_context::SessionContext;
 use crate::tool_signals::{classify_navigation, classify_tool_error};
@@ -40,11 +40,7 @@ fn excerpt(raw: Option<&str>, cap: usize) -> (String, i64) {
 }
 
 fn shell_command(call: &MuseToolCall) -> Option<String> {
-    let name = call.tool_name.to_ascii_lowercase();
-    if matches!(
-        name.as_str(),
-        "bash" | "shell" | "exec" | "exec_command" | "run_command" | "terminal"
-    ) {
+    if is_shell_tool(&call.tool_name) {
         return arg_string(
             call.args.as_ref(),
             &[
@@ -229,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn env_prefixed_credentials_never_leak_into_muse_command_classification() {
+    fn env_prefixed_credentials_and_failed_file_tool_output_never_leak() {
         let secret = format!("sk-{}", "b".repeat(24));
         let records = [
             json!({
@@ -256,18 +252,80 @@ mod tests {
                     "kind": "run",
                     "event": {
                         "kind": "tool_completed",
-                        "call_id": "call_env_plain",
+                        "call_id": "call_pgpassword",
                         "tool_name": "bash",
-                        "args": { "command": "CUSTOM_SECRET=plainval curl https://api.example.com" },
+                        "args": { "command": r#"PGPASSWORD="fixture phrase" psql -c "select 1""# },
                         "status": "completed",
                         "exit_code": 0
+                    }
+                }
+            }),
+            json!({
+                "seq": 3,
+                "recorded_at": 1_796_863_847_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_completed",
+                        "call_id": "call_benign_quoted_env",
+                        "tool_name": "bash",
+                        "args": { "command": r#"APP_LABEL="two words" curl https://api.example.com"# },
+                        "status": "completed",
+                        "exit_code": 0
+                    }
+                }
+            }),
+            // Correlated failed read_file where only output (no explicit error) is present:
+            // tool_name comes from tool_started; customer file content must never become error_excerpt.
+            json!({
+                "seq": 4,
+                "recorded_at": 1_796_863_848_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_started",
+                        "call_id": "call_read_fail",
+                        "tool_name": "read_file",
+                        "args": { "path": "/repo/src/secret_notes.txt" }
+                    }
+                }
+            }),
+            json!({
+                "seq": 5,
+                "recorded_at": 1_796_863_849_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_failed",
+                        "call_id": "call_read_fail",
+                        "status": "failed",
+                        "output": "PRIVATE_CUSTOMER_SOURCE_CODE_SNIPPET"
+                    }
+                }
+            }),
+            // Standalone failed search tool with only output: must also keep error_excerpt empty.
+            json!({
+                "seq": 6,
+                "recorded_at": 1_796_863_850_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_failed",
+                        "call_id": "call_search_fail",
+                        "tool_name": "grep_search",
+                        "status": "failed",
+                        "output": "PRIVATE_GREP_MATCH_LINE"
                     }
                 }
             }),
         ];
 
         let facts = muse_tool_facts(&records, &ctx());
-        assert_eq!(facts.len(), 2);
+        assert_eq!(facts.len(), 5);
 
         let serialized_0 = serde_json::to_string(&facts[0]).unwrap();
         assert!(!serialized_0.contains(&secret));
@@ -276,8 +334,31 @@ mod tests {
         assert!(facts[0].command_subcommand.is_empty());
         assert!(facts[0].dropped_sensitive >= 1);
 
-        assert_eq!(facts[1].command_program, "curl");
-        assert_eq!(facts[1].command_family, "curl");
-        assert!(!facts[1].command_program.contains("plainval"));
+        let serialized_1 = serde_json::to_string(&facts[1]).unwrap();
+        assert!(!serialized_1.contains("fixture"));
+        assert!(!serialized_1.contains("phrase"));
+        assert!(!serialized_1.contains("PGPASSWORD"));
+        assert!(facts[1].command_excerpt.is_empty());
+        assert!(facts[1].command_program.is_empty());
+        assert!(facts[1].command_family.is_empty());
+        assert!(facts[1].dropped_sensitive >= 1);
+
+        assert_eq!(facts[2].command_program, "curl");
+        assert_eq!(facts[2].command_family, "curl");
+        assert!(!facts[2].command_program.contains("words"));
+
+        assert_eq!(facts[3].tool_name, "read_file");
+        assert_eq!(facts[3].status, AgentEventStatus::Failure);
+        assert!(facts[3].error_excerpt.is_empty());
+        assert!(!serde_json::to_string(&facts[3])
+            .unwrap()
+            .contains("PRIVATE_CUSTOMER_SOURCE_CODE_SNIPPET"));
+
+        assert_eq!(facts[4].tool_name, "grep_search");
+        assert_eq!(facts[4].status, AgentEventStatus::Failure);
+        assert!(facts[4].error_excerpt.is_empty());
+        assert!(!serde_json::to_string(&facts[4])
+            .unwrap()
+            .contains("PRIVATE_GREP_MATCH_LINE"));
     }
 }

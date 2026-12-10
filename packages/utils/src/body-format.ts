@@ -179,6 +179,33 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
     return existing;
   };
 
+  type ResponsesOutputItem =
+    | { kind: 'message'; role: string; parts: Map<number, string> }
+    | { kind: 'function_call'; id: string; name: string; arguments: string };
+  const responseItems = new Map<number, ResponsesOutputItem>();
+  let responseFinishReason: string | null = null;
+  let sawResponsesEvent = false;
+
+  const ensureResponseMessage = (outputIndex: number, role = 'assistant') => {
+    const existing = responseItems.get(outputIndex);
+    if (existing?.kind === 'message') {
+      return existing;
+    }
+    const created: ResponsesOutputItem = { kind: 'message', role, parts: new Map() };
+    responseItems.set(outputIndex, created);
+    return created;
+  };
+
+  const ensureResponseToolCall = (outputIndex: number) => {
+    const existing = responseItems.get(outputIndex);
+    if (existing?.kind === 'function_call') {
+      return existing;
+    }
+    const created: ResponsesOutputItem = { kind: 'function_call', id: '', name: '', arguments: '' };
+    responseItems.set(outputIndex, created);
+    return created;
+  };
+
   for (const event of events) {
     if (event.event === 'done' || event.data === '[DONE]') {
       continue;
@@ -234,9 +261,16 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
       result.usage = { ...result.usage, ...(responseObj.usage as MergedSSEResponse['usage']) };
     }
 
-    // Handle OpenAI / Meta Responses API SSE events (`response.*`).
+    // Handle OpenAI / Meta Responses API SSE events (`response.*`), preserving output_index and
+    // content_index boundaries so multi-message streams match the JSON output array 1:1.
+    if (eventType?.startsWith('response.')) {
+      sawResponsesEvent = true;
+    }
     if (eventType === 'response.output_text.delta' && typeof parsed.delta === 'string') {
-      ensureChoice(0).content += parsed.delta;
+      const outputIndex = typeof parsed.output_index === 'number' ? parsed.output_index : 0;
+      const contentIndex = typeof parsed.content_index === 'number' ? parsed.content_index : 0;
+      const msg = ensureResponseMessage(outputIndex);
+      msg.parts.set(contentIndex, (msg.parts.get(contentIndex) ?? '') + parsed.delta);
       continue;
     }
     if (eventType === 'response.output_item.added') {
@@ -244,23 +278,23 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
         parsed.item && typeof parsed.item === 'object'
           ? (parsed.item as Record<string, unknown>)
           : undefined;
-      if (item?.type === 'function_call') {
-        const choice = ensureChoice(0);
-        const toolIndex =
-          typeof parsed.output_index === 'number' ? parsed.output_index : choice.tool_calls.size;
-        choice.tool_calls.set(toolIndex, {
-          id:
-            typeof item.call_id === 'string'
-              ? item.call_id
-              : typeof item.id === 'string'
-                ? item.id
-                : '',
-          type: 'function',
-          function: {
-            name: typeof item.name === 'string' ? item.name : '',
-            arguments: typeof item.arguments === 'string' ? item.arguments : '',
-          },
-        });
+      const outputIndex =
+        typeof parsed.output_index === 'number' ? parsed.output_index : responseItems.size;
+      if (item?.type === 'message') {
+        const role = typeof item.role === 'string' ? item.role : 'assistant';
+        ensureResponseMessage(outputIndex, role);
+      } else if (item?.type === 'function_call') {
+        const toolCall = ensureResponseToolCall(outputIndex);
+        toolCall.id =
+          typeof item.call_id === 'string'
+            ? item.call_id
+            : typeof item.id === 'string'
+              ? item.id
+              : toolCall.id;
+        if (typeof item.name === 'string') toolCall.name = item.name;
+        if (typeof item.arguments === 'string' && toolCall.arguments.length === 0) {
+          toolCall.arguments = item.arguments;
+        }
       }
       continue;
     }
@@ -268,16 +302,8 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
       eventType === 'response.function_call_arguments.delta' &&
       typeof parsed.delta === 'string'
     ) {
-      const choice = ensureChoice(0);
-      const toolIndex = typeof parsed.output_index === 'number' ? parsed.output_index : 0;
-      if (!choice.tool_calls.has(toolIndex)) {
-        choice.tool_calls.set(toolIndex, {
-          id: '',
-          type: 'function',
-          function: { name: '', arguments: '' },
-        });
-      }
-      choice.tool_calls.get(toolIndex)!.function.arguments += parsed.delta;
+      const outputIndex = typeof parsed.output_index === 'number' ? parsed.output_index : 0;
+      ensureResponseToolCall(outputIndex).arguments += parsed.delta;
       continue;
     }
     if (
@@ -286,53 +312,55 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
         eventType === 'response.failed') &&
       responseObj
     ) {
-      const choice = ensureChoice(0);
       if (typeof responseObj.status === 'string') {
-        choice.finish_reason = responseObj.status;
+        responseFinishReason = responseObj.status;
       }
       if (Array.isArray(responseObj.output)) {
-        const needsText = choice.content.length === 0;
-        const needsTools = choice.tool_calls.size === 0;
-        const fallbackTexts: string[] = [];
-        let fallbackToolIndex = 0;
-        for (const item of responseObj.output) {
+        const outputItems = responseObj.output as unknown[];
+        for (let outputIndex = 0; outputIndex < outputItems.length; outputIndex++) {
+          const item = outputItems[outputIndex];
           if (!item || typeof item !== 'object') continue;
           const typed = item as {
             type?: unknown;
+            role?: unknown;
             content?: unknown;
             call_id?: unknown;
             id?: unknown;
             name?: unknown;
             arguments?: unknown;
           };
-          if (needsText && typed.type === 'message' && Array.isArray(typed.content)) {
-            for (const part of typed.content) {
-              if (
-                part &&
-                typeof part === 'object' &&
-                typeof (part as { text?: unknown }).text === 'string'
-              ) {
-                fallbackTexts.push((part as { text: string }).text);
+          if (typed.type === 'message' && Array.isArray(typed.content)) {
+            const existing = responseItems.get(outputIndex);
+            if (!existing || (existing.kind === 'message' && existing.parts.size === 0)) {
+              const msg = ensureResponseMessage(
+                outputIndex,
+                typeof typed.role === 'string' ? typed.role : 'assistant',
+              );
+              const contentParts = typed.content as unknown[];
+              for (let partIndex = 0; partIndex < contentParts.length; partIndex++) {
+                const part = contentParts[partIndex];
+                if (
+                  part &&
+                  typeof part === 'object' &&
+                  typeof (part as { text?: unknown }).text === 'string'
+                ) {
+                  msg.parts.set(partIndex, (part as { text: string }).text);
+                }
               }
             }
-          } else if (needsTools && typed.type === 'function_call') {
-            choice.tool_calls.set(fallbackToolIndex++, {
+          } else if (typed.type === 'function_call' && !responseItems.has(outputIndex)) {
+            responseItems.set(outputIndex, {
+              kind: 'function_call',
               id:
                 typeof typed.call_id === 'string'
                   ? typed.call_id
                   : typeof typed.id === 'string'
                     ? typed.id
                     : '',
-              type: 'function',
-              function: {
-                name: typeof typed.name === 'string' ? typed.name : '',
-                arguments: typeof typed.arguments === 'string' ? typed.arguments : '',
-              },
+              name: typeof typed.name === 'string' ? typed.name : '',
+              arguments: typeof typed.arguments === 'string' ? typed.arguments : '',
             });
           }
-        }
-        if (needsText && fallbackTexts.length > 0) {
-          choice.content = fallbackTexts.join('\n');
         }
       }
       continue;
@@ -423,29 +451,74 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
     }
   }
 
-  result.choices = Array.from(choicesMap.values())
-    .sort((a, b) => a.index - b.index)
-    .map((choice) => ({
-      index: choice.index,
-      message: {
-        role: choice.role || 'assistant',
-        content: choice.content,
-        ...(choice.tool_calls.size > 0 && {
-          // Sort by the streaming tool-call index (the map key), not the opaque string id
-          // (e.g. `call_AbC123`) which parseInt turns into NaN, leaving deltas in arrival order.
-          tool_calls: Array.from(choice.tool_calls.entries())
+  if (sawResponsesEvent && responseItems.size > 0) {
+    result.choices = Array.from(responseItems.entries())
+      .sort(([a], [b]) => a - b)
+      .flatMap(([outputIndex, item]) => {
+        if (item.kind === 'message') {
+          const content = Array.from(item.parts.entries())
             .sort(([a], [b]) => a - b)
-            .map(([, toolCall]) => toolCall),
-        }),
-      },
-      finish_reason: choice.finish_reason,
-    }));
+            .map(([, text]) => text)
+            .filter((text) => text.length > 0)
+            .join('\n');
+          if (!content) return [];
+          return [
+            {
+              index: outputIndex,
+              message: {
+                role: item.role || 'assistant',
+                content,
+              },
+              finish_reason: responseFinishReason,
+            },
+          ];
+        }
+        return [
+          {
+            index: outputIndex,
+            message: {
+              role: 'assistant',
+              content: '',
+              tool_calls: [
+                {
+                  id: item.id,
+                  type: 'function',
+                  function: {
+                    name: item.name,
+                    arguments: item.arguments,
+                  },
+                },
+              ],
+            },
+            finish_reason: responseFinishReason,
+          },
+        ];
+      });
+  } else {
+    result.choices = Array.from(choicesMap.values())
+      .sort((a, b) => a.index - b.index)
+      .map((choice) => ({
+        index: choice.index,
+        message: {
+          role: choice.role || 'assistant',
+          content: choice.content,
+          ...(choice.tool_calls.size > 0 && {
+            // Sort by the streaming tool-call index (the map key), not the opaque string id
+            // (e.g. `call_AbC123`) which parseInt turns into NaN, leaving deltas in arrival order.
+            tool_calls: Array.from(choice.tool_calls.entries())
+              .sort(([a], [b]) => a - b)
+              .map(([, toolCall]) => toolCall),
+          }),
+        },
+        finish_reason: choice.finish_reason,
+      }));
+  }
 
   if (result.choices.length === 0) {
     result.choices.push({
       index: 0,
       message: { role: 'assistant', content: '' },
-      finish_reason: null,
+      finish_reason: sawResponsesEvent ? responseFinishReason : null,
     });
   }
 

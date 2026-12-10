@@ -45,6 +45,28 @@ describe('redactField', () => {
   it('passes empty input through', () => {
     expect(redactField('')).toEqual({ value: '', dropped: 0 });
   });
+
+  it('drops quoted credential-bearing shell assignments without affecting benign env vars', () => {
+    for (const sensitive of [
+      'PGPASSWORD="fixture phrase" psql -c "select 1"',
+      "PGPASSWORD='two words' psql",
+      'CUSTOM_SECRET=plainval curl https://api.example.com',
+      'export API_TOKEN="alpha beta" && curl https://api.example.com',
+    ]) {
+      const result = redactField(sensitive);
+      expect(result.value).toBe('');
+      expect(result.dropped).toBeGreaterThanOrEqual(1);
+    }
+
+    for (const benign of [
+      'NODE_ENV=production npm run build',
+      'PWD=/work/repo ls',
+      'MAX_TOKENS=4096 bun test',
+      'APP_LABEL="two words" psql',
+    ]) {
+      expect(redactField(benign)).toEqual({ value: benign, dropped: 0 });
+    }
+  });
 });
 
 describe('capExcerpt', () => {

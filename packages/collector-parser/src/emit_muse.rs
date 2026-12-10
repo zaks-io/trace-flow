@@ -45,35 +45,41 @@ struct ParsedMuseUsage {
 }
 
 fn parse_usage(event: &Value, provider_is_anthropic: bool) -> Option<ParsedMuseUsage> {
-    let usage = event.get("usage").filter(|v| v.is_object())?;
-    let raw_input = non_negative_i64(usage, &["input_tokens", "inputTokens"]);
-    let raw_output = non_negative_i64(usage, &["output_tokens", "outputTokens"]);
-    let cache_read = non_negative_i64(
-        usage,
-        &[
-            "cache_read_tokens",
-            "cacheReadTokens",
-            "cached_tokens",
-            "cachedTokens",
-        ],
-    );
-    let cache_creation = non_negative_i64(
-        usage,
-        &[
-            "cache_write_tokens",
-            "cacheWriteTokens",
-            "cache_creation_tokens",
-            "cacheCreationTokens",
-        ],
-    );
-    let reasoning = non_negative_i64(usage, &["reasoning_tokens", "reasoningTokens"]).unwrap_or(0);
+    let usage = event.get("usage").filter(|v| v.is_object());
+    let raw_input = usage.and_then(|u| non_negative_i64(u, &["input_tokens", "inputTokens"]));
+    let raw_output = usage.and_then(|u| non_negative_i64(u, &["output_tokens", "outputTokens"]));
+    let cache_read = usage.and_then(|u| {
+        non_negative_i64(
+            u,
+            &[
+                "cache_read_tokens",
+                "cacheReadTokens",
+                "cached_tokens",
+                "cachedTokens",
+            ],
+        )
+    });
+    let cache_creation = usage.and_then(|u| {
+        non_negative_i64(
+            u,
+            &[
+                "cache_write_tokens",
+                "cacheWriteTokens",
+                "cache_creation_tokens",
+                "cacheCreationTokens",
+            ],
+        )
+    });
+    let reasoning =
+        usage.and_then(|u| non_negative_i64(u, &["reasoning_tokens", "reasoningTokens"]));
     let prompt_tokens = non_negative_i64(event, &["prompt_tokens", "promptTokens"])
-        .or_else(|| non_negative_i64(usage, &["prompt_tokens", "promptTokens"]));
+        .or_else(|| usage.and_then(|u| non_negative_i64(u, &["prompt_tokens", "promptTokens"])));
 
     if raw_input.is_none()
         && raw_output.is_none()
         && cache_read.is_none()
         && cache_creation.is_none()
+        && reasoning.is_none()
         && prompt_tokens.is_none()
     {
         return None;
@@ -119,7 +125,7 @@ fn parse_usage(event: &Value, provider_is_anthropic: bool) -> Option<ParsedMuseU
         output_tokens: raw_output.unwrap_or(0),
         cache_read_tokens: cache_read_val,
         cache_creation_tokens: cache_creation_val,
-        reasoning_tokens: reasoning,
+        reasoning_tokens: reasoning.unwrap_or(0),
         token_coverage,
         cache_coverage,
     })
@@ -456,10 +462,38 @@ mod tests {
                     }
                 }
             }),
+            // Top-level prompt_tokens with no nested usage object: must preserve as Partial.
+            json!({
+                "seq": 5,
+                "recorded_at": 1_796_863_847_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "model_completed",
+                        "prompt_tokens": 1500
+                    }
+                }
+            }),
+            // Nested usage with only reasoning_tokens: must preserve as Partial.
+            json!({
+                "seq": 6,
+                "recorded_at": 1_796_863_848_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "model_completed",
+                        "usage": {
+                            "reasoning_tokens": 300
+                        }
+                    }
+                }
+            }),
         ];
 
         let facts = muse_message_facts(&records, &ctx());
-        assert_eq!(facts.len(), 3);
+        assert_eq!(facts.len(), 5);
 
         assert_eq!(facts[0].input_tokens, 0);
         assert_eq!(facts[0].cache_read_tokens, 500);
@@ -474,5 +508,16 @@ mod tests {
         assert_eq!(facts[2].input_tokens, 600);
         assert_eq!(facts[2].output_tokens, 0);
         assert_eq!(facts[2].token_coverage, TokenCoverage::Partial);
+
+        assert_eq!(facts[3].input_tokens, 1500);
+        assert_eq!(facts[3].output_tokens, 0);
+        assert_eq!(facts[3].token_coverage, TokenCoverage::Partial);
+        assert_eq!(facts[3].cache_coverage, CacheCoverage::Missing);
+
+        assert_eq!(facts[4].input_tokens, 0);
+        assert_eq!(facts[4].output_tokens, 0);
+        assert_eq!(facts[4].reasoning_tokens, 300);
+        assert_eq!(facts[4].token_coverage, TokenCoverage::Partial);
+        assert_eq!(facts[4].cache_coverage, CacheCoverage::Missing);
     }
 }

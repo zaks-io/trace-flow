@@ -133,5 +133,25 @@ describe('message-parsing for Meta multi-protocol payloads', () => {
     expect(parsed?.messages[0]?.role).toBe('assistant');
     expect(parsed?.messages[0]?.content).toBe('Hello from Muse!');
     expect(parsed?.messages[0]?.estimatedTokens).toBeGreaterThan(0);
+
+    // Multi-message Responses SSE streams must preserve separate message items just like JSON.
+    const multiSse = [
+      'event: response.output_text.delta',
+      'data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"First"}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"Second"}',
+      '',
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{"id":"resp_meta_2","status":"completed"}}',
+      '',
+      '',
+    ].join('\n');
+    const multiFormatted = formatBodyForDisplay(multiSse);
+    const multiParsed = parseResponseBody(
+      mergeSSEEvents(multiFormatted!.content as ParsedSSEEvent[]),
+      'meta',
+    );
+    expect(multiParsed?.messages.map((m) => m.content)).toEqual(['First', 'Second']);
   });
 });

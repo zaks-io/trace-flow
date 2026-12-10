@@ -62,6 +62,10 @@ static DROP_MATCHERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----",
         // `$HOME`-rooted path (home dir and the file it points at must not survive).
         r"\$HOME(?:/\S+)?",
+        // Credential-bearing shell/env assignments (including multiword quoted values such as
+        // `PGPASSWORD="fixture phrase" psql`). Excludes benign vars like `PWD`, `NODE_ENV`, and
+        // `MAX_TOKENS` while withholding any inline password/secret/token/key assignment.
+        r#"(?i)(?:^|[\s;&|(])(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)\s*=\s*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|]+)"#,
     ]
     .into_iter()
     .map(|src| Regex::new(src).expect("drop matcher"))
@@ -239,6 +243,31 @@ mod tests {
         let r = redact_field("export OPENAI_API_KEY=sk-aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789");
         assert_eq!(r.value, "");
         assert!(r.dropped >= 1);
+    }
+
+    #[test]
+    fn drops_quoted_credential_bearing_shell_assignments_without_affecting_benign_env_vars() {
+        for sensitive in [
+            r#"PGPASSWORD="fixture phrase" psql -c "select 1""#,
+            "PGPASSWORD='two words' psql",
+            "CUSTOM_SECRET=plainval curl https://api.example.com",
+            r#"export API_TOKEN="alpha beta" && curl https://api.example.com"#,
+        ] {
+            let r = redact_field(sensitive);
+            assert_eq!(r.value, "", "expected drop for `{sensitive}`");
+            assert!(r.dropped >= 1, "expected drop count for `{sensitive}`");
+        }
+
+        for benign in [
+            "NODE_ENV=production npm run build",
+            "PWD=/work/repo ls",
+            "MAX_TOKENS=4096 bun test",
+            r#"APP_LABEL="two words" psql"#,
+        ] {
+            let r = redact_field(benign);
+            assert_eq!(r.value, benign, "unexpected redaction for `{benign}`");
+            assert_eq!(r.dropped, 0);
+        }
     }
 
     #[test]

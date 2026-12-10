@@ -176,6 +176,15 @@ pub fn arg_string(args: Option<&Value>, keys: &[&str]) -> Option<String> {
     None
 }
 
+/// True when a Muse tool executes a shell command whose failed output is shell diagnostics rather
+/// than customer file or search contents.
+pub fn is_shell_tool(tool_name: &str) -> bool {
+    matches!(
+        tool_name.to_ascii_lowercase().as_str(),
+        "bash" | "shell" | "exec" | "exec_command" | "run_command" | "terminal"
+    )
+}
+
 /// One normalized tool invocation collected from Muse `session.jsonl` run events.
 #[derive(Debug, Clone)]
 pub struct MuseToolCall {
@@ -416,15 +425,22 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
             let duration_ms = extract_duration_ms(event);
             let status = status_from_muse(event, exit_code);
             let output_text = extract_output_text(event);
-            let error_text = if status == AgentEventStatus::Failure {
-                extract_error_text(event).or_else(|| output_text.clone())
-            } else {
-                None
-            };
+            let explicit_error = extract_error_text(event);
 
             if let Some(ref cid) = tool_call_id {
                 if let Some(&existing_idx) = index_by_call_id.get(cid) {
                     let entry = &mut calls[existing_idx];
+                    // Only shell tools may fall back to `output_text` on failure; non-shell file
+                    // and search tools carry customer file contents in `output_text`.
+                    let error_text = if status == AgentEventStatus::Failure {
+                        if is_shell_tool(&entry.tool_name) {
+                            explicit_error.or_else(|| output_text.clone())
+                        } else {
+                            explicit_error
+                        }
+                    } else {
+                        None
+                    };
                     entry.status = status;
                     if exit_code.is_some() {
                         entry.exit_code = exit_code;
@@ -449,6 +465,15 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
 
             let Some(tool_name) = extract_tool_name(event) else {
                 continue;
+            };
+            let error_text = if status == AgentEventStatus::Failure {
+                if is_shell_tool(&tool_name) {
+                    explicit_error.or_else(|| output_text.clone())
+                } else {
+                    explicit_error
+                }
+            } else {
+                None
             };
             let idx = calls.len();
             if let Some(ref cid) = tool_call_id {

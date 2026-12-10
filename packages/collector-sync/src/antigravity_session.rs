@@ -201,11 +201,10 @@ fn file_uri_to_path(uri: &str) -> Option<String> {
         // - `file://server/share/path`: remote authority -> Windows UNC `\\server\share\path`.
         let local_rest = if rest.starts_with('/') {
             Some(rest)
-        } else if rest.len() >= 10
-            && rest[..9].eq_ignore_ascii_case("localhost")
-            && rest.as_bytes()[9] == b'/'
-        {
-            Some(&rest[9..])
+        } else if let Some((authority, _)) = rest.split_once('/') {
+            authority
+                .eq_ignore_ascii_case("localhost")
+                .then(|| &rest[authority.len()..])
         } else {
             None
         };
@@ -471,6 +470,10 @@ mod tests {
         assert_eq!(
             file_uri_to_path("file://localhostname/share/repo"),
             Some(r"\\localhostname\share\repo".to_string())
+        );
+        assert_eq!(
+            file_uri_to_path("file://nas/設計/repo"),
+            Some(r"\\nas\設計\repo".to_string())
         );
     }
 }

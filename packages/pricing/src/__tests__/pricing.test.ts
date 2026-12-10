@@ -758,5 +758,39 @@ describe('pricing', () => {
         canonicalExact,
       );
     });
+
+    it('resolves multi-provider muse and antigravity models against inferred first-party catalogs', async () => {
+      const museOverride: ModelPricing = {
+        ...validPricing,
+        promptCostPerMillion: 8_000_000,
+        source: 'manual',
+      };
+      const store = makeStore({
+        'pricing:anthropic:claude-opus-4-7': validPricing,
+        'pricing:google:gemini-4-neon': validPricing,
+      });
+
+      expect(await resolvePricingWithFallbacks(store, 'muse', 'claude-opus-4-7')).toEqual({
+        key: 'pricing:anthropic:claude-opus-4-7',
+        pricing: validPricing,
+      });
+      expect(await resolvePricingWithFallbacks(store, 'antigravity', 'claude-opus-4-7')).toEqual({
+        key: 'pricing:anthropic:claude-opus-4-7',
+        pricing: validPricing,
+      });
+      expect(await resolvePricingWithFallbacks(store, 'muse', 'gemini-4-neon-xhigh')).toEqual({
+        key: 'pricing:google:gemini-4-neon',
+        pricing: validPricing,
+      });
+
+      const overrideStore = makeStore({
+        'pricing:muse:claude-opus-4-7': museOverride,
+        'pricing:anthropic:claude-opus-4-7': validPricing,
+      });
+      expect(await resolvePricingWithFallbacks(overrideStore, 'muse', 'claude-opus-4-7')).toEqual({
+        key: 'pricing:muse:claude-opus-4-7',
+        pricing: museOverride,
+      });
+    });
   });
 });

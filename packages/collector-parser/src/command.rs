@@ -71,16 +71,68 @@ fn is_env_assignment(token: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Splits a shell command into quote-aware tokens so a quoted assignment such as
+/// `APP_LABEL="two words" psql` remains a single `KEY=value` token rather than spilling the second
+/// quoted word into `command_program`.
+fn split_shell_tokens(command: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+
+    for ch in command.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        if in_double {
+            match ch {
+                '\\' => escaped = true,
+                '"' => in_double = false,
+                _ => current.push(ch),
+            }
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            c if c.is_whitespace() => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
 /// Classifies an already-redacted shell command while ensuring inline env assignments or masked
 /// tokens never leak into `command_program`, `command_family`, or `command_subcommand`.
 ///
 /// Callers must pass the output of [`crate::redaction::redact_field`] so any command containing a
-/// high-confidence credential was already dropped to `""`. Leading `KEY=value` assignments are
-/// skipped before classifying the executable, and any remaining `=` or `[REDACTED]` token is
-/// cleared rather than emitted as a program or subcommand.
+/// high-confidence credential was already dropped to `""`. Leading `KEY=value` assignments (even
+/// multiword quoted ones) are skipped before classifying the executable, and any remaining `=` or
+/// `[REDACTED]` token is cleared rather than emitted as a program or subcommand.
 pub fn classify_redacted_command(redacted_command: &str) -> CommandClassification {
-    let mut tokens = redacted_command
-        .split_whitespace()
+    let owned_tokens = split_shell_tokens(redacted_command);
+    let mut tokens = owned_tokens
+        .iter()
+        .map(String::as_str)
         .skip_while(|token| is_env_assignment(token));
     let Some(first) = tokens.next() else {
         return CommandClassification::default();
@@ -191,15 +243,19 @@ mod tests {
 
     #[test]
     fn redacted_classifier_skips_env_assignments_and_rejects_assignment_subcommands() {
-        let c = classify_redacted_command("API_KEY=secret123 NODE_ENV=test curl -s https://x");
+        let c =
+            classify_redacted_command(r#"APP_LABEL="two words" NODE_ENV=test curl -s https://x"#);
         assert_eq!(c.program, "curl");
         assert_eq!(c.family, "curl");
         assert_eq!(c.subcommand, "");
 
-        let c = classify_redacted_command("env TOKEN=secret123 curl https://x");
+        let c = classify_redacted_command("env VAR='multi word' curl https://x");
         assert_eq!(c.program, "env");
         assert_eq!(c.family, "env");
         assert_eq!(c.subcommand, "");
+
+        let c = classify_redacted_command(r#"FOO="unclosed multi word"#);
+        assert_eq!(c, CommandClassification::default());
 
         let c = classify_redacted_command("echo [REDACTED]");
         assert_eq!(c.program, "echo");

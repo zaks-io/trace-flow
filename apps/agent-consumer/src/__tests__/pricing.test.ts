@@ -126,6 +126,40 @@ describe('priceMessage', () => {
     expect(cost).toBe(0.7);
   });
 
+  it('prices muse sessions running third-party models against their first-party catalog after muse overrides', async () => {
+    const { kv } = makeKv({
+      'pricing:anthropic:claude-opus-4-7': PRICING,
+      'pricing:openai:gpt-5.5': PRICING,
+    });
+    const cache = new PriceCache(kv);
+
+    expect(
+      await priceMessage(
+        messageFact({ model: 'claude-opus-4-7', input_tokens: 1_000_000 }),
+        'muse',
+        cache,
+      ),
+    ).toBe(microdollarsToDollars(3));
+
+    expect(
+      await priceMessage(messageFact({ model: 'gpt-5.5', input_tokens: 1_000_000 }), 'muse', cache),
+    ).toBe(microdollarsToDollars(3));
+
+    // Exact muse override still beats the inferred anthropic catalog entry.
+    const override: ModelPricing = { ...PRICING, promptCostPerMillion: 9 };
+    const { kv: overrideKv } = makeKv({
+      'pricing:muse:claude-opus-4-7': override,
+      'pricing:anthropic:claude-opus-4-7': PRICING,
+    });
+    expect(
+      await priceMessage(
+        messageFact({ model: 'claude-opus-4-7', input_tokens: 1_000_000 }),
+        'muse',
+        new PriceCache(overrideKv),
+      ),
+    ).toBe(microdollarsToDollars(9));
+  });
+
   it('prices cursor as null until its house models are normalized (2d)', async () => {
     const { kv } = makeKv({ 'pricing:anthropic:claude-opus-4-7': PRICING });
     const cost = await priceMessage(

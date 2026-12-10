@@ -9,8 +9,9 @@ import {
 /**
  * Maps an agent `source` to the pricing namespace queried first. `antigravity` and `muse` keep
  * their own namespace so exact overrides win before `getPricingWithFallbacks` resolves to the
- * canonical `google` / `meta` catalog (and known effort/variant aliases). Cursor house models have
- * no first-party fallback and resolve to `null` unless explicitly cataloged.
+ * inferred first-party model-family catalog (`anthropic` / `openai` / `google` / `meta`) and
+ * known effort/variant aliases. Cursor house models have no first-party fallback and resolve to
+ * `null` unless explicitly cataloged.
  */
 const SOURCE_PROVIDER: Record<AgentSource, string> = {
   claude: 'anthropic',

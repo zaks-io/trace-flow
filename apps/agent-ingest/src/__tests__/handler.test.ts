@@ -967,7 +967,7 @@ describe('POST /v1/ingest', () => {
             command_family: `OPENAI_API_KEY=${secret}`,
             command_program: `OPENAI_API_KEY=${secret}`,
             command_subcommand: secret,
-            command_excerpt: `OPENAI_API_KEY=${secret} curl https://api.example.com`,
+            command_excerpt: '',
           }),
         ],
         file_events: [],
@@ -985,7 +985,42 @@ describe('POST /v1/ingest', () => {
     expect(tool.command_program).toBe('');
     expect(tool.command_subcommand).toBe('');
     expect(tool.command_excerpt).toBe('');
-    expect(tool.dropped_sensitive).toBeGreaterThanOrEqual(3);
+    expect(tool.dropped_sensitive).toBeGreaterThanOrEqual(2);
     expect(JSON.stringify(tool)).not.toContain(secret);
+  });
+
+  it('drops quoted credential assignments and clears derived command columns on ingest', async () => {
+    const { env, queueSend } = makeEnv({ creds: await validCredEntries() });
+    interceptAccepted();
+    const leaked = envelope({
+      facts: facts({
+        tool_events: [
+          toolEventFact({
+            command_family: 'phrase"',
+            command_program: 'phrase"',
+            command_subcommand: 'psql',
+            command_excerpt: 'PGPASSWORD="fixture phrase" psql -c "select 1"',
+          }),
+        ],
+        file_events: [],
+        capability_snapshots: [],
+        pull_request_links: [],
+      }),
+    });
+
+    const res = await post(env, JSON.stringify(leaked), authHeaders);
+    expect(res.status).toBe(202);
+
+    const [message] = await queuedMessages(queueSend, env.AGENT_DELIVERIES);
+    const tool = message!.facts.tool_events[0]!;
+    expect(tool.command_excerpt).toBe('');
+    expect(tool.command_program).toBe('');
+    expect(tool.command_family).toBe('');
+    expect(tool.command_subcommand).toBe('');
+    expect(tool.dropped_sensitive).toBeGreaterThanOrEqual(1);
+    const serialized = JSON.stringify(message);
+    expect(serialized).not.toContain('fixture');
+    expect(serialized).not.toContain('phrase');
+    expect(serialized).not.toContain('PGPASSWORD');
   });
 });

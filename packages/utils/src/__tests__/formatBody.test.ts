@@ -428,15 +428,61 @@ describe('mergeSSEEvents', () => {
       expect(result.created).toBe(1796860000);
       expect(result.model).toBe('muse-wonder-1.0');
       expect(result.usage).toEqual({ input_tokens: 50, output_tokens: 12, total_tokens: 62 });
+      expect(result.choices).toHaveLength(2);
       expect(result.choices[0]?.message.content).toBe('Checking weather.');
-      expect(result.choices[0]?.message.tool_calls).toEqual([
+      expect(result.choices[0]?.finish_reason).toBe('completed');
+      expect(result.choices[1]?.message.tool_calls).toEqual([
         {
           id: 'call_wx',
           type: 'function',
           function: { name: 'get_weather', arguments: '{"city":"SF"}' },
         },
       ]);
-      expect(result.choices[0]?.finish_reason).toBe('completed');
+      expect(result.choices[1]?.finish_reason).toBe('completed');
+    });
+
+    it('preserves output_index and content_index boundaries across multiple streamed messages', () => {
+      const events: ParsedSSEEvent[] = [
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 0,
+            content_index: 0,
+            delta: 'First',
+          }),
+        },
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 0,
+            content_index: 1,
+            delta: 'part two',
+          }),
+        },
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 1,
+            content_index: 0,
+            delta: 'Second',
+          }),
+        },
+        {
+          event: 'response.completed',
+          data: JSON.stringify({
+            type: 'response.completed',
+            response: { id: 'resp_multi', status: 'completed' },
+          }),
+        },
+      ];
+
+      const result = mergeSSEEvents(events);
+      expect(result.choices).toHaveLength(2);
+      expect(result.choices[0]?.message.content).toBe('First\npart two');
+      expect(result.choices[1]?.message.content).toBe('Second');
     });
 
     it('backfills output from response.completed when deltas are absent', () => {

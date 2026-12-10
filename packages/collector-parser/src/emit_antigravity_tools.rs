@@ -213,7 +213,8 @@ mod tests {
                 "created_at": "2026-12-10T01:00:00.000Z",
                 "tool_calls": [
                     { "name": "run_command", "args": { "CommandLine": format!("\"OPENAI_API_KEY={openai_key} curl https://api.example.com\"") } },
-                    { "name": "run_command", "args": { "CommandLine": "\"CUSTOM_SECRET=plainval curl https://api.example.com\"" } },
+                    { "name": "run_command", "args": { "CommandLine": "\"PGPASSWORD=\\\"fixture phrase\\\" psql -c 'select 1'\"" } },
+                    { "name": "run_command", "args": { "CommandLine": "\"APP_LABEL=\\\"two words\\\" curl https://api.example.com\"" } },
                     { "name": "read_file", "args": { "Path": "\"/repo/deploy.log\"" } }
                 ]
             }),
@@ -233,12 +234,18 @@ mod tests {
                 "type": "GENERIC",
                 "step_index": 13,
                 "status": "DONE",
+                "content": "Command exited with code 0.\n"
+            }),
+            json!({
+                "type": "GENERIC",
+                "step_index": 14,
+                "status": "DONE",
                 "content": "Exit code: 1\nCommand exited with code 1.\nPRIVATE_CUSTOMER_FILE_LINE\n"
             }),
         ];
 
         let facts = antigravity_tool_facts(&records, &ctx());
-        assert_eq!(facts.len(), 3);
+        assert_eq!(facts.len(), 4);
 
         let serialized_0 = serde_json::to_string(&facts[0]).unwrap();
         assert!(!serialized_0.contains(&openai_key));
@@ -247,15 +254,24 @@ mod tests {
         assert!(facts[0].command_subcommand.is_empty());
         assert!(facts[0].dropped_sensitive >= 1);
 
-        assert_eq!(facts[1].command_program, "curl");
-        assert_eq!(facts[1].command_family, "curl");
-        assert!(!facts[1].command_program.contains("plainval"));
+        let serialized_1 = serde_json::to_string(&facts[1]).unwrap();
+        assert!(!serialized_1.contains("fixture"));
+        assert!(!serialized_1.contains("phrase"));
+        assert!(!serialized_1.contains("PGPASSWORD"));
+        assert!(facts[1].command_excerpt.is_empty());
+        assert!(facts[1].command_program.is_empty());
+        assert!(facts[1].command_family.is_empty());
+        assert!(facts[1].dropped_sensitive >= 1);
 
-        assert_eq!(facts[2].tool_name, "read_file");
-        assert_eq!(facts[2].status, AgentEventStatus::Success);
-        assert_eq!(facts[2].exit_code, None);
-        assert!(facts[2].error_excerpt.is_empty());
-        assert!(!serde_json::to_string(&facts[2])
+        assert_eq!(facts[2].command_program, "curl");
+        assert_eq!(facts[2].command_family, "curl");
+        assert!(!facts[2].command_program.contains("words"));
+
+        assert_eq!(facts[3].tool_name, "read_file");
+        assert_eq!(facts[3].status, AgentEventStatus::Success);
+        assert_eq!(facts[3].exit_code, None);
+        assert!(facts[3].error_excerpt.is_empty());
+        assert!(!serde_json::to_string(&facts[3])
             .unwrap()
             .contains("PRIVATE_CUSTOMER_FILE_LINE"));
     }

@@ -78,8 +78,18 @@ pub fn antigravity_message_facts(records: &[Value], ctx: &SessionContext) -> Vec
                 let input = non_negative_i64(record, "input_tokens");
                 let output = non_negative_i64(record, "output_tokens");
                 let cache_read = non_negative_i64(record, "cache_read_tokens");
-                let reasoning = non_negative_i64(record, "reasoning_tokens").unwrap_or(0);
-                let has_tokens = input.is_some() || output.is_some() || cache_read.is_some();
+                let reasoning = non_negative_i64(record, "reasoning_tokens");
+                let has_any_tokens = input.is_some()
+                    || output.is_some()
+                    || cache_read.is_some()
+                    || reasoning.is_some();
+                let token_coverage = if input.is_some() && output.is_some() {
+                    TokenCoverage::Full
+                } else if has_any_tokens {
+                    TokenCoverage::Partial
+                } else {
+                    TokenCoverage::Missing
+                };
                 let is_subagent_spawn = record
                     .get("tool_calls")
                     .and_then(Value::as_array)
@@ -103,12 +113,8 @@ pub fn antigravity_message_facts(records: &[Value], ctx: &SessionContext) -> Vec
                     cache_creation_tokens: 0,
                     cache_creation_5m_tokens: 0,
                     cache_creation_1h_tokens: 0,
-                    reasoning_tokens: reasoning,
-                    token_coverage: if has_tokens {
-                        TokenCoverage::Full
-                    } else {
-                        TokenCoverage::Missing
-                    },
+                    reasoning_tokens: reasoning.unwrap_or(0),
+                    token_coverage,
                     cache_coverage: if cache_read.is_some() {
                         CacheCoverage::Full
                     } else {
@@ -229,5 +235,41 @@ mod tests {
         assert_eq!(facts[0].agent_depth, 1);
         assert!(facts[0].is_sidechain);
         assert_eq!(facts[0].cache_coverage, CacheCoverage::Missing);
+    }
+
+    #[test]
+    fn marks_incomplete_planner_token_counts_as_partial_coverage() {
+        let records = [
+            json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": 0,
+                "model": "gemini-4-neon",
+                "input_tokens": 250
+            }),
+            json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": 1,
+                "model": "gemini-4-neon",
+                "cache_read_tokens": 800
+            }),
+            json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": 2,
+                "model": "gemini-4-neon"
+            }),
+        ];
+        let facts = antigravity_message_facts(&records, &ctx());
+        assert_eq!(facts.len(), 3);
+
+        assert_eq!(facts[0].input_tokens, 250);
+        assert_eq!(facts[0].output_tokens, 0);
+        assert_eq!(facts[0].token_coverage, TokenCoverage::Partial);
+
+        assert_eq!(facts[1].cache_read_tokens, 800);
+        assert_eq!(facts[1].token_coverage, TokenCoverage::Partial);
+        assert_eq!(facts[1].cache_coverage, CacheCoverage::Full);
+
+        assert_eq!(facts[2].token_coverage, TokenCoverage::Missing);
+        assert_eq!(facts[2].cache_coverage, CacheCoverage::Missing);
     }
 }
