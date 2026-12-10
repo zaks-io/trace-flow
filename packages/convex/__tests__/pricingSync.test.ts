@@ -171,7 +171,11 @@ describe('pricing KV synchronization', () => {
     vi.stubEnv('CLOUDFLARE_API_BASE_URL', `http://127.0.0.1:${address.port}`);
     try {
       await expect(t.action(internal.billing.pricingSync.syncToKV, key)).resolves.toBeNull();
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      // Advancing fake timers during the retry's real request fires the HTTP client's
+      // connect timeout, so start the retry once and let its socket work use the real clock.
+      vi.runAllTimers();
+      vi.useRealTimers();
+      await t.finishInProgressScheduledFunctions();
       expect(writes).toHaveLength(2);
       expect(writes[1]).toMatchObject({
         promptCostPerMillion: 2,
