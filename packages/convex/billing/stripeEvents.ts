@@ -100,8 +100,9 @@ export const cleanupOldEvents = internalMutation({
     for (const status of ['processed', 'failed'] as const) {
       const old = await ctx.db
         .query('stripeEvents')
-        .withIndex('by_status', (q) => q.eq('status', status))
-        .filter((q) => q.lt(q.field('processedAt'), cutoff))
+        .withIndex('by_status_processed_at', (q) =>
+          q.eq('status', status).gte('processedAt', 0).lt('processedAt', cutoff),
+        )
         .take(500);
       for (const event of old) {
         await ctx.db.delete(event._id);

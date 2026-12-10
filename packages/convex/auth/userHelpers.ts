@@ -55,8 +55,7 @@ export async function getActiveOrganizationMembership(ctx: AuthContext, user: Do
   if (!isLiveOrganization(organization)) return null;
   const membership = await ctx.db
     .query('organizationMembers')
-    .withIndex('by_user_id', (q) => q.eq('userId', user._id))
-    .filter((q) => q.eq(q.field('orgId'), user.orgId))
+    .withIndex('by_user_org', (q) => q.eq('userId', user._id).eq('orgId', user.orgId!))
     .first();
   // Legacy owners can lack a row until the post-deploy migration. A removed row still denies access.
   if (membership ? membership.status !== 'active' : organization.ownerId !== user._id) return null;

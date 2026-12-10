@@ -134,7 +134,7 @@ model {
       }
 
       collectorControl = component 'Collector control' {
-        #agent-analytics
+        #scheduled #agent-analytics
         summary 'Collector browser sign-in and token exchange, Collector Credential minting, compatibility policy and Agent Session ownership claims'
         technology 'Convex HTTP actions'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorCredentials.ts 'Source'
@@ -142,6 +142,10 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorCompatibilityPolicy.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentSessionOwners.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/agentIngest.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
+        metadata {
+          schedule ['Sundays 04:30 UTC: deletes up to 500 stale Agent Session ownership claims inactive for over 370 days']
+        }
 
         authorize = route 'GET /collector/authorize' {
           summary 'Browser consent page for Collector sign-in. Checks the loopback or out-of-band redirect and the PKCE challenge, then sends the user to Auth0'
@@ -286,7 +290,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/cost-alert-webhooks.md 'Webhook payload and delivery'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Hourly per enabled monitor: evaluates and schedules the next run', 'Hourly at :05: reschedules up to 50 overdue monitors']
+          schedule ['Hourly per enabled monitor: evaluates and schedules the next run', 'Hourly at :05: reschedules up to 50 overdue monitors', 'Sundays 04:15 UTC: deletes up to 500 cost alert deliveries older than 90 days']
         }
       }
 

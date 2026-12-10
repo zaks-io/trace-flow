@@ -7,6 +7,14 @@ import { isLiveOrganization } from './auth/userHelpers';
 // exists only to protect ingestion ownership and dedupe — it is not a sharing or
 // reassignment model. `UserId` stays out of Tinybird row identity.
 
+// Refresh lastSeenAt at most once per day per session to avoid write amplification and OCC
+// conflicts across concurrent Collector batches while keeping active long-lived sessions alive.
+const LAST_SEEN_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+// Retain session ownership past the 1-year (366-day leap year) Tinybird agent fact TTL.
+export const SESSION_OWNER_RETENTION_MS = 370 * 24 * 60 * 60 * 1000;
+const CLEANUP_BATCH_SIZE = 500;
+
 export const claimStatusValidator = v.union(
   v.literal('claimed'),
   v.literal('owned'),
@@ -78,18 +86,66 @@ export const claimSessionsBatch = internalMutation({
           userId: args.userId,
           collectorId: args.collectorId,
           claimedAt: now,
+          lastSeenAt: now,
         });
         results.push({ sessionPk, status: 'claimed', ownerUserId: args.userId });
         continue;
       }
 
+      const status = decideClaim(existing.userId, args.userId);
+      if (
+        status === 'owned' &&
+        (existing.lastSeenAt === undefined ||
+          now - existing.lastSeenAt >= LAST_SEEN_REFRESH_INTERVAL_MS)
+      ) {
+        await ctx.db.patch(existing._id, { lastSeenAt: now });
+      }
+
       results.push({
         sessionPk,
-        status: decideClaim(existing.userId, args.userId),
+        status,
         ownerUserId: existing.userId,
       });
     }
 
     return results;
+  },
+});
+
+export const cleanupStaleOwners = internalMutation({
+  args: {},
+  returns: v.object({ deleted: v.number() }),
+  handler: async (ctx) => {
+    const cutoff = Date.now() - SESSION_OWNER_RETENTION_MS;
+    let deleted = 0;
+
+    // 1. Stamped rows whose lastSeenAt has aged past retention (numbers sort after undefined).
+    const staleStamped = await ctx.db
+      .query('agentSessionOwners')
+      .withIndex('by_last_seen_at_claimed_at', (q) =>
+        q.gte('lastSeenAt', 0).lt('lastSeenAt', cutoff),
+      )
+      .take(CLEANUP_BATCH_SIZE);
+    for (const row of staleStamped) {
+      await ctx.db.delete(row._id);
+      deleted++;
+    }
+
+    // 2. Legacy rows without lastSeenAt whose claimedAt has aged past retention.
+    const remaining = CLEANUP_BATCH_SIZE - deleted;
+    if (remaining > 0) {
+      const staleLegacy = await ctx.db
+        .query('agentSessionOwners')
+        .withIndex('by_last_seen_at_claimed_at', (q) =>
+          q.eq('lastSeenAt', undefined).lt('claimedAt', cutoff),
+        )
+        .take(remaining);
+      for (const row of staleLegacy) {
+        await ctx.db.delete(row._id);
+        deleted++;
+      }
+    }
+
+    return { deleted };
   },
 });

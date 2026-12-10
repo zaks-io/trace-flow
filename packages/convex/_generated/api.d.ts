@@ -1543,6 +1543,12 @@ export declare const internal: {
         status: "claimed" | "owned" | "conflict";
       }>
     >;
+    cleanupStaleOwners: FunctionReference<
+      "mutation",
+      "internal",
+      {},
+      { deleted: number }
+    >;
   };
   agentSnapshotCleanup: {
     cleanup: FunctionReference<
@@ -2565,6 +2571,12 @@ export declare const internal: {
       "internal",
       { costAlertId: Id<"costAlerts"> },
       null
+    >;
+    cleanupOldDeliveries: FunctionReference<
+      "mutation",
+      "internal",
+      {},
+      { deleted: number }
     >;
     getRuntimeContext: FunctionReference<
       "query",

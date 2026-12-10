@@ -64,6 +64,7 @@ export type DataModel = {
     document: {
       claimedAt: number;
       collectorId: string;
+      lastSeenAt?: number;
       orgId: Id<"organizations">;
       sessionPk: string;
       userId: Id<"users">;
@@ -75,12 +76,14 @@ export type DataModel = {
       | "_id"
       | "claimedAt"
       | "collectorId"
+      | "lastSeenAt"
       | "orgId"
       | "sessionPk"
       | "userId";
     indexes: {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
+      by_last_seen_at_claimed_at: ["lastSeenAt", "claimedAt", "_creationTime"];
       by_org_session: ["orgId", "sessionPk", "_creationTime"];
     };
     searchIndexes: {};
@@ -544,6 +547,7 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_alert_id: ["costAlertId", "_creationTime"];
+      by_attempted_at: ["attemptedAt", "_creationTime"];
       by_channel_id: ["channelId", "_creationTime"];
       by_idempotency_key: ["idempotencyKey", "_creationTime"];
       by_org_id: ["orgId", "_creationTime"];
@@ -717,6 +721,7 @@ export type DataModel = {
     indexes: {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
+      by_user_id: ["userId", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};
@@ -747,6 +752,7 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_email: ["email", "_creationTime"];
+      by_email_status: ["email", "status", "_creationTime"];
       by_org_id_status: ["orgId", "status", "_creationTime"];
       by_status: ["status", "_creationTime"];
       by_token: ["token", "_creationTime"];
@@ -1061,6 +1067,7 @@ export type DataModel = {
       by_org_id: ["orgId", "_creationTime"];
       by_org_id_status: ["orgId", "status", "_creationTime"];
       by_user_id: ["userId", "_creationTime"];
+      by_user_org: ["userId", "orgId", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};
@@ -1196,7 +1203,7 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_event_id: ["eventId", "_creationTime"];
-      by_status: ["status", "_creationTime"];
+      by_status_processed_at: ["status", "processedAt", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};

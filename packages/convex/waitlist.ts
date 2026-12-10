@@ -105,8 +105,7 @@ export const bulkInviteFromWaitlist = mutation({
 
       const existingInvite = await ctx.db
         .query('invites')
-        .withIndex('by_email', (q) => q.eq('email', entry.email))
-        .filter((q) => q.eq(q.field('status'), 'pending'))
+        .withIndex('by_email_status', (q) => q.eq('email', entry.email).eq('status', 'pending'))
         .first();
 
       if (existingInvite) continue;
