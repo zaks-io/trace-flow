@@ -1,4 +1,5 @@
 import { internalMutation } from '../_generated/server';
+import type { Doc, Id } from '../_generated/dataModel';
 import { v } from 'convex/values';
 
 const DEFAULT_BATCH_SIZE = 100;
@@ -69,6 +70,78 @@ export const clearSubscriptionStripeCustomerIds = internalMutation({
     let backfilledOrgs = 0;
     let skipped = 0;
     let conflicts = 0;
+    const orgCache = new Map<Id<'organizations'>, Doc<'organizations'> | null>();
+    const orgOwnersCache = new Map<string, Id<'organizations'>[]>();
+    const subClaimerOrgCache = new Map<string, Set<Id<'organizations'>>>();
+    const orgSubCustomerCache = new Map<Id<'organizations'>, Set<string>>();
+    const backfilledOrgIds = new Set<Id<'organizations'>>();
+
+    async function getOrgCached(orgId: Id<'organizations'>): Promise<Doc<'organizations'> | null> {
+      if (!orgCache.has(orgId)) {
+        orgCache.set(orgId, await ctx.db.get(orgId));
+      }
+      return orgCache.get(orgId) ?? null;
+    }
+
+    async function isOwnedByOtherOrg(
+      customerId: string,
+      orgId: Id<'organizations'>,
+    ): Promise<boolean> {
+      let owners = orgOwnersCache.get(customerId);
+      if (!owners) {
+        const docs = await ctx.db
+          .query('organizations')
+          .withIndex('by_stripe_customer_id', (q) => q.eq('stripeCustomerId', customerId))
+          .take(2);
+        owners = docs.map((doc) => doc._id);
+        orgOwnersCache.set(customerId, owners);
+      }
+      return owners.some((ownerId) => ownerId !== orgId);
+    }
+
+    async function isClaimedByOtherOrgSub(
+      customerId: string,
+      orgId: Id<'organizations'>,
+    ): Promise<boolean> {
+      let claimerOrgIds = subClaimerOrgCache.get(customerId);
+      if (!claimerOrgIds) {
+        claimerOrgIds = new Set<Id<'organizations'>>();
+        for await (const row of ctx.db
+          .query('subscriptions')
+          .withIndex('by_stripe_customer_id', (q) => q.eq('stripeCustomerId', customerId))) {
+          claimerOrgIds.add(row.orgId);
+          if (claimerOrgIds.size >= 2) break;
+        }
+        subClaimerOrgCache.set(customerId, claimerOrgIds);
+      }
+      for (const claimerOrgId of claimerOrgIds) {
+        if (claimerOrgId !== orgId) return true;
+      }
+      return false;
+    }
+
+    async function hasConflictingOrgSub(
+      orgId: Id<'organizations'>,
+      customerId: string,
+    ): Promise<boolean> {
+      let customerIds = orgSubCustomerCache.get(orgId);
+      if (!customerIds) {
+        customerIds = new Set<string>();
+        for await (const row of ctx.db
+          .query('subscriptions')
+          .withIndex('by_org_id', (q) => q.eq('orgId', orgId))) {
+          if (row.stripeCustomerId !== undefined) {
+            customerIds.add(row.stripeCustomerId);
+            if (customerIds.size >= 2) break;
+          }
+        }
+        orgSubCustomerCache.set(orgId, customerIds);
+      }
+      for (const existingCustomerId of customerIds) {
+        if (existingCustomerId !== customerId) return true;
+      }
+      return false;
+    }
 
     for (const sub of page.page) {
       const subCustomerId = sub.stripeCustomerId;
@@ -82,7 +155,7 @@ export const clearSubscriptionStripeCustomerIds = internalMutation({
         continue;
       }
 
-      const org = await ctx.db.get(sub.orgId);
+      const org = await getOrgCached(sub.orgId);
       if (!org) {
         conflicts++;
         continue;
@@ -93,43 +166,31 @@ export const clearSubscriptionStripeCustomerIds = internalMutation({
         continue;
       }
 
-      const [existingOwners, claimingSubs, orgSubs] = await Promise.all([
-        ctx.db
-          .query('organizations')
-          .withIndex('by_stripe_customer_id', (q) => q.eq('stripeCustomerId', subCustomerId))
-          .collect(),
-        ctx.db
-          .query('subscriptions')
-          .withIndex('by_stripe_customer_id', (q) => q.eq('stripeCustomerId', subCustomerId))
-          .collect(),
-        ctx.db
-          .query('subscriptions')
-          .withIndex('by_org_id', (q) => q.eq('orgId', org._id))
-          .collect(),
+      const [ownedByOtherOrg, claimedByOtherOrgSub, orgHasConflictingSub] = await Promise.all([
+        isOwnedByOtherOrg(subCustomerId, org._id),
+        isClaimedByOtherOrgSub(subCustomerId, org._id),
+        hasConflictingOrgSub(org._id, subCustomerId),
       ]);
-
-      const ownedByOtherOrg = existingOwners.some((owner) => owner._id !== org._id);
-      const claimedByOtherOrgSub = claimingSubs.some((row) => row.orgId !== org._id);
-      const orgHasConflictingSub = orgSubs.some(
-        (row) => row.stripeCustomerId !== undefined && row.stripeCustomerId !== subCustomerId,
-      );
       if (ownedByOtherOrg || claimedByOtherOrgSub || orgHasConflictingSub) {
         conflicts++;
         continue;
       }
 
-      const isFirstMatchingOrgSub =
-        orgSubs.find((row) => row.stripeCustomerId === subCustomerId)?._id === sub._id;
-      const needsOrgBackfill =
-        org.stripeCustomerId === undefined && (!dryRun || isFirstMatchingOrgSub);
+      const needsOrgBackfill = org.stripeCustomerId === undefined && !backfilledOrgIds.has(org._id);
       if (needsOrgBackfill) {
         wouldBackfillOrgs++;
+        backfilledOrgIds.add(org._id);
       }
       wouldPatch++;
 
       if (!dryRun) {
         if (needsOrgBackfill) {
           await ctx.db.patch(org._id, { stripeCustomerId: subCustomerId });
+          orgCache.set(org._id, { ...org, stripeCustomerId: subCustomerId });
+          const cachedOwners = orgOwnersCache.get(subCustomerId);
+          if (cachedOwners && !cachedOwners.includes(org._id)) {
+            cachedOwners.push(org._id);
+          }
           backfilledOrgs++;
         }
         await ctx.db.patch(sub._id, { stripeCustomerId: undefined });
