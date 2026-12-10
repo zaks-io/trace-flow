@@ -89,8 +89,8 @@ sync with `packages/otel-conventions`.
   live in directory-scoped `AGENTS.md` files (`apps/web/AGENTS.md`,
   `apps/desktop/AGENTS.md`), each with a sibling `CLAUDE.md` containing `@AGENTS.md`.
 - `CLAUDE.md` contains `@AGENTS.md` so Claude Code imports the same instructions.
-- `docs/agents/` contains repo workflow, Linear, triage, domain, and runtime
-  handoff docs.
+- `docs/agents/` contains repo workflow, Linear, triage, domain, instruction-maintenance
+  (`maintaining-instructions.md`), and runtime handoff docs.
 - `.agents/skills/` is the canonical repo-local skill directory; `skills.config.yaml`
   and `skills-lock.json` configure `vercel-labs/skills` to maintain `.claude/skills/`
   symlinks for Claude Code.
