@@ -88,10 +88,23 @@ fn load_fixture() -> IdentityFixture {
     serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
 }
 
-/// Mirrors `apps/agent-ingest/src/ids.ts`'s UUIDv8 projection of the length-prefixed identity
-/// string so Rust proves its `fact_identity` hashes directly to the server's `*_pk`.
-fn identity_to_uuid_v8(fact_identity: &str) -> String {
-    let digest = Sha256::digest(fact_identity.as_bytes());
+/// Reads the cursor's UTF-8 byte lengths, then prefixes each part with the UTF-16 code
+/// unit count used by `apps/agent-ingest/src/ids.ts`. The separator can appear inside a part.
+fn server_pk_from_cursor(mut remaining: &str) -> String {
+    let mut server_parts = Vec::new();
+    loop {
+        let (byte_len, value_and_rest) = remaining.split_once(':').expect("cursor length prefix");
+        let byte_len = byte_len.parse().expect("cursor byte length");
+        let (value, rest) = value_and_rest
+            .split_at_checked(byte_len)
+            .expect("cursor part must end at a UTF-8 boundary");
+        server_parts.push(format!("{}:{value}", value.encode_utf16().count()));
+        if rest.is_empty() {
+            break;
+        }
+        remaining = rest.strip_prefix('|').expect("cursor part separator");
+    }
+    let digest = Sha256::digest(server_parts.join("|").as_bytes());
     let mut hex = String::with_capacity(32);
     for byte in &digest[..16] {
         hex.push_str(&format!("{byte:02x}"));
@@ -180,7 +193,7 @@ fn assert_category_identities(
             "{vector}.{slot}.{category}[{i}]: fact_identity drifted from shared vector"
         );
         assert_eq!(
-            identity_to_uuid_v8(&cursor.fact_identity),
+            server_pk_from_cursor(&cursor.fact_identity),
             pair.pk,
             "{vector}.{slot}.{category}[{i}]: SHA-256 UUIDv8 projection drifted from server *_pk"
         );
