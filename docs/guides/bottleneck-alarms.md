@@ -75,8 +75,12 @@ deciding whether to inspect the snapshot gate, Convex claims, or delivery public
 `gateDurationMs` covers the drain and snapshot phases. An expired drain never enters the snapshot
 phase, so its gate and drain durations are equal and end at observed recovery. A publication that
 started before the timing change can have null `drainDurationMs`. `dirtyAgeMs` starts when the
-coordinator first schedules the outstanding dirty work. Use the oldest dirty work and any
-persisted Copy intent to guide recovery.
+coordinator first schedules the outstanding dirty work, resets once publication clears all dirty
+days, and retains the older timestamp while dirty days remain. `agent_snapshot.check` records every
+consumed status or recovery check attempt, including unsuccessful lookups (`not_found`,
+`unavailable`, `lookup_failed`), so `Copy retries, warn` sees retries even when recovery never
+succeeds while `Copy failures, warn` matches only terminal `error` outcomes. Use the oldest dirty
+work and any persisted Copy intent to guide recovery.
 [Snapshot scheduling and recovery](agent-conversation-analytics/runbook.md#snapshot-scheduling-and-recovery).
 
 ```apl

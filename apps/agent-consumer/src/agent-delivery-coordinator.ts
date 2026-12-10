@@ -125,6 +125,13 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     initializeAgentSnapshotProgress(this.ctx.storage);
     initializeSnapshotChecks(this.ctx.storage);
     initializeSnapshotFailure(this.ctx.storage);
+    // Older versions could reopen a clean gate before the alarm cleared its dirty timestamp.
+    if (
+      this.ctx.storage.kv.get('snapshot_dirty_since_ms') !== undefined &&
+      countRows(this.ctx.storage, 'dirty_days') === 0
+    ) {
+      this.ctx.storage.kv.delete('snapshot_dirty_since_ms');
+    }
   }
 
   reserve(input: ReserveAgentDeliveryInput): {
@@ -228,6 +235,11 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     deliverySequence: number;
     dirtyDays: string[];
   } {
+    const { deliverySequence, dirtyDays } = this.completeReservation(input);
+    return { deliverySequence, dirtyDays };
+  }
+
+  private completeReservation(input: { deliveryId: string; payloadSha256: string }) {
     assertExactKeys(input, ['deliveryId', 'payloadSha256'], 'complete delivery');
     const deliveryId = validateDeliveryId(input.deliveryId);
     const payloadSha256 = validatePayloadSha256(input.payloadSha256);
@@ -237,8 +249,8 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
       markDirtyDays(this.ctx.storage, dirtyDays, false);
       recordSnapshotProducer(this.ctx.storage, dirtyDays);
       deleteReservation(this.ctx.storage, deliveryId);
-      pruneRetainedDayMetadata(this.ctx.storage, Date.now());
-      return { deliverySequence: reservation.delivery_sequence, dirtyDays };
+      const clearedAll = pruneRetainedDayMetadata(this.ctx.storage, Date.now());
+      return { deliverySequence: reservation.delivery_sequence, dirtyDays, clearedAll };
     });
   }
 
@@ -286,13 +298,20 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     );
     const { deliveryId, payloadSha256, orgId, hasReservation } = input;
     const plannedDirtyDays = validateDeliveryPlanDays(input.plannedDirtyDays);
+    let dirtyWorkRemains: boolean;
     if (hasReservation) {
-      const completed = this.complete({ deliveryId, payloadSha256 });
+      const completed = this.completeReservation({ deliveryId, payloadSha256 });
+      dirtyWorkRemains = !completed.clearedAll;
       if (!sameStrings(completed.dirtyDays, plannedDirtyDays)) {
         throw new Error('Completed delivery dirty days do not match its persisted plan');
       }
+    } else {
+      dirtyWorkRemains =
+        plannedDirtyDays.length > 0 && countRows(this.ctx.storage, 'dirty_days') > 0;
     }
-    if (plannedDirtyDays.length > 0) await this.scheduleSnapshot({ orgId });
+    if (plannedDirtyDays.length > 0 && dirtyWorkRemains) {
+      await this.scheduleSnapshot({ orgId });
+    }
     return { next: this.getNextDelivery() };
   }
 
@@ -430,23 +449,34 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
       throw new Error('snapshot has outstanding Copy intents');
     }
     const finishedAtMs = Date.now();
-    const result = this.ctx.storage.transactionSync(() => {
+    const { result, dirtySinceMs } = this.ctx.storage.transactionSync(() => {
+      const dirtySinceMs = this.ctx.storage.kv.get<number>('snapshot_dirty_since_ms');
       const result = finishAgentSnapshot(this.ctx.storage, generation, finishedAtMs);
       clearSnapshotCheck(this.ctx.storage);
-      return result;
+      // Clear the dirty-age clock atomically with opening the gate so a delivery arriving
+      // before the next alarm starts a fresh generation clock, while remaining dirty days keep it.
+      if (countRows(this.ctx.storage, 'dirty_days') === 0) {
+        this.ctx.storage.kv.delete('snapshot_dirty_since_ms');
+      }
+      return { result, dirtySinceMs };
     });
     const startedAtMs = snapshotStartedAt(this.ctx.storage);
     const drainDurationMs = snapshotDrainDuration(this.ctx.storage, generation);
-    this.logSnapshotTiming('agent_snapshot.published', finishedAtMs, {
-      generation,
-      capturedDays: result.clearedDirtyDays,
-      drainDurationMs,
-      // In-flight snapshots from before drain telemetry have only their snapshot-phase timing.
-      gateDurationMs:
-        startedAtMs === null
-          ? null
-          : Math.max(0, finishedAtMs - startedAtMs) + (drainDurationMs ?? 0),
-    });
+    this.logSnapshotTiming(
+      'agent_snapshot.published',
+      finishedAtMs,
+      {
+        generation,
+        capturedDays: result.clearedDirtyDays,
+        drainDurationMs,
+        // In-flight snapshots from before drain telemetry have only their snapshot-phase timing.
+        gateDurationMs:
+          startedAtMs === null
+            ? null
+            : Math.max(0, finishedAtMs - startedAtMs) + (drainDurationMs ?? 0),
+      },
+      dirtySinceMs,
+    );
     return result;
   }
 
@@ -796,19 +826,24 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     observedAtMs: number;
     drainDurationMs: number;
   }): void => {
-    this.logSnapshotTiming('agent_snapshot.drain_lease_expired', observedAtMs, {
-      drainDurationMs,
-      gateDurationMs: drainDurationMs,
-    });
+    this.logSnapshotTiming(
+      'agent_snapshot.drain_lease_expired',
+      observedAtMs,
+      {
+        drainDurationMs,
+        gateDurationMs: drainDurationMs,
+      },
+      this.ctx.storage.kv.get<number>('snapshot_dirty_since_ms'),
+    );
   };
 
   private logSnapshotTiming(
     event: 'agent_snapshot.published' | 'agent_snapshot.drain_lease_expired',
     observedAtMs: number,
     timing: Record<string, number | null>,
+    dirtySinceMs: number | undefined,
   ): void {
     const storage = this.ctx.storage;
-    const dirtySinceMs = storage.kv.get<number>('snapshot_dirty_since_ms');
     const logger = this.telemetryLogger();
     const data = {
       ...timing,

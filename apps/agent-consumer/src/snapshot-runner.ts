@@ -22,6 +22,7 @@ import {
   snapshotJobStatus,
   SnapshotCopyStartRejectedError,
   startSnapshotCopy,
+  type SnapshotJobStatus,
   type SnapshotPlan,
 } from './snapshot-tinybird';
 
@@ -32,6 +33,8 @@ export type AgentSnapshotRunResult =
   | { status: 'retry'; reason: 'gate-active' | 'deliveries-draining' }
   | { status: 'continued'; generation: number; capturedDays: number; nextCopyIndex: number }
   | { status: 'complete'; generation: number; capturedDays: number; catchupQueued: boolean };
+
+type SnapshotCheckOutcome = SnapshotJobStatus | 'not_found' | 'unavailable' | 'lookup_failed';
 
 type SnapshotRunnerEnv = Pick<
   AgentConsumerEnv,
@@ -211,42 +214,65 @@ async function executeAgentSnapshot(
         recovery,
       });
       if (!check.ready) return await continueRun(progress);
+      const logCheck = (outcome: SnapshotCheckOutcome) => {
+        logger.info('agent_snapshot.check', {
+          generation: plan.generation,
+          copyIndex,
+          recovery,
+          status: outcome,
+          statusChecks: check.state.statusChecks,
+          recoveryChecks: check.state.recoveryChecks,
+        });
+      };
       let jobId = intent.jobId;
-      let status;
+      let status: SnapshotJobStatus;
       if (recovery) {
         stage = 'recover-copy-receipt';
-        const found = await beforeSnapshotDeadline(
-          () => discoverSnapshotCopy(env, orgId, intent),
-          workDeadlineAt,
-          'recover snapshot Copy receipt',
-        );
-        if (!found) return await continueRun(progress);
-        if (jobId && found.id !== jobId)
+        let found: { id: string; status: SnapshotJobStatus } | null;
+        try {
+          found = await beforeSnapshotDeadline(
+            () => discoverSnapshotCopy(env, orgId, intent),
+            workDeadlineAt,
+            'recover snapshot Copy receipt',
+          );
+        } catch (error) {
+          logCheck('lookup_failed');
+          throw error;
+        }
+        if (!found) {
+          logCheck('not_found');
+          return await continueRun(progress);
+        }
+        if (jobId && found.id !== jobId) {
+          logCheck('lookup_failed');
           throw new Error('Snapshot Copy recovery changed its job receipt');
+        }
         jobId = found.id;
         status = found.status;
+        logCheck(status);
         stage = 'attach-copy-receipt';
         await coordinator.attachSnapshotCopyJob({ ...key, jobId });
       } else {
         stage = 'read-copy-status';
-        status = await beforeSnapshotDeadline(
-          () => snapshotJobStatus(env, jobId!),
-          workDeadlineAt,
-          'read snapshot job',
-        );
-        if (status === null) {
+        let observed: SnapshotJobStatus | null;
+        try {
+          observed = await beforeSnapshotDeadline(
+            () => snapshotJobStatus(env, jobId!),
+            workDeadlineAt,
+            'read snapshot job',
+          );
+        } catch (error) {
+          logCheck('lookup_failed');
+          throw error;
+        }
+        if (observed === null) {
+          logCheck('unavailable');
           await coordinator.requireSnapshotRecovery({ generation: plan.generation, claimId });
           return await continueRun(progress);
         }
+        status = observed;
+        logCheck(status);
       }
-      logger.info('agent_snapshot.check', {
-        generation: plan.generation,
-        copyIndex,
-        recovery,
-        status,
-        statusChecks: check.state.statusChecks,
-        recoveryChecks: check.state.recoveryChecks,
-      });
       if (status !== 'done' && status !== 'error') return await continueRun(progress);
       if (!jobId) throw new Error('Terminal snapshot job has no receipt');
       stage = 'settle-copy';
