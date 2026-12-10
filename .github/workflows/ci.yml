@@ -114,6 +114,7 @@ jobs:
               - 'tests/**'
               - 'tinybird.config.json'
               - 'scripts/ci/*tinybird-local-fixture-tests*'
+              - 'scripts/ci/configure-agent-tinybird-tokens*'
               - 'scripts/ci/tinybird-*'
               - 'scripts/ci/verify-tinybird-resources*'
               - 'scripts/ci/deploy-agent-tinybird-tree.test.sh'

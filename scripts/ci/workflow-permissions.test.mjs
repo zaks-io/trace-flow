@@ -561,6 +561,18 @@ function matchesFilter(filters, name, path) {
   return filters[name].some((pattern) => new Glob(pattern).match(path));
 }
 
+function matchesWorkflowPaths(patterns, filePath) {
+  let matched = false;
+  for (const pattern of patterns) {
+    if (pattern.startsWith('!')) {
+      if (new Glob(pattern.slice(1)).match(filePath)) matched = false;
+    } else if (new Glob(pattern).match(filePath)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
 describe('affected package CI', () => {
   test('replaces only package filters and gates with the affected graph', () => {
     const filters = YAML.parse(
@@ -839,10 +851,46 @@ describe('affected package CI', () => {
       expect(matchesFilter(deployRustFilters, 'rust', included)).toBe(true);
     }
 
+    // Token-scope helper edits must still run Tinybird Schema Check (--validate-datafiles .).
+    for (const tokenHelper of [
+      'scripts/ci/configure-agent-tinybird-tokens.mjs',
+      'scripts/ci/configure-agent-tinybird-tokens-datafiles.mjs',
+    ]) {
+      expect(matchesFilter(ciFilters, 'tinybird', tokenHelper)).toBe(true);
+    }
+
     const releasePaths = desktopRelease.on.push.paths;
     expect(releasePaths).not.toContain('package.json');
     expect(releasePaths).not.toContain('bun.lock');
-    expect(releasePaths).toContain('!packages/collector-*/tests/**');
+    for (const ignored of [
+      'package.json',
+      'bun.lock',
+      'apps/desktop/README.md',
+      'packages/collector-contracts/tests/round_trip.rs',
+      'packages/collector-sync/src/sync_cycle/tests/isolation.rs',
+      'packages/collector-api-client/src/tests.rs',
+      'packages/collector-sync/src/cursor_window_tests.rs',
+      'packages/collector-sync/src/example_test.rs',
+    ]) {
+      expect(matchesWorkflowPaths(releasePaths, ignored)).toBe(false);
+    }
+    for (const included of [
+      '.github/workflows/desktop-release.yml',
+      'Cargo.toml',
+      'Cargo.lock',
+      'apps/desktop/package.json',
+      'apps/desktop/src-tauri/src/lib.rs',
+      'packages/collector-sync/src/lib.rs',
+      'packages/collector-api-client/src/lib.rs',
+    ]) {
+      expect(matchesWorkflowPaths(releasePaths, included)).toBe(true);
+    }
+
+    // Keep @tauri-apps/cli exact-pinned so bundler upgrades touch apps/desktop/package.json.
+    const desktopPkg = JSON.parse(
+      readFileSync(new URL('../../apps/desktop/package.json', import.meta.url), 'utf8'),
+    );
+    expect(desktopPkg.devDependencies['@tauri-apps/cli']).toMatch(/^\d+\.\d+\.\d+$/);
 
     // Deploy gates Rust setup/build steps fail-safely on Rust changes (and always on dispatch).
     const deployRustSteps = deploy.jobs.ci.steps.filter((step) =>

@@ -86,7 +86,7 @@
       "name": "@trace-flow/desktop",
       "version": "0.2.0",
       "devDependencies": {
-        "@tauri-apps/cli": "^2.13.0",
+        "@tauri-apps/cli": "2.13.0",
       },
     },
     "apps/mcp": {

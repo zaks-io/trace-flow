@@ -10,6 +10,8 @@ on:
       - 'packages/collector-*/**'
       - 'apps/desktop/**'
       - '!packages/collector-*/tests/**'
+      - '!packages/collector-*/**/tests/**'
+      - '!packages/collector-*/**/tests.rs'
       - '!packages/collector-*/**/*_tests.rs'
       - '!packages/collector-*/**/*_test.rs'
       - '!apps/desktop/**/*.md'
