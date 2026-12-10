@@ -184,6 +184,7 @@ export default defineSchema({
         ),
       }),
     ),
+    encryptionVersion: v.optional(v.number()),
     createdByUserId: v.id('users'),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -320,6 +321,7 @@ export default defineSchema({
     clientId: v.optional(v.string()),
     resource: v.optional(v.string()),
     auth0RefreshToken: v.string(),
+    encryptionVersion: v.optional(v.number()),
     expiresAt: v.number(),
     rotatedAt: v.optional(v.number()),
     successorCount: v.optional(v.number()),
@@ -343,6 +345,7 @@ export default defineSchema({
     codeChallenge: v.optional(v.string()),
     codeChallengeMethod: v.optional(v.string()),
     auth0RefreshToken: v.string(),
+    encryptionVersion: v.optional(v.number()),
     expiresAt: v.number(),
     used: v.boolean(),
   })

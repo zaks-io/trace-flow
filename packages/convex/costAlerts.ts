@@ -27,8 +27,9 @@ import { normalizeWebhookHeaders, parseWebhookDeliveryUrl } from './costAlertWeb
 import { resolveApiKeyAnalyticsId } from './lib/apiKeyHelpers';
 import {
   encryptField,
-  encryptFieldIfPlaintext,
+  ensureEncryptedField,
   FIELD_ENCRYPTION_PURPOSES,
+  FIELD_ENCRYPTION_VERSION,
 } from './lib/fieldEncryption';
 import {
   isLiveOrganization,
@@ -291,21 +292,26 @@ export function redactChannelConfig(channel: Doc<'costAlertChannels'>): Doc<'cos
 async function prepareWebhookConfigForStorage(
   orgId: Id<'organizations'>,
   config: Doc<'costAlertChannels'>['config'],
-  existingConfig?: Doc<'costAlertChannels'>['config'],
-): Promise<Doc<'costAlertChannels'>['config']> {
-  if (config.type !== 'webhook') return config;
+  existing?: Pick<Doc<'costAlertChannels'>, 'config' | 'encryptionVersion'>,
+): Promise<{ config: Doc<'costAlertChannels'>['config']; encryptionVersion?: number }> {
+  if (config.type !== 'webhook') return { config, encryptionVersion: undefined };
 
-  const existingWebhook = existingConfig?.type === 'webhook' ? existingConfig : undefined;
+  const existingWebhook = existing?.config.type === 'webhook' ? existing.config : undefined;
+  const existingEncryptionVersion = existing?.encryptionVersion;
   let secret: string | undefined;
   if (config.secret === WEBHOOK_SECRET_PLACEHOLDER) {
     if (!existingWebhook?.secret) {
       throw new ConvexError('Enter a webhook signing secret');
     }
     secret = (
-      await encryptFieldIfPlaintext(existingWebhook.secret, {
-        purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
-        binding: String(orgId),
-      })
+      await ensureEncryptedField(
+        existingWebhook.secret,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+          binding: String(orgId),
+        },
+        existingEncryptionVersion,
+      )
     ).value;
   } else if (config.secret) {
     secret = await encryptField(config.secret, {
@@ -316,23 +322,69 @@ async function prepareWebhookConfigForStorage(
 
   let headers: { key: string; value: string }[] | undefined;
   if (config.headers && config.headers.length > 0) {
-    const existingHeadersByKey = new Map<string, string>();
+    const existingHeadersByKey = new Map<string, string[]>();
     for (const header of existingWebhook?.headers ?? []) {
-      existingHeadersByKey.set(header.key.toLowerCase(), header.value);
+      const lower = header.key.toLowerCase();
+      const values = existingHeadersByKey.get(lower);
+      if (values) {
+        values.push(header.value);
+      } else {
+        existingHeadersByKey.set(lower, [header.value]);
+      }
     }
 
+    const incomingCountByKey = new Map<string, number>();
+    const placeholderCountByKey = new Map<string, number>();
+    for (const header of config.headers) {
+      const lower = header.key.toLowerCase();
+      incomingCountByKey.set(lower, (incomingCountByKey.get(lower) ?? 0) + 1);
+      if (header.value === WEBHOOK_SECRET_PLACEHOLDER) {
+        placeholderCountByKey.set(lower, (placeholderCountByKey.get(lower) ?? 0) + 1);
+      }
+    }
+
+    const occurrenceByKey = new Map<string, number>();
     headers = await Promise.all(
       config.headers.map(async (header) => {
-        const binding = `${orgId}:${header.key.toLowerCase()}`;
+        const lower = header.key.toLowerCase();
+        const occurrenceIndex = occurrenceByKey.get(lower) ?? 0;
+        occurrenceByKey.set(lower, occurrenceIndex + 1);
+        const binding = `${orgId}:${lower}`;
+
         if (header.value === WEBHOOK_SECRET_PLACEHOLDER) {
-          const existingValue = existingHeadersByKey.get(header.key.toLowerCase());
-          if (!existingValue) {
+          const existingValues = existingHeadersByKey.get(lower) ?? [];
+          if (existingValues.length === 0) {
             throw new ConvexError(`Enter a value for webhook header "${header.key}"`);
           }
-          const { value } = await encryptFieldIfPlaintext(existingValue, {
-            purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
-            binding,
-          });
+          if (existingValues.length === 1) {
+            if ((placeholderCountByKey.get(lower) ?? 0) > 1) {
+              throw new ConvexError(`Enter a value for webhook header "${header.key}"`);
+            }
+            const { value } = await ensureEncryptedField(
+              existingValues[0]!,
+              {
+                purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+                binding,
+              },
+              existingEncryptionVersion,
+            );
+            return { key: header.key, value };
+          }
+
+          if (incomingCountByKey.get(lower) !== existingValues.length) {
+            throw new ConvexError(
+              `Re-enter values for duplicate webhook header "${header.key}" after adding or removing entries`,
+            );
+          }
+
+          const { value } = await ensureEncryptedField(
+            existingValues[occurrenceIndex]!,
+            {
+              purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+              binding,
+            },
+            existingEncryptionVersion,
+          );
           return { key: header.key, value };
         }
 
@@ -348,10 +400,13 @@ async function prepareWebhookConfigForStorage(
   }
 
   return {
-    type: 'webhook' as const,
-    url: config.url,
-    ...(secret !== undefined ? { secret } : {}),
-    ...(headers !== undefined ? { headers } : {}),
+    config: {
+      type: 'webhook' as const,
+      url: config.url,
+      ...(secret !== undefined ? { secret } : {}),
+      ...(headers !== undefined ? { headers } : {}),
+    },
+    encryptionVersion: FIELD_ENCRYPTION_VERSION,
   };
 }
 
@@ -526,7 +581,7 @@ export const createChannel = mutation({
     }
 
     const now = Date.now();
-    const config = await prepareWebhookConfigForStorage(
+    const { config, encryptionVersion } = await prepareWebhookConfigForStorage(
       org._id,
       normalizeChannelConfig(args.config),
     );
@@ -535,6 +590,7 @@ export const createChannel = mutation({
       name,
       enabled: true,
       config,
+      ...(encryptionVersion !== undefined ? { encryptionVersion } : {}),
       createdByUserId: user._id,
       createdAt: now,
       updatedAt: now,
@@ -560,17 +616,14 @@ export const updateChannel = mutation({
       throw new ConvexError('Channel not found');
     }
 
-    const nextConfig = args.config
-      ? await prepareWebhookConfigForStorage(
-          org._id,
-          normalizeChannelConfig(args.config),
-          channel.config,
-        )
-      : channel.config;
+    const prepared = args.config
+      ? await prepareWebhookConfigForStorage(org._id, normalizeChannelConfig(args.config), channel)
+      : { config: channel.config, encryptionVersion: channel.encryptionVersion };
 
     await ctx.db.patch(args.id, {
       name: args.name?.trim() ?? channel.name,
-      config: nextConfig,
+      config: prepared.config,
+      encryptionVersion: prepared.encryptionVersion,
       updatedAt: Date.now(),
     });
 

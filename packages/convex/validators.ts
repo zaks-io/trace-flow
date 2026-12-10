@@ -132,6 +132,7 @@ export const costAlertChannelValidator = v.object({
   name: v.string(),
   enabled: v.boolean(),
   config: costAlertChannelConfigValidator,
+  encryptionVersion: v.optional(v.number()),
   createdByUserId: v.id('users'),
   createdAt: v.number(),
   updatedAt: v.number(),

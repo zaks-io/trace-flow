@@ -1099,6 +1099,7 @@ export declare const api: {
           createdAt: number;
           createdByUserId: Id<"users">;
           enabled: boolean;
+          encryptionVersion?: number;
           name: string;
           orgId: Id<"organizations">;
           updatedAt: number;
@@ -2663,6 +2664,7 @@ export declare const internal: {
           createdAt: number;
           createdByUserId: Id<"users">;
           enabled: boolean;
+          encryptionVersion?: number;
           name: string;
           orgId: Id<"organizations">;
           updatedAt: number;

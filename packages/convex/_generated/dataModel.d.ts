@@ -491,6 +491,7 @@ export type DataModel = {
       createdAt: number;
       createdByUserId: Id<"users">;
       enabled: boolean;
+      encryptionVersion?: number;
       name: string;
       orgId: Id<"organizations">;
       updatedAt: number;
@@ -509,6 +510,7 @@ export type DataModel = {
       | "createdAt"
       | "createdByUserId"
       | "enabled"
+      | "encryptionVersion"
       | "name"
       | "orgId"
       | "updatedAt";
@@ -773,6 +775,7 @@ export type DataModel = {
       codeChallenge?: string;
       codeChallengeMethod?: string;
       codeHash?: string;
+      encryptionVersion?: number;
       expiresAt: number;
       redirectUri: string;
       resource?: string;
@@ -790,6 +793,7 @@ export type DataModel = {
       | "codeChallenge"
       | "codeChallengeMethod"
       | "codeHash"
+      | "encryptionVersion"
       | "expiresAt"
       | "redirectUri"
       | "resource"
@@ -826,6 +830,7 @@ export type DataModel = {
     document: {
       auth0RefreshToken: string;
       clientId?: string;
+      encryptionVersion?: number;
       expiresAt: number;
       hashedTokenId: string;
       resource?: string;
@@ -841,6 +846,7 @@ export type DataModel = {
       | "_id"
       | "auth0RefreshToken"
       | "clientId"
+      | "encryptionVersion"
       | "expiresAt"
       | "hashedTokenId"
       | "resource"

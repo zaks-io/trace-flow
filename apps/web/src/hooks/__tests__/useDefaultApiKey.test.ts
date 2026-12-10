@@ -4,6 +4,7 @@ import {
   formatApiKeyPrefix,
   getPrimaryApiKey,
   isApiKeyActive,
+  shouldAutoCreateDefaultApiKeyOnUsage,
   sortApiKeys,
   type ApiKeyLike,
 } from '../useDefaultApiKey.shared';
@@ -122,5 +123,53 @@ describe('formatApiKeyPrefix', () => {
   it('masks non-empty prefixes and falls back to bullets when empty', () => {
     expect(formatApiKeyPrefix('550e8400')).toBe('550e8400••••••••');
     expect(formatApiKeyPrefix('')).toBe('••••••••');
+  });
+});
+
+describe('shouldAutoCreateDefaultApiKeyOnUsage', () => {
+  it('enables auto-creation only when onboarding is confirmed visible with no traces', () => {
+    expect(
+      shouldAutoCreateDefaultApiKeyOnUsage({
+        hasUser: true,
+        onboardingCompleted: false,
+        firstTraceResolved: true,
+        tinybirdHasTraces: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('disables auto-creation when session is missing, onboarding is complete, trace check is pending, or traces exist', () => {
+    expect(
+      shouldAutoCreateDefaultApiKeyOnUsage({
+        hasUser: false,
+        onboardingCompleted: false,
+        firstTraceResolved: true,
+        tinybirdHasTraces: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoCreateDefaultApiKeyOnUsage({
+        hasUser: true,
+        onboardingCompleted: true,
+        firstTraceResolved: true,
+        tinybirdHasTraces: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoCreateDefaultApiKeyOnUsage({
+        hasUser: true,
+        onboardingCompleted: false,
+        firstTraceResolved: false,
+        tinybirdHasTraces: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldAutoCreateDefaultApiKeyOnUsage({
+        hasUser: true,
+        onboardingCompleted: false,
+        firstTraceResolved: true,
+        tinybirdHasTraces: true,
+      }),
+    ).toBe(false);
   });
 });

@@ -4,8 +4,9 @@ import {
   decryptField,
   ENCRYPTED_FIELD_PREFIX,
   encryptField,
-  encryptFieldIfPlaintext,
+  ensureEncryptedField,
   FIELD_ENCRYPTION_PURPOSES,
+  FIELD_ENCRYPTION_VERSION,
   isEncryptedField,
 } from '../lib/fieldEncryption';
 
@@ -31,8 +32,12 @@ describe('fieldEncryption', () => {
     expect(isEncryptedField(first)).toBe(true);
     expect(first).not.toBe(second);
     expect(first).not.toContain('whsec_top_secret');
-    await expect(decryptField(first, context)).resolves.toBe('whsec_top_secret');
-    await expect(decryptField(second, context)).resolves.toBe('whsec_top_secret');
+    await expect(decryptField(first, context, FIELD_ENCRYPTION_VERSION)).resolves.toBe(
+      'whsec_top_secret',
+    );
+    await expect(decryptField(second, context, FIELD_ENCRYPTION_VERSION)).resolves.toBe(
+      'whsec_top_secret',
+    );
   });
 
   it('passes empty strings through without encrypting', async () => {
@@ -43,26 +48,29 @@ describe('fieldEncryption', () => {
     };
 
     await expect(encryptField('', context)).resolves.toBe('');
-    await expect(decryptField('', context)).resolves.toBe('');
-    await expect(encryptFieldIfPlaintext('', context)).resolves.toEqual({
+    await expect(decryptField('', context, FIELD_ENCRYPTION_VERSION)).resolves.toBe('');
+    await expect(ensureEncryptedField('', context, undefined)).resolves.toEqual({
       value: '',
       changed: false,
     });
   });
 
-  it('passes pre-backfill plaintext through decryptField for expand-phase compatibility', async () => {
+  it('passes pre-backfill unversioned plaintext through decryptField even if prefixed like enc:v1:', async () => {
     const context = {
       purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
       binding: 'org_1:x-custom-token',
       keyBase64: TEST_KEY_A,
     };
 
-    await expect(decryptField('legacy-plaintext-value', context)).resolves.toBe(
+    await expect(decryptField('legacy-plaintext-value', context, undefined)).resolves.toBe(
       'legacy-plaintext-value',
+    );
+    await expect(decryptField('enc:v1:not-even-ciphertext', context, undefined)).resolves.toBe(
+      'enc:v1:not-even-ciphertext',
     );
   });
 
-  it('always encrypts caller strings even if they start with enc:v1:', async () => {
+  it('encrypts legacy unversioned values even if they match the enc:v1: shape', async () => {
     const context = {
       purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
       binding: 'org_1',
@@ -70,24 +78,34 @@ describe('fieldEncryption', () => {
     };
     const forged = 'enc:v1:AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA==';
 
-    const encrypted = await encryptField(forged, context);
-    expect(encrypted).not.toBe(forged);
-    await expect(decryptField(encrypted, context)).resolves.toBe(forged);
+    const upgraded = await ensureEncryptedField(forged, context, undefined);
+    expect(upgraded.changed).toBe(true);
+    expect(upgraded.value).not.toBe(forged);
+    await expect(decryptField(upgraded.value, context, FIELD_ENCRYPTION_VERSION)).resolves.toBe(
+      forged,
+    );
   });
 
-  it('encryptFieldIfPlaintext skips already-encrypted stored values idempotently', async () => {
+  it('ensureEncryptedField skips versioned rows idempotently and rejects unknown versions', async () => {
     const context = {
       purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
       binding: 'user_1',
       keyBase64: TEST_KEY_A,
     };
 
-    const first = await encryptFieldIfPlaintext('refresh-token-1', context);
+    const first = await ensureEncryptedField('refresh-token-1', context, undefined);
     expect(first.changed).toBe(true);
     expect(isEncryptedField(first.value)).toBe(true);
 
-    const second = await encryptFieldIfPlaintext(first.value, context);
+    const second = await ensureEncryptedField(first.value, context, FIELD_ENCRYPTION_VERSION);
     expect(second).toEqual({ value: first.value, changed: false });
+
+    await expect(ensureEncryptedField(first.value, context, 99)).rejects.toThrow(
+      'Unsupported field encryption version: 99',
+    );
+    await expect(decryptField(first.value, context, 99)).rejects.toThrow(
+      'Unsupported field encryption version: 99',
+    );
   });
 
   it('fails closed when CONVEX_FIELD_ENCRYPTION_KEY is missing or malformed', async () => {
@@ -113,14 +131,18 @@ describe('fieldEncryption', () => {
     });
     vi.stubEnv('CONVEX_FIELD_ENCRYPTION_KEY', '');
     await expect(
-      decryptField(encrypted, {
-        purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
-        binding: 'org_1',
-      }),
+      decryptField(
+        encrypted,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+          binding: 'org_1',
+        },
+        FIELD_ENCRYPTION_VERSION,
+      ),
     ).rejects.toThrow('CONVEX_FIELD_ENCRYPTION_KEY environment variable is required');
   });
 
-  it('rejects wrong key, tampered ciphertext, wrong purpose, and wrong binding', async () => {
+  it('rejects wrong key, tampered ciphertext, wrong purpose, wrong binding, and unencrypted versioned rows', async () => {
     const context = {
       purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
       binding: 'org_1:x-api-token',
@@ -128,20 +150,31 @@ describe('fieldEncryption', () => {
     };
     const encrypted = await encryptField('secret-header-value', context);
 
-    await expect(decryptField(encrypted, { ...context, keyBase64: TEST_KEY_B })).rejects.toThrow(
-      'Failed to decrypt encrypted field',
-    );
     await expect(
-      decryptField(encrypted, { ...context, purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret }),
+      decryptField('plain-unencrypted-value', context, FIELD_ENCRYPTION_VERSION),
+    ).rejects.toThrow('Encrypted field is missing expected version prefix');
+    await expect(
+      decryptField(encrypted, { ...context, keyBase64: TEST_KEY_B }, FIELD_ENCRYPTION_VERSION),
     ).rejects.toThrow('Failed to decrypt encrypted field');
     await expect(
-      decryptField(encrypted, { ...context, binding: 'org_2:x-api-token' }),
+      decryptField(
+        encrypted,
+        { ...context, purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret },
+        FIELD_ENCRYPTION_VERSION,
+      ),
+    ).rejects.toThrow('Failed to decrypt encrypted field');
+    await expect(
+      decryptField(
+        encrypted,
+        { ...context, binding: 'org_2:x-api-token' },
+        FIELD_ENCRYPTION_VERSION,
+      ),
     ).rejects.toThrow('Failed to decrypt encrypted field');
 
     const [prefixAndIv, ciphertext] = encrypted.split('.');
     const flipped = `${ciphertext!.startsWith('A') ? 'B' : 'A'}${ciphertext!.slice(1)}`;
-    await expect(decryptField(`${prefixAndIv}.${flipped}`, context)).rejects.toThrow(
-      'Failed to decrypt encrypted field',
-    );
+    await expect(
+      decryptField(`${prefixAndIv}.${flipped}`, context, FIELD_ENCRYPTION_VERSION),
+    ).rejects.toThrow('Failed to decrypt encrypted field');
   });
 });

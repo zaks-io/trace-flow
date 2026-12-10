@@ -19,8 +19,9 @@ import { getSigningKey } from './keys';
 import { s256Challenge } from '../httpRoutes/mcpPkce';
 import {
   encryptField,
-  encryptFieldIfPlaintext,
+  ensureEncryptedField,
   FIELD_ENCRYPTION_PURPOSES,
+  FIELD_ENCRYPTION_VERSION,
 } from '../lib/fieldEncryption';
 
 const ACCESS_TOKEN_TTL_SECONDS = MCP_ACCESS_TOKEN_TTL_SECONDS;
@@ -76,6 +77,7 @@ interface RefreshTokenInsert {
   clientId: string;
   resource: string;
   auth0RefreshToken: string;
+  encryptionVersion: number;
   expiresAt: number;
 }
 
@@ -189,7 +191,12 @@ export const getRefreshToken = internalQuery({
       return null;
     }
 
-    const { auth0RefreshToken: _auth0RefreshToken, tokenId: _legacyTokenId, ...safeToken } = token;
+    const {
+      auth0RefreshToken: _auth0RefreshToken,
+      tokenId: _legacyTokenId,
+      encryptionVersion: _encryptionVersion,
+      ...safeToken
+    } = token;
     return safeToken;
   },
 });
@@ -232,12 +239,13 @@ export const rotateRefreshToken = internalMutation({
 
     const tokenId = crypto.randomUUID();
     const hashedTokenId = await sha256Hex(tokenId);
-    const { value: encryptedRefreshToken } = await encryptFieldIfPlaintext(
+    const { value: encryptedRefreshToken } = await ensureEncryptedField(
       token.auth0RefreshToken,
       {
         purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
         binding: String(token.userId),
       },
+      token.encryptionVersion,
     );
 
     await insertRefreshTokenRecord(ctx, {
@@ -246,6 +254,7 @@ export const rotateRefreshToken = internalMutation({
       clientId: args.clientId,
       resource: args.resource,
       auth0RefreshToken: encryptedRefreshToken,
+      encryptionVersion: FIELD_ENCRYPTION_VERSION,
       expiresAt: refreshTokenExpiresAt(),
     });
 
@@ -289,6 +298,7 @@ export const createAuthCode = internalMutation({
       codeChallenge: args.codeChallenge,
       codeChallengeMethod: args.codeChallengeMethod,
       auth0RefreshToken: encryptedRefreshToken,
+      encryptionVersion: FIELD_ENCRYPTION_VERSION,
       expiresAt,
       used: false,
     });
@@ -358,12 +368,13 @@ export const exchangeAuthCode = internalMutation({
     // Create refresh token
     const tokenId = crypto.randomUUID();
     const hashedTokenId = await sha256Hex(tokenId);
-    const { value: encryptedRefreshToken } = await encryptFieldIfPlaintext(
+    const { value: encryptedRefreshToken } = await ensureEncryptedField(
       authCode.auth0RefreshToken,
       {
         purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
         binding: String(authCode.userId),
       },
+      authCode.encryptionVersion,
     );
 
     await insertRefreshTokenRecord(ctx, {
@@ -372,6 +383,7 @@ export const exchangeAuthCode = internalMutation({
       clientId: authCode.clientId,
       resource: authCode.resource,
       auth0RefreshToken: encryptedRefreshToken,
+      encryptionVersion: FIELD_ENCRYPTION_VERSION,
       expiresAt: refreshTokenExpiresAt(),
     });
 
@@ -404,11 +416,12 @@ export const cleanupAuthCode = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<void> => {
+    const derivedCodeHash = args.codeHash ?? (args.code ? await sha256Hex(args.code) : undefined);
     let authCode: Doc<'mcpAuthCodes'> | null = null;
-    if (args.codeHash) {
+    if (derivedCodeHash) {
       authCode = await ctx.db
         .query('mcpAuthCodes')
-        .withIndex('by_code_hash', (q) => q.eq('codeHash', args.codeHash))
+        .withIndex('by_code_hash', (q) => q.eq('codeHash', derivedCodeHash))
         .first();
     }
     if (!authCode && args.code) {

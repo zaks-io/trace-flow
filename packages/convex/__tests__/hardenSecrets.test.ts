@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, internal } from '../_generated/api';
 import { analyticsKeyId, sha256Hex } from '@trace-flow/utils';
 import { WEBHOOK_SECRET_PLACEHOLDER } from '../costAlerts';
-import { decryptField, FIELD_ENCRYPTION_PURPOSES, isEncryptedField } from '../lib/fieldEncryption';
+import {
+  decryptField,
+  FIELD_ENCRYPTION_PURPOSES,
+  FIELD_ENCRYPTION_VERSION,
+  isEncryptedField,
+} from '../lib/fieldEncryption';
 import { initConvexTest } from './convexTest.setup';
 
 afterEach(() => {
@@ -56,13 +61,18 @@ describe('TRA-516 secret hardening runtime behavior', () => {
     expect(authCodeRows).toHaveLength(1);
     expect(authCodeRows[0]?.code).toBeUndefined();
     expect(authCodeRows[0]?.codeHash).toBe(await sha256Hex(code));
+    expect(authCodeRows[0]?.encryptionVersion).toBe(FIELD_ENCRYPTION_VERSION);
     expect(isEncryptedField(authCodeRows[0]!.auth0RefreshToken)).toBe(true);
     expect(authCodeRows[0]!.auth0RefreshToken).not.toContain('auth0-refresh-secret-value');
     await expect(
-      decryptField(authCodeRows[0]!.auth0RefreshToken, {
-        purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
-        binding: String(userId),
-      }),
+      decryptField(
+        authCodeRows[0]!.auth0RefreshToken,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
+          binding: String(userId),
+        },
+        authCodeRows[0]!.encryptionVersion,
+      ),
     ).resolves.toBe('auth0-refresh-secret-value');
 
     const grant = await t.mutation(internal.mcp.tokens.exchangeAuthCode, {
@@ -76,12 +86,17 @@ describe('TRA-516 secret hardening runtime behavior', () => {
 
     const refreshRows = await t.run((ctx) => ctx.db.query('mcpRefreshTokens').collect());
     expect(refreshRows).toHaveLength(1);
+    expect(refreshRows[0]?.encryptionVersion).toBe(FIELD_ENCRYPTION_VERSION);
     expect(isEncryptedField(refreshRows[0]!.auth0RefreshToken)).toBe(true);
     await expect(
-      decryptField(refreshRows[0]!.auth0RefreshToken, {
-        purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
-        binding: String(userId),
-      }),
+      decryptField(
+        refreshRows[0]!.auth0RefreshToken,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
+          binding: String(userId),
+        },
+        refreshRows[0]!.encryptionVersion,
+      ),
     ).resolves.toBe('auth0-refresh-secret-value');
 
     const tokenMeta = await t.query(internal.mcp.tokens.getRefreshToken, {
@@ -120,12 +135,16 @@ describe('TRA-516 secret hardening runtime behavior', () => {
     const legacyHash = await sha256Hex(legacyGrant.tokenId);
     const upgradedRow = allRefreshRows.find((row) => row.hashedTokenId === legacyHash);
     expect(allRefreshRows.every((row) => isEncryptedField(row.auth0RefreshToken))).toBe(true);
-    expect(upgradedRow).toBeDefined();
+    expect(upgradedRow?.encryptionVersion).toBe(FIELD_ENCRYPTION_VERSION);
     await expect(
-      decryptField(upgradedRow!.auth0RefreshToken, {
-        purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
-        binding: String(userId),
-      }),
+      decryptField(
+        upgradedRow!.auth0RefreshToken,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
+          binding: String(userId),
+        },
+        upgradedRow!.encryptionVersion,
+      ),
     ).resolves.toBe('legacy-plaintext-refresh');
 
     // Cleanup supports both codeHash and legacy code arguments
@@ -217,23 +236,36 @@ describe('TRA-516 secret hardening runtime behavior', () => {
 
     const updated = await t.run((ctx) => ctx.db.get(channelId));
     if (updated?.config.type !== 'webhook') throw new Error('Expected webhook config');
+    expect(updated.encryptionVersion).toBe(FIELD_ENCRYPTION_VERSION);
     await expect(
-      decryptField(updated.config.secret!, {
-        purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
-        binding: String(orgId),
-      }),
+      decryptField(
+        updated.config.secret!,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+          binding: String(orgId),
+        },
+        updated.encryptionVersion,
+      ),
     ).resolves.toBe('whsec_initial_secret');
     await expect(
-      decryptField(updated.config.headers![0]!.value, {
-        purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
-        binding: `${orgId}:x-api-token`,
-      }),
+      decryptField(
+        updated.config.headers![0]!.value,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+          binding: `${orgId}:x-api-token`,
+        },
+        updated.encryptionVersion,
+      ),
     ).resolves.toBe('token-123');
     await expect(
-      decryptField(updated.config.headers![1]!.value, {
-        purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
-        binding: `${orgId}:x-routing-key`,
-      }),
+      decryptField(
+        updated.config.headers![1]!.value,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+          binding: `${orgId}:x-routing-key`,
+        },
+        updated.encryptionVersion,
+      ),
     ).resolves.toBe('routing-789');
 
     // Placeholder on a brand-new or renamed header fails loudly instead of encrypting bullets
@@ -248,6 +280,64 @@ describe('TRA-516 secret hardening runtime behavior', () => {
         },
       }),
     ).rejects.toThrow('Enter a value for webhook header "X-Renamed-Header"');
+  });
+
+  it('preserves distinct duplicate webhook header values on edit and rejects ambiguous placeholder edits', async () => {
+    const { t, tokenIdentifier, orgId } = await seedOrgAndOwner();
+    const owner = t.withIdentity({ tokenIdentifier });
+
+    const channelId = await owner.mutation(api.costAlerts.createChannel, {
+      name: 'Duplicate Header Webhook',
+      config: {
+        type: 'webhook',
+        url: 'https://hooks.example.com/dups',
+        headers: [
+          { key: 'X-Custom', value: 'first-secret' },
+          { key: 'x-custom', value: 'second-secret' },
+        ],
+      },
+    });
+
+    await owner.mutation(api.costAlerts.updateChannel, {
+      id: channelId,
+      config: {
+        type: 'webhook',
+        url: 'https://hooks.example.com/dups-v2',
+        headers: [
+          { key: 'X-Custom', value: WEBHOOK_SECRET_PLACEHOLDER },
+          { key: 'x-custom', value: WEBHOOK_SECRET_PLACEHOLDER },
+        ],
+      },
+    });
+
+    const updated = await t.run((ctx) => ctx.db.get(channelId));
+    if (updated?.config.type !== 'webhook') throw new Error('Expected webhook config');
+    await expect(
+      decryptField(
+        updated.config.headers![0]!.value,
+        { purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader, binding: `${orgId}:x-custom` },
+        updated.encryptionVersion,
+      ),
+    ).resolves.toBe('first-secret');
+    await expect(
+      decryptField(
+        updated.config.headers![1]!.value,
+        { purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader, binding: `${orgId}:x-custom` },
+        updated.encryptionVersion,
+      ),
+    ).resolves.toBe('second-secret');
+
+    // Removing one duplicate while leaving a placeholder is ambiguous and must fail loudly
+    await expect(
+      owner.mutation(api.costAlerts.updateChannel, {
+        id: channelId,
+        config: {
+          type: 'webhook',
+          url: 'https://hooks.example.com/dups-v3',
+          headers: [{ key: 'x-custom', value: WEBHOOK_SECRET_PLACEHOLDER }],
+        },
+      }),
+    ).rejects.toThrow('Re-enter values for duplicate webhook header "x-custom"');
   });
 });
 
@@ -396,7 +486,12 @@ describe('migrations/hardenSecrets:hardenSecretsBatch', () => {
     const migratedCode = await t.run((ctx) => ctx.db.get(seeded.liveCodeId));
     expect(migratedCode?.code).toBeUndefined();
     expect(migratedCode?.codeHash).toBe(await sha256Hex('live-code'));
+    expect(migratedCode?.encryptionVersion).toBe(FIELD_ENCRYPTION_VERSION);
     expect(isEncryptedField(migratedCode!.auth0RefreshToken)).toBe(true);
+
+    // Pre-deploy scheduled cleanup passing raw `{ code }` still deletes the backfilled row
+    await t.mutation(internal.mcp.tokens.cleanupAuthCode, { code: 'live-code' });
+    expect(await t.run((ctx) => ctx.db.get(seeded.liveCodeId))).toBeNull();
 
     // Apply mcpRefreshTokens
     const refreshResult = await t.mutation(internal.migrations.hardenSecrets.hardenSecretsBatch, {
@@ -406,6 +501,7 @@ describe('migrations/hardenSecrets:hardenSecretsBatch', () => {
     expect(refreshResult).toMatchObject({ scanned: 1, patched: 1, isDone: true });
     const migratedRefresh = await t.run((ctx) => ctx.db.get(seeded.refreshId));
     expect(migratedRefresh?.tokenId).toBeUndefined();
+    expect(migratedRefresh?.encryptionVersion).toBe(FIELD_ENCRYPTION_VERSION);
     expect(isEncryptedField(migratedRefresh!.auth0RefreshToken)).toBe(true);
 
     // Apply costAlertChannels
@@ -416,19 +512,28 @@ describe('migrations/hardenSecrets:hardenSecretsBatch', () => {
     expect(channelsResult).toMatchObject({ scanned: 2, patched: 1, skipped: 1, isDone: true });
     const migratedChannel = await t.run((ctx) => ctx.db.get(seeded.webhookChannelId));
     if (migratedChannel?.config.type !== 'webhook') throw new Error('Expected webhook');
+    expect(migratedChannel.encryptionVersion).toBe(FIELD_ENCRYPTION_VERSION);
     expect(isEncryptedField(migratedChannel.config.secret!)).toBe(true);
     expect(isEncryptedField(migratedChannel.config.headers![0]!.value)).toBe(true);
     await expect(
-      decryptField(migratedChannel.config.secret!, {
-        purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
-        binding: String(orgId),
-      }),
+      decryptField(
+        migratedChannel.config.secret!,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+          binding: String(orgId),
+        },
+        migratedChannel.encryptionVersion,
+      ),
     ).resolves.toBe('legacy-webhook-secret');
     await expect(
-      decryptField(migratedChannel.config.headers![0]!.value, {
-        purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
-        binding: `${orgId}:x-legacy-secret`,
-      }),
+      decryptField(
+        migratedChannel.config.headers![0]!.value,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+          binding: `${orgId}:x-legacy-secret`,
+        },
+        migratedChannel.encryptionVersion,
+      ),
     ).resolves.toBe('legacy-header-secret');
 
     // Apply organizationStripeCustomers
@@ -454,6 +559,100 @@ describe('migrations/hardenSecrets:hardenSecretsBatch', () => {
       expect(rerun.patched).toBe(0);
       expect(rerun.deleted).toBe(0);
     }
+  });
+
+  it('records conflict instead of guessing orgId for a legacy key when the user joined another org', async () => {
+    const { t, userId, orgId: personalOrgId } = await seedOrgAndOwner();
+    const rawKey = '770e8400-e29b-41d4-a716-446655440000';
+
+    const { legacyKeyId } = await t.run(async (ctx) => {
+      const teamOwnerId = await ctx.db.insert('users', {
+        tokenIdentifier: 'https://auth.example/|auth0|team-owner',
+        email: 'team-owner@example.com',
+        enabled: true,
+      });
+      const teamOrgId = await ctx.db.insert('organizations', {
+        name: 'Team Org',
+        ownerId: teamOwnerId,
+      });
+      // User accepted an invite to Team Org; users.orgId now points to Team Org
+      await ctx.db.patch(userId, { orgId: teamOrgId });
+      await ctx.db.insert('organizationMembers', {
+        orgId: teamOrgId,
+        userId,
+        role: 'member',
+        status: 'active',
+        joinedAt: 2,
+      });
+
+      const legacyKeyId = await ctx.db.insert('apiKeys', {
+        key: rawKey,
+        expiresAt: Date.now() + 86_400_000,
+        userId,
+        name: 'Pre-Invite Personal Key',
+      });
+      return { legacyKeyId };
+    });
+
+    const result = await t.mutation(internal.migrations.hardenSecrets.hardenSecretsBatch, {
+      table: 'apiKeys',
+      dryRun: false,
+    });
+    expect(result).toMatchObject({ scanned: 1, patched: 0, conflicts: 1, isDone: true });
+
+    const untouched = await t.run((ctx) => ctx.db.get(legacyKeyId));
+    expect(untouched?.orgId).toBeUndefined();
+    expect(untouched?.key).toBe(rawKey);
+    expect(personalOrgId).toBeTruthy();
+  });
+
+  it('encrypts legacy webhook values that literally resemble enc:v1: ciphertext during backfill', async () => {
+    const { t, userId, orgId } = await seedOrgAndOwner();
+    const lookalikeSecret = 'enc:v1:AAAA.BBBB';
+    const lookalikeHeader = 'enc:v1:not-base64-at-all';
+
+    const channelId = await t.run((ctx) =>
+      ctx.db.insert('costAlertChannels', {
+        orgId,
+        name: 'Lookalike Legacy Webhook',
+        enabled: true,
+        config: {
+          type: 'webhook',
+          url: 'https://hooks.example.com/lookalike',
+          secret: lookalikeSecret,
+          headers: [{ key: 'X-Lookalike', value: lookalikeHeader }],
+        },
+        createdByUserId: userId,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
+
+    const result = await t.mutation(internal.migrations.hardenSecrets.hardenSecretsBatch, {
+      table: 'costAlertChannels',
+      dryRun: false,
+    });
+    expect(result).toMatchObject({ scanned: 1, patched: 1, skipped: 0, conflicts: 0 });
+
+    const migrated = await t.run((ctx) => ctx.db.get(channelId));
+    if (migrated?.config.type !== 'webhook') throw new Error('Expected webhook');
+    expect(migrated.encryptionVersion).toBe(FIELD_ENCRYPTION_VERSION);
+    expect(migrated.config.secret).not.toBe(lookalikeSecret);
+    expect(migrated.config.headers![0]!.value).not.toBe(lookalikeHeader);
+    await expect(
+      decryptField(
+        migrated.config.secret!,
+        { purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret, binding: String(orgId) },
+        migrated.encryptionVersion,
+      ),
+    ).resolves.toBe(lookalikeSecret);
+    await expect(
+      decryptField(
+        migrated.config.headers![0]!.value,
+        { purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader, binding: `${orgId}:x-lookalike` },
+        migrated.encryptionVersion,
+      ),
+    ).resolves.toBe(lookalikeHeader);
   });
 
   it('fails closed on encrypted backfill tables when CONVEX_FIELD_ENCRYPTION_KEY is missing', async () => {

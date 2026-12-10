@@ -642,21 +642,30 @@ export async function decryptWebhookConfig(
     secret?: string;
     headers?: { key: string; value: string }[];
   },
+  encryptionVersion?: number,
 ) {
   const secret = config.secret
-    ? await decryptField(config.secret, {
-        purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
-        binding: String(orgId),
-      })
+    ? await decryptField(
+        config.secret,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+          binding: String(orgId),
+        },
+        encryptionVersion,
+      )
     : undefined;
   const headers = config.headers
     ? await Promise.all(
         config.headers.map(async (header) => ({
           key: header.key,
-          value: await decryptField(header.value, {
-            purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
-            binding: `${orgId}:${header.key.toLowerCase()}`,
-          }),
+          value: await decryptField(
+            header.value,
+            {
+              purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+              binding: `${orgId}:${header.key.toLowerCase()}`,
+            },
+            encryptionVersion,
+          ),
         })),
       )
     : undefined;
@@ -680,6 +689,7 @@ async function deliverEvent(args: {
   channel: {
     _id: Id<'costAlertChannels'>;
     name: string;
+    encryptionVersion?: number;
     config:
       | { type: 'email'; recipients: string[] }
       | {
@@ -750,7 +760,11 @@ async function deliverEvent(args: {
         `${APP_URL}/app/alerts`,
       );
     } else {
-      const decryptedConfig = await decryptWebhookConfig(orgId, channel.config);
+      const decryptedConfig = await decryptWebhookConfig(
+        orgId,
+        channel.config,
+        channel.encryptionVersion,
+      );
       await sendCostAlertWebhookNotification(decryptedConfig, payload, idempotencyKey);
     }
 

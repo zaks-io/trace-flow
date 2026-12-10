@@ -38,3 +38,22 @@ export function getPrimaryApiKey<T extends ApiKeyLike>(apiKeys: readonly T[]): T
   );
   return sortedKeys.find((apiKey) => apiKey.name === DEFAULT_API_KEY_NAME) ?? sortedKeys[0] ?? null;
 }
+
+/**
+ * Only auto-mint a default API key on the Usage route when the GettingStarted view
+ * is confirmed to stay visible; otherwise the one-time secret would be minted and
+ * discarded unseen while UsageAnalytics renders.
+ */
+export function shouldAutoCreateDefaultApiKeyOnUsage(state: {
+  hasUser: boolean;
+  onboardingCompleted: boolean;
+  firstTraceResolved: boolean;
+  tinybirdHasTraces: boolean;
+}): boolean {
+  return (
+    state.hasUser &&
+    !state.onboardingCompleted &&
+    state.firstTraceResolved &&
+    !state.tinybirdHasTraces
+  );
+}

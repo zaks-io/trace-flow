@@ -2,11 +2,14 @@ import { internalMutation } from '../_generated/server';
 import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
 import { analyticsKeyId, sha256Hex } from '@trace-flow/utils';
+import { isLiveOrganization } from '../auth/userHelpers';
 import { deriveApiKeyPrefix } from '../lib/apiKeyHelpers';
 import {
   assertFieldEncryptionKey,
-  encryptFieldIfPlaintext,
+  encryptField,
+  ensureEncryptedField,
   FIELD_ENCRYPTION_PURPOSES,
+  FIELD_ENCRYPTION_VERSION,
 } from '../lib/fieldEncryption';
 
 const DEFAULT_BATCH_SIZE = 100;
@@ -82,6 +85,7 @@ export const hardenSecretsBatch = internalMutation({
         let effectiveAnalyticsKeyId = doc.analyticsKeyId;
         let effectiveKeyPrefix = doc.keyPrefix;
         let effectiveOrgId = doc.orgId;
+        let effectiveUserId = doc.userId;
 
         if (!effectiveAnalyticsKeyId && doc.key) {
           effectiveAnalyticsKeyId = await analyticsKeyId(doc.key);
@@ -92,20 +96,48 @@ export const hardenSecretsBatch = internalMutation({
           patch.keyPrefix = effectiveKeyPrefix;
         }
         if (!effectiveOrgId && doc.userId) {
-          const user = await ctx.db.get(doc.userId);
-          if (user?.orgId) {
-            effectiveOrgId = user.orgId;
-            patch.orgId = user.orgId;
+          const [user, ownedOrgs, memberships] = await Promise.all([
+            ctx.db.get(doc.userId),
+            ctx.db
+              .query('organizations')
+              .withIndex('by_owner_id', (q) => q.eq('ownerId', doc.userId!))
+              .collect(),
+            ctx.db
+              .query('organizationMembers')
+              .withIndex('by_user_id', (q) => q.eq('userId', doc.userId!))
+              .collect(),
+          ]);
+
+          const candidateOrgIds = new Set<Id<'organizations'>>();
+          if (user?.orgId) candidateOrgIds.add(user.orgId);
+          for (const ownedOrg of ownedOrgs) candidateOrgIds.add(ownedOrg._id);
+          for (const membership of memberships) candidateOrgIds.add(membership.orgId);
+
+          // Only infer `orgId` when the user has a single unambiguous live organization
+          // that they own. Users who joined another org (e.g. via invite) have a
+          // current `user.orgId` that may not match the org that created this legacy key.
+          if (candidateOrgIds.size === 1 && user?.orgId && candidateOrgIds.has(user.orgId)) {
+            const soleOrg = await ctx.db.get(user.orgId);
+            if (isLiveOrganization(soleOrg) && soleOrg.ownerId === doc.userId) {
+              effectiveOrgId = user.orgId;
+              patch.orgId = user.orgId;
+            }
           }
         }
-        if (!doc.userId && effectiveOrgId) {
+        if (!effectiveUserId && effectiveOrgId) {
           const org = await ctx.db.get(effectiveOrgId);
           if (org?.ownerId) {
+            effectiveUserId = org.ownerId;
             patch.userId = org.ownerId;
           }
         }
 
-        if (!effectiveAnalyticsKeyId || !effectiveKeyPrefix) {
+        if (
+          !effectiveAnalyticsKeyId ||
+          !effectiveKeyPrefix ||
+          !effectiveOrgId ||
+          !effectiveUserId
+        ) {
           conflicts++;
           continue;
         }
@@ -156,10 +188,19 @@ export const hardenSecretsBatch = internalMutation({
           continue;
         }
 
+        if (
+          doc.encryptionVersion !== undefined &&
+          doc.encryptionVersion !== FIELD_ENCRYPTION_VERSION
+        ) {
+          conflicts++;
+          continue;
+        }
+
         const patch: {
           codeHash?: string;
           code?: undefined;
           auth0RefreshToken?: string;
+          encryptionVersion?: number;
         } = {};
 
         let effectiveCodeHash = doc.codeHash;
@@ -175,12 +216,19 @@ export const hardenSecretsBatch = internalMutation({
           patch.code = undefined;
         }
 
-        const tokenResult = await encryptFieldIfPlaintext(doc.auth0RefreshToken, {
-          purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
-          binding: String(doc.userId),
-        });
+        const tokenResult = await ensureEncryptedField(
+          doc.auth0RefreshToken,
+          {
+            purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
+            binding: String(doc.userId),
+          },
+          doc.encryptionVersion,
+        );
         if (tokenResult.changed) {
           patch.auth0RefreshToken = tokenResult.value;
+        }
+        if (doc.encryptionVersion !== FIELD_ENCRYPTION_VERSION) {
+          patch.encryptionVersion = FIELD_ENCRYPTION_VERSION;
         }
 
         if (Object.keys(patch).length > 0) {
@@ -215,21 +263,37 @@ export const hardenSecretsBatch = internalMutation({
       scanned = page.page.length;
 
       for (const doc of page.page) {
+        if (
+          doc.encryptionVersion !== undefined &&
+          doc.encryptionVersion !== FIELD_ENCRYPTION_VERSION
+        ) {
+          conflicts++;
+          continue;
+        }
+
         const patch: {
           tokenId?: undefined;
           auth0RefreshToken?: string;
+          encryptionVersion?: number;
         } = {};
 
         if (doc.tokenId !== undefined) {
           patch.tokenId = undefined;
         }
 
-        const tokenResult = await encryptFieldIfPlaintext(doc.auth0RefreshToken, {
-          purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
-          binding: String(doc.userId),
-        });
+        const tokenResult = await ensureEncryptedField(
+          doc.auth0RefreshToken,
+          {
+            purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
+            binding: String(doc.userId),
+          },
+          doc.encryptionVersion,
+        );
         if (tokenResult.changed) {
           patch.auth0RefreshToken = tokenResult.value;
+        }
+        if (doc.encryptionVersion !== FIELD_ENCRYPTION_VERSION) {
+          patch.encryptionVersion = FIELD_ENCRYPTION_VERSION;
         }
 
         if (Object.keys(patch).length > 0) {
@@ -268,51 +332,51 @@ export const hardenSecretsBatch = internalMutation({
           skipped++;
           continue;
         }
-
-        let changed = false;
-        let nextSecret = doc.config.secret;
-        if (nextSecret) {
-          const secretResult = await encryptFieldIfPlaintext(nextSecret, {
-            purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
-            binding: String(doc.orgId),
-          });
-          if (secretResult.changed) {
-            nextSecret = secretResult.value;
-            changed = true;
-          }
+        if (doc.encryptionVersion === FIELD_ENCRYPTION_VERSION) {
+          skipped++;
+          continue;
         }
+        if (doc.encryptionVersion !== undefined) {
+          conflicts++;
+          continue;
+        }
+
+        // Legacy row (`encryptionVersion === undefined`): encrypt every non-empty
+        // secret unconditionally so values resembling `enc:v1:...` are still encrypted.
+        const nextSecret = doc.config.secret
+          ? await encryptField(doc.config.secret, {
+              purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+              binding: String(doc.orgId),
+            })
+          : doc.config.secret;
 
         let nextHeaders = doc.config.headers;
         if (nextHeaders && nextHeaders.length > 0) {
           const encryptedHeaders: { key: string; value: string }[] = [];
           for (const header of nextHeaders) {
-            const headerResult = await encryptFieldIfPlaintext(header.value, {
-              purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
-              binding: `${doc.orgId}:${header.key.toLowerCase()}`,
+            encryptedHeaders.push({
+              key: header.key,
+              value: await encryptField(header.value, {
+                purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+                binding: `${doc.orgId}:${header.key.toLowerCase()}`,
+              }),
             });
-            if (headerResult.changed) {
-              changed = true;
-            }
-            encryptedHeaders.push({ key: header.key, value: headerResult.value });
           }
           nextHeaders = encryptedHeaders;
         }
 
-        if (changed) {
-          wouldPatch++;
-          if (!dryRun) {
-            await ctx.db.patch(doc._id, {
-              config: {
-                type: 'webhook',
-                url: doc.config.url,
-                ...(nextSecret !== undefined ? { secret: nextSecret } : {}),
-                ...(nextHeaders !== undefined ? { headers: nextHeaders } : {}),
-              },
-            });
-            patched++;
-          }
-        } else {
-          skipped++;
+        wouldPatch++;
+        if (!dryRun) {
+          await ctx.db.patch(doc._id, {
+            config: {
+              type: 'webhook',
+              url: doc.config.url,
+              ...(nextSecret !== undefined ? { secret: nextSecret } : {}),
+              ...(nextHeaders !== undefined ? { headers: nextHeaders } : {}),
+            },
+            encryptionVersion: FIELD_ENCRYPTION_VERSION,
+          });
+          patched++;
         }
       }
 

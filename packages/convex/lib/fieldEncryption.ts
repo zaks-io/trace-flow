@@ -5,6 +5,7 @@ const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const GCM_TAG_BYTES = 16;
 
+export const FIELD_ENCRYPTION_VERSION = 1;
 export const ENCRYPTED_FIELD_PREFIX = 'enc:v1:';
 const ENCRYPTED_FIELD_PATTERN = /^enc:v1:[A-Za-z0-9+/]+=*\.[A-Za-z0-9+/]+=*$/;
 
@@ -133,15 +134,23 @@ export async function encryptField(
 }
 
 /**
- * Upgrades an already-persisted value if it is non-empty and not yet encrypted.
- * Only for existing database rows (backfills and preserving values on edit/rotation).
+ * Upgrades an already-persisted value when its document is not yet marked with
+ * `FIELD_ENCRYPTION_VERSION`. Explicit version tracking avoids regex-sniffing
+ * legacy plaintext values that happen to start with `enc:v1:`.
  */
-export async function encryptFieldIfPlaintext(
+export async function ensureEncryptedField(
   stored: string,
   context: FieldEncryptionContext,
+  encryptionVersion?: number,
 ): Promise<{ value: string; changed: boolean }> {
-  if (stored === '' || isEncryptedField(stored)) {
+  if (encryptionVersion === FIELD_ENCRYPTION_VERSION) {
     return { value: stored, changed: false };
+  }
+  if (encryptionVersion !== undefined) {
+    throw new Error(`Unsupported field encryption version: ${encryptionVersion}`);
+  }
+  if (stored === '') {
+    return { value: '', changed: false };
   }
   return {
     value: await encryptField(stored, context),
@@ -150,16 +159,18 @@ export async function encryptFieldIfPlaintext(
 }
 
 /**
- * Decrypts an `enc:v1:` field. Plaintext values written before backfill pass through
- * unchanged during the expand phase; encrypted values fail closed on missing/wrong key
- * or tampered ciphertext/AAD.
+ * Decrypts a ciphertext that is known to be encrypted with `FIELD_ENCRYPTION_VERSION`.
+ * Always fails closed on malformed payload, missing/wrong key, or tampered ciphertext/AAD.
  */
-export async function decryptField(
+export async function decryptEncryptedField(
   stored: string,
   context: FieldEncryptionContext,
 ): Promise<string> {
-  if (stored === '' || !stored.startsWith(ENCRYPTED_FIELD_PREFIX)) {
-    return stored;
+  if (stored === '') {
+    return '';
+  }
+  if (!stored.startsWith(ENCRYPTED_FIELD_PREFIX)) {
+    throw new Error('Encrypted field is missing expected version prefix');
   }
 
   const payload = stored.slice(ENCRYPTED_FIELD_PREFIX.length);
@@ -193,4 +204,23 @@ export async function decryptField(
     throw new Error('Failed to decrypt encrypted field');
   }
   return new TextDecoder().decode(plaintext);
+}
+
+/**
+ * Decrypts a persisted secret field using its explicit `encryptionVersion` marker.
+ * Legacy pre-backfill rows (`encryptionVersion === undefined`) pass through verbatim
+ * even if their plaintext happens to resemble `enc:v1:...`; versioned rows fail closed.
+ */
+export async function decryptField(
+  stored: string,
+  context: FieldEncryptionContext,
+  encryptionVersion?: number,
+): Promise<string> {
+  if (stored === '' || encryptionVersion === undefined) {
+    return stored;
+  }
+  if (encryptionVersion !== FIELD_ENCRYPTION_VERSION) {
+    throw new Error(`Unsupported field encryption version: ${encryptionVersion}`);
+  }
+  return decryptEncryptedField(stored, context);
 }
