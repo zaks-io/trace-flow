@@ -13,7 +13,7 @@ SCHEMA >
     `Duration` Int64 `json:$.Duration`,
     `StatusCode` LowCardinality(String) `json:$.StatusCode`,
     `StatusMessage` String `json:$.StatusMessage`,
-    `ApiKey` LowCardinality(String) `json:$.ApiKey`,
+    `ApiKey` LowCardinality(String) `json:$.ApiKey` CODEC(ZSTD(1)),
     `Events.Timestamp` Array(Int64) DEFAULT [] `json:$.Events.Timestamp[:]`,
     `Events.Name` Array(String) DEFAULT [] `json:$.Events.Name[:]`,
     `Events.Attributes` Array(String) DEFAULT [] `json:$.Events.Attributes[:]`,
@@ -23,6 +23,20 @@ SCHEMA >
     `Links.Attributes` Array(String) DEFAULT [] `json:$.Links.Attributes[:]`,
     `TierAtIngestion` LowCardinality(String) DEFAULT 'hobby' `json:$.TierAtIngestion`,
     `RetentionExpiresAt` Int64 DEFAULT 0 `json:$.RetentionExpiresAt`
+
+# The ApiKey codec change makes Tinybird rewrite existing rows with this query.
+FORWARD_QUERY >
+    SELECT * REPLACE (
+        CAST(
+            if(
+                ApiKey = '' OR match(ApiKey, '^sha256:[0-9a-f]{64}$'),
+                ApiKey,
+                concat('sha256:', lower(hex(SHA256(ApiKey))))
+            ),
+            'LowCardinality(String)'
+        ) AS ApiKey,
+        if(RetentionExpiresAt = 0, ReceivedAt + 2592000000000000, RetentionExpiresAt) AS RetentionExpiresAt
+    )
 
 ENGINE "MergeTree"
 ENGINE_SORTING_KEY "ApiKey, ReceivedAt, TraceId, SpanId"
