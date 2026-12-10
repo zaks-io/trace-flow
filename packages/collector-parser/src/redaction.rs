@@ -135,8 +135,198 @@ fn is_env_assignment_word(word: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// Unwraps leading env assignments and standard POSIX/Unix command-launching wrappers
+/// (`command`, `exec`, `env`, `nohup`, `time`, `nice`, `timeout`, `sudo`, `busybox`) to find the
+/// index of the wrapped executable, or `None` if a wrapper has an incomplete/non-executing flag.
+fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
+    let mut idx = 0;
+    loop {
+        while idx < words.len() && is_env_assignment_word(&words[idx]) {
+            idx += 1;
+        }
+        let cmd = words.get(idx)?;
+        match command_basename(cmd) {
+            "env" => {
+                idx += 1;
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if w == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(
+                        w,
+                        "-u" | "-C" | "-S" | "--unset" | "--chdir" | "--split-string"
+                    ) {
+                        if idx + 1 >= words.len() {
+                            return None;
+                        }
+                        idx += 2;
+                    } else if w.starts_with('-') || is_env_assignment_word(w) {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "command" => {
+                idx += 1;
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if w == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if w == "-p" {
+                        idx += 1;
+                    } else if w.starts_with('-') {
+                        // `-v` / `-V` query command paths instead of executing a shell.
+                        return None;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "exec" => {
+                idx += 1;
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if w == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if w == "-a" {
+                        if idx + 1 >= words.len() {
+                            return None;
+                        }
+                        idx += 2;
+                    } else if matches!(w, "-c" | "-l" | "-cl" | "-lc") {
+                        idx += 1;
+                    } else if w.starts_with('-') {
+                        return None;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "nohup" => {
+                idx += 1;
+                if words.get(idx).map(String::as_str) == Some("--") {
+                    idx += 1;
+                }
+            }
+            "busybox" => {
+                idx += 1;
+            }
+            "time" => {
+                idx += 1;
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if w == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if w == "-p" {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "nice" => {
+                idx += 1;
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if w == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(w, "-n" | "--adjustment") {
+                        if idx + 1 >= words.len() {
+                            return None;
+                        }
+                        idx += 2;
+                    } else if w.starts_with('-') {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            "timeout" => {
+                idx += 1;
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if w == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(w, "-k" | "-s" | "--kill-after" | "--signal") {
+                        if idx + 1 >= words.len() {
+                            return None;
+                        }
+                        idx += 2;
+                    } else if w.starts_with('-') {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+                // `timeout` requires one duration operand before the wrapped command.
+                if idx >= words.len() {
+                    return None;
+                }
+                idx += 1;
+            }
+            "sudo" => {
+                idx += 1;
+                while idx < words.len() {
+                    let w = words[idx].as_str();
+                    if w == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(
+                        w,
+                        "-u" | "-g"
+                            | "-C"
+                            | "-D"
+                            | "-h"
+                            | "-p"
+                            | "-r"
+                            | "-R"
+                            | "-t"
+                            | "-T"
+                            | "-U"
+                            | "--user"
+                            | "--group"
+                            | "--chdir"
+                            | "--host"
+                            | "--prompt"
+                            | "--role"
+                            | "--chroot"
+                            | "--type"
+                            | "--command-timeout"
+                            | "--other-user"
+                    ) {
+                        if idx + 1 >= words.len() {
+                            return None;
+                        }
+                        idx += 2;
+                    } else if w.starts_with('-') || is_env_assignment_word(w) {
+                        idx += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            _ => return Some(idx),
+        }
+    }
+}
+
 /// Returns true when `prefix` ends with a POSIX shell `-c` invocation whose next argument is the
-/// script string (e.g. `sh -c `, `bash -o pipefail -c `, `bash -oc pipefail `,
+/// script string (e.g. `sh -c `, `command sh -c `, `bash -o pipefail -c `, `bash -oc pipefail `,
 /// `bash --rcfile "project settings/bashrc" -c `).
 fn is_shell_c_prefix(prefix: &str) -> bool {
     if !prefix.ends_with([' ', '\t']) {
@@ -205,33 +395,9 @@ fn is_shell_c_prefix(prefix: &str) -> bool {
         return false;
     }
 
-    let mut idx = 0;
-    while idx < words.len() && is_env_assignment_word(&words[idx]) {
-        idx += 1;
-    }
-    if idx < words.len() && command_basename(&words[idx]) == "env" {
-        idx += 1;
-        while idx < words.len() {
-            let w = words[idx].as_str();
-            if w == "--" {
-                idx += 1;
-                break;
-            }
-            if matches!(
-                w,
-                "-u" | "-C" | "-S" | "--unset" | "--chdir" | "--split-string"
-            ) {
-                if idx + 1 >= words.len() {
-                    return false;
-                }
-                idx += 2;
-            } else if w.starts_with('-') || is_env_assignment_word(w) {
-                idx += 1;
-            } else {
-                break;
-            }
-        }
-    }
+    let Some(idx) = unwrap_command_wrappers(&words) else {
+        return false;
+    };
 
     let Some(cmd) = words.get(idx) else {
         return false;
@@ -469,6 +635,8 @@ mod tests {
             r#"echo "PGPASSWORD = fixture_phrase" >> .env"#,
             r#"echo "PGPASSWORD= fixture_phrase" >> .env"#,
             "env 'PGPASSWORD= fixture_phrase' psql -c 'select 1'",
+            "echo sh -c 'PGPASSWORD= fixture_phrase' >> .env",
+            "command -v sh -c 'PGPASSWORD= fixture_phrase'",
             r#"export "PGPASSWORD= fixture_phrase""#,
             r#"sh -c 'env "PGPASSWORD= fixture_phrase" psql'"#,
             r#"PGPASSWORD = "fixture phrase""#,
@@ -501,6 +669,11 @@ mod tests {
             r#"PGPASSWORD= psql -c "select 1""#,
             "sh -c 'PGPASSWORD= psql'",
             r#"sh -c "PGPASSWORD= psql""#,
+            "command sh -c 'PGPASSWORD= psql'",
+            "command -p bash -o pipefail -c 'PGPASSWORD= psql'",
+            "exec sh -c 'PGPASSWORD= psql'",
+            "sudo -u postgres bash -c 'PGPASSWORD= psql'",
+            "timeout 30 bash -c 'PGPASSWORD= psql'",
             "bash -lc 'PGPASSWORD= psql -c \"select 1\"'",
             "bash -o pipefail -c 'PGPASSWORD= psql'",
             "bash -co pipefail 'PGPASSWORD= psql'",

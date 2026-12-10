@@ -115,6 +115,32 @@ const QUOTED_LEADING_SPACE_ASSIGN = new RegExp(
 
 const POSIX_SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'mksh']);
 const ENV_VALUE_FLAGS = new Set(['-u', '-C', '-S', '--unset', '--chdir', '--split-string']);
+const EXEC_BOOL_FLAGS = new Set(['-c', '-l', '-cl', '-lc']);
+const NICE_VALUE_FLAGS = new Set(['-n', '--adjustment']);
+const TIMEOUT_VALUE_FLAGS = new Set(['-k', '-s', '--kill-after', '--signal']);
+const SUDO_VALUE_FLAGS = new Set([
+  '-u',
+  '-g',
+  '-C',
+  '-D',
+  '-h',
+  '-p',
+  '-r',
+  '-R',
+  '-t',
+  '-T',
+  '-U',
+  '--user',
+  '--group',
+  '--chdir',
+  '--host',
+  '--prompt',
+  '--role',
+  '--chroot',
+  '--type',
+  '--command-timeout',
+  '--other-user',
+]);
 const ENV_ASSIGNMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SHORT_SHELL_FLAGS = /^[A-Za-z0-9]+$/;
 
@@ -128,8 +154,169 @@ function isEnvAssignmentWord(word: string): boolean {
   return eq > 0 && ENV_ASSIGNMENT_NAME.test(word.slice(0, eq));
 }
 
+// Unwraps leading env assignments and standard POSIX/Unix command-launching wrappers (`command`,
+// `exec`, `env`, `nohup`, `time`, `nice`, `timeout`, `sudo`, `busybox`) to find the index of the
+// wrapped executable, or `null` if a wrapper has an incomplete/non-executing flag.
+function unwrapCommandWrappers(words: readonly string[]): number | null {
+  let idx = 0;
+  for (;;) {
+    while (idx < words.length && isEnvAssignmentWord(words[idx]!)) idx += 1;
+    const cmd = words[idx];
+    if (!cmd) return null;
+
+    switch (commandBasename(cmd)) {
+      case 'env': {
+        idx += 1;
+        while (idx < words.length) {
+          const w = words[idx]!;
+          if (w === '--') {
+            idx += 1;
+            break;
+          }
+          if (ENV_VALUE_FLAGS.has(w)) {
+            if (idx + 1 >= words.length) return null;
+            idx += 2;
+          } else if (w.startsWith('-') || isEnvAssignmentWord(w)) {
+            idx += 1;
+          } else {
+            break;
+          }
+        }
+        break;
+      }
+      case 'command': {
+        idx += 1;
+        while (idx < words.length) {
+          const w = words[idx]!;
+          if (w === '--') {
+            idx += 1;
+            break;
+          }
+          if (w === '-p') {
+            idx += 1;
+          } else if (w.startsWith('-')) {
+            // `-v` / `-V` query command paths instead of executing a shell.
+            return null;
+          } else {
+            break;
+          }
+        }
+        break;
+      }
+      case 'exec': {
+        idx += 1;
+        while (idx < words.length) {
+          const w = words[idx]!;
+          if (w === '--') {
+            idx += 1;
+            break;
+          }
+          if (w === '-a') {
+            if (idx + 1 >= words.length) return null;
+            idx += 2;
+          } else if (EXEC_BOOL_FLAGS.has(w)) {
+            idx += 1;
+          } else if (w.startsWith('-')) {
+            return null;
+          } else {
+            break;
+          }
+        }
+        break;
+      }
+      case 'nohup': {
+        idx += 1;
+        if (words[idx] === '--') idx += 1;
+        break;
+      }
+      case 'busybox': {
+        idx += 1;
+        break;
+      }
+      case 'time': {
+        idx += 1;
+        while (idx < words.length) {
+          const w = words[idx]!;
+          if (w === '--') {
+            idx += 1;
+            break;
+          }
+          if (w === '-p') {
+            idx += 1;
+          } else {
+            break;
+          }
+        }
+        break;
+      }
+      case 'nice': {
+        idx += 1;
+        while (idx < words.length) {
+          const w = words[idx]!;
+          if (w === '--') {
+            idx += 1;
+            break;
+          }
+          if (NICE_VALUE_FLAGS.has(w)) {
+            if (idx + 1 >= words.length) return null;
+            idx += 2;
+          } else if (w.startsWith('-')) {
+            idx += 1;
+          } else {
+            break;
+          }
+        }
+        break;
+      }
+      case 'timeout': {
+        idx += 1;
+        while (idx < words.length) {
+          const w = words[idx]!;
+          if (w === '--') {
+            idx += 1;
+            break;
+          }
+          if (TIMEOUT_VALUE_FLAGS.has(w)) {
+            if (idx + 1 >= words.length) return null;
+            idx += 2;
+          } else if (w.startsWith('-')) {
+            idx += 1;
+          } else {
+            break;
+          }
+        }
+        // `timeout` requires one duration operand before the wrapped command.
+        if (idx >= words.length) return null;
+        idx += 1;
+        break;
+      }
+      case 'sudo': {
+        idx += 1;
+        while (idx < words.length) {
+          const w = words[idx]!;
+          if (w === '--') {
+            idx += 1;
+            break;
+          }
+          if (SUDO_VALUE_FLAGS.has(w)) {
+            if (idx + 1 >= words.length) return null;
+            idx += 2;
+          } else if (w.startsWith('-') || isEnvAssignmentWord(w)) {
+            idx += 1;
+          } else {
+            break;
+          }
+        }
+        break;
+      }
+      default:
+        return idx;
+    }
+  }
+}
+
 // Returns true when `prefix` ends with a POSIX shell `-c` invocation whose next argument is the
-// script string (e.g. `sh -c `, `bash -o pipefail -c `, `bash -oc pipefail `,
+// script string (e.g. `sh -c `, `command sh -c `, `bash -o pipefail -c `, `bash -oc pipefail `,
 // `bash --rcfile "project settings/bashrc" -c `).
 function isShellCPrefix(prefix: string): boolean {
   if (!prefix.endsWith(' ') && !prefix.endsWith('\t')) return false;
@@ -178,26 +365,8 @@ function isShellCPrefix(prefix: string): boolean {
 
   if (quote !== null || escaped || inWord) return false;
 
-  let idx = 0;
-  while (idx < words.length && isEnvAssignmentWord(words[idx]!)) idx += 1;
-  if (idx < words.length && commandBasename(words[idx]!) === 'env') {
-    idx += 1;
-    while (idx < words.length) {
-      const w = words[idx]!;
-      if (w === '--') {
-        idx += 1;
-        break;
-      }
-      if (ENV_VALUE_FLAGS.has(w)) {
-        if (idx + 1 >= words.length) return false;
-        idx += 2;
-      } else if (w.startsWith('-') || isEnvAssignmentWord(w)) {
-        idx += 1;
-      } else {
-        break;
-      }
-    }
-  }
+  const idx = unwrapCommandWrappers(words);
+  if (idx === null) return false;
 
   const cmd = words[idx];
   if (!cmd || !POSIX_SHELL_NAMES.has(commandBasename(cmd))) return false;
