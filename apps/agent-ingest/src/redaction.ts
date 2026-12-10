@@ -79,18 +79,13 @@ const DROP_MATCHERS: RegExp[] = [
     String.raw`(?:(?:^|[\s;&|(])${CRED_VAR}[ \t]+=[ \t]*${VAL_ANY}|"${CRED_VAR}[ \t]+=[ \t]*${VAL_IN_DQUOTE}|'${CRED_VAR}[ \t]+=[ \t]*${VAL_IN_SQUOTE})`,
     'gi',
   ),
-  // `cmd.exe` `set` assignments with leading whitespace in the value (`set VAR= value`) or quoted
-  // syntax (`set "VAR= value"`, `set "VAR= 'secret"`, `set "VAR=&secret"`). Preserves empty clears
-  // (`set VAR= && psql`, `set "VAR=" && echo "ok"`).
+  // `cmd.exe` `set` assignments with leading whitespace in the value (`set VAR= value`), or
+  // quoted `set "VAR=..."` values starting with characters excluded from `VAL_IN_DQUOTE`
+  // (`set "VAR='secret"`, `set "VAR=&secret"`). Leading-space quoted `set "VAR= ..."` is handled
+  // by `QUOTED_LEADING_SPACE_ASSIGN`. Preserves empty clears (`set VAR= && psql`,
+  // `set "VAR=" && echo "ok"`).
   new RegExp(
-    String.raw`(?:(?:^|[\s;&|(@])set[ \t]+${CRED_VAR}=[ \t]+(?:"")*(?:"(?:[^"\\]|\\.)+"|[^\s";&|]+)|"@?set[ \t]+${CRED_VAR}=[ \t]+[^\s";&|]+|'@?set[ \t]+${CRED_VAR}=[ \t]+[^\s';&|]+|(?:^|[\s;&|('"@])set[ \t]+"${CRED_VAR}=[ \t]*[^"\s])`,
-    'gi',
-  ),
-  // Quoted dotenv/text writes via `echo` / `printf` where a credential value starts with a leading
-  // space (`echo 'PGPASSWORD= fixture_phrase' >> .env`). Scoped to `echo`/`printf` before command
-  // separators so `sh -c 'PGPASSWORD= psql'` stays preserved.
-  new RegExp(
-    String.raw`(?:^|[\s;&|("'(])(?:echo|printf)\b[^;\n|&]*(?:"${CRED_VAR}=[ \t]+[^"\s]|'${CRED_VAR}=[ \t]+[^'\s])`,
+    String.raw`(?:(?:^|[\s;&|(@])set[ \t]+${CRED_VAR}=[ \t]+(?:"")*(?:"(?:[^"\\]|\\.)+"|[^\s";&|]+)|"@?set[ \t]+${CRED_VAR}=[ \t]+[^\s";&|]+|'@?set[ \t]+${CRED_VAR}=[ \t]+[^\s';&|]+|(?:^|[\s;&|('"@])set[ \t]+"${CRED_VAR}=[;'&|])`,
     'gi',
   ),
   // PowerShell `$env:` / `${env:}` credential assignments (permits whitespace around `=`,
@@ -108,6 +103,20 @@ const DROP_MATCHERS: RegExp[] = [
     'gi',
   ),
 ];
+
+// Quoted credential assignments whose value starts with horizontal whitespace (`"VAR= val"`,
+// `'VAR= val'`), covering `env 'PGPASSWORD= secret'`, `export "PGPASSWORD= secret"`,
+// `echo 'PGPASSWORD= secret' >> .env`, and `set "PGPASSWORD= secret"`. Checked alongside
+// `SHELL_C_PREFIX` so POSIX shell `-c` scripts like `sh -c 'PGPASSWORD= psql'` stay preserved.
+const QUOTED_LEADING_SPACE_ASSIGN = new RegExp(
+  String.raw`(?:"${CRED_VAR}=[ \t]+[^"\s]|'${CRED_VAR}=[ \t]+[^'\s])`,
+  'gi',
+);
+
+// Matches a POSIX shell `-c` invocation immediately preceding the opening quote of a script
+// argument (e.g., `sh -c `, `bash -lc `, `/bin/sh -e -c `, `sh -c -- `).
+const SHELL_C_PREFIX =
+  /(?:^|[\s;&|(])(?:[^\s;&|("']*\/)?(?:sh|bash|zsh|dash|ksh|ash|mksh)(?:[ \t]+--?[a-zA-Z0-9-]+)*[ \t]+-[a-zA-Z]*c[a-zA-Z]*[ \t]+(?:--[ \t]+)?$/i;
 
 interface RedactionResult {
   value: string;
@@ -142,6 +151,12 @@ export function redactField(input: string): RedactionResult {
     const matches = value.match(pattern);
     if (matches) {
       dropped += matches.length;
+      shouldDrop = true;
+    }
+  }
+  for (const match of value.matchAll(QUOTED_LEADING_SPACE_ASSIGN)) {
+    if (!SHELL_C_PREFIX.test(value.slice(0, match.index))) {
+      dropped += 1;
       shouldDrop = true;
     }
   }

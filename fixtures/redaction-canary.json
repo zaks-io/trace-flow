@@ -169,6 +169,13 @@
       "input": "set \"PGPASSWORD= 'fixture_phrase\" && psql",
       "secret": "'fixture_phrase",
       "expect": "drop"
+    },
+    {
+      "name": "env-quoted-leading-space-password",
+      "category": "env_value",
+      "input": "env 'PGPASSWORD= fixture_phrase' psql -c \"select 1\"",
+      "secret": "fixture_phrase",
+      "expect": "drop"
     }
   ]
 }

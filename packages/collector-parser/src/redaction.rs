@@ -40,8 +40,9 @@ static HOME_PATH_PATTERN: LazyLock<Regex> =
 
 // --- Drop matchers (a match withholds the whole field; high-confidence, low-false-positive only) ---
 
+const CRED_VAR_PATTERN: &str = r"(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)";
+
 static DROP_MATCHERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    const CRED_VAR: &str = r"(?:[A-Z0-9_]*(?:PASSWORD|PASSWD|PGPASS|MYSQL_PWD|SECRET|PASSPHRASE|CREDENTIAL|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|AUTH_?KEY|SIGNING_?KEY|MASTER_?KEY|ENCRYPTION_?KEY)[A-Z0-9_]*|(?:[A-Z0-9_]*_)?TOKEN(?:_(?:VALUE|KEY|SECRET))?)";
     const VAL_ANY: &str = r#"(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"';&|]+)"#;
     const VAL_IN_DQUOTE: &str = r#"(?:""|'')*(?:'(?:[^'\\]|\\.)+'|[^\s"';&|]+)"#;
     const VAL_IN_SQUOTE: &str = r#"(?:""|'')*(?:"(?:[^"\\]|\\.)+"|[^\s"';&|]+)"#;
@@ -74,41 +75,57 @@ static DROP_MATCHERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         // do not consume the command, and excludes `{` as a leading delimiter so `${PGPASSWORD=}`
         // defaults are handled separately.
         format!(
-            r#"(?i)(?:(?:^|[\s;&|(]){CRED_VAR}={VAL_ANY}|"{CRED_VAR}={VAL_IN_DQUOTE}|'{CRED_VAR}={VAL_IN_SQUOTE})"#
+            r#"(?i)(?:(?:^|[\s;&|(]){CRED_VAR_PATTERN}={VAL_ANY}|"{CRED_VAR_PATTERN}={VAL_IN_DQUOTE}|'{CRED_VAR_PATTERN}={VAL_IN_SQUOTE})"#
         ),
         // Spaced assignments (`VAR = VALUE`, e.g., dotenv / INI / TOML / Python / SQL). Requires
         // horizontal whitespace before `=` so empty POSIX `PGPASSWORD= psql` never matches.
         format!(
-            r#"(?i)(?:(?:^|[\s;&|(]){CRED_VAR}[ \t]+=[ \t]*{VAL_ANY}|"{CRED_VAR}[ \t]+=[ \t]*{VAL_IN_DQUOTE}|'{CRED_VAR}[ \t]+=[ \t]*{VAL_IN_SQUOTE})"#
+            r#"(?i)(?:(?:^|[\s;&|(]){CRED_VAR_PATTERN}[ \t]+=[ \t]*{VAL_ANY}|"{CRED_VAR_PATTERN}[ \t]+=[ \t]*{VAL_IN_DQUOTE}|'{CRED_VAR_PATTERN}[ \t]+=[ \t]*{VAL_IN_SQUOTE})"#
         ),
-        // `cmd.exe` `set` assignments with leading whitespace in the value (`set VAR= value`) or
-        // quoted syntax (`set "VAR= value"`, `set "VAR= 'secret"`, `set "VAR=&secret"`). Preserves
-        // empty clears (`set VAR= && psql`, `set "VAR=" && echo "ok"`).
+        // `cmd.exe` `set` assignments with leading whitespace in the value (`set VAR= value`),
+        // or quoted `set "VAR=..."` values starting with characters excluded from `VAL_IN_DQUOTE`
+        // (`set "VAR='secret"`, `set "VAR=&secret"`). Leading-space quoted `set "VAR= ..."` is
+        // handled by `QUOTED_LEADING_SPACE_ASSIGN`. Preserves empty clears (`set VAR= && psql`,
+        // `set "VAR=" && echo "ok"`).
         format!(
-            r#"(?i)(?:(?:^|[\s;&|(@])set[ \t]+{CRED_VAR}=[ \t]+(?:"")*(?:"(?:[^"\\]|\\.)+"|[^\s";&|]+)|"@?set[ \t]+{CRED_VAR}=[ \t]+[^\s";&|]+|'@?set[ \t]+{CRED_VAR}=[ \t]+[^\s';&|]+|(?:^|[\s;&|('"@])set[ \t]+"{CRED_VAR}=[ \t]*[^"\s])"#
-        ),
-        // Quoted dotenv/text writes via `echo` / `printf` where a credential value starts with a
-        // leading space (`echo 'PGPASSWORD= fixture_phrase' >> .env`). Scoped to `echo`/`printf`
-        // before command separators so `sh -c 'PGPASSWORD= psql'` stays preserved.
-        format!(
-            r#"(?i)(?:^|[\s;&|("'(])(?:echo|printf)\b[^;\n|&]*(?:"{CRED_VAR}=[ \t]+[^"\s]|'{CRED_VAR}=[ \t]+[^'\s])"#
+            r#"(?i)(?:(?:^|[\s;&|(@])set[ \t]+{CRED_VAR_PATTERN}=[ \t]+(?:"")*(?:"(?:[^"\\]|\\.)+"|[^\s";&|]+)|"@?set[ \t]+{CRED_VAR_PATTERN}=[ \t]+[^\s";&|]+|'@?set[ \t]+{CRED_VAR_PATTERN}=[ \t]+[^\s';&|]+|(?:^|[\s;&|('"@])set[ \t]+"{CRED_VAR_PATTERN}=[;'&|])"#
         ),
         // PowerShell `$env:` / `${env:}` credential assignments (permits whitespace around `=`,
         // handles compact script blocks `&{$env:PGPASSWORD="fixture phrase";psql}`, preserves
         // empty `&{$env:PGPASSWORD=}`).
         format!(
-            r#"(?i)(?:^|[\s;&|("'{{])(?:\$env:|\$\{{env:){CRED_VAR}\}}?\s*=\s*(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|(?:[^\s"';&|}}]|\}}+[^\s"';&|}}])[^\s"';&|]*)"#
+            r#"(?i)(?:^|[\s;&|("'{{])(?:\$env:|\$\{{env:){CRED_VAR_PATTERN}\}}?\s*=\s*(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|(?:[^\s"';&|}}]|\}}+[^\s"';&|}}])[^\s"';&|]*)"#
         ),
         // POSIX parameter-expansion default assignments (`${PGPASSWORD=secret}`,
         // `${PGPASSWORD:=secret}`, and leading-space defaults like `${PGPASSWORD= secret}`),
         // preserving empty/whitespace-only defaults (`: "${PGPASSWORD=}"`, `:=`, `=   `).
         format!(
-            r#"(?i)\$\{{{CRED_VAR}:?=\s*(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"'}}]+)"#
+            r#"(?i)\$\{{{CRED_VAR_PATTERN}:?=\s*(?:""|'')*(?:"(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^\s"'}}]+)"#
         ),
     ]
     .into_iter()
     .map(|src| Regex::new(&src).expect("drop matcher"))
     .collect()
+});
+
+/// Quoted credential assignments whose value starts with horizontal whitespace (`"VAR= val"`,
+/// `'VAR= val'`), covering `env 'PGPASSWORD= secret'`, `export "PGPASSWORD= secret"`,
+/// `echo 'PGPASSWORD= secret' >> .env`, and `set "PGPASSWORD= secret"`. Checked alongside
+/// `SHELL_C_PREFIX` so POSIX shell `-c` scripts like `sh -c 'PGPASSWORD= psql'` stay preserved.
+static QUOTED_LEADING_SPACE_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r#"(?i)(?:"{CRED_VAR_PATTERN}=[ \t]+[^"\s]|'{CRED_VAR_PATTERN}=[ \t]+[^'\s])"#
+    ))
+    .expect("quoted leading-space assignment matcher")
+});
+
+/// Matches a POSIX shell `-c` invocation immediately preceding the opening quote of a script
+/// argument (e.g., `sh -c `, `bash -lc `, `/bin/sh -e -c `, `sh -c -- `).
+static SHELL_C_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)(?:^|[\s;&|(])(?:[^\s;&|("']*/)?(?:sh|bash|zsh|dash|ksh|ash|mksh)(?:[ \t]+--?[a-zA-Z0-9-]+)*[ \t]+-[a-zA-Z]*c[a-zA-Z]*[ \t]+(?:--[ \t]+)?$"#,
+    )
+    .expect("shell -c prefix matcher")
 });
 
 // --- Residual PII masks (run last, only on a field we are keeping) ---
@@ -173,6 +190,12 @@ pub fn redact_field(input: &str) -> Redaction {
         let hits = pattern.find_iter(&value).count();
         if hits > 0 {
             dropped += hits as u32;
+            should_drop = true;
+        }
+    }
+    for m in QUOTED_LEADING_SPACE_ASSIGN.find_iter(&value) {
+        if !SHELL_C_PREFIX.is_match(&value[..m.start()]) {
+            dropped += 1;
             should_drop = true;
         }
     }
@@ -295,6 +318,9 @@ mod tests {
             "echo 'PGPASSWORD= fixture_phrase' >> .env",
             r#"echo "PGPASSWORD = fixture_phrase" >> .env"#,
             r#"echo "PGPASSWORD= fixture_phrase" >> .env"#,
+            "env 'PGPASSWORD= fixture_phrase' psql -c 'select 1'",
+            r#"export "PGPASSWORD= fixture_phrase""#,
+            r#"sh -c 'env "PGPASSWORD= fixture_phrase" psql'"#,
             r#"PGPASSWORD = "fixture phrase""#,
             r#"set PGPASSWORD= fixture_phrase && psql -c "select 1""#,
             r#"set PGPASSWORD= 'fixture_phrase && psql"#,
@@ -325,6 +351,7 @@ mod tests {
             r#"PGPASSWORD= psql -c "select 1""#,
             "sh -c 'PGPASSWORD= psql'",
             r#"sh -c "PGPASSWORD= psql""#,
+            "bash -lc 'PGPASSWORD= psql -c \"select 1\"'",
             "echo ok && sh -c 'PGPASSWORD= psql'",
             r#"PGPASSWORD="" psql -c "select 1""#,
             "set PGPASSWORD= && psql",
