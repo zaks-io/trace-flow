@@ -140,9 +140,11 @@ views 'Scenarios' {
       Any OpenTelemetry exporter sends OTLP/HTTP spans (JSON or protobuf) to the Proxy\'s generic
       POST /v1/traces endpoint. The handler rate-limits and authorizes the API Key before reading
       or decoding the body. Recorded exports persist an R2 envelope before returning 200; empty
-      exports return 200 without writing, and recording-denied exports schedule deletion of any
-      provisional envelope before returning 200. Imported v2 execution exports receive a contract
-      marker once durable and retain the same identity across exact replays.
+      exports return 200 without writing, billing or quota denials schedule deletion of any
+      provisional envelope and return 200 with X-Trace-Flow-Recording: false, and usage-check
+      failures schedule the same cleanup and return retryable 503 with Retry-After: 1. Imported v2
+      execution exports receive a contract marker once durable and retain the same identity across
+      exact replays.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/apps/web/public/docs/opentelemetry.md 'OpenTelemetry guide'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI v2 execution contract'
@@ -165,7 +167,7 @@ views 'Scenarios' {
         navigateTo spanHandoff
       }
       otelExporter <- traceflow.proxy.router '200 with X-Trace-Flow-Recording: true and no rejected spans' {
-        notes 'Valid CLIProxyAPI v2 exports also receive X-Trace-Flow-Contract once persisted so exporters only clear their outbox after durable acknowledgement. Empty exports return 200 without writing, and recording denials (X-Trace-Flow-Recording: false) schedule deletion of any provisional envelope.'
+        notes 'Valid CLIProxyAPI v2 exports also receive X-Trace-Flow-Contract once persisted so exporters only clear their outbox after durable acknowledgement. Empty exports return 200 without writing; billing or quota denials return 200 with X-Trace-Flow-Recording: false and usage-check failures return 503 with Retry-After: 1, both scheduling deletion of any provisional envelope.'
       }
     }
   }
