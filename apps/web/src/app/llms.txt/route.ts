@@ -19,7 +19,7 @@ For your own deployment, see /docs/quick-start#self-hosted-deployments.
 
 Use this file as your starting point. Fetch only the linked documentation you need for the current task.
 For model API integration, read /agents.md first, then fetch /docs/quick-start.md for env vars and the first traced request.
-For local Claude Code, Codex CLI, or Cursor analytics, fetch /docs/collector.md.
+For local Claude Code, Codex CLI, Cursor, Antigravity, or Muse Code analytics, fetch /docs/collector.md.
 
 ## Core Documentation
 

@@ -26,6 +26,7 @@
 //! ties those together into the `SyncUnit` the drive loop POSTs. The headless end-to-end run is the
 //! last 3d leaf.
 
+pub mod antigravity_session;
 pub mod assemble_units;
 mod batches;
 pub mod claude_session;
@@ -41,12 +42,14 @@ mod fact_dedupe;
 pub mod git;
 pub mod git_remote;
 pub mod import;
+pub mod muse_session;
 pub mod orchestrator;
 mod quarantine;
 pub mod session_git;
 pub mod sync_cycle;
 mod transcript_file;
 
+pub use antigravity_session::{antigravity_session_fields, AntigravitySessionFields};
 pub use assemble_units::{
     assemble_snapshot, assemble_sync_unit, assemble_sync_unit_from_bytes,
     assemble_sync_unit_with_lineage, build_session_context, read_transcript, read_transcript_file,
@@ -62,13 +65,14 @@ pub use cursor::{
 };
 pub use cursor_reader::{assemble_cursor_units, cursor_db_state, CursorReadError};
 pub use discovery::{
-    head_hash, select_changed, walk_transcripts, DiscoveredFile, DiscoveryWalk,
-    DISCOVERY_INCOMPLETE,
+    head_hash, select_changed, walk_transcripts, walk_transcripts_for, DiscoveredFile,
+    DiscoveryWalk, DISCOVERY_INCOMPLETE,
 };
 pub use envelope::{build_envelope, BatchMeta};
 pub use git::{resolve_git_metadata, GitMetadata, GitProbeError, GitRemoteCache, GitResolution};
 pub use git_remote::normalize_git_remote;
 pub use import::{HistoryPreset, ImportWindow};
+pub use muse_session::{muse_session_fields, MuseSessionFields};
 pub use orchestrator::{Action, Orchestrator, OrchestratorState, Trigger};
 pub use sync_cycle::{
     run_sync_cycle, run_sync_cycle_tuned, CycleReport, IngestClient, SyncTuning, SyncUnit,

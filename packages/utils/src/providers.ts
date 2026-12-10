@@ -7,6 +7,7 @@ export function extractProviderFromUrl(url: string): string {
     if (hostname.includes('openrouter.ai')) return 'openrouter';
     if (hostname === 'api.typesafe.ai') return 'typesafe';
     if (hostname.includes('groq.com')) return 'groq';
+    if (hostname === 'api.meta.ai') return 'meta';
     if (hostname.includes('generativelanguage.googleapis.com')) return 'google';
     if (hostname.includes('api.mistral.ai')) return 'mistral';
     if (hostname.includes('api.cohere.ai')) return 'cohere';

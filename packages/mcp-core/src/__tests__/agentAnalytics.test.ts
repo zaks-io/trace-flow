@@ -135,7 +135,13 @@ describe('queryAgentAnalytics', () => {
     );
     const payload = JSON.parse(result.content[0]!.text!);
 
-    expect(payload.filters.sources.allowed_values).toEqual(['claude', 'codex', 'cursor']);
+    expect(payload.filters.sources.allowed_values).toEqual([
+      'claude',
+      'codex',
+      'cursor',
+      'antigravity',
+      'muse',
+    ]);
     expect(payload.view_parameters.context_health.attention_threshold_tokens).toEqual({
       default: DEFAULT_ATTENTION_THRESHOLD_TOKENS,
       max: MAX_ATTENTION_THRESHOLD_TOKENS,

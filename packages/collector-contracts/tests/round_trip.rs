@@ -189,3 +189,17 @@ fn identity_contract_vectors_deserialize_and_round_trip_without_field_loss() {
         );
     }
 }
+
+#[test]
+fn agent_source_variants_match_ts_wire_names() {
+    for (variant, wire) in [
+        (AgentSource::Claude, "\"claude\""),
+        (AgentSource::Codex, "\"codex\""),
+        (AgentSource::Cursor, "\"cursor\""),
+        (AgentSource::Antigravity, "\"antigravity\""),
+        (AgentSource::Muse, "\"muse\""),
+    ] {
+        assert_eq!(serde_json::to_string(&variant).unwrap(), wire);
+        assert_eq!(serde_json::from_str::<AgentSource>(wire).unwrap(), variant);
+    }
+}

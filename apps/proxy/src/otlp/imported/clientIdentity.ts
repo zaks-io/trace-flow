@@ -1,5 +1,7 @@
 import { CLI_PROXY, IMPORTED_CLIENT_SOURCES } from '@trace-flow/otel-conventions';
 
+const PARENT_LINEAGE_SOURCES = new Set<string>(['codex', 'antigravity', 'muse']);
+
 export function validateImportedClientIdentity(
   attributes: Record<string, string>,
 ): string | undefined {
@@ -18,7 +20,10 @@ export function validateImportedClientIdentity(
   if (agent !== undefined && (source !== 'claude' || session === undefined || agent === 'main')) {
     return 'attribute_client_agent';
   }
-  if (parent !== undefined && (source !== 'codex' || session === undefined || parent === session)) {
+  if (
+    parent !== undefined &&
+    (!source || !PARENT_LINEAGE_SOURCES.has(source) || session === undefined || parent === session)
+  ) {
     return 'attribute_client_parent';
   }
   if (origin !== undefined && (source !== 'codex' || session === undefined || origin === session)) {

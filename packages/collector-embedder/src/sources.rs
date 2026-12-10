@@ -28,6 +28,8 @@ impl DetectedSource {
             AgentSource::Claude => "Claude projects",
             AgentSource::Codex => "Codex sessions",
             AgentSource::Cursor => "(Cursor state store)",
+            AgentSource::Antigravity => "Antigravity conversations",
+            AgentSource::Muse => "Muse sessions",
         }
     }
 }
@@ -39,13 +41,33 @@ impl DetectedSource {
 pub struct SourceHomes {
     pub claude_config_dirs: Vec<PathBuf>,
     pub codex_homes: Vec<PathBuf>,
+    pub antigravity_homes: Vec<PathBuf>,
+    pub muse_homes: Vec<PathBuf>,
 }
 
 impl SourceHomes {
     pub fn standard(home: &Path) -> Self {
+        let gemini = home.join(".gemini");
+        let mut muse_homes = vec![
+            home.join(".muse").join("share").join("muse"),
+            home.join(".local").join("share").join("muse"),
+        ];
+        if cfg!(target_os = "macos") {
+            muse_homes.push(
+                home.join("Library")
+                    .join("Application Support")
+                    .join("muse"),
+            );
+        }
         Self {
             claude_config_dirs: vec![home.join(".claude")],
             codex_homes: vec![home.join(".codex")],
+            antigravity_homes: vec![
+                gemini.join("antigravity"),
+                gemini.join("antigravity-cli"),
+                gemini.join("antigravity-acp"),
+            ],
+            muse_homes,
         }
     }
 
@@ -61,6 +83,26 @@ impl SourceHomes {
         if let Some(path) = env("CODEX_HOME").filter(|path| !path.is_empty()) {
             homes.codex_homes.push(PathBuf::from(path));
         }
+        if let Some(path) = env("ANTIGRAVITY_APP_DATA_DIR").filter(|path| !path.is_empty()) {
+            homes.antigravity_homes.push(PathBuf::from(path));
+        }
+        if let Some(path) = env("GEMINI_HOME").filter(|path| !path.is_empty()) {
+            let base = PathBuf::from(path);
+            homes.antigravity_homes.push(base.join("antigravity"));
+            homes.antigravity_homes.push(base.join("antigravity-cli"));
+            homes.antigravity_homes.push(base.join("antigravity-acp"));
+        }
+        if let Some(path) = env("MUSE_DATA_DIR").filter(|path| !path.is_empty()) {
+            homes.muse_homes.push(PathBuf::from(path));
+        }
+        if let Some(path) = env("MUSE_HOME").filter(|path| !path.is_empty()) {
+            let base = PathBuf::from(path);
+            homes.muse_homes.push(base.join("share").join("muse"));
+            homes.muse_homes.push(base);
+        }
+        if let Some(path) = env("XDG_DATA_HOME").filter(|path| !path.is_empty()) {
+            homes.muse_homes.push(PathBuf::from(path).join("muse"));
+        }
         homes.normalize();
         homes
     }
@@ -71,6 +113,9 @@ impl SourceHomes {
         self.claude_config_dirs
             .extend(other.claude_config_dirs.iter().cloned());
         self.codex_homes.extend(other.codex_homes.iter().cloned());
+        self.antigravity_homes
+            .extend(other.antigravity_homes.iter().cloned());
+        self.muse_homes.extend(other.muse_homes.iter().cloned());
         self.normalize();
     }
 
@@ -87,12 +132,24 @@ impl SourceHomes {
                 .flat_map(|dir| [dir.join("sessions"), dir.join("archived_sessions")])
                 .collect(),
             AgentSource::Cursor => Vec::new(),
+            AgentSource::Antigravity => self
+                .antigravity_homes
+                .iter()
+                .map(|dir| dir.join("brain"))
+                .collect(),
+            AgentSource::Muse => self
+                .muse_homes
+                .iter()
+                .map(|dir| dir.join("sessions"))
+                .collect(),
         }
     }
 
     fn normalize(&mut self) {
         dedupe_paths(&mut self.claude_config_dirs);
         dedupe_paths(&mut self.codex_homes);
+        dedupe_paths(&mut self.antigravity_homes);
+        dedupe_paths(&mut self.muse_homes);
     }
 }
 
@@ -120,8 +177,14 @@ pub fn cursor_db_path(home: &Path) -> Option<PathBuf> {
     }
 }
 
-pub fn ingestable_sources() -> [AgentSource; 3] {
-    [AgentSource::Claude, AgentSource::Codex, AgentSource::Cursor]
+pub fn ingestable_sources() -> [AgentSource; 5] {
+    [
+        AgentSource::Claude,
+        AgentSource::Codex,
+        AgentSource::Cursor,
+        AgentSource::Antigravity,
+        AgentSource::Muse,
+    ]
 }
 
 pub fn detect_with<F, G>(
@@ -131,19 +194,22 @@ pub fn detect_with<F, G>(
     mut db_exists: G,
 ) -> Vec<DetectedSource>
 where
-    F: FnMut(&Path) -> usize,
+    F: FnMut(AgentSource, &Path) -> usize,
     G: FnMut(&Path) -> bool,
 {
     ingestable_sources()
         .into_iter()
         .map(|source| {
-            let roots = homes.roots(source);
-            let file_count = if roots.is_empty() {
+            let file_count = if source == AgentSource::Cursor {
                 cursor_db_path(home)
                     .map(|db| usize::from(db_exists(&db)))
                     .unwrap_or(0)
             } else {
-                roots.iter().map(|root| count(root)).sum()
+                homes
+                    .roots(source)
+                    .iter()
+                    .map(|root| count(source, root))
+                    .sum()
             };
             DetectedSource {
                 source,
@@ -163,7 +229,11 @@ pub fn detect_configured(homes: &SourceHomes, home: &Path) -> Vec<DetectedSource
     detect_with(
         homes,
         home,
-        |root| collector_sync::walk_transcripts(root).files.len(),
+        |source, root| {
+            collector_sync::walk_transcripts_for(root, source)
+                .files
+                .len()
+        },
         |db| db.exists(),
     )
 }
@@ -177,6 +247,8 @@ mod tests {
         let homes = SourceHomes::resolve_with(Path::new("/home/u"), |name| match name {
             "CLAUDE_CONFIG_DIR" => Some(OsString::from("/agents/claude")),
             "CODEX_HOME" => Some(OsString::from("/agents/codex")),
+            "ANTIGRAVITY_APP_DATA_DIR" => Some(OsString::from("/agents/antigravity")),
+            "MUSE_DATA_DIR" => Some(OsString::from("/agents/muse")),
             _ => None,
         });
         assert_eq!(
@@ -187,12 +259,28 @@ mod tests {
             ]
         );
         assert_eq!(homes.roots(AgentSource::Codex).len(), 4);
+        assert!(homes
+            .roots(AgentSource::Antigravity)
+            .contains(&PathBuf::from("/agents/antigravity/brain")));
+        assert!(homes
+            .roots(AgentSource::Antigravity)
+            .contains(&PathBuf::from("/home/u/.gemini/antigravity-acp/brain")));
+        assert!(homes
+            .roots(AgentSource::Muse)
+            .contains(&PathBuf::from("/agents/muse/sessions")));
+        assert!(homes
+            .roots(AgentSource::Muse)
+            .contains(&PathBuf::from("/home/u/.muse/share/muse/sessions")));
 
         let mut persisted = SourceHomes::resolve_with(Path::new("/home/u"), |_| None);
         persisted.merge(&homes);
         persisted.merge(&homes);
         assert_eq!(persisted.claude_config_dirs.len(), 2);
         assert_eq!(persisted.codex_homes.len(), 2);
+        assert_eq!(persisted.antigravity_homes.len(), 4);
+        assert!(persisted
+            .muse_homes
+            .contains(&PathBuf::from("/agents/muse")));
     }
 
     #[test]
@@ -200,13 +288,25 @@ mod tests {
         let homes = SourceHomes {
             claude_config_dirs: vec![PathBuf::from("/one"), PathBuf::from("/two")],
             codex_homes: Vec::new(),
+            antigravity_homes: vec![PathBuf::from("/agy")],
+            muse_homes: vec![PathBuf::from("/muse")],
         };
-        let detected = detect_with(&homes, Path::new("/home/u"), |_| 2, |_| false);
+        let detected = detect_with(&homes, Path::new("/home/u"), |_, _| 2, |_| false);
         let claude = detected
             .iter()
             .find(|source| source.source == AgentSource::Claude)
             .unwrap();
         assert_eq!(claude.file_count, 4);
+        let agy = detected
+            .iter()
+            .find(|source| source.source == AgentSource::Antigravity)
+            .unwrap();
+        assert_eq!(agy.file_count, 2);
+        let muse = detected
+            .iter()
+            .find(|source| source.source == AgentSource::Muse)
+            .unwrap();
+        assert_eq!(muse.file_count, 2);
     }
 
     #[test]

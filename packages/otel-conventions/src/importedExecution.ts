@@ -19,10 +19,19 @@ export const IMPORTED_ACCOUNT_PLANS = [
   'chatgpt_pro',
   'chatgpt_team',
   'chatgpt_enterprise',
+  'google_free',
+  'google_ai_pro',
+  'google_ai_ultra_5x',
+  'google_ai_ultra_20x',
+  'google_gemini_enterprise',
+  'muse_everyday',
+  'muse_high',
+  'muse_power',
+  'muse_maximum',
   'unknown',
 ] as const;
 export type ImportedAccountPlan = (typeof IMPORTED_ACCOUNT_PLANS)[number];
 
 export const IMPORTED_USAGE_QUALITY = ['complete', 'inconsistent', 'unclassified'] as const;
 
-export const IMPORTED_CLIENT_SOURCES = ['claude', 'codex'] as const;
+export const IMPORTED_CLIENT_SOURCES = ['claude', 'codex', 'antigravity', 'muse'] as const;

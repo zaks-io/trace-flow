@@ -2,7 +2,7 @@ import type { ChartConfig } from '@/components/ui/chart';
 import { TOKEN_TYPE_SERIES } from '@/components/shared/tokenTypes';
 
 /** Canonical agent sources (the static Source filter options). */
-export const AGENT_SOURCES = ['claude', 'codex', 'cursor'] as const;
+export const AGENT_SOURCES = ['claude', 'codex', 'cursor', 'antigravity', 'muse'] as const;
 
 /** Hero-chart metric switcher. Cost is the default and is always an estimate. */
 export type AgentMetric = 'cost' | 'tokens' | 'messages' | 'sessions' | 'tool-events';

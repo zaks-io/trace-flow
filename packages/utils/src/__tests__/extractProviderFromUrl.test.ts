@@ -33,6 +33,14 @@ describe('extractProviderFromUrl', () => {
         'api.typesafe.ai.example.com',
       );
     });
+
+    it('should identify Meta Model API URLs', () => {
+      expect(extractProviderFromUrl('https://api.meta.ai/v1/responses')).toBe('meta');
+      expect(extractProviderFromUrl('https://API.META.AI/v1/chat/completions')).toBe('meta');
+      expect(extractProviderFromUrl('https://api.meta.ai.example.com/v1/responses')).toBe(
+        'api.meta.ai.example.com',
+      );
+    });
   });
 
   describe('Google', () => {

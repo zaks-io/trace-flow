@@ -20,6 +20,19 @@ describe('imported client identity', () => {
     ).toBeUndefined();
   });
 
+  it.each(['antigravity', 'muse'] as const)(
+    'accepts %s client identity and explicit parent session lineage',
+    (source) => {
+      expect(
+        validateImportedClientIdentity({
+          [CLI_PROXY.CLIENT_SOURCE]: source,
+          [CLI_PROXY.CLIENT_SESSION_ID]: 'session-child',
+          [CLI_PROXY.CLIENT_PARENT_SESSION_ID]: 'session-parent',
+        }),
+      ).toBeUndefined();
+    },
+  );
+
   it.each([
     [{ [CLI_PROXY.CLIENT_SOURCE]: 'claude' }, 'attribute_client_session'],
     [{ [CLI_PROXY.CLIENT_SESSION_ID]: 's' }, 'attribute_client_session'],

@@ -2,7 +2,8 @@
 
 The menu-bar Collector (TRA-115). A Tauri v2 app that runs the same fact-ingest path as the
 `trace-flow` CLI: sign in through the browser device flow, store a Collector Credential in the OS
-keychain, and sync local Claude Code, Codex CLI, and macOS Cursor activity for `/app/agents`.
+keychain, and sync local Claude Code, Codex CLI, Antigravity, Muse Code, and macOS Cursor activity
+for `/app/agents`.
 
 macOS arm64 and Windows x64 builds are published, but Agent Conversation Analytics is still
 launch-gated by `docs/guides/agent-conversation-analytics/ROADMAP.md`. Distribution does not replace
@@ -29,8 +30,9 @@ detection, the sync drive loop, prod endpoint defaults), so the CLI and the desk
   up (up to the 1-year retention horizon).
 - **Credential storage** - the OS keychain (via `collector-embedder::keychain`, service
   `trace-flow-collector`). Never argv, config, or logs.
-- **Sources** - Claude Code and Codex CLI use their local JSONL stores. Cursor is supported on macOS
-  through a read-only snapshot of its global `state.vscdb`; Windows Cursor support is not implemented.
+- **Sources** - Claude Code, Codex CLI, Antigravity, and Muse Code use their local JSONL stores.
+  Cursor is supported on macOS through a read-only snapshot of its global `state.vscdb`; Windows
+  Cursor support is not implemented.
 
 ## Develop
 

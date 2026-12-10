@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { convertModelsDevModel } from '../billing/modelPricing';
+import { convertModelsDevModel, MODELS_DEV_FIRST_PARTY_PROVIDERS } from '../billing/modelPricing';
 
 /**
  * Pure-conversion guards for the models.dev import. Fixtures mirror the real api.json shape (dollars
@@ -148,6 +148,32 @@ describe('convertModelsDevModel', () => {
     expect(converted).toMatchObject({
       promptCostPerMillion: 250_000,
       completionCostPerMillion: 1_500_000,
+    });
+  });
+
+  it('imports first-party anthropic, openai, google, and meta catalogs from models.dev', () => {
+    expect([...MODELS_DEV_FIRST_PARTY_PROVIDERS]).toEqual([
+      'anthropic',
+      'openai',
+      'google',
+      'meta',
+    ]);
+  });
+
+  it('converts google gemini-4-neon and meta muse-wonder-1.0 rates to microdollars', () => {
+    expect(
+      convertModelsDevModel({ cost: { input: 3, output: 15, cache_read: 0.15 } }),
+    ).toMatchObject({
+      promptCostPerMillion: 3_000_000,
+      completionCostPerMillion: 15_000_000,
+      cacheReadCostPerMillion: 150_000,
+    });
+    expect(
+      convertModelsDevModel({ cost: { input: 4, output: 20, cache_read: 0.2 } }),
+    ).toMatchObject({
+      promptCostPerMillion: 4_000_000,
+      completionCostPerMillion: 20_000_000,
+      cacheReadCostPerMillion: 200_000,
     });
   });
 });

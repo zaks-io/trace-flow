@@ -219,5 +219,7 @@ fn source_label(source: collector_contracts::AgentSource) -> &'static str {
         collector_contracts::AgentSource::Claude => "claude",
         collector_contracts::AgentSource::Codex => "codex",
         collector_contracts::AgentSource::Cursor => "cursor",
+        collector_contracts::AgentSource::Antigravity => "antigravity",
+        collector_contracts::AgentSource::Muse => "muse",
     }
 }

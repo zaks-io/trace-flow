@@ -20,11 +20,11 @@ export const metadata: Metadata = {
   metadataBase: new URL('https://trace-flow.dev'),
   title: 'Trace Flow | LLM cost tracking for coding agents and API calls',
   description:
-    'Track estimated LLM spend, tokens, and failures from Claude Code, Codex, and Cursor sessions alongside your SDK requests.',
+    'Track estimated LLM spend, tokens, and failures from Claude Code, Codex, Cursor, Antigravity, and Muse Code sessions alongside your SDK requests.',
   openGraph: {
     title: 'Trace Flow | LLM cost tracking for coding agents and API calls',
     description:
-      'Track estimated LLM spend, tokens, and failures from Claude Code, Codex, and Cursor sessions alongside your SDK requests.',
+      'Track estimated LLM spend, tokens, and failures from Claude Code, Codex, Cursor, Antigravity, and Muse Code sessions alongside your SDK requests.',
     url: 'https://trace-flow.dev',
     siteName: 'Trace Flow',
     type: 'website',
@@ -33,7 +33,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'Trace Flow | LLM cost tracking for coding agents and API calls',
     description:
-      'Track estimated LLM spend, tokens, and failures from Claude Code, Codex, and Cursor sessions alongside your SDK requests.',
+      'Track estimated LLM spend, tokens, and failures from Claude Code, Codex, Cursor, Antigravity, and Muse Code sessions alongside your SDK requests.',
   },
 };
 

@@ -45,6 +45,94 @@ describe('redactField', () => {
   it('passes empty input through', () => {
     expect(redactField('')).toEqual({ value: '', dropped: 0 });
   });
+
+  it('drops quoted credential-bearing shell assignments without affecting benign env vars', () => {
+    for (const sensitive of [
+      'PGPASSWORD="fixture phrase" psql -c "select 1"',
+      "PGPASSWORD='two words' psql",
+      'PGPASSWORD=""\'fixture_secret\' psql -c "select 1"',
+      'PGPASSWORD=}"fixture phrase" psql',
+      "echo 'PGPASSWORD = fixture_phrase' >> .env",
+      "echo 'PGPASSWORD= fixture_phrase' >> .env",
+      'echo "PGPASSWORD = fixture_phrase" >> .env',
+      'echo "PGPASSWORD= fixture_phrase" >> .env',
+      "env 'PGPASSWORD= fixture_phrase' psql -c 'select 1'",
+      "env -S echo sh -c 'PGPASSWORD= fixture_phrase'",
+      "env -Secho sh -c 'PGPASSWORD= fixture_phrase'",
+      "env --split-string=echo sh -c 'PGPASSWORD= fixture_phrase'",
+      "echo sh -c 'PGPASSWORD= fixture_phrase' >> .env",
+      "command -v sh -c 'PGPASSWORD= fixture_phrase'",
+      "sudo -l sh -c 'PGPASSWORD= fixture_phrase'",
+      "sudo --list sh -c 'PGPASSWORD= fixture_phrase'",
+      "sudo -e sh -c 'PGPASSWORD= fixture_phrase'",
+      "bash --version -c 'PGPASSWORD= fixture_phrase'",
+      "bash -D -c 'PGPASSWORD= fixture_phrase'",
+      "bash -n -c 'PGPASSWORD= fixture_phrase'",
+      "bash -o noexec -c 'PGPASSWORD= fixture_phrase'",
+      "bash -co noexec 'PGPASSWORD= fixture_phrase'",
+      'export "PGPASSWORD= fixture_phrase"',
+      'sh -c \'env "PGPASSWORD= fixture_phrase" psql\'',
+      'PGPASSWORD = "fixture phrase"',
+      'set PGPASSWORD= fixture_phrase && psql -c "select 1"',
+      "set PGPASSWORD= 'fixture_phrase && psql",
+      'set "PGPASSWORD= fixture_phrase" && psql',
+      'set "PGPASSWORD= \'fixture_phrase" && psql',
+      'cmd /c "set PGPASSWORD= fixture_phrase && psql"',
+      'cmd /c "set "PGPASSWORD= fixture_phrase" && psql"',
+      ': "${PGPASSWORD=fallback_secret}"',
+      ': "${PGPASSWORD:=fixture_phrase}"',
+      ': "${PGPASSWORD= fixture_phrase}"',
+      ': "${PGPASSWORD:= fixture_phrase}"',
+      '$env:PGPASSWORD = "fixture phrase"; psql -c "select 1"',
+      '&{$env:PGPASSWORD=secret}',
+      "${env:API_KEY}='secret value'; curl https://api.example.com",
+      'CUSTOM_SECRET=plainval curl https://api.example.com',
+      'export API_TOKEN="alpha beta" && curl https://api.example.com',
+    ]) {
+      const result = redactField(sensitive);
+      expect(result.value).toBe('');
+      expect(result.dropped).toBeGreaterThanOrEqual(1);
+    }
+
+    for (const benign of [
+      'NODE_ENV=production npm run build',
+      'PWD=/work/repo ls',
+      'MAX_TOKENS=4096 bun test',
+      'APP_LABEL="two words" psql',
+      'PGPASSWORD= psql -c "select 1"',
+      "sh -c 'PGPASSWORD= psql'",
+      'sh -c "PGPASSWORD= psql"',
+      "command sh -c 'PGPASSWORD= psql'",
+      "command -p bash -o pipefail -c 'PGPASSWORD= psql'",
+      "exec sh -c 'PGPASSWORD= psql'",
+      "sudo -u postgres bash -c 'PGPASSWORD= psql'",
+      "sudo -upostgres bash -c 'PGPASSWORD= psql'",
+      "timeout 30 bash -c 'PGPASSWORD= psql'",
+      "timeout -sTERM 30 bash -c 'PGPASSWORD= psql'",
+      "timeout -k5s -sTERM 30 bash -c 'PGPASSWORD= psql'",
+      'bash -lc \'PGPASSWORD= psql -c "select 1"\'',
+      "bash -o pipefail -c 'PGPASSWORD= psql'",
+      "bash -co pipefail 'PGPASSWORD= psql'",
+      "bash -oc pipefail 'PGPASSWORD= psql'",
+      "bash -c -o pipefail 'PGPASSWORD= psql'",
+      'bash --rcfile "project settings/bashrc" -c \'PGPASSWORD= psql\'',
+      "echo ok && sh -c 'PGPASSWORD= psql'",
+      'PGPASSWORD="" psql -c "select 1"',
+      'set PGPASSWORD= && psql',
+      'set "PGPASSWORD=" && echo "ok"',
+      'cmd /c "set PGPASSWORD= && psql"',
+      'cmd /c "set "PGPASSWORD=" && psql"',
+      "echo 'PGPASSWORD =' >> .env",
+      "echo 'PGPASSWORD=' >> .env",
+      'echo "PGPASSWORD =" && echo "ok"',
+      ': "${PGPASSWORD=}"',
+      ': "${PGPASSWORD:=}"',
+      ': "${PGPASSWORD=   }"',
+      '&{$env:PGPASSWORD=}',
+    ]) {
+      expect(redactField(benign)).toEqual({ value: benign, dropped: 0 });
+    }
+  });
 });
 
 describe('capExcerpt', () => {

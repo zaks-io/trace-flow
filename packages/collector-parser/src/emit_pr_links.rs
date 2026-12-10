@@ -429,6 +429,165 @@ pub fn cursor_pr_link_facts(
     acc.facts
 }
 
+/// Emits one [`AgentPullRequestLinkFact`] per distinct canonical hosted-review link observed in an
+/// Antigravity `transcript.jsonl`: `PLANNER_RESPONSE` assistant text (`content` / `response`),
+/// `GENERIC` tool result `content` (tool output — never tool call `args`), and `USER_INPUT` text.
+pub fn antigravity_pr_link_facts(
+    records: &[Value],
+    ctx: &SessionContext,
+) -> Vec<AgentPullRequestLinkFact> {
+    use crate::antigravity_records::{record_event_at, record_type, step_event_id};
+
+    let mut acc = LinkAccumulator::new();
+    for (pos, record) in records.iter().enumerate() {
+        let Some(kind) = record_type(record) else {
+            continue;
+        };
+        let event_at = record_event_at(record, ctx);
+        let source_event_id = step_event_id(record, pos);
+        match kind {
+            "PLANNER_RESPONSE" => {
+                for key in ["content", "response", "text"] {
+                    if let Some(text) = record.get(key).and_then(Value::as_str) {
+                        acc.scan(
+                            text,
+                            Some(&source_event_id),
+                            event_at,
+                            PullRequestLinkEvidence::AssistantText,
+                            ctx,
+                        );
+                    }
+                }
+            }
+            "GENERIC" => {
+                if let Some(text) = record.get("content").and_then(Value::as_str) {
+                    acc.scan(
+                        text,
+                        Some(&source_event_id),
+                        event_at,
+                        PullRequestLinkEvidence::ToolOutput,
+                        ctx,
+                    );
+                }
+            }
+            "USER_INPUT" => {
+                if let Some(text) = record.get("content").and_then(Value::as_str) {
+                    acc.scan(
+                        text,
+                        Some(&source_event_id),
+                        event_at,
+                        PullRequestLinkEvidence::TranscriptRecord,
+                        ctx,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    acc.facts
+}
+
+fn collect_muse_text_fragments<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+    match value {
+        Value::String(s) => out.push(s.as_str()),
+        Value::Array(items) => {
+            for item in items {
+                collect_muse_text_fragments(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for key in ["text", "content", "output_text", "input_text"] {
+                if let Some(v) = map.get(key) {
+                    collect_muse_text_fragments(v, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Emits one [`AgentPullRequestLinkFact`] per distinct canonical hosted-review link observed in a
+/// Muse `session.jsonl`: `model_completed` assistant text, tool result output (never tool call
+/// arguments), and `runtime.user_intent.accepted` user text.
+pub fn muse_pr_link_facts(
+    records: &[Value],
+    ctx: &SessionContext,
+) -> Vec<AgentPullRequestLinkFact> {
+    use crate::muse_records::{payload_type, record_event_at, record_event_id, run_event};
+
+    let mut acc = LinkAccumulator::new();
+    for (pos, record) in records.iter().enumerate() {
+        let Some(pt) = payload_type(record) else {
+            continue;
+        };
+        let event_at = record_event_at(record, ctx);
+        let source_event_id = record_event_id(record, pos);
+
+        if pt == "runtime.user_intent.accepted" {
+            if let Some(payload) = record.get("payload") {
+                let mut fragments = Vec::new();
+                for key in ["text", "prompt", "model_messages", "refill_blocks"] {
+                    if let Some(v) = payload.get(key) {
+                        collect_muse_text_fragments(v, &mut fragments);
+                    }
+                }
+                for text in fragments {
+                    acc.scan(
+                        text,
+                        Some(&source_event_id),
+                        event_at,
+                        PullRequestLinkEvidence::TranscriptRecord,
+                        ctx,
+                    );
+                }
+            }
+            continue;
+        }
+
+        let Some(event) = run_event(record) else {
+            continue;
+        };
+        let kind = event
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if kind == "model_completed" || pt == "runtime.model.completed" {
+            let mut fragments = Vec::new();
+            for key in ["text", "content", "output_text", "message"] {
+                if let Some(v) = event.get(key) {
+                    collect_muse_text_fragments(v, &mut fragments);
+                }
+            }
+            for text in fragments {
+                acc.scan(
+                    text,
+                    Some(&source_event_id),
+                    event_at,
+                    PullRequestLinkEvidence::AssistantText,
+                    ctx,
+                );
+            }
+        } else if matches!(
+            kind.as_str(),
+            "tool_completed" | "tool_call_completed" | "tool_finished" | "tool_result"
+        ) {
+            for key in ["output", "stdout", "result", "content", "text"] {
+                if let Some(text) = event.get(key).and_then(Value::as_str) {
+                    acc.scan(
+                        text,
+                        Some(&source_event_id),
+                        event_at,
+                        PullRequestLinkEvidence::ToolOutput,
+                        ctx,
+                    );
+                }
+            }
+        }
+    }
+    acc.facts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

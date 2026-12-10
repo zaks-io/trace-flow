@@ -226,7 +226,7 @@ Common parameters:
 - `hours` (number): lookback window, default 168, max 4320
 - `start_time` / `end_time` (string): explicit ISO date/time window
 - `start_time_ms` / `end_time_ms` (number): explicit Unix millisecond window
-- `filters.sources` (array): scope discovered values to `claude`, `codex`, or `cursor`
+- `filters.sources` (array): scope discovered values to `claude`, `codex`, `cursor`, `antigravity`, or `muse`
 - `filters.models` (array): scope discovered values to model names
 - `filters.repo_fingerprints` (array): scope discovered values to repo/project fingerprints
 - `include_values` (boolean): set false to return only the static contract
@@ -259,7 +259,7 @@ Common parameters:
 - `hours` (number): lookback window, default 168, max 4320
 - `start_time` / `end_time` (string): explicit ISO date/time window
 - `start_time_ms` / `end_time_ms` (number): explicit Unix millisecond window
-- `filters.sources` (array): `claude`, `codex`, or `cursor`
+- `filters.sources` (array): `claude`, `codex`, `cursor`, `antigravity`, or `muse`
 - `filters.models` (array): model names
 - `filters.repo_fingerprints` (array): repo/project fingerprints from `view="projects"`
 

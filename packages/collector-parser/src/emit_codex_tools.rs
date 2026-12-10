@@ -27,7 +27,7 @@ use collector_contracts::facts::AgentToolEventFact;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::command::classify_command;
+use crate::command::{classify_redacted_command, CommandClassification};
 use crate::redaction::redact_field;
 use crate::session_context::SessionContext;
 use crate::timestamp::rfc3339_to_epoch_ms;
@@ -249,8 +249,22 @@ pub fn codex_tool_facts(records: &[Value], ctx: &SessionContext) -> Vec<AgentToo
             .then(|| arguments.get("cmd").and_then(Value::as_str))
             .flatten();
         let command_input = shell_command.or_else(|| custom_exec_input(record));
-        let classification = shell_command.map(classify_command).unwrap_or_default();
-        let (command_excerpt, command_dropped) = excerpt(command_input, COMMAND_EXCERPT_CAP_BYTES);
+        // Redact before deriving classification or navigation hints so credential-bearing commands
+        // never leak fragments through structural columns.
+        let (redacted_command, command_excerpt, command_dropped) = match command_input {
+            Some(raw) => {
+                let redacted = redact_field(raw);
+                let excerpt = cap_bytes(&redacted.value, COMMAND_EXCERPT_CAP_BYTES);
+                (Some(redacted.value), excerpt, i64::from(redacted.dropped))
+            }
+            None => (None, String::new(), 0),
+        };
+        let redacted_shell_ref = shell_command
+            .and(redacted_command.as_deref())
+            .filter(|value| !value.is_empty());
+        let classification = redacted_shell_ref
+            .map(classify_redacted_command)
+            .unwrap_or_else(CommandClassification::default);
 
         let output_type = if call_type == "function_call" {
             "function_call_output"
@@ -273,7 +287,7 @@ pub fn codex_tool_facts(records: &[Value], ctx: &SessionContext) -> Vec<AgentToo
             .flatten();
         let error_classification = classify_tool_error(status, error_source);
         let (error_excerpt, error_dropped) = excerpt(error_source, ERROR_EXCERPT_CAP_BYTES);
-        let navigation = classify_navigation(shell_command);
+        let navigation = classify_navigation(redacted_shell_ref);
         let mut remaining_hint_budget = TOOL_EXCERPT_TOTAL_CAP_BYTES
             .saturating_sub(command_excerpt.len() + error_excerpt.len());
         let (navigation_path_hint, navigation_path_dropped) = excerpt(
@@ -799,5 +813,24 @@ mod tests {
     #[test]
     fn empty_session_emits_no_facts() {
         assert!(codex_tool_facts(&[], &ctx()).is_empty());
+    }
+
+    #[test]
+    fn dropped_quoted_password_command_clears_command_classification() {
+        let records = [exec_call(
+            "c_pw",
+            r#"PGPASSWORD="fixture phrase" psql -c "select 1""#,
+            "2026-05-16T20:53:00.000Z",
+        )];
+        let f = &codex_tool_facts(&records, &ctx())[0];
+        let serialized = serde_json::to_string(f).unwrap();
+        assert!(f.command_excerpt.is_empty());
+        assert!(f.command_program.is_empty());
+        assert!(f.command_family.is_empty());
+        assert!(f.command_subcommand.is_empty());
+        assert!(f.dropped_sensitive >= 1);
+        assert!(!serialized.contains("fixture"));
+        assert!(!serialized.contains("phrase"));
+        assert!(!serialized.contains("PGPASSWORD"));
     }
 }

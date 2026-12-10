@@ -14,6 +14,8 @@ import {
   TRACE_CONTEXT_FIELDS,
 } from './agent-ingest-fact-schema';
 
+const PARENT_SESSION_SOURCES = new Set<unknown>(['codex', 'antigravity', 'muse']);
+
 const encoder = new TextEncoder();
 const hasOwn = (value: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(value, key);
@@ -197,7 +199,7 @@ export function validateAgentIngestEnvelope(value: unknown): string | null {
     const session = message.vendor_session_id as string;
     if (
       parent !== undefined &&
-      (batch.source !== 'codex' ||
+      (!PARENT_SESSION_SOURCES.has(batch.source) ||
         parent === '' ||
         parent === session ||
         Number(message.agent_depth) < 1)
@@ -255,7 +257,7 @@ export function validateAgentIngestQueueMessage(value: unknown): string | null {
     if (
       (parent === undefined) !== (parentPk === undefined) ||
       (parent !== undefined &&
-        (value.source !== 'codex' ||
+        (!PARENT_SESSION_SOURCES.has(value.source) ||
           parent === '' ||
           parentPk === '' ||
           parent === message.vendor_session_id ||

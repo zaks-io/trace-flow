@@ -85,6 +85,97 @@
       "input": "$HOME/.ssh/id_ed25519",
       "secret": "$HOME/.ssh/id_ed25519",
       "expect": "drop"
+    },
+    {
+      "name": "quoted-shell-password",
+      "category": "env_value",
+      "input": "PGPASSWORD=\"fixture phrase\" psql -c \"select 1\"",
+      "secret": "fixture phrase",
+      "expect": "drop"
+    },
+    {
+      "name": "powershell-env-password",
+      "category": "env_value",
+      "input": "$env:PGPASSWORD=\"fixture phrase\"; psql -c \"select 1\"",
+      "secret": "fixture phrase",
+      "expect": "drop"
+    },
+    {
+      "name": "powershell-scriptblock-password",
+      "category": "env_value",
+      "input": "&{$env:PGPASSWORD=\"fixture phrase\";psql}",
+      "secret": "fixture phrase",
+      "expect": "drop"
+    },
+    {
+      "name": "brace-prefixed-shell-password",
+      "category": "env_value",
+      "input": "PGPASSWORD=}fixture psql -c \"select 1\"",
+      "secret": "}fixture",
+      "expect": "drop"
+    },
+    {
+      "name": "concatenated-empty-quote-password",
+      "category": "env_value",
+      "input": "PGPASSWORD=\"\"'fixture_secret' psql -c \"select 1\"",
+      "secret": "fixture_secret",
+      "expect": "drop"
+    },
+    {
+      "name": "parameter-expansion-colon-default",
+      "category": "env_value",
+      "input": ": \"${PGPASSWORD:=fixture_phrase}\"",
+      "secret": "fixture_phrase",
+      "expect": "drop"
+    },
+    {
+      "name": "dotenv-spaced-password",
+      "category": "env_value",
+      "input": "echo 'PGPASSWORD = fixture_phrase' >> .env",
+      "secret": "fixture_phrase",
+      "expect": "drop"
+    },
+    {
+      "name": "cmd-set-leading-space-password",
+      "category": "env_value",
+      "input": "set PGPASSWORD= fixture_phrase && psql -c \"select 1\"",
+      "secret": "fixture_phrase",
+      "expect": "drop"
+    },
+    {
+      "name": "parameter-expansion-leading-space-default",
+      "category": "env_value",
+      "input": ": \"${PGPASSWORD= fixture_phrase}\"",
+      "secret": "fixture_phrase",
+      "expect": "drop"
+    },
+    {
+      "name": "quoted-dotenv-leading-space-password",
+      "category": "env_value",
+      "input": "echo 'PGPASSWORD= fixture_phrase' >> .env",
+      "secret": "fixture_phrase",
+      "expect": "drop"
+    },
+    {
+      "name": "cmd-nested-quoted-set-password",
+      "category": "env_value",
+      "input": "cmd /c \"set \"PGPASSWORD= fixture_phrase\" && psql\"",
+      "secret": "fixture_phrase",
+      "expect": "drop"
+    },
+    {
+      "name": "cmd-quoted-set-apostrophe-password",
+      "category": "env_value",
+      "input": "set \"PGPASSWORD= 'fixture_phrase\" && psql",
+      "secret": "'fixture_phrase",
+      "expect": "drop"
+    },
+    {
+      "name": "env-quoted-leading-space-password",
+      "category": "env_value",
+      "input": "env 'PGPASSWORD= fixture_phrase' psql -c \"select 1\"",
+      "secret": "fixture_phrase",
+      "expect": "drop"
     }
   ]
 }

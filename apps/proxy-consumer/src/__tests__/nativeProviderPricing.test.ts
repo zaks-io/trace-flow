@@ -26,6 +26,8 @@ describe('native imported provider catalog lookup', () => {
   it.each([
     ['codex', 'openai'],
     ['claude', 'anthropic'],
+    ['antigravity', 'google'],
+    ['muse', 'meta'],
   ])('preserves %s overrides ahead of canonical %s pricing', async (provider, canonical) => {
     const model = `override-${provider}`;
     await env.MODEL_PRICING.put(
@@ -89,6 +91,47 @@ describe('native imported provider catalog lookup', () => {
       expect(attributes[TRACE_FLOW.COST_CATALOG_KEY]).toBeUndefined();
     },
   );
+
+  it('resolves antigravity effort-suffixed models through google base catalog keys', async () => {
+    await env.MODEL_PRICING.put('pricing:google:gemini-4-neon', serializeModelPricing(pricing));
+    expect(await price('antigravity', 'gemini-4-neon-xhigh')).toMatchObject({
+      [TRACE_FLOW.COST_CATALOG_KEY]: 'pricing:google:gemini-4-neon',
+      [TRACE_FLOW.COST_CATALOG_VERSION]: 'models.dev@123',
+      [GEN_AI_COST.TOTAL]: '0.00831',
+    });
+    expect(await price('antigravity', 'gemini-4-neon-high')).toMatchObject({
+      [TRACE_FLOW.COST_CATALOG_KEY]: 'pricing:google:gemini-4-neon',
+      [GEN_AI_COST.TOTAL]: '0.00831',
+    });
+    // Exact override wins over the effort-stripped fallback.
+    await env.MODEL_PRICING.put(
+      'pricing:google:gemini-4-neon-xhigh',
+      serializeModelPricing({ ...pricing, promptCostPerMillion: 6_000_000, source: 'manual' }),
+    );
+    expect(await price('antigravity', 'gemini-4-neon-xhigh')).toMatchObject({
+      [TRACE_FLOW.COST_CATALOG_KEY]: 'pricing:google:gemini-4-neon-xhigh',
+      [TRACE_FLOW.COST_CATALOG_VERSION]: 'manual@123',
+      [GEN_AI_COST.TOTAL]: '0.01131',
+    });
+  });
+
+  it('resolves meta muse-wonder-full-1.0 through muse-wonder-1.0 while letting exact keys win', async () => {
+    await env.MODEL_PRICING.put('pricing:meta:muse-wonder-1.0', serializeModelPricing(pricing));
+    expect(await price('meta', 'muse-wonder-full-1.0')).toMatchObject({
+      [TRACE_FLOW.COST_CATALOG_KEY]: 'pricing:meta:muse-wonder-1.0',
+      [TRACE_FLOW.COST_CATALOG_VERSION]: 'models.dev@123',
+      [GEN_AI_COST.TOTAL]: '0.00831',
+    });
+    await env.MODEL_PRICING.put(
+      'pricing:meta:muse-wonder-full-1.0',
+      serializeModelPricing({ ...pricing, promptCostPerMillion: 6_000_000, source: 'manual' }),
+    );
+    expect(await price('meta', 'muse-wonder-full-1.0')).toMatchObject({
+      [TRACE_FLOW.COST_CATALOG_KEY]: 'pricing:meta:muse-wonder-full-1.0',
+      [TRACE_FLOW.COST_CATALOG_VERSION]: 'manual@123',
+      [GEN_AI_COST.TOTAL]: '0.01131',
+    });
+  });
 
   it('keeps missing usage and unsupported tiers unpriced after a catalog fallback', async () => {
     await env.MODEL_PRICING.put('pricing:openai:uncovered-model', serializeModelPricing(pricing));

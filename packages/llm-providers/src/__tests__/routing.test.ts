@@ -31,6 +31,20 @@ describe('Provider Routing', () => {
       expect(result!.targetUrl).toBe('https://api.groq.com/openai/v1/chat/completions');
     });
 
+    it('should resolve Meta route across Responses, Chat Completions, and Messages paths', () => {
+      const responses = resolveRoute('/meta/v1/responses');
+      expect(responses?.provider.id).toBe('meta');
+      expect(responses?.targetUrl).toBe('https://api.meta.ai/v1/responses');
+
+      const chat = resolveRoute('/meta/v1/chat/completions');
+      expect(chat?.provider.id).toBe('meta');
+      expect(chat?.targetUrl).toBe('https://api.meta.ai/v1/chat/completions');
+
+      const messages = resolveRoute('/meta/v1/messages');
+      expect(messages?.provider.id).toBe('meta');
+      expect(messages?.targetUrl).toBe('https://api.meta.ai/v1/messages');
+    });
+
     it('should resolve Google route with generateContent path', () => {
       const result = resolveRoute('/google/v1beta/models/gemini-pro:generateContent');
       expect(result).not.toBeNull();
@@ -84,6 +98,7 @@ describe('Provider Routing', () => {
       expect(PROVIDERS.anthropic.baseUrl).toBe('https://api.anthropic.com');
       expect(PROVIDERS.openrouter.baseUrl).toBe('https://openrouter.ai/api');
       expect(PROVIDERS.groq.baseUrl).toBe('https://api.groq.com/openai');
+      expect(PROVIDERS.meta.baseUrl).toBe('https://api.meta.ai');
       expect(PROVIDERS.google.baseUrl).toBe('https://generativelanguage.googleapis.com');
     });
   });
