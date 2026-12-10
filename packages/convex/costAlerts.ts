@@ -24,7 +24,12 @@ import {
   organizationValidator,
 } from './validators';
 import { normalizeWebhookHeaders, parseWebhookDeliveryUrl } from './costAlertWebhookSecurity';
-import { analyticsKeyId } from '@trace-flow/utils';
+import { resolveApiKeyAnalyticsId } from './lib/apiKeyHelpers';
+import {
+  encryptField,
+  encryptFieldIfPlaintext,
+  FIELD_ENCRYPTION_PURPOSES,
+} from './lib/fieldEncryption';
 import {
   isLiveOrganization,
   getActiveOrganizationMembership,
@@ -259,13 +264,94 @@ async function assertChannelsBelongToOrg(
   }
 }
 
-const WEBHOOK_SECRET_PLACEHOLDER = '••••••••';
+export const WEBHOOK_SECRET_PLACEHOLDER = '••••••••';
 
-function redactChannelConfig(channel: Doc<'costAlertChannels'>): Doc<'costAlertChannels'> {
-  if (channel.config.type !== 'webhook' || !channel.config.secret) return channel;
+export function redactChannelConfig(channel: Doc<'costAlertChannels'>): Doc<'costAlertChannels'> {
+  if (channel.config.type !== 'webhook') return channel;
+  const hasSecret = Boolean(channel.config.secret);
+  const hasHeaders = Boolean(channel.config.headers?.length);
+  if (!hasSecret && !hasHeaders) return channel;
   return {
     ...channel,
-    config: { ...channel.config, secret: WEBHOOK_SECRET_PLACEHOLDER },
+    config: {
+      ...channel.config,
+      ...(hasSecret ? { secret: WEBHOOK_SECRET_PLACEHOLDER } : {}),
+      ...(hasHeaders
+        ? {
+            headers: channel.config.headers!.map((header) => ({
+              key: header.key,
+              value: WEBHOOK_SECRET_PLACEHOLDER,
+            })),
+          }
+        : {}),
+    },
+  };
+}
+
+async function prepareWebhookConfigForStorage(
+  orgId: Id<'organizations'>,
+  config: Doc<'costAlertChannels'>['config'],
+  existingConfig?: Doc<'costAlertChannels'>['config'],
+): Promise<Doc<'costAlertChannels'>['config']> {
+  if (config.type !== 'webhook') return config;
+
+  const existingWebhook = existingConfig?.type === 'webhook' ? existingConfig : undefined;
+  let secret: string | undefined;
+  if (config.secret === WEBHOOK_SECRET_PLACEHOLDER) {
+    if (!existingWebhook?.secret) {
+      throw new ConvexError('Enter a webhook signing secret');
+    }
+    secret = (
+      await encryptFieldIfPlaintext(existingWebhook.secret, {
+        purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+        binding: String(orgId),
+      })
+    ).value;
+  } else if (config.secret) {
+    secret = await encryptField(config.secret, {
+      purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+      binding: String(orgId),
+    });
+  }
+
+  let headers: { key: string; value: string }[] | undefined;
+  if (config.headers && config.headers.length > 0) {
+    const existingHeadersByKey = new Map<string, string>();
+    for (const header of existingWebhook?.headers ?? []) {
+      existingHeadersByKey.set(header.key.toLowerCase(), header.value);
+    }
+
+    headers = await Promise.all(
+      config.headers.map(async (header) => {
+        const binding = `${orgId}:${header.key.toLowerCase()}`;
+        if (header.value === WEBHOOK_SECRET_PLACEHOLDER) {
+          const existingValue = existingHeadersByKey.get(header.key.toLowerCase());
+          if (!existingValue) {
+            throw new ConvexError(`Enter a value for webhook header "${header.key}"`);
+          }
+          const { value } = await encryptFieldIfPlaintext(existingValue, {
+            purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+            binding,
+          });
+          return { key: header.key, value };
+        }
+
+        return {
+          key: header.key,
+          value: await encryptField(header.value, {
+            purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+            binding,
+          }),
+        };
+      }),
+    );
+  }
+
+  return {
+    type: 'webhook' as const,
+    url: config.url,
+    ...(secret !== undefined ? { secret } : {}),
+    ...(headers !== undefined ? { headers } : {}),
   };
 }
 
@@ -293,13 +379,19 @@ async function getSettingsForOrg(ctx: QueryCtx, orgId: Id<'organizations'>, isOw
     rules: rules.sort((a, b) => b.updatedAt - a.updatedAt),
     channels: channels.sort((a, b) => b.updatedAt - a.updatedAt).map(redactChannelConfig),
     states,
-    apiKeys: await Promise.all(
-      apiKeys.map(async (apiKey) => ({
-        _id: apiKey._id,
-        name: apiKey.name,
-        identifier: await analyticsKeyId(apiKey.key),
-      })),
-    ),
+    apiKeys: (
+      await Promise.all(
+        apiKeys.map(async (apiKey) => {
+          const identifier = await resolveApiKeyAnalyticsId(apiKey);
+          if (!identifier) return null;
+          return {
+            _id: apiKey._id,
+            name: apiKey.name,
+            identifier,
+          };
+        }),
+      )
+    ).filter((entry): entry is NonNullable<typeof entry> => entry !== null),
     isOwner,
   };
 }
@@ -434,11 +526,15 @@ export const createChannel = mutation({
     }
 
     const now = Date.now();
+    const config = await prepareWebhookConfigForStorage(
+      org._id,
+      normalizeChannelConfig(args.config),
+    );
     const channelId = await ctx.db.insert('costAlertChannels', {
       orgId: org._id,
       name,
       enabled: true,
-      config: normalizeChannelConfig(args.config),
+      config,
       createdByUserId: user._id,
       createdAt: now,
       updatedAt: now,
@@ -464,16 +560,13 @@ export const updateChannel = mutation({
       throw new ConvexError('Channel not found');
     }
 
-    let nextConfig = args.config ? normalizeChannelConfig(args.config) : channel.config;
-
-    // Resolve placeholder secret — keep existing value from DB
-    if (
-      nextConfig.type === 'webhook' &&
-      nextConfig.secret === WEBHOOK_SECRET_PLACEHOLDER &&
-      channel.config.type === 'webhook'
-    ) {
-      nextConfig = { ...nextConfig, secret: channel.config.secret };
-    }
+    const nextConfig = args.config
+      ? await prepareWebhookConfigForStorage(
+          org._id,
+          normalizeChannelConfig(args.config),
+          channel.config,
+        )
+      : channel.config;
 
     await ctx.db.patch(args.id, {
       name: args.name?.trim() ?? channel.name,

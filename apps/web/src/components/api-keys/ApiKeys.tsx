@@ -15,6 +15,7 @@ import { PageToolbar } from '@/components/shared/PageToolbar';
 import { ApiKeyQuickStart } from '@/components/onboarding/ApiKeyQuickStart';
 import { SetupCallout } from '@/components/onboarding/SetupCallout';
 import { useDefaultApiKey } from '@/hooks/useDefaultApiKey';
+import { formatApiKeyPrefix } from '@/hooks/useDefaultApiKey.shared';
 import { ApiKeyAccessFields } from './ApiKeyAccessFields';
 import { ApiKeyAccessBadges } from './ApiKeyAccessBadges';
 
@@ -41,7 +42,7 @@ export default function ApiKeys({
       }),
     [apiKeys],
   );
-  const { primaryApiKey, isCreatingDefaultKey, defaultKeyError } = useDefaultApiKey(
+  const { createdDefaultKey, isCreatingDefaultKey, defaultKeyError } = useDefaultApiKey(
     apiKeys,
     Boolean(sessionContext?.user),
   );
@@ -60,8 +61,12 @@ export default function ApiKeys({
     permissions: readonly ApiKeyPermission[];
   } | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [newlyCreatedKey, setNewlyCreatedKey] = useState<{
+    key: string;
+    name?: string;
+  } | null>(null);
   const [deletingId, setDeletingId] = useState<Id<'apiKeys'> | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<{ id: Id<'apiKeys'>; key: string } | null>(
+  const [pendingDelete, setPendingDelete] = useState<{ id: Id<'apiKeys'>; label: string } | null>(
     null,
   );
   const [error, setError] = useState<string | null>(null);
@@ -91,11 +96,15 @@ export default function ApiKeys({
 
   const handleCreateKey = () =>
     void withGuard(setIsCreating, async () => {
-      await createApiKey({
+      const trimmedName = newKeyName.trim() || undefined;
+      const created = await createApiKey({
         expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
-        name: newKeyName.trim() || undefined,
+        name: trimmedName,
         permissions: newKeyPermissions,
       });
+      if (created && typeof created === 'object' && 'key' in created) {
+        setNewlyCreatedKey({ key: created.key, name: trimmedName });
+      }
       setSuccess({
         message: 'API key created successfully',
         mcpReadAccess: hasApiKeyPermission({ permissions: newKeyPermissions }, 'mcp:read'),
@@ -330,12 +339,29 @@ export default function ApiKeys({
         </div>
       )}
 
-      {primaryApiKey ? (
+      {newlyCreatedKey ? (
+        <div className="mb-6 space-y-2">
+          <ApiKeyQuickStart
+            apiKey={newlyCreatedKey.key}
+            title={newlyCreatedKey.name ? `New API key: ${newlyCreatedKey.name}` : 'New API key'}
+            description="Copy this key now. For security, the full key is shown only once and cannot be retrieved again."
+          />
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setNewlyCreatedKey(null)}
+              className="text-xs text-muted-foreground hover:text-foreground"
+            >
+              I have saved this key
+            </button>
+          </div>
+        </div>
+      ) : createdDefaultKey ? (
         <div className="mb-6">
           <ApiKeyQuickStart
-            apiKey={primaryApiKey.key}
+            apiKey={createdDefaultKey}
             title="Use this key in your app"
-            description="This page is for long-term API key management, but you can also copy the current default key and env vars from here."
+            description="Copy your newly generated default key now. For security, the full key is shown only once."
           />
         </div>
       ) : null}
@@ -402,7 +428,7 @@ export default function ApiKeys({
                       </td>
                       <td className="whitespace-nowrap px-6 py-4 text-sm">
                         <code className="rounded bg-muted/50 px-1.5 py-0.5 font-mono text-xs text-foreground">
-                          {apiKey.key}
+                          {formatApiKeyPrefix(apiKey.keyPrefix)}
                         </code>
                       </td>
                       <td className="whitespace-nowrap px-6 py-4">
@@ -444,7 +470,14 @@ export default function ApiKeys({
                           Edit
                         </button>
                         <button
-                          onClick={() => setPendingDelete({ id: apiKey._id, key: apiKey.key })}
+                          onClick={() =>
+                            setPendingDelete({
+                              id: apiKey._id,
+                              label: apiKey.name
+                                ? `${apiKey.name} (${formatApiKeyPrefix(apiKey.keyPrefix)})`
+                                : formatApiKeyPrefix(apiKey.keyPrefix),
+                            })
+                          }
                           disabled={deletingId === apiKey._id}
                           className="font-medium text-destructive transition-colors hover:text-destructive/80 disabled:cursor-not-allowed disabled:opacity-50"
                         >
@@ -477,7 +510,7 @@ export default function ApiKeys({
         title={() => 'Delete this API key?'}
         description={(apiKey) => (
           <>
-            <code className="break-all font-mono text-foreground">{apiKey.key}</code> will stop
+            <code className="break-all font-mono text-foreground">{apiKey.label}</code> will stop
             working immediately, and the traces and usage recorded with it will be deleted. This
             action cannot be undone.
           </>

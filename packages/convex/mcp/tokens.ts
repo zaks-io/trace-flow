@@ -17,6 +17,11 @@ import {
 } from '@trace-flow/mcp-core';
 import { getSigningKey } from './keys';
 import { s256Challenge } from '../httpRoutes/mcpPkce';
+import {
+  encryptField,
+  encryptFieldIfPlaintext,
+  FIELD_ENCRYPTION_PURPOSES,
+} from '../lib/fieldEncryption';
 
 const ACCESS_TOKEN_TTL_SECONDS = MCP_ACCESS_TOKEN_TTL_SECONDS;
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -163,12 +168,10 @@ export const getRefreshToken = internalQuery({
     v.object({
       _id: v.id('mcpRefreshTokens'),
       _creationTime: v.number(),
-      tokenId: v.optional(v.string()),
       hashedTokenId: v.string(),
       userId: v.id('users'),
       clientId: v.optional(v.string()),
       resource: v.optional(v.string()),
-      auth0RefreshToken: v.string(),
       expiresAt: v.number(),
       rotatedAt: v.optional(v.number()),
       successorCount: v.optional(v.number()),
@@ -186,7 +189,8 @@ export const getRefreshToken = internalQuery({
       return null;
     }
 
-    return token;
+    const { auth0RefreshToken: _auth0RefreshToken, tokenId: _legacyTokenId, ...safeToken } = token;
+    return safeToken;
   },
 });
 
@@ -228,13 +232,20 @@ export const rotateRefreshToken = internalMutation({
 
     const tokenId = crypto.randomUUID();
     const hashedTokenId = await sha256Hex(tokenId);
+    const { value: encryptedRefreshToken } = await encryptFieldIfPlaintext(
+      token.auth0RefreshToken,
+      {
+        purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
+        binding: String(token.userId),
+      },
+    );
 
     await insertRefreshTokenRecord(ctx, {
       hashedTokenId,
       userId: token.userId,
       clientId: args.clientId,
       resource: args.resource,
-      auth0RefreshToken: token.auth0RefreshToken,
+      auth0RefreshToken: encryptedRefreshToken,
       expiresAt: refreshTokenExpiresAt(),
     });
 
@@ -262,22 +273,27 @@ export const createAuthCode = internalMutation({
   returns: v.string(),
   handler: async (ctx, args): Promise<string> => {
     const code = crypto.randomUUID();
+    const codeHash = await sha256Hex(code);
     const expiresAt = Date.now() + AUTH_CODE_TTL_MS;
+    const encryptedRefreshToken = await encryptField(args.auth0RefreshToken, {
+      purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
+      binding: String(args.userId),
+    });
 
     await ctx.db.insert('mcpAuthCodes', {
-      code,
+      codeHash,
       userId: args.userId,
       clientId: args.clientId,
       redirectUri: args.redirectUri,
       resource: args.resource,
       codeChallenge: args.codeChallenge,
       codeChallengeMethod: args.codeChallengeMethod,
-      auth0RefreshToken: args.auth0RefreshToken,
+      auth0RefreshToken: encryptedRefreshToken,
       expiresAt,
       used: false,
     });
 
-    await ctx.scheduler.runAt(expiresAt, internal.mcp.tokens.cleanupAuthCode, { code });
+    await ctx.scheduler.runAt(expiresAt, internal.mcp.tokens.cleanupAuthCode, { codeHash });
 
     return code;
   },
@@ -293,10 +309,16 @@ export const exchangeAuthCode = internalMutation({
   },
   returns: oauthGrantResultValidator,
   handler: async (ctx, args) => {
-    const authCode = await ctx.db
-      .query('mcpAuthCodes')
-      .withIndex('by_code', (q) => q.eq('code', args.code))
-      .first();
+    const codeHash = await sha256Hex(args.code);
+    const authCode =
+      (await ctx.db
+        .query('mcpAuthCodes')
+        .withIndex('by_code_hash', (q) => q.eq('codeHash', codeHash))
+        .first()) ??
+      (await ctx.db
+        .query('mcpAuthCodes')
+        .withIndex('by_code', (q) => q.eq('code', args.code))
+        .first());
 
     if (!authCode) {
       return { error: 'invalid_grant', error_description: 'Authorization code not found' };
@@ -336,13 +358,20 @@ export const exchangeAuthCode = internalMutation({
     // Create refresh token
     const tokenId = crypto.randomUUID();
     const hashedTokenId = await sha256Hex(tokenId);
+    const { value: encryptedRefreshToken } = await encryptFieldIfPlaintext(
+      authCode.auth0RefreshToken,
+      {
+        purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
+        binding: String(authCode.userId),
+      },
+    );
 
     await insertRefreshTokenRecord(ctx, {
       hashedTokenId,
       userId: authCode.userId,
       clientId: authCode.clientId,
       resource: authCode.resource,
-      auth0RefreshToken: authCode.auth0RefreshToken,
+      auth0RefreshToken: encryptedRefreshToken,
       expiresAt: refreshTokenExpiresAt(),
     });
 
@@ -369,13 +398,25 @@ export const cleanupRefreshToken = internalMutation({
 });
 
 export const cleanupAuthCode = internalMutation({
-  args: { code: v.string() },
+  args: {
+    codeHash: v.optional(v.string()),
+    code: v.optional(v.string()),
+  },
   returns: v.null(),
   handler: async (ctx, args): Promise<void> => {
-    const authCode = await ctx.db
-      .query('mcpAuthCodes')
-      .withIndex('by_code', (q) => q.eq('code', args.code))
-      .first();
+    let authCode: Doc<'mcpAuthCodes'> | null = null;
+    if (args.codeHash) {
+      authCode = await ctx.db
+        .query('mcpAuthCodes')
+        .withIndex('by_code_hash', (q) => q.eq('codeHash', args.codeHash))
+        .first();
+    }
+    if (!authCode && args.code) {
+      authCode = await ctx.db
+        .query('mcpAuthCodes')
+        .withIndex('by_code', (q) => q.eq('code', args.code))
+        .first();
+    }
 
     if (authCode) {
       await ctx.db.delete(authCode._id);

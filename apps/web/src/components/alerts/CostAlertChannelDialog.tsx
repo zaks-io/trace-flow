@@ -120,6 +120,10 @@ export function CostAlertChannelDialog({
                     Add Header
                   </button>
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  Header values are encrypted at rest and masked after saving. Leave ••••••••
+                  unchanged to keep an existing header value.
+                </p>
                 {channelForm.webhookHeaders.length === 0 ? (
                   <p className="text-xs text-muted-foreground">No custom headers configured.</p>
                 ) : (

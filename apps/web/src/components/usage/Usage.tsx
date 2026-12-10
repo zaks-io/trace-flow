@@ -28,10 +28,8 @@ export default function Usage({
 }) {
   const sessionContext = useQuery(api.app.sessionContext);
   const apiKeys = usePreloadedQuery(preloadedApiKeys);
-  const { primaryApiKey, isCreatingDefaultKey, defaultKeyError } = useDefaultApiKey(
-    apiKeys,
-    Boolean(sessionContext?.user),
-  );
+  const { primaryApiKey, createdDefaultKey, isCreatingDefaultKey, defaultKeyError } =
+    useDefaultApiKey(apiKeys, Boolean(sessionContext?.user));
 
   const onboardingCompleted = Boolean(sessionContext?.onboardingCompletedAt);
   const completeOnboarding = useMutation(api.auth.organizations.completeOnboarding);
@@ -62,7 +60,8 @@ export default function Usage({
 
   return (
     <GettingStarted
-      apiKey={primaryApiKey?.key ?? null}
+      apiKey={createdDefaultKey}
+      existingKeyPrefix={primaryApiKey?.keyPrefix ?? null}
       isPreparingApiKey={isCreatingDefaultKey}
       apiKeyError={defaultKeyError}
       isWaitingForFirstTrace={

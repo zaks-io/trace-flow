@@ -18,10 +18,12 @@ export function useDefaultApiKey<T extends ApiKeyLike>(
 ): {
   sortedApiKeys: T[];
   primaryApiKey: T | null;
+  createdDefaultKey: string | null;
   isCreatingDefaultKey: boolean;
   defaultKeyError: string | null;
 } {
   const createApiKey = useMutation(api.apiKeys.create);
+  const [createdDefaultKey, setCreatedDefaultKey] = useState<string | null>(null);
   const [isCreatingDefaultKey, setIsCreatingDefaultKey] = useState(false);
   const [defaultKeyError, setDefaultKeyError] = useState<string | null>(null);
   const hasAttemptedCreation = useRef(false);
@@ -49,6 +51,11 @@ export function useDefaultApiKey<T extends ApiKeyLike>(
       expiresAt: Date.now() + DEFAULT_API_KEY_TTL_MS,
       name: DEFAULT_API_KEY_NAME,
     })
+      .then((created) => {
+        if (created && typeof created === 'object' && 'key' in created) {
+          setCreatedDefaultKey(created.key);
+        }
+      })
       .catch((error: unknown) => {
         hasAttemptedCreation.current = false;
         setDefaultKeyError(
@@ -63,6 +70,7 @@ export function useDefaultApiKey<T extends ApiKeyLike>(
   return {
     sortedApiKeys,
     primaryApiKey,
+    createdDefaultKey,
     isCreatingDefaultKey,
     defaultKeyError,
   };

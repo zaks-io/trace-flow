@@ -6,10 +6,14 @@ export type ApiKeyLike = {
   _id: unknown;
   _creationTime: number;
   expiresAt: number;
-  key: string;
+  keyPrefix: string;
   name?: string;
   permissions?: readonly ApiKeyPermission[];
 };
+
+export function formatApiKeyPrefix(keyPrefix: string): string {
+  return keyPrefix ? `${keyPrefix}••••••••` : '••••••••';
+}
 
 export function isApiKeyActive(apiKey: Pick<ApiKeyLike, 'expiresAt'>, now = Date.now()): boolean {
   return apiKey.expiresAt > now;

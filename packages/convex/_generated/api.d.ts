@@ -488,7 +488,7 @@ export declare const api: {
         name?: string;
         permissions?: Array<"ingest" | "mcp:read">;
       },
-      Id<"apiKeys">
+      { id: Id<"apiKeys">; key: string; keyPrefix: string }
     >;
     list: FunctionReference<
       "query",
@@ -498,7 +498,7 @@ export declare const api: {
         _creationTime: number;
         _id: Id<"apiKeys">;
         expiresAt: number;
-        key: string;
+        keyPrefix: string;
         name?: string;
         orgId?: Id<"organizations">;
         permissions?: Array<"ingest" | "mcp:read">;
@@ -1662,8 +1662,10 @@ export declare const internal: {
       Array<{
         _creationTime: number;
         _id: Id<"apiKeys">;
+        analyticsKeyId?: string;
         expiresAt: number;
-        key: string;
+        key?: string;
+        keyPrefix?: string;
         name?: string;
         orgId?: Id<"organizations">;
         permissions?: Array<"ingest" | "mcp:read">;
@@ -1677,8 +1679,10 @@ export declare const internal: {
       Array<{
         _creationTime: number;
         _id: Id<"apiKeys">;
+        analyticsKeyId?: string;
         expiresAt: number;
-        key: string;
+        key?: string;
+        keyPrefix?: string;
         name?: string;
         orgId?: Id<"organizations">;
         permissions?: Array<"ingest" | "mcp:read">;
@@ -2636,8 +2640,10 @@ export declare const internal: {
         apiKeys: Array<{
           _creationTime: number;
           _id: Id<"apiKeys">;
+          analyticsKeyId?: string;
           expiresAt: number;
-          key: string;
+          key?: string;
+          keyPrefix?: string;
           name?: string;
           orgId?: Id<"organizations">;
           permissions?: Array<"ingest" | "mcp:read">;
@@ -2980,7 +2986,7 @@ export declare const internal: {
       cleanupAuthCode: FunctionReference<
         "mutation",
         "internal",
-        { code: string },
+        { code?: string; codeHash?: string },
         null
       >;
       cleanupRefreshToken: FunctionReference<
@@ -3023,14 +3029,12 @@ export declare const internal: {
         {
           _creationTime: number;
           _id: Id<"mcpRefreshTokens">;
-          auth0RefreshToken: string;
           clientId?: string;
           expiresAt: number;
           hashedTokenId: string;
           resource?: string;
           rotatedAt?: number;
           successorCount?: number;
-          tokenId?: string;
           userId: Id<"users">;
         } | null
       >;
@@ -3069,6 +3073,41 @@ export declare const internal: {
         "internal",
         any,
         any
+      >;
+    };
+    hardenSecrets: {
+      hardenSecretsBatch: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          batchSize?: number;
+          cursor?: string | null;
+          dryRun?: boolean;
+          table:
+            | "apiKeys"
+            | "mcpAuthCodes"
+            | "mcpRefreshTokens"
+            | "costAlertChannels"
+            | "organizationStripeCustomers";
+        },
+        {
+          conflicts: number;
+          continueCursor: string;
+          deleted: number;
+          dryRun: boolean;
+          isDone: boolean;
+          patched: number;
+          scanned: number;
+          skipped: number;
+          table:
+            | "apiKeys"
+            | "mcpAuthCodes"
+            | "mcpRefreshTokens"
+            | "costAlertChannels"
+            | "organizationStripeCustomers";
+          wouldDelete: number;
+          wouldPatch: number;
+        }
       >;
     };
     removeCollectorCredentialExpiry: {

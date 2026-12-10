@@ -51,7 +51,7 @@ model {
       }
 
       apiKeyTables = tables 'API keys' {
-        summary 'Proxy API Keys with their owner, organization and permissions'
+        summary 'Proxy API Keys stored by hashed analytics key ID and display prefix, with their owner, organization and permissions'
         technology 'Convex table'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
@@ -70,7 +70,7 @@ model {
       }
 
       mcpTables = tables 'MCP authorization' {
-        summary 'Dynamically registered OAuth clients, authorization codes and hashed refresh tokens'
+        summary 'Dynamically registered OAuth clients, hashed authorization codes and hashed refresh tokens with AES-GCM encrypted upstream tokens'
         technology 'Convex tables'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
@@ -88,7 +88,7 @@ model {
       }
 
       alertTables = tables 'Alerts' {
-        summary 'Per-user trace alert rules, and organization cost alerts with their channels, evaluation schedule, state and delivery attempts'
+        summary 'Per-user trace alert rules, and organization cost alerts with AES-GCM encrypted webhook channel credentials, evaluation schedule, state and delivery attempts'
         technology 'Convex tables'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {

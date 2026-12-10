@@ -85,13 +85,16 @@ export default defineSchema({
 
   apiKeys: defineTable({
     permissions: v.optional(v.array(apiKeyPermissionValidator)),
-    key: v.string(),
+    key: v.optional(v.string()),
+    analyticsKeyId: v.optional(v.string()),
+    keyPrefix: v.optional(v.string()),
     expiresAt: v.number(),
     userId: v.optional(v.id('users')),
     orgId: v.optional(v.id('organizations')),
     name: v.optional(v.string()),
   })
     .index('by_key', ['key'])
+    .index('by_analytics_key_id', ['analyticsKeyId'])
     .index('by_user_id', ['userId'])
     .index('by_org_id', ['orgId']),
 
@@ -331,7 +334,8 @@ export default defineSchema({
   }).index('by_client_id', ['clientId']),
 
   mcpAuthCodes: defineTable({
-    code: v.string(),
+    code: v.optional(v.string()),
+    codeHash: v.optional(v.string()),
     userId: v.id('users'),
     clientId: v.optional(v.string()),
     redirectUri: v.string(),
@@ -341,7 +345,9 @@ export default defineSchema({
     auth0RefreshToken: v.string(),
     expiresAt: v.number(),
     used: v.boolean(),
-  }).index('by_code', ['code']),
+  })
+    .index('by_code', ['code'])
+    .index('by_code_hash', ['codeHash']),
 
   invites: defineTable({
     email: v.string(),

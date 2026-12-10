@@ -11,7 +11,14 @@ import { SidebarProvider } from '@/components/ui/sidebar';
 import ApiKeys from '../ApiKeys';
 
 const mocks = vi.hoisted(() => ({
-  keys: [] as Doc<'apiKeys'>[],
+  keys: [] as Array<{
+    _id: Doc<'apiKeys'>['_id'];
+    _creationTime: number;
+    keyPrefix: string;
+    permissions?: Array<'ingest' | 'mcp:read'>;
+    name?: string;
+    expiresAt: number;
+  }>,
   update: vi.fn(),
   create: vi.fn(),
   remove: vi.fn(),
@@ -32,6 +39,7 @@ vi.mock('convex/react', () => ({
 vi.mock('@/hooks/useDefaultApiKey', () => ({
   useDefaultApiKey: () => ({
     primaryApiKey: mocks.keys[0] ?? null,
+    createdDefaultKey: null,
     isCreatingDefaultKey: false,
     defaultKeyError: null,
   }),
@@ -47,13 +55,17 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   mocks.update.mockReset().mockResolvedValue(null);
-  mocks.create.mockReset().mockResolvedValue('created-key');
+  mocks.create.mockReset().mockResolvedValue({
+    id: 'created-key',
+    key: '550e8400-e29b-41d4-a716-446655440000',
+    keyPrefix: '550e8400',
+  });
   mocks.remove.mockReset().mockResolvedValue(null);
   mocks.keys = [
     {
       _id: 'test-key' as Doc<'apiKeys'>['_id'],
       _creationTime: Date.now(),
-      key: 'test-ingest-key',
+      keyPrefix: 'abcd1234',
       permissions: ['ingest'],
       name: 'Production',
       expiresAt: Date.now() + 90 * 86_400_000,
@@ -86,9 +98,10 @@ function button(label: string): HTMLButtonElement {
 }
 
 describe('API keys controls', () => {
-  it('shows create, edit, and delete for ingest keys without a sync control', async () => {
+  it('shows masked prefix for existing keys and displays a newly created key once', async () => {
     await render();
     expect(container.querySelector('tbody')?.textContent).toContain('Production');
+    expect(container.querySelector('tbody')?.textContent).toContain('abcd1234••••••••');
     expect(
       [...container.querySelectorAll('button')].some((element) =>
         /sync/i.test(element.textContent ?? ''),
@@ -109,7 +122,7 @@ describe('API keys controls', () => {
     expect(container.textContent).toContain('API key updated successfully');
   });
 
-  it('keeps key creation available with an empty list', async () => {
+  it('keeps key creation available with an empty list and displays the secret once', async () => {
     mocks.keys = [];
     await render();
     expect(container.querySelector('tbody')).toBeNull();
@@ -122,5 +135,8 @@ describe('API keys controls', () => {
       expiresAt: expect.any(Number),
     });
     expect(container.textContent).toContain('API key created successfully');
+    expect(container.textContent).toContain('550e8400-e29b-41d4-a716-446655440000');
+    await act(async () => button('I have saved this key').click());
+    expect(container.textContent).not.toContain('550e8400-e29b-41d4-a716-446655440000');
   });
 });

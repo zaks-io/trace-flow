@@ -7,16 +7,27 @@ import {
   getCurrentEnabledUser,
   requireActiveOrganizationMembership,
 } from './auth/users';
-import { apiKeyValidator } from './validators';
+import { apiKeyPublicValidator, apiKeyValidator } from './validators';
 import { apiKeyPermissionValidator, type ApiKeyPermission } from './apiKeyPermissions';
 import { rateLimiter } from './rateLimits';
 import { analyticsKeyId } from '@trace-flow/utils';
+import { deriveApiKeyPrefix, resolveApiKeyAnalyticsId } from './lib/apiKeyHelpers';
 import type { Doc } from './_generated/dataModel';
 
 // Removing a key erases its analytics. The Proxy honors a key's grant for 30 seconds and the
 // trace batcher flushes stale spans within an hour, so a second pass erases spans that were
 // still in flight when the key was removed.
 export const API_KEY_ERASURE_SECOND_PASS_MS = 60 * 60_000;
+
+export { deriveApiKeyPrefix, resolveApiKeyAnalyticsId };
+
+export function toPublicApiKey(apiKey: Doc<'apiKeys'>) {
+  const { key, analyticsKeyId: _analyticsKeyId, ...rest } = apiKey;
+  return {
+    ...rest,
+    keyPrefix: apiKey.keyPrefix ?? (key ? deriveApiKeyPrefix(key) : ''),
+  };
+}
 
 export function canAccessApiKey(
   user: Pick<Doc<'users'>, '_id' | 'orgId'>,
@@ -61,10 +72,11 @@ async function listAnalyticsKeys(ctx: QueryCtx) {
 
 export const list = query({
   args: {},
-  returns: v.array(apiKeyValidator),
+  returns: v.array(apiKeyPublicValidator),
   handler: async (ctx) => {
     await requireAuthenticated(ctx);
-    return listAccessibleKeys(ctx);
+    const keys = await listAccessibleKeys(ctx);
+    return keys.map(toPublicApiKey);
   },
 });
 
@@ -80,13 +92,18 @@ export const listAnalytics = query({
   handler: async (ctx) => {
     await requireAuthenticated(ctx);
     const apiKeys = await listAnalyticsKeys(ctx);
-    return Promise.all(
-      apiKeys.map(async (apiKey) => ({
-        _id: apiKey._id,
-        name: apiKey.name,
-        identifier: await analyticsKeyId(apiKey.key),
-      })),
+    const resolved = await Promise.all(
+      apiKeys.map(async (apiKey) => {
+        const identifier = await resolveApiKeyAnalyticsId(apiKey);
+        if (!identifier) return null;
+        return {
+          _id: apiKey._id,
+          name: apiKey.name,
+          identifier,
+        };
+      }),
     );
+    return resolved.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   },
 });
 
@@ -96,7 +113,11 @@ export const create = mutation({
     expiresAt: v.number(),
     name: v.optional(v.string()),
   },
-  returns: v.id('apiKeys'),
+  returns: v.object({
+    id: v.id('apiKeys'),
+    key: v.string(),
+    keyPrefix: v.string(),
+  }),
   handler: async (ctx, args) => {
     await requireAuthenticated(ctx);
     const { user, orgId } = await requireActiveOrganizationMembership(ctx);
@@ -107,17 +128,20 @@ export const create = mutation({
     if (permissions.length === 0) throw new Error('Choose at least one API key permission');
 
     const key = crypto.randomUUID();
+    const hashedId = await analyticsKeyId(key);
+    const keyPrefix = deriveApiKeyPrefix(key);
 
     const id = await ctx.db.insert('apiKeys', {
       permissions,
-      key,
+      analyticsKeyId: hashedId,
+      keyPrefix,
       expiresAt: args.expiresAt,
       userId: user._id,
       orgId,
       name: args.name,
     });
 
-    return id;
+    return { id, key, keyPrefix };
   },
 });
 
@@ -166,13 +190,16 @@ export const remove = mutation({
     }
 
     await ctx.db.delete(args.id);
-    const erasure = { analyticsKeyId: await analyticsKeyId(apiKey.key) };
-    await ctx.scheduler.runAfter(0, internal.integrations.tinybird.deleteApiKeyTraces, erasure);
-    await ctx.scheduler.runAfter(
-      API_KEY_ERASURE_SECOND_PASS_MS,
-      internal.integrations.tinybird.deleteApiKeyTraces,
-      erasure,
-    );
+    const resolvedId = await resolveApiKeyAnalyticsId(apiKey);
+    if (resolvedId) {
+      const erasure = { analyticsKeyId: resolvedId };
+      await ctx.scheduler.runAfter(0, internal.integrations.tinybird.deleteApiKeyTraces, erasure);
+      await ctx.scheduler.runAfter(
+        API_KEY_ERASURE_SECOND_PASS_MS,
+        internal.integrations.tinybird.deleteApiKeyTraces,
+        erasure,
+      );
+    }
     return null;
   },
 });

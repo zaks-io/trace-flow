@@ -1,3 +1,4 @@
+import type { Id } from '../_generated/dataModel';
 import { describe, expect, it, vi } from 'vitest';
 import {
   normalizeAlertScope,
@@ -11,12 +12,14 @@ import {
   buildCostAlertPipeParams,
   buildHighCostRequestPipeParams,
   buildModelApprovalPipeParams,
+  decryptWebhookConfig,
   resolveScopedApiKeys,
   shouldNotify,
   summarizeHighCostRequests,
   summarizeModelApprovalAnomalies,
   evaluateOrg,
 } from '../integrations/costAlerts';
+import { encryptField, FIELD_ENCRYPTION_PURPOSES } from '../lib/fieldEncryption';
 import {
   assertCostAlertWebhookDeliveryTarget,
   createPinnedLookup,
@@ -786,4 +789,47 @@ describe('cost alert evaluator lifecycle', () => {
       });
     },
   );
+
+  it('decrypts encrypted webhook secret and headers for delivery and rejects cross-org ciphertext', async () => {
+    const orgId = 'org_delivery_1' as Id<'organizations'>;
+    const encryptedSecret = await encryptField('whsec_delivery', {
+      purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+      binding: String(orgId),
+    });
+    const encryptedHeader = await encryptField('bearer-header-secret', {
+      purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+      binding: `${orgId}:x-delivery-token`,
+    });
+
+    await expect(
+      decryptWebhookConfig(orgId, {
+        type: 'webhook',
+        url: 'https://hooks.example.com/alerts',
+        secret: encryptedSecret,
+        headers: [{ key: 'X-Delivery-Token', value: encryptedHeader }],
+      }),
+    ).resolves.toEqual({
+      type: 'webhook',
+      url: 'https://hooks.example.com/alerts',
+      secret: 'whsec_delivery',
+      headers: [{ key: 'X-Delivery-Token', value: 'bearer-header-secret' }],
+    });
+
+    await expect(
+      decryptWebhookConfig('org_other' as Id<'organizations'>, {
+        type: 'webhook',
+        url: 'https://hooks.example.com/alerts',
+        secret: encryptedSecret,
+      }),
+    ).rejects.toThrow('Failed to decrypt encrypted field');
+  });
+
+  it('resolves hashed-only API keys directly via analyticsKeyId without raw key', async () => {
+    const hashed = `sha256:${'a'.repeat(64)}`;
+    await expect(
+      resolveScopedApiKeys({ apiKeyIds: ['api_hashed'] }, [
+        { _id: 'api_hashed', analyticsKeyId: hashed },
+      ]),
+    ).resolves.toEqual([hashed]);
+  });
 });

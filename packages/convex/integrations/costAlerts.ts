@@ -13,7 +13,8 @@ import { RETENTION_DAYS } from '@trace-flow/types';
 import { fetchPipe as fetchPipeShared } from '../tinybirdTracing';
 import { sendCostAlertWebhookNotification } from './costAlertWebhookDelivery';
 import { isLiveOrganization } from '../auth/userHelpers';
-import { analyticsKeyId } from '@trace-flow/utils';
+import { resolveApiKeyAnalyticsId } from '../lib/apiKeyHelpers';
+import { decryptField, FIELD_ENCRYPTION_PURPOSES } from '../lib/fieldEncryption';
 
 const EMAIL_FROM = process.env.EMAIL_FROM ?? 'Trace Flow <noreply@updates.trace-flow.dev>';
 const APP_URL = process.env.APP_URL ?? process.env.APP_BASE_URL ?? 'http://localhost:3000';
@@ -619,18 +620,52 @@ export async function resolveScopedApiKeys(
   alert: {
     apiKeyIds?: string[];
   },
-  apiKeys: { _id: string; key: string }[],
+  apiKeys: { _id: string; analyticsKeyId?: string; key?: string }[],
 ): Promise<string[]> {
-  let selectedKeys: string[];
-  if (alert.apiKeyIds?.length) {
-    selectedKeys = alert.apiKeyIds
-      .map((apiKeyId) => apiKeys.find((apiKey) => apiKey._id === apiKeyId)?.key)
-      .filter((apiKey): apiKey is string => Boolean(apiKey));
-  } else {
-    selectedKeys = apiKeys.map((apiKey) => apiKey.key);
-  }
+  const selected = alert.apiKeyIds?.length
+    ? alert.apiKeyIds
+        .map((apiKeyId) => apiKeys.find((apiKey) => apiKey._id === apiKeyId))
+        .filter((apiKey): apiKey is { _id: string; analyticsKeyId?: string; key?: string } =>
+          Boolean(apiKey),
+        )
+    : apiKeys;
 
-  return Promise.all(selectedKeys.map((apiKey) => analyticsKeyId(apiKey)));
+  const resolved = await Promise.all(selected.map((apiKey) => resolveApiKeyAnalyticsId(apiKey)));
+  return resolved.filter((id): id is string => id !== null);
+}
+
+export async function decryptWebhookConfig(
+  orgId: Id<'organizations'>,
+  config: {
+    type: 'webhook';
+    url: string;
+    secret?: string;
+    headers?: { key: string; value: string }[];
+  },
+) {
+  const secret = config.secret
+    ? await decryptField(config.secret, {
+        purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+        binding: String(orgId),
+      })
+    : undefined;
+  const headers = config.headers
+    ? await Promise.all(
+        config.headers.map(async (header) => ({
+          key: header.key,
+          value: await decryptField(header.value, {
+            purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+            binding: `${orgId}:${header.key.toLowerCase()}`,
+          }),
+        })),
+      )
+    : undefined;
+
+  return {
+    ...config,
+    secret,
+    headers,
+  };
 }
 
 async function deliverEvent(args: {
@@ -715,7 +750,8 @@ async function deliverEvent(args: {
         `${APP_URL}/app/alerts`,
       );
     } else {
-      await sendCostAlertWebhookNotification(channel.config, payload, idempotencyKey);
+      const decryptedConfig = await decryptWebhookConfig(orgId, channel.config);
+      await sendCostAlertWebhookNotification(decryptedConfig, payload, idempotencyKey);
     }
 
     await ctx.runMutation(internal.costAlerts.recordDelivery, {
@@ -790,6 +826,7 @@ export const evaluateOrg = internalAction({
           },
           runtime.apiKeys.map((apiKey) => ({
             _id: String(apiKey._id),
+            analyticsKeyId: apiKey.analyticsKeyId,
             key: apiKey.key,
           })),
         );
