@@ -1,5 +1,4 @@
 import { internalMutation } from '../_generated/server';
-import type { Id } from '../_generated/dataModel';
 import { v } from 'convex/values';
 
 const DEFAULT_BATCH_SIZE = 100;
@@ -34,13 +33,15 @@ function resolveCleanupBatchOpts(args: {
  * TRA-518 stops all reads and writes on `subscriptions.stripeCustomerId` in favor of
  * `organizations.stripeCustomerId`.
  *
- * - If `organizations.stripeCustomerId` already matches (and no other organization holds the
- *   same ID), unsets `subscriptions.stripeCustomerId`.
- * - If `organizations.stripeCustomerId` is missing and no other organization owns the legacy ID,
- *   backfills it on the organization and unsets the subscription field in the same transaction.
- * - If the organization is missing, the legacy ID is blank, the organization holds a different
- *   `stripeCustomerId`, or another organization already owns that `stripeCustomerId`, leaves both
- *   rows untouched and counts a conflict for operator inspection.
+ * - If `organizations.stripeCustomerId` already matches (and ownership is unambiguous across all
+ *   organizations and subscriptions), unsets `subscriptions.stripeCustomerId`.
+ * - If `organizations.stripeCustomerId` is missing and ownership is unambiguous across all
+ *   organizations and subscriptions, backfills it on the organization and unsets the subscription
+ *   field in the same transaction.
+ * - If the organization is missing, either stored ID is blank, the organization holds a different
+ *   `stripeCustomerId`, the organization's subscriptions disagree, or any other organization or
+ *   other organization's subscription claims that `stripeCustomerId`, leaves both rows untouched
+ *   and counts a conflict for operator inspection.
  *
  * Defaults to `dryRun: true` so operators can inspect counts before mutating.
  */
@@ -68,27 +69,15 @@ export const clearSubscriptionStripeCustomerIds = internalMutation({
     let backfilledOrgs = 0;
     let skipped = 0;
     let conflicts = 0;
-    const pageCustomerOrgs = new Map<string, Set<Id<'organizations'>>>();
-    for (const sub of page.page) {
-      if (sub.stripeCustomerId !== undefined && sub.stripeCustomerId.trim() !== '') {
-        let orgIds = pageCustomerOrgs.get(sub.stripeCustomerId);
-        if (!orgIds) {
-          orgIds = new Set();
-          pageCustomerOrgs.set(sub.stripeCustomerId, orgIds);
-        }
-        orgIds.add(sub.orgId);
-      }
-    }
-    const claimedCustomerOwners = new Map<string, Id<'organizations'>>();
-    const claimedOrgCustomers = new Map<Id<'organizations'>, string>();
 
     for (const sub of page.page) {
-      if (sub.stripeCustomerId === undefined) {
+      const subCustomerId = sub.stripeCustomerId;
+      if (subCustomerId === undefined) {
         skipped++;
         continue;
       }
 
-      if (sub.stripeCustomerId.trim() === '') {
+      if (subCustomerId.trim() === '') {
         conflicts++;
         continue;
       }
@@ -99,37 +88,48 @@ export const clearSubscriptionStripeCustomerIds = internalMutation({
         continue;
       }
 
-      const effectiveOrgCustomerId = org.stripeCustomerId ?? claimedOrgCustomers.get(org._id);
-      if (effectiveOrgCustomerId && effectiveOrgCustomerId !== sub.stripeCustomerId) {
+      if (org.stripeCustomerId !== undefined && org.stripeCustomerId !== subCustomerId) {
         conflicts++;
         continue;
       }
 
-      const existingOwners = await ctx.db
-        .query('organizations')
-        .withIndex('by_stripe_customer_id', (q) => q.eq('stripeCustomerId', sub.stripeCustomerId))
-        .collect();
+      const [existingOwners, claimingSubs, orgSubs] = await Promise.all([
+        ctx.db
+          .query('organizations')
+          .withIndex('by_stripe_customer_id', (q) => q.eq('stripeCustomerId', subCustomerId))
+          .collect(),
+        ctx.db
+          .query('subscriptions')
+          .withIndex('by_stripe_customer_id', (q) => q.eq('stripeCustomerId', subCustomerId))
+          .collect(),
+        ctx.db
+          .query('subscriptions')
+          .withIndex('by_org_id', (q) => q.eq('orgId', org._id))
+          .collect(),
+      ]);
+
       const ownedByOtherOrg = existingOwners.some((owner) => owner._id !== org._id);
-      const claimedOwner = claimedCustomerOwners.get(sub.stripeCustomerId);
-      const claimedByOtherOrg = claimedOwner !== undefined && claimedOwner !== org._id;
-      const needsOrgBackfill = !effectiveOrgCustomerId;
-      const ambiguousInBatch =
-        needsOrgBackfill && (pageCustomerOrgs.get(sub.stripeCustomerId)?.size ?? 0) > 1;
-      if (ownedByOtherOrg || claimedByOtherOrg || ambiguousInBatch) {
+      const claimedByOtherOrgSub = claimingSubs.some((row) => row.orgId !== org._id);
+      const orgHasConflictingSub = orgSubs.some(
+        (row) => row.stripeCustomerId !== undefined && row.stripeCustomerId !== subCustomerId,
+      );
+      if (ownedByOtherOrg || claimedByOtherOrgSub || orgHasConflictingSub) {
         conflicts++;
         continue;
       }
 
+      const isFirstMatchingOrgSub =
+        orgSubs.find((row) => row.stripeCustomerId === subCustomerId)?._id === sub._id;
+      const needsOrgBackfill =
+        org.stripeCustomerId === undefined && (!dryRun || isFirstMatchingOrgSub);
       if (needsOrgBackfill) {
         wouldBackfillOrgs++;
-        claimedOrgCustomers.set(org._id, sub.stripeCustomerId);
       }
-      claimedCustomerOwners.set(sub.stripeCustomerId, org._id);
       wouldPatch++;
 
       if (!dryRun) {
         if (needsOrgBackfill) {
-          await ctx.db.patch(org._id, { stripeCustomerId: sub.stripeCustomerId });
+          await ctx.db.patch(org._id, { stripeCustomerId: subCustomerId });
           backfilledOrgs++;
         }
         await ctx.db.patch(sub._id, { stripeCustomerId: undefined });

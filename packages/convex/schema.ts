@@ -74,6 +74,9 @@ export default defineSchema({
     autoTopupPendingSince: v.optional(v.number()),
   })
     .index('by_org_id', ['orgId'])
+    // Retained temporarily alongside legacy `stripeCustomerId` solely for global cross-org
+    // conflict detection during `migrations/contractCleanup:clearSubscriptionStripeCustomerIds`.
+    .index('by_stripe_customer_id', ['stripeCustomerId'])
     .index('by_stripe_subscription_id', ['stripeSubscriptionId']),
 
   usage: defineTable({

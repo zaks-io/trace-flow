@@ -1262,6 +1262,7 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_org_id: ["orgId", "_creationTime"];
+      by_stripe_customer_id: ["stripeCustomerId", "_creationTime"];
       by_stripe_subscription_id: ["stripeSubscriptionId", "_creationTime"];
     };
     searchIndexes: {};

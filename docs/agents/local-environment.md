@@ -39,7 +39,9 @@ scripts/dev/local-stack.sh login-url [EMAIL]
 # Sign in and finish onboarding before seeding that user's organization.
 scripts/dev/local-stack.sh seed [EMAIL]
 scripts/dev/local-stack.sh status
-TRACE_FLOW_SMOKE_API_KEY=<one-time-ingest-key> scripts/dev/local-stack.sh smoke
+IFS= read -rsp 'One-time ingest API key: ' TRACE_FLOW_SMOKE_API_KEY && printf '\n'
+TRACE_FLOW_SMOKE_API_KEY="$TRACE_FLOW_SMOKE_API_KEY" scripts/dev/local-stack.sh smoke
+unset TRACE_FLOW_SMOKE_API_KEY
 scripts/dev/local-stack.sh smoke --tinybird-only
 scripts/dev/local-stack.sh verify
 scripts/dev/local-stack.sh verify full

@@ -723,10 +723,20 @@ describe('migrations/contractCleanup:clearSubscriptionStripeCustomerIds', () => 
     ).rejects.toThrow('batchSize must be a finite number');
   });
 
-  it('flags cross-organization Stripe customer ownership conflicts without backfilling or clearing', async () => {
+  it('flags cross-org, multi-sub, and blank-org Stripe conflicts consistently across page boundaries', async () => {
     const { t, userId, orgId: ownerOrgId } = await seedOrgAndOwner();
 
     const seeded = await t.run(async (ctx) => {
+      const baseSub = {
+        tier: 'pro' as const,
+        status: 'active' as const,
+        monthlyUnits: 100_000,
+        addonUnits: 0,
+        currentPeriodStart: 1,
+        currentPeriodEnd: 2,
+        currentPeriodOverageSpentCents: 0,
+        addonPurchaseCount: 0,
+      };
       await ctx.db.patch(ownerOrgId, { stripeCustomerId: 'cus_owned_by_org_a' });
 
       const otherOrgId = await ctx.db.insert('organizations', {
@@ -734,106 +744,197 @@ describe('migrations/contractCleanup:clearSubscriptionStripeCustomerIds', () => 
         ownerId: userId,
       });
       const collidingSubId = await ctx.db.insert('subscriptions', {
+        ...baseSub,
         orgId: otherOrgId,
-        tier: 'pro',
-        status: 'active',
-        monthlyUnits: 100_000,
-        addonUnits: 0,
-        currentPeriodStart: 1,
-        currentPeriodEnd: 2,
-        currentPeriodOverageSpentCents: 0,
-        addonPurchaseCount: 0,
         stripeCustomerId: 'cus_owned_by_org_a',
       });
 
-      const batchOrg1Id = await ctx.db.insert('organizations', {
-        name: 'Unclaimed Batch Org 1',
+      const splitOrg1Id = await ctx.db.insert('organizations', {
+        name: 'Split Page Org 1',
         ownerId: userId,
       });
-      const batchSub1Id = await ctx.db.insert('subscriptions', {
-        orgId: batchOrg1Id,
-        tier: 'pro',
-        status: 'active',
-        monthlyUnits: 100_000,
-        addonUnits: 0,
-        currentPeriodStart: 1,
-        currentPeriodEnd: 2,
-        currentPeriodOverageSpentCents: 0,
-        addonPurchaseCount: 0,
-        stripeCustomerId: 'cus_shared_in_batch',
+      const splitSub1Id = await ctx.db.insert('subscriptions', {
+        ...baseSub,
+        orgId: splitOrg1Id,
+        stripeCustomerId: 'cus_shared_across_pages',
+      });
+      const splitOrg2Id = await ctx.db.insert('organizations', {
+        name: 'Split Page Org 2',
+        ownerId: userId,
+      });
+      const splitSub2Id = await ctx.db.insert('subscriptions', {
+        ...baseSub,
+        orgId: splitOrg2Id,
+        stripeCustomerId: 'cus_shared_across_pages',
       });
 
-      const batchOrg2Id = await ctx.db.insert('organizations', {
-        name: 'Unclaimed Batch Org 2',
+      const divergentMultiSubOrgId = await ctx.db.insert('organizations', {
+        name: 'Multi-Sub Divergent Org',
         ownerId: userId,
       });
-      const batchSub2Id = await ctx.db.insert('subscriptions', {
-        orgId: batchOrg2Id,
-        tier: 'pro',
-        status: 'active',
-        monthlyUnits: 100_000,
-        addonUnits: 0,
-        currentPeriodStart: 1,
-        currentPeriodEnd: 2,
-        currentPeriodOverageSpentCents: 0,
-        addonPurchaseCount: 0,
-        stripeCustomerId: 'cus_shared_in_batch',
+      const divergentSub1Id = await ctx.db.insert('subscriptions', {
+        ...baseSub,
+        orgId: divergentMultiSubOrgId,
+        stripeCustomerId: 'cus_org_multi_a',
+      });
+      const divergentSub2Id = await ctx.db.insert('subscriptions', {
+        ...baseSub,
+        orgId: divergentMultiSubOrgId,
+        stripeCustomerId: 'cus_org_multi_b',
+      });
+
+      const blankOrgId = await ctx.db.insert('organizations', {
+        name: 'Blank Customer Org',
+        ownerId: userId,
+        stripeCustomerId: '',
+      });
+      const blankOrgSub1Id = await ctx.db.insert('subscriptions', {
+        ...baseSub,
+        orgId: blankOrgId,
+        stripeCustomerId: 'cus_blank_a',
+      });
+      const blankOrgSub2Id = await ctx.db.insert('subscriptions', {
+        ...baseSub,
+        orgId: blankOrgId,
+        stripeCustomerId: 'cus_blank_b',
+      });
+
+      const consistentMultiSubOrgId = await ctx.db.insert('organizations', {
+        name: 'Multi-Sub Consistent Org',
+        ownerId: userId,
+      });
+      const consistentSub1Id = await ctx.db.insert('subscriptions', {
+        ...baseSub,
+        orgId: consistentMultiSubOrgId,
+        stripeCustomerId: 'cus_consistent_multi',
+      });
+      const consistentSub2Id = await ctx.db.insert('subscriptions', {
+        ...baseSub,
+        orgId: consistentMultiSubOrgId,
+        stripeCustomerId: 'cus_consistent_multi',
       });
 
       return {
         otherOrgId,
         collidingSubId,
-        batchOrg1Id,
-        batchSub1Id,
-        batchOrg2Id,
-        batchSub2Id,
+        splitOrg1Id,
+        splitSub1Id,
+        splitOrg2Id,
+        splitSub2Id,
+        divergentMultiSubOrgId,
+        divergentSub1Id,
+        divergentSub2Id,
+        blankOrgId,
+        blankOrgSub1Id,
+        blankOrgSub2Id,
+        consistentMultiSubOrgId,
+        consistentSub1Id,
+        consistentSub2Id,
       };
     });
 
-    const dryRun = await t.mutation(
-      internal.migrations.contractCleanup.clearSubscriptionStripeCustomerIds,
-      {},
-    );
-    expect(dryRun).toMatchObject({
-      dryRun: true,
-      scanned: 3,
-      wouldPatch: 0,
-      wouldBackfillOrgs: 0,
-      patched: 0,
-      backfilledOrgs: 0,
-      conflicts: 3,
-      isDone: true,
-    });
+    async function drainAllPages(dryRun: boolean, batchSize: number) {
+      let cursor: string | null = null;
+      let scanned = 0;
+      let wouldPatch = 0;
+      let wouldBackfillOrgs = 0;
+      let patched = 0;
+      let backfilledOrgs = 0;
+      let skipped = 0;
+      let conflicts = 0;
+      for (;;) {
+        const res: {
+          scanned: number;
+          wouldPatch: number;
+          wouldBackfillOrgs: number;
+          patched: number;
+          backfilledOrgs: number;
+          skipped: number;
+          conflicts: number;
+          isDone: boolean;
+          continueCursor: string;
+        } = await t.mutation(
+          internal.migrations.contractCleanup.clearSubscriptionStripeCustomerIds,
+          { dryRun, batchSize, cursor },
+        );
+        scanned += res.scanned;
+        wouldPatch += res.wouldPatch;
+        wouldBackfillOrgs += res.wouldBackfillOrgs;
+        patched += res.patched;
+        backfilledOrgs += res.backfilledOrgs;
+        skipped += res.skipped;
+        conflicts += res.conflicts;
+        if (res.isDone) break;
+        cursor = res.continueCursor;
+      }
+      return {
+        scanned,
+        wouldPatch,
+        wouldBackfillOrgs,
+        patched,
+        backfilledOrgs,
+        skipped,
+        conflicts,
+      };
+    }
 
-    const applied = await t.mutation(
-      internal.migrations.contractCleanup.clearSubscriptionStripeCustomerIds,
-      { dryRun: false },
-    );
-    expect(applied).toMatchObject({
-      dryRun: false,
-      scanned: 3,
-      wouldPatch: 0,
-      wouldBackfillOrgs: 0,
+    const dryRunSingle = await drainAllPages(true, 100);
+    const dryRunPaged = await drainAllPages(true, 1);
+    const expectedDryRun = {
+      scanned: 9,
+      wouldPatch: 2,
+      wouldBackfillOrgs: 1,
       patched: 0,
       backfilledOrgs: 0,
-      conflicts: 3,
-      isDone: true,
+      skipped: 0,
+      conflicts: 7,
+    };
+    expect(dryRunSingle).toEqual(expectedDryRun);
+    expect(dryRunPaged).toEqual(expectedDryRun);
+
+    const appliedPaged = await drainAllPages(false, 1);
+    expect(appliedPaged).toEqual({
+      scanned: 9,
+      wouldPatch: 2,
+      wouldBackfillOrgs: 1,
+      patched: 2,
+      backfilledOrgs: 1,
+      skipped: 0,
+      conflicts: 7,
     });
 
     const after = await t.run(async (ctx) => ({
       otherOrg: await ctx.db.get(seeded.otherOrgId),
       collidingSub: await ctx.db.get(seeded.collidingSubId),
-      batchOrg1: await ctx.db.get(seeded.batchOrg1Id),
-      batchSub1: await ctx.db.get(seeded.batchSub1Id),
-      batchOrg2: await ctx.db.get(seeded.batchOrg2Id),
-      batchSub2: await ctx.db.get(seeded.batchSub2Id),
+      splitOrg1: await ctx.db.get(seeded.splitOrg1Id),
+      splitSub1: await ctx.db.get(seeded.splitSub1Id),
+      splitOrg2: await ctx.db.get(seeded.splitOrg2Id),
+      splitSub2: await ctx.db.get(seeded.splitSub2Id),
+      divergentOrg: await ctx.db.get(seeded.divergentMultiSubOrgId),
+      divergentSub1: await ctx.db.get(seeded.divergentSub1Id),
+      divergentSub2: await ctx.db.get(seeded.divergentSub2Id),
+      blankOrg: await ctx.db.get(seeded.blankOrgId),
+      blankSub1: await ctx.db.get(seeded.blankOrgSub1Id),
+      blankSub2: await ctx.db.get(seeded.blankOrgSub2Id),
+      consistentOrg: await ctx.db.get(seeded.consistentMultiSubOrgId),
+      consistentSub1: await ctx.db.get(seeded.consistentSub1Id),
+      consistentSub2: await ctx.db.get(seeded.consistentSub2Id),
     }));
     expect(after.otherOrg?.stripeCustomerId).toBeUndefined();
     expect(after.collidingSub?.stripeCustomerId).toBe('cus_owned_by_org_a');
-    expect(after.batchOrg1?.stripeCustomerId).toBeUndefined();
-    expect(after.batchSub1?.stripeCustomerId).toBe('cus_shared_in_batch');
-    expect(after.batchOrg2?.stripeCustomerId).toBeUndefined();
-    expect(after.batchSub2?.stripeCustomerId).toBe('cus_shared_in_batch');
+    expect(after.splitOrg1?.stripeCustomerId).toBeUndefined();
+    expect(after.splitSub1?.stripeCustomerId).toBe('cus_shared_across_pages');
+    expect(after.splitOrg2?.stripeCustomerId).toBeUndefined();
+    expect(after.splitSub2?.stripeCustomerId).toBe('cus_shared_across_pages');
+    expect(after.divergentOrg?.stripeCustomerId).toBeUndefined();
+    expect(after.divergentSub1?.stripeCustomerId).toBe('cus_org_multi_a');
+    expect(after.divergentSub2?.stripeCustomerId).toBe('cus_org_multi_b');
+    expect(after.blankOrg?.stripeCustomerId).toBe('');
+    expect(after.blankSub1?.stripeCustomerId).toBe('cus_blank_a');
+    expect(after.blankSub2?.stripeCustomerId).toBe('cus_blank_b');
+    expect(after.consistentOrg?.stripeCustomerId).toBe('cus_consistent_multi');
+    expect(after.consistentSub1?.stripeCustomerId).toBeUndefined();
+    expect(after.consistentSub2?.stripeCustomerId).toBeUndefined();
   });
 
   it('keeps legacy alerts queries returning empty arrays for rollout compatibility and rejects all writes', async () => {
