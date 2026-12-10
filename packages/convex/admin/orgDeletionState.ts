@@ -13,29 +13,21 @@ const deletionStep = v.union(
   v.literal('complete'),
 );
 
-const activeDeleteCountFields = {
+export const deleteCounts = v.object({
   apiKeys: v.number(),
   collectorCredentials: v.number(),
   usage: v.number(),
   addonPurchases: v.number(),
   membersRemoved: v.number(),
   invites: v.number(),
+  alerts: v.number(),
   mcpSessions: v.number(),
   mcpRefreshTokens: v.number(),
   analystUsage: v.number(),
   agentSessionOwners: v.number(),
-};
-
-export const deleteCounts = v.object({
-  ...activeDeleteCountFields,
-  // Retained as optional so historical `orgDeletions` rows recorded before the legacy `alerts`
-  // table was removed still pass Convex schema validation.
-  alerts: v.optional(v.number()),
 });
 
-export type ActiveDeleteCounts = Infer<ReturnType<typeof v.object<typeof activeDeleteCountFields>>>;
-
-export function emptyDeleteCounts(): ActiveDeleteCounts {
+export function emptyDeleteCounts(): Infer<typeof deleteCounts> {
   return {
     apiKeys: 0,
     collectorCredentials: 0,
@@ -43,6 +35,7 @@ export function emptyDeleteCounts(): ActiveDeleteCounts {
     addonPurchases: 0,
     membersRemoved: 0,
     invites: 0,
+    alerts: 0,
     mcpSessions: 0,
     mcpRefreshTokens: 0,
     analystUsage: 0,

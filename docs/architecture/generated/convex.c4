@@ -20,6 +20,7 @@ model {
   traceflow.convex.migrations -> traceflow.convexDb.billingTables 'reads and writes'
   traceflow.convex.migrations -> traceflow.convexDb.collectorTables 'reads and writes'
   traceflow.convex.migrations -> traceflow.convexDb.identityTables 'reads and writes'
+  traceflow.convex.migrations -> traceflow.convexDb.legacyTables 'reads and writes'
   traceflow.convex.readGrants -> traceflow.convexDb.componentTables 'reads and writes'
   traceflow.convex.usage -> traceflow.convexDb.identityTables 'reads'
 }

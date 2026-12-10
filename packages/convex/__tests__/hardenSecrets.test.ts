@@ -670,4 +670,114 @@ describe('migrations/contractCleanup:clearSubscriptionStripeCustomerIds', () => 
       }),
     ).rejects.toThrow('batchSize must be a finite number');
   });
+
+  it('keeps legacy alerts queries returning empty arrays for rollout compatibility and rejects all writes', async () => {
+    const { t, tokenIdentifier, userId } = await seedOrgAndOwner();
+    const owner = t.withIdentity({ tokenIdentifier });
+    const legacyAlertId = await t.run((ctx) =>
+      ctx.db.insert('alerts', {
+        name: 'Legacy High Latency',
+        field: 'duration_ms',
+        operator: 'gt',
+        value: 5000,
+        severity: 'warning',
+        enabled: true,
+        userId,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
+
+    await expect(t.query(api.alerts.list, {})).rejects.toThrow();
+    await expect(t.query(api.alerts.listEnabled, {})).rejects.toThrow();
+    await expect(owner.query(api.alerts.list, {})).resolves.toEqual([]);
+    await expect(owner.query(api.alerts.listEnabled, {})).resolves.toEqual([]);
+
+    await expect(
+      owner.mutation(api.alerts.create, {
+        name: 'New Alert',
+        field: 'duration_ms',
+        operator: 'gt',
+        value: 1000,
+        severity: 'info',
+      }),
+    ).rejects.toThrow('Legacy trace alerts have been retired');
+    await expect(
+      owner.mutation(api.alerts.update, { id: legacyAlertId, name: 'Renamed' }),
+    ).rejects.toThrow('Legacy trace alerts have been retired');
+    await expect(owner.mutation(api.alerts.toggle, { id: legacyAlertId })).rejects.toThrow(
+      'Legacy trace alerts have been retired',
+    );
+    await expect(owner.mutation(api.alerts.remove, { id: legacyAlertId })).rejects.toThrow(
+      'Legacy trace alerts have been retired',
+    );
+
+    // Dry-run and paginated cleanup remove retired rows idempotently
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 2; i++) {
+        await ctx.db.insert('alerts', {
+          name: `Legacy Extra ${i}`,
+          field: 'cost_total',
+          operator: 'gt',
+          value: 1,
+          severity: 'error',
+          enabled: false,
+          userId,
+          createdAt: 2 + i,
+          updatedAt: 2 + i,
+        });
+      }
+    });
+
+    const dryRun = await t.mutation(internal.migrations.contractCleanup.clearLegacyAlerts, {});
+    expect(dryRun).toMatchObject({
+      dryRun: true,
+      scanned: 3,
+      wouldDelete: 3,
+      deleted: 0,
+      isDone: true,
+    });
+    expect(await t.run((ctx) => ctx.db.query('alerts').collect())).toHaveLength(3);
+
+    const page1 = await t.mutation(internal.migrations.contractCleanup.clearLegacyAlerts, {
+      dryRun: false,
+      batchSize: 2,
+    });
+    expect(page1).toMatchObject({
+      dryRun: false,
+      scanned: 2,
+      wouldDelete: 2,
+      deleted: 2,
+      isDone: false,
+    });
+    const page2 = await t.mutation(internal.migrations.contractCleanup.clearLegacyAlerts, {
+      dryRun: false,
+      batchSize: 2,
+      cursor: page1.continueCursor,
+    });
+    expect(page2).toMatchObject({
+      dryRun: false,
+      scanned: 1,
+      wouldDelete: 1,
+      deleted: 1,
+      isDone: true,
+    });
+    expect(await t.run((ctx) => ctx.db.query('alerts').collect())).toEqual([]);
+
+    const rerun = await t.mutation(internal.migrations.contractCleanup.clearLegacyAlerts, {
+      dryRun: false,
+    });
+    expect(rerun).toMatchObject({
+      scanned: 0,
+      wouldDelete: 0,
+      deleted: 0,
+      isDone: true,
+    });
+
+    await expect(
+      t.mutation(internal.migrations.contractCleanup.clearLegacyAlerts, {
+        batchSize: Number.POSITIVE_INFINITY,
+      }),
+    ).rejects.toThrow('batchSize must be a finite number');
+  });
 });
