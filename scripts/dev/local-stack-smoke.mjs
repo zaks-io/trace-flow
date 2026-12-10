@@ -30,18 +30,12 @@ try {
     const ingestKeys = apiKeys.filter(
       (record) => record.expiresAt > nowMs && (record.permissions ?? ['ingest']).includes('ingest'),
     );
-    const keyWithPlaintext = ingestKeys.find(
-      (record) => typeof record.key === 'string' && record.key.length > 0,
-    );
-    if (keyWithPlaintext) {
-      apiKey = keyWithPlaintext.key;
-    } else if (ingestKeys.length > 0) {
+    if (ingestKeys.length > 0) {
       throw new Error(
         'API keys are stored hashed at rest; pass TRACE_FLOW_SMOKE_API_KEY with a newly created ingest key from the web app',
       );
-    } else {
-      throw new Error('org has no unexpired ingest API key; create one in the web app first');
     }
+    throw new Error('org has no unexpired ingest API key; create one in the web app first');
   }
   analyticsKey = `sha256:${createHash('sha256').update(apiKey).digest('hex')}`;
 

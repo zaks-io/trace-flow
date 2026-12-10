@@ -14,33 +14,28 @@ import { useUpstreamAccountOptions } from '@/hooks/useUpstreamAccountOptions';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { SetupCallout } from '@/components/onboarding/SetupCallout';
 import type { ColumnDef } from '@tanstack/react-table';
-import { DataTable, TableToolbar, type AlertFilterValue } from '@/components/requests/data-table';
+import { DataTable, TableToolbar } from '@/components/requests/data-table';
 import {
   spanGroupColumns,
   defaultSpanGroupColumnVisibility,
   type SpanGroupRow,
 } from '@/components/traces/spans-table';
-import { evaluateAlertsForTraces } from '@/lib/alerts';
-import type { RequestRow } from '@/types/requests';
 
 interface TracesProps {
-  preloadedAlerts: Preloaded<typeof api.alerts.listEnabled>;
   preloadedApiKeys: Preloaded<typeof api.apiKeys.listAnalytics>;
 }
 
-export default function Traces({ preloadedAlerts, preloadedApiKeys }: TracesProps) {
+export default function Traces({ preloadedApiKeys }: TracesProps) {
   const router = useRouter();
   const [isLiveMode, setIsLiveMode] = useState(true);
   const [mergedSpanGroups, setMergedSpanGroups] = useState<SpanGroupRow[]>([]);
   const [initialLoadComplete, setInitialLoadComplete] = useState(false);
   const [autoStoppedLiveMode, setAutoStoppedLiveMode] = useState(false);
   const [latestReceivedAt, setLatestReceivedAt] = useState<number | null>(null);
-  const [alertFilter, setAlertFilter] = useState<AlertFilterValue>('all');
 
   const prevFiltersRef = useRef(JSON.stringify({}));
   const lastProcessedAtRef = useRef(0);
 
-  const alerts = usePreloadedQuery(preloadedAlerts);
   const { visibility, setVisibility } = useColumnVisibility(
     defaultSpanGroupColumnVisibility,
     'trace-flow-traces-columns',
@@ -101,23 +96,6 @@ export default function Traces({ preloadedAlerts, preloadedApiKeys }: TracesProp
       lastProcessedAtRef.current = 0;
     }
   }, [filters]);
-
-  const traceIds = useMemo(() => {
-    const groups = isLiveMode && initialLoadComplete ? mergedSpanGroups : (data?.data ?? []);
-    return groups.map((g) => g.TraceId);
-  }, [isLiveMode, initialLoadComplete, mergedSpanGroups, data?.data]);
-
-  // Fetch spans for alert evaluation
-  const alertSpansParams = useMemo(() => {
-    if (traceIds.length === 0 || !alerts || alerts.length === 0) return undefined;
-    return { trace_ids: traceIds.join(',') };
-  }, [traceIds, alerts]);
-
-  const { data: alertSpansData } = useTinybirdQuery<RequestRow>({
-    pipe: 'traces_for_alerts',
-    params: alertSpansParams,
-    enabled: alertSpansParams !== undefined,
-  });
 
   const handleRowClick = useCallback(
     (row: SpanGroupRow, event: React.MouseEvent) => {
@@ -214,13 +192,6 @@ export default function Traces({ preloadedAlerts, preloadedApiKeys }: TracesProp
     [isLiveMode, initialLoadComplete, mergedSpanGroups, data?.data],
   );
 
-  const alertSummary = useMemo(() => {
-    if (!alerts || alerts.length === 0 || !alertSpansData?.data?.length) {
-      return new Map();
-    }
-    return evaluateAlertsForTraces(alertSpansData.data, alerts);
-  }, [alertSpansData, alerts]);
-
   useEffect(() => {
     if (displayError && isLiveMode) {
       setAutoStoppedLiveMode(true);
@@ -289,9 +260,6 @@ export default function Traces({ preloadedAlerts, preloadedApiKeys }: TracesProp
           onFilterChange={setFilter}
           onClearFilters={clearFilters}
           hasActiveFilters={hasActiveFilters}
-          alerts={alerts ?? []}
-          alertFilter={alertFilter}
-          onAlertFilterChange={setAlertFilter}
           isLiveMode={isLiveMode}
           onLiveModeToggle={handleLiveModeToggle}
           apiKeyOptions={apiKeyOptions}
@@ -310,10 +278,6 @@ export default function Traces({ preloadedAlerts, preloadedApiKeys }: TracesProp
           getRowId={getRowId}
           isLiveMode={isLiveMode}
           onLiveModeToggle={handleLiveModeToggle}
-          alertSummary={alertSummary}
-          alerts={alerts ?? []}
-          alertFilter={alertFilter}
-          onAlertFilterChange={setAlertFilter}
           filters={filters}
           filterOptions={filterOptions}
           filterOptionsLoading={filterOptionsLoading}

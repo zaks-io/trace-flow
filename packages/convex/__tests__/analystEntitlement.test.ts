@@ -12,6 +12,7 @@ import { createMcpBackend } from '../mcp/backend';
 import { decodeJwt } from 'jose';
 import { getFunctionName } from 'convex/server';
 import { analyticsKeyId } from '@trace-flow/utils';
+import { deriveApiKeyPrefix } from '../lib/apiKeyHelpers';
 import type { ActionCtx } from '../_generated/server';
 import { initConvexTest, type ConvexTest } from './convexTest.setup';
 
@@ -167,15 +168,19 @@ describe('Analyst Pro entitlement', () => {
     const world = await seedAnalystWorld({ tier: 'pro', status: 'active' });
     const expiresAt = Date.now() + 60_000;
     await world.t.run(async (ctx) => {
+      const currentKey = '11111111-1111-1111-1111-111111111111';
+      const expiredKey = '22222222-2222-2222-2222-222222222222';
       const keyId = await ctx.db.insert('apiKeys', {
-        key: '11111111-1111-1111-1111-111111111111',
+        analyticsKeyId: await analyticsKeyId(currentKey),
+        keyPrefix: deriveApiKeyPrefix(currentKey),
         userId: world.userId,
         orgId: world.orgId,
         name: 'Current',
         expiresAt,
       });
       await ctx.db.insert('apiKeys', {
-        key: '22222222-2222-2222-2222-222222222222',
+        analyticsKeyId: await analyticsKeyId(expiredKey),
+        keyPrefix: deriveApiKeyPrefix(expiredKey),
         userId: world.userId,
         orgId: world.orgId,
         name: 'Expired',
@@ -212,9 +217,10 @@ describe('Analyst Pro entitlement', () => {
 
   it('rejects disallowed api_key_ids and surfaces tool-level validation errors cleanly', async () => {
     const world = await seedAnalystWorld({ tier: 'pro', status: 'active' });
-    await world.t.run((ctx) =>
+    await world.t.run(async (ctx) =>
       ctx.db.insert('apiKeys', {
-        key: '99999999-9999-9999-9999-999999999999',
+        analyticsKeyId: await analyticsKeyId('99999999-9999-9999-9999-999999999999'),
+        keyPrefix: deriveApiKeyPrefix('99999999-9999-9999-9999-999999999999'),
         userId: world.userId,
         orgId: world.orgId,
         name: 'Active',
@@ -239,20 +245,21 @@ describe('Analyst Pro entitlement', () => {
   it('mints query access only for current ingest keys in the active organization', async () => {
     const world = await seedAnalystWorld({ tier: 'pro', status: 'active' });
     const activeKey = '33333333-3333-3333-3333-333333333333';
-    const legacyUserKey = '88888888-8888-8888-8888-888888888888';
+    const secondOrgKey = '88888888-8888-8888-8888-888888888888';
     await world.t.run(async (ctx) => {
       for (const [key, expiresAt, permissions] of [
         [activeKey, Date.now() + 60_000, ['ingest']],
-        [legacyUserKey, Date.now() + 60_000, ['ingest']],
+        [secondOrgKey, Date.now() + 60_000, ['ingest']],
         ['44444444-4444-4444-4444-444444444444', 1, ['ingest']],
         ['55555555-5555-5555-5555-555555555555', Date.now() + 60_000, ['mcp:read']],
       ] as const) {
         await ctx.db.insert('apiKeys', {
-          key,
+          analyticsKeyId: await analyticsKeyId(key),
+          keyPrefix: deriveApiKeyPrefix(key),
           expiresAt,
           permissions: [...permissions],
           userId: world.userId,
-          ...(key === legacyUserKey ? {} : { orgId: world.orgId }),
+          orgId: world.orgId,
         });
       }
     });
@@ -274,7 +281,7 @@ describe('Analyst Pro entitlement', () => {
           type: 'PIPES:READ',
           resource: 'llm_usage_summary',
           fixed_params: {
-            api_keys: [await analyticsKeyId(activeKey), await analyticsKeyId(legacyUserKey)].join(
+            api_keys: [await analyticsKeyId(activeKey), await analyticsKeyId(secondOrgKey)].join(
               ',',
             ),
             retention_days: 30,
@@ -371,7 +378,8 @@ describe('Analyst Pro entitlement', () => {
         addonPurchaseCount: 0,
       });
       await ctx.db.insert('apiKeys', {
-        key: '66666666-6666-6666-6666-666666666666',
+        analyticsKeyId: await analyticsKeyId('66666666-6666-6666-6666-666666666666'),
+        keyPrefix: deriveApiKeyPrefix('66666666-6666-6666-6666-666666666666'),
         userId: world.userId,
         orgId,
         name: 'New org data',
@@ -393,9 +401,10 @@ describe('Analyst Pro entitlement', () => {
 
   it('denies query access if the creator moves orgs after tool authorization', async () => {
     const world = await seedAnalystWorld({ tier: 'pro', status: 'active' });
-    await world.t.run((ctx) =>
+    await world.t.run(async (ctx) =>
       ctx.db.insert('apiKeys', {
-        key: '77777777-7777-7777-7777-777777777777',
+        analyticsKeyId: await analyticsKeyId('77777777-7777-7777-7777-777777777777'),
+        keyPrefix: deriveApiKeyPrefix('77777777-7777-7777-7777-777777777777'),
         userId: world.userId,
         orgId: world.orgId,
         expiresAt: Date.now() + 60_000,

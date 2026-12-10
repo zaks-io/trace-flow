@@ -83,7 +83,7 @@ views 'Data' {
     order 4
 
     include traceflow.convex.kvSync -> traceflow.convexDb.*, traceflow.convex.pricingCatalog -> traceflow.convexDb.*
-    include traceflow.convex.costAlerts -> traceflow.convexDb.*, traceflow.convex.traceAlerts -> traceflow.convexDb.*
+    include traceflow.convex.costAlerts -> traceflow.convexDb.*
     include traceflow.convex.snapshotCleanup -> traceflow.convexDb.*, traceflow.convex.migrations -> traceflow.convexDb.*
     exclude * -> * where kind is references
     autoLayout LeftRight

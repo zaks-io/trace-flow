@@ -325,13 +325,12 @@ describe('tinybird analytics key identifier sanitization', () => {
     ).toEqual(valid);
   });
 
-  it('hashes credentials before joining token fixed params', async () => {
-    const joined = await joinAnalyticsKeyIds([{ key: 'key-1' }, { key: 'key-2' }]);
+  it('joins sanitized analytics key identifiers for token fixed params', () => {
+    const id1 = 'sha256:be2974546978e3739e6d6da85c4be9f334ce32df2b9fd4b6ff1b55c0d57e9d44';
+    const id2 = 'sha256:7c36b0a9dedde119c75165957c6c9c187e65df1ee5db87c4c58ad503ad88cbe3';
+    const joined = joinAnalyticsKeyIds([{ analyticsKeyId: id1 }, { analyticsKeyId: id2 }]);
 
-    expect(joined).toBe(
-      'sha256:be2974546978e3739e6d6da85c4be9f334ce32df2b9fd4b6ff1b55c0d57e9d44,sha256:7c36b0a9dedde119c75165957c6c9c187e65df1ee5db87c4c58ad503ad88cbe3',
-    );
-    expect(joined).not.toContain('key-');
-    expect(await joinAnalyticsKeyIds([])).toBe('');
+    expect(joined).toBe(`${id1},${id2}`);
+    expect(joinAnalyticsKeyIds([])).toBe('');
   });
 });

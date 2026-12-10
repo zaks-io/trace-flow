@@ -16,12 +16,10 @@ model {
   traceflow.convex.kvSync -> traceflow.convexDb.apiKeyTables 'reads'
   traceflow.convex.kvSync -> traceflow.convexDb.identityTables 'reads'
   traceflow.convex.mcpConnect -> traceflow.convexDb.componentTables 'reads and writes'
-  traceflow.convex.migrations -> traceflow.convexDb.alertTables 'reads and writes'
   traceflow.convex.migrations -> traceflow.convexDb.apiKeyTables 'reads and writes'
   traceflow.convex.migrations -> traceflow.convexDb.billingTables 'reads and writes'
   traceflow.convex.migrations -> traceflow.convexDb.collectorTables 'reads and writes'
   traceflow.convex.migrations -> traceflow.convexDb.identityTables 'reads and writes'
-  traceflow.convex.migrations -> traceflow.convexDb.mcpTables 'reads and writes'
   traceflow.convex.readGrants -> traceflow.convexDb.componentTables 'reads and writes'
   traceflow.convex.usage -> traceflow.convexDb.identityTables 'reads'
 }

@@ -32,13 +32,11 @@ import {
 } from '@/components/ui/sheet';
 import { Badge } from '@/components/ui/badge';
 import { BarCard, formatCompact, formatCostCompact } from '@/components/shared/BarCard';
-import { AlertList } from '@/components/alerts';
 import { buildTokenSegments } from '@/components/shared/tokenTypes';
 import { ModelPill } from '@/components/traces/spans-table/ModelPill';
 import { DecisionBodyDetails } from './DecisionBodyDetails';
 import { parseDecisionBody } from './decisionBody';
 import { fetchStoredBodies, formatStoredBodiesForDisplay, getBodyAccessToken } from '@/lib/bodies';
-import type { TriggeredAlert } from '@/types/alerts';
 import { isLLMRequestSpan, parseSpanAttributes, type TraceSpan } from '@/lib/spans';
 
 interface SpanDetailPanelProps {
@@ -48,7 +46,6 @@ interface SpanDetailPanelProps {
   isRootSpan: boolean;
   isOpen: boolean;
   onClose: () => void;
-  triggeredAlerts?: TriggeredAlert[];
 }
 
 function formatDuration(nanoseconds: number): string {
@@ -485,7 +482,6 @@ export function SpanDetailPanel({
   isRootSpan,
   isOpen,
   onClose,
-  triggeredAlerts = [],
 }: SpanDetailPanelProps) {
   const [requestBody, setRequestBody] = useState<FormattedBody | null>(null);
   const [responseBody, setResponseBody] = useState<FormattedBody | null>(null);
@@ -760,14 +756,6 @@ export function SpanDetailPanel({
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
           {span && (
             <>
-              {/* Alerts */}
-              {triggeredAlerts.length > 0 && (
-                <div className="space-y-2">
-                  <h4 className="text-sm font-medium text-foreground">Triggered Alerts</h4>
-                  <AlertList triggeredAlerts={triggeredAlerts} />
-                </div>
-              )}
-
               {/* Token + Cost BarCards + stat badges */}
               {(hasTokenUsage ||
                 hasCalculatedCost ||

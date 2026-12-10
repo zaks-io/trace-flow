@@ -15,12 +15,6 @@ async function resolveOrgSubscription(ctx: ActionCtx, customerId: string, subscr
     if (bySub) return bySub;
   }
 
-  // Check subscription table first, then fall back to org table
-  const byCust = await ctx.runQuery(internal.billing.subscriptions.getByStripeCustomerId, {
-    stripeCustomerId: customerId,
-  });
-  if (byCust) return byCust;
-
   const org = await ctx.runQuery(internal.auth.organizations.getByStripeCustomerId, {
     stripeCustomerId: customerId,
   });
@@ -55,7 +49,6 @@ export async function applyStripeEvent(
       await ctx.runMutation(internal.billing.subscriptions.upsertStripeSubscriptionState, {
         orgId,
         status: mapStripeStatusToInternal(sub.status),
-        stripeCustomerId: session.customer,
         stripeSubscriptionId: sub.id,
         stripePlanItemId: planItem?.id,
         currentPeriodStart: (planItem?.current_period_start ?? 0) * 1000,
@@ -75,10 +68,13 @@ export async function applyStripeEvent(
       const existing = await resolveOrgSubscription(ctx, customerId, stripeSub.id);
       if (!existing) return;
       const planItem = stripeSub.items.data[0];
+      await ctx.runMutation(internal.auth.organizations.setStripeCustomerId, {
+        orgId: existing.orgId,
+        stripeCustomerId: customerId,
+      });
       await ctx.runMutation(internal.billing.subscriptions.upsertStripeSubscriptionState, {
         orgId: existing.orgId,
         status: mapStripeStatusToInternal(stripeSub.status),
-        stripeCustomerId: customerId,
         stripeSubscriptionId: stripeSub.id,
         stripePlanItemId: planItem?.id,
         currentPeriodStart: (planItem?.current_period_start ?? 0) * 1000,
@@ -187,10 +183,13 @@ export async function applyStripeEvent(
         ? await stripe.subscriptions.retrieve(subscriptionId)
         : undefined;
       const planItem = stripeSub?.items.data[0];
+      await ctx.runMutation(internal.auth.organizations.setStripeCustomerId, {
+        orgId: existing.orgId,
+        stripeCustomerId: customerId,
+      });
       await ctx.runMutation(internal.billing.subscriptions.upsertStripeSubscriptionState, {
         orgId: existing.orgId,
         status: 'active',
-        stripeCustomerId: customerId,
         stripeSubscriptionId: subscriptionId,
         stripePlanItemId: planItem?.id ?? existing.stripePlanItemId,
         currentPeriodStart: planItem?.current_period_start

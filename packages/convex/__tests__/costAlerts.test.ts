@@ -412,25 +412,21 @@ describe('cost alert helpers', () => {
     );
   });
 
-  it('scopes analytics key identifiers without returning credentials', async () => {
+  it('scopes analytics key identifiers without returning credentials', () => {
+    const id1 = 'sha256:be2974546978e3739e6d6da85c4be9f334ce32df2b9fd4b6ff1b55c0d57e9d44';
+    const id2 = 'sha256:7c36b0a9dedde119c75165957c6c9c187e65df1ee5db87c4c58ad503ad88cbe3';
     expect(buildApiKeyParam([])).toBe('__NO_KEYS__');
-    const selected = await resolveScopedApiKeys({ apiKeyIds: ['api_2'] }, [
-      { _id: 'api_1', key: 'key-1' },
-      { _id: 'api_2', key: 'key-2' },
+    const selected = resolveScopedApiKeys({ apiKeyIds: ['api_2'] }, [
+      { _id: 'api_1', analyticsKeyId: id1 },
+      { _id: 'api_2', analyticsKeyId: id2 },
     ]);
-    const all = await resolveScopedApiKeys({}, [
-      { _id: 'api_1', key: 'key-1' },
-      { _id: 'api_2', key: 'key-2' },
+    const all = resolveScopedApiKeys({}, [
+      { _id: 'api_1', analyticsKeyId: id1 },
+      { _id: 'api_2', analyticsKeyId: id2 },
     ]);
 
-    expect(selected).toEqual([
-      'sha256:7c36b0a9dedde119c75165957c6c9c187e65df1ee5db87c4c58ad503ad88cbe3',
-    ]);
-    expect(all).toEqual([
-      'sha256:be2974546978e3739e6d6da85c4be9f334ce32df2b9fd4b6ff1b55c0d57e9d44',
-      'sha256:7c36b0a9dedde119c75165957c6c9c187e65df1ee5db87c4c58ad503ad88cbe3',
-    ]);
-    expect(all.join(',')).not.toContain('key-');
+    expect(selected).toEqual([id2]);
+    expect(all).toEqual([id1, id2]);
   });
 
   it('builds alert pipe params with API-key and dimension narrowing filters', () => {
@@ -912,7 +908,7 @@ describe('cost alert evaluator lifecycle', () => {
       ),
     ).rejects.toThrow('Failed to decrypt encrypted field');
 
-    // Legacy pre-backfill channel without encryptionVersion passes literal values verbatim
+    // Unversioned webhook channels with secrets/headers fail closed after schema contraction
     await expect(
       decryptWebhookConfig(orgId, {
         type: 'webhook',
@@ -920,20 +916,15 @@ describe('cost alert evaluator lifecycle', () => {
         secret: 'enc:v1:legacy-literal-secret',
         headers: [{ key: 'X-Delivery-Token', value: 'enc:v1:legacy.header' }],
       }),
-    ).resolves.toEqual({
-      type: 'webhook',
-      url: 'https://hooks.example.com/alerts',
-      secret: 'enc:v1:legacy-literal-secret',
-      headers: [{ key: 'X-Delivery-Token', value: 'enc:v1:legacy.header' }],
-    });
+    ).rejects.toThrow('Encrypted field is missing required encryptionVersion');
   });
 
-  it('resolves hashed-only API keys directly via analyticsKeyId without raw key', async () => {
+  it('resolves hashed-only API keys directly via analyticsKeyId without raw key', () => {
     const hashed = `sha256:${'a'.repeat(64)}`;
-    await expect(
+    expect(
       resolveScopedApiKeys({ apiKeyIds: ['api_hashed'] }, [
         { _id: 'api_hashed', analyticsKeyId: hashed },
       ]),
-    ).resolves.toEqual([hashed]);
+    ).toEqual([hashed]);
   });
 });

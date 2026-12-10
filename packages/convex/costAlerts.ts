@@ -28,10 +28,9 @@ import {
   parseWebhookDeliveryUrl,
   sanitizeCostAlertDeliveryError,
 } from './costAlertWebhookSecurity';
-import { resolveApiKeyAnalyticsId } from './lib/apiKeyHelpers';
 import {
+  assertEncryptedFieldVersion,
   encryptField,
-  ensureEncryptedField,
   FIELD_ENCRYPTION_PURPOSES,
   FIELD_ENCRYPTION_VERSION,
 } from './lib/fieldEncryption';
@@ -312,16 +311,7 @@ async function prepareWebhookConfigForStorage(
     if (!existingWebhook?.secret) {
       throw new ConvexError('Enter a webhook signing secret');
     }
-    secret = (
-      await ensureEncryptedField(
-        existingWebhook.secret,
-        {
-          purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
-          binding: String(orgId),
-        },
-        existingEncryptionVersion,
-      )
-    ).value;
+    secret = assertEncryptedFieldVersion(existingWebhook.secret, existingEncryptionVersion);
   } else if (config.secret) {
     secret = await encryptField(config.secret, {
       purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
@@ -369,12 +359,8 @@ async function prepareWebhookConfigForStorage(
             if ((placeholderCountByKey.get(lower) ?? 0) > 1) {
               throw new ConvexError(`Enter a value for webhook header "${header.key}"`);
             }
-            const { value } = await ensureEncryptedField(
+            const value = assertEncryptedFieldVersion(
               existingValues[0]!,
-              {
-                purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
-                binding,
-              },
               existingEncryptionVersion,
             );
             return { key: header.key, value };
@@ -396,12 +382,8 @@ async function prepareWebhookConfigForStorage(
             );
           }
 
-          const { value } = await ensureEncryptedField(
+          const value = assertEncryptedFieldVersion(
             existingValues[occurrenceIndex]!,
-            {
-              purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
-              binding,
-            },
             existingEncryptionVersion,
           );
           return { key: header.key, value };
@@ -458,19 +440,11 @@ async function getSettingsForOrg(ctx: QueryCtx, orgId: Id<'organizations'>, isOw
         ? { lastDeliveryError: sanitizeCostAlertDeliveryError(state.lastDeliveryError) }
         : {}),
     })),
-    apiKeys: (
-      await Promise.all(
-        apiKeys.map(async (apiKey) => {
-          const identifier = await resolveApiKeyAnalyticsId(apiKey);
-          if (!identifier) return null;
-          return {
-            _id: apiKey._id,
-            name: apiKey.name,
-            identifier,
-          };
-        }),
-      )
-    ).filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+    apiKeys: apiKeys.map((apiKey) => ({
+      _id: apiKey._id,
+      name: apiKey.name,
+      identifier: apiKey.analyticsKeyId,
+    })),
     isOwner,
   };
 }

@@ -138,36 +138,26 @@ views 'Scenarios' {
   }
 
   dynamic view configureAlerts {
-    title 'Accounts and settings / Highlight a trace or deliver a cost alert'
+    title 'Accounts and settings / Configure and deliver a cost alert'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/cost-alert-webhooks.md 'Webhook payload and delivery'
     order 5
     variant sequence
     user -> traceflow.web.settingsViews 'opens /app/alerts'
-    alt {
-      when 'trace rule' {
-        traceflow.web.settingsViews -> traceflow.convex.traceAlerts 'saves the condition and severity'
-        traceflow.convex.traceAlerts -> traceflow.convexDb.alertTables 'writes the user rule'
-        traceflow.web.traceViews -> traceflow.convex.traceAlerts 'loads rules for the visible trace rows'
-        traceflow.web.traceViews -> traceflow.web.traceViews 'evaluates conditions and highlights matching traces or spans'
-      }
-      else 'cost monitor' {
-        traceflow.web.settingsViews -> traceflow.convex.costAlerts 'configures channels, metric and threshold'
-        traceflow.convex.costAlerts -> traceflow.convexDb.alertTables 'stores the rule and monitor schedule'
-        traceflow.convex.costAlerts -> traceflow.tinybird.endpoints 'queries spend for the evaluation window'
-        opt 'a notification is due' {
-          traceflow.convex.costAlerts -> traceflow.convexDb.alertTables 'records alert state and channel deliveries'
-          alt {
-            when 'email' {
-              traceflow.convex.costAlerts -> resend 'delivers the cost alert email'
-            }
-            else 'webhook' {
-              traceflow.convex.costAlerts -> alertReceiver 'posts a signed event'
-            }
-          }
+    traceflow.web.settingsViews -> traceflow.convex.costAlerts 'configures channels, metric and threshold'
+    traceflow.convex.costAlerts -> traceflow.convexDb.alertTables 'stores the rule and monitor schedule'
+    traceflow.convex.costAlerts -> traceflow.tinybird.endpoints 'queries spend for the evaluation window'
+    opt 'a notification is due' {
+      traceflow.convex.costAlerts -> traceflow.convexDb.alertTables 'records alert state and channel deliveries'
+      alt {
+        when 'email' {
+          traceflow.convex.costAlerts -> resend 'delivers the cost alert email'
         }
-        traceflow.web.settingsViews -> traceflow.convex.costAlerts 'reads channel delivery history'
+        else 'webhook' {
+          traceflow.convex.costAlerts -> alertReceiver 'posts a signed event'
+        }
       }
     }
+    traceflow.web.settingsViews -> traceflow.convex.costAlerts 'reads channel delivery history'
   }
 
   dynamic view billingCheckout {

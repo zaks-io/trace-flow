@@ -1,12 +1,10 @@
 'use client';
 
 import type { ColumnDef, VisibilityState } from '@tanstack/react-table';
-import { AlertIndicator } from '@/components/alerts';
 import { ModelPill } from './ModelPill';
 import { formatRelativeTime } from '@/lib/format';
 import { formatNumber, formatCurrency } from '@/lib/format';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { readAlertSummary } from '@/components/requests/data-table/metadata';
 
 export interface SpanGroupRow {
   TraceId: string;
@@ -49,14 +47,10 @@ export const spanGroupColumns: ColumnDef<SpanGroupRow>[] = [
   {
     id: 'trace',
     header: 'Trace',
-    cell: ({ row, table }) => {
-      const { Models, Operations, ChildSpanCount, ErrorCount, TraceId } = row.original;
+    cell: ({ row }) => {
+      const { Models, Operations, ChildSpanCount, ErrorCount } = row.original;
       const models = (Models ?? []).filter(Boolean);
       const operations = (Operations ?? []).filter(Boolean);
-
-      const alertSummary = readAlertSummary(table.options.meta);
-      const summary = alertSummary?.get(TraceId);
-      const hasAlerts = summary && summary.triggeredAlerts.length > 0;
 
       const MAX_OPS = 3;
       const visibleOps = operations.slice(0, MAX_OPS);
@@ -66,11 +60,7 @@ export const spanGroupColumns: ColumnDef<SpanGroupRow>[] = [
       const remainingModels = models.length - MAX_VISIBLE_MODELS;
 
       return (
-        <div className="flex items-start gap-3 py-0.5">
-          <div className="flex h-10 w-5 shrink-0 items-center justify-center">
-            {hasAlerts && <AlertIndicator triggeredAlerts={summary.triggeredAlerts} />}
-          </div>
-
+        <div className="flex items-start py-0.5">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             {/* Line 1: Operations — primary scan target */}
             <div className="flex items-center gap-2 min-w-0">

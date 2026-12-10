@@ -158,7 +158,7 @@ async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
   }
   if (ops >= PAGE_SIZE) return { counts, hasMore: true };
 
-  // Delete each active member's alerts, MCP sessions and refresh tokens, then mark it removed.
+  // Delete each active member's MCP sessions and refresh tokens, then mark it removed.
   // The status index finds only active members, so a member keeps that status until its rows are
   // gone, and the next batch returns to one whose rows outlast this batch's budget. These rows are
   // keyed by user alone, so a user who has already joined another organization keeps them.
@@ -171,12 +171,6 @@ async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
 
     const user = await ctx.db.get(member.userId);
     if (user?.orgId === undefined || user.orgId === orgId) {
-      const alerts = await ctx.db
-        .query('alerts')
-        .withIndex('by_user_id', (q) => q.eq('userId', member.userId))
-        .take(PAGE_SIZE - ops);
-      if (await deleteBatch(alerts, 'alerts')) return { counts, hasMore: true };
-
       const sessions = await ctx.db
         .query('mcpSessions')
         .withIndex('by_user_id', (q) => q.eq('userId', member.userId))

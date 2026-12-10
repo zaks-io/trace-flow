@@ -1,6 +1,8 @@
+import { analyticsKeyId } from '@trace-flow/utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, internal } from '../_generated/api';
 import { ensureOrgHasSubscription } from '../auth/organizations';
+import { deriveApiKeyPrefix } from '../lib/apiKeyHelpers';
 import { initConvexTest } from './convexTest.setup';
 import { beginDeletionSweep } from './orgDeletion.setup';
 
@@ -116,7 +118,7 @@ describe('deleted organization authorization', () => {
     const t = initConvexTest();
     const ownerToken = 'https://auth.example/|auth0|key-owner';
     const memberToken = 'https://auth.example/|auth0|key-member';
-    const { orgId, memberId, memberMembershipId } = await t.run(async (ctx) => {
+    const { orgId, memberId, memberMembershipId, ownerAnalyticsId } = await t.run(async (ctx) => {
       const ownerId = await ctx.db.insert('users', {
         tokenIdentifier: ownerToken,
         email: 'key-owner@example.com',
@@ -146,21 +148,24 @@ describe('deleted organization authorization', () => {
         status: 'active',
         joinedAt: 1,
       });
+      const ownerAnalyticsId = await analyticsKeyId('owner-secret');
       await ctx.db.insert('apiKeys', {
-        key: 'owner-secret',
+        analyticsKeyId: ownerAnalyticsId,
+        keyPrefix: deriveApiKeyPrefix('owner-secret'),
         expiresAt: Date.now() + 60_000,
         userId: ownerId,
         orgId,
         name: 'Owner key',
       });
       await ctx.db.insert('apiKeys', {
-        key: 'member-secret',
+        analyticsKeyId: await analyticsKeyId('member-secret'),
+        keyPrefix: deriveApiKeyPrefix('member-secret'),
         expiresAt: Date.now() + 60_000,
         userId: memberId,
         orgId,
         name: 'Member key',
       });
-      return { orgId, memberId, memberMembershipId };
+      return { orgId, memberId, memberMembershipId, ownerAnalyticsId };
     });
 
     const owner = t.withIdentity({ tokenIdentifier: ownerToken });
@@ -239,7 +244,7 @@ describe('deleted organization authorization', () => {
         .withIndex('by_org_id', (q) => q.eq('orgId', orgId))
         .collect(),
     );
-    expect(keys).toMatchObject([{ key: 'owner-secret' }]);
+    expect(keys).toMatchObject([{ analyticsKeyId: ownerAnalyticsId, keyPrefix: 'owner-se' }]);
   });
 
   it('detaches users and removes active memberships during retryable deletion batches', async () => {
@@ -463,7 +468,8 @@ describe('deleted organization authorization', () => {
         joinedAt: now,
       });
       await ctx.db.insert('apiKeys', {
-        key: 'stale-api-key',
+        analyticsKeyId: await analyticsKeyId('stale-api-key'),
+        keyPrefix: deriveApiKeyPrefix('stale-api-key'),
         expiresAt: now + 60_000,
         userId,
         orgId,

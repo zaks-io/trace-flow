@@ -1,4 +1,3 @@
-import type { ElementType } from 'react';
 import type { TraceSpanRow } from '@trace-flow/spans';
 import {
   GEN_AI,
@@ -11,13 +10,10 @@ import {
 import { formatDuration as formatDurationMs } from '@/lib/format';
 import {
   Activity,
-  AlertCircle,
-  AlertTriangle,
   ArrowLeftRight,
   Bot,
   Brain,
   FileText,
-  Info,
   Layers,
   MessageCircle,
   Play,
@@ -25,7 +21,6 @@ import {
   Settings2,
   User,
 } from 'lucide-react';
-import type { AlertSeverity, TraceAlertSummary } from '@/types/alerts';
 
 export type TraceSpan = Pick<
   TraceSpanRow,
@@ -46,32 +41,7 @@ export interface AgentGanttChartProps {
   selectedSpanId?: string;
   onSpanSelect?: (spanId: string) => void;
   parentSpanId?: string;
-  spanAlertSummary?: Map<string, TraceAlertSummary>;
 }
-
-export const alertSeverityStyles: Record<
-  AlertSeverity,
-  { edge: string; glow: string; icon: ElementType; text: string }
-> = {
-  info: {
-    edge: 'bg-blue-500',
-    glow: 'shadow-[0_0_8px_rgba(59,130,246,0.4)]',
-    icon: Info,
-    text: 'text-blue-400',
-  },
-  warning: {
-    edge: 'bg-amber-500',
-    glow: 'shadow-[0_0_10px_rgba(245,158,11,0.5)]',
-    icon: AlertTriangle,
-    text: 'text-amber-400',
-  },
-  error: {
-    edge: 'bg-red-500',
-    glow: 'shadow-[0_0_12px_rgba(239,68,68,0.6)]',
-    icon: AlertCircle,
-    text: 'text-red-400',
-  },
-};
 
 export type SpanType =
   | 'llm' // AI request (infrastructure - muted)

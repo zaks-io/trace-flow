@@ -237,10 +237,10 @@ describe('POST /stripe/webhook', () => {
       expect(upsertCall[1]).toMatchObject({
         orgId: 'org123',
         status: 'active',
-        stripeCustomerId: 'cus_1',
         stripeSubscriptionId: 'sub_1',
         stripePlanItemId: 'si_plan',
       });
+      expect(upsertCall[1]).not.toHaveProperty('stripeCustomerId');
       expect(upsertCall[1]).not.toHaveProperty('stripeSeatItemId');
       expect(upsertCall[1]).not.toHaveProperty('seatQuantity');
       // setTier call
@@ -326,18 +326,22 @@ describe('POST /stripe/webhook', () => {
       );
 
       expect(res.status).toBe(200);
-      // startProcessing + upsertStripeSubscriptionState + setTier + markProcessed
-      expect(ctx.runMutation).toHaveBeenCalledTimes(4);
-      const upsertCall = ctx.runMutation.mock.calls[1];
+      // startProcessing + setStripeCustomerId + upsertStripeSubscriptionState + setTier + markProcessed
+      expect(ctx.runMutation).toHaveBeenCalledTimes(5);
+      expect(ctx.runMutation.mock.calls[1][1]).toEqual({
+        orgId: 'org123',
+        stripeCustomerId: 'cus_1',
+      });
+      const upsertCall = ctx.runMutation.mock.calls[2];
       expect(upsertCall[1]).toMatchObject({
         orgId: 'org123',
         status: 'active',
-        stripeCustomerId: 'cus_1',
         stripeSubscriptionId: 'sub_1',
         cancelAtPeriodEnd: false,
       });
+      expect(upsertCall[1]).not.toHaveProperty('stripeCustomerId');
       // setTier call — price_pro matches env var so tier is 'pro'
-      const setTierCall = ctx.runMutation.mock.calls[2];
+      const setTierCall = ctx.runMutation.mock.calls[3];
       expect(setTierCall[1]).toEqual({ orgId: 'org123', tier: 'pro' });
     });
 
@@ -398,7 +402,7 @@ describe('POST /stripe/webhook', () => {
       );
 
       expect(res.status).toBe(200);
-      const upsertCall = ctx.runMutation.mock.calls[1];
+      const upsertCall = ctx.runMutation.mock.calls[2];
       expect(upsertCall[1]).toMatchObject({
         cancelAtPeriodEnd: true,
       });
@@ -434,20 +438,20 @@ describe('POST /stripe/webhook', () => {
       );
 
       expect(res.status).toBe(200);
-      // startProcessing + upsert + setTier + markProcessed
-      expect(ctx.runMutation).toHaveBeenCalledTimes(4);
-      const upsertCall = ctx.runMutation.mock.calls[1];
+      // startProcessing + setStripeCustomerId + upsert + setTier + markProcessed
+      expect(ctx.runMutation).toHaveBeenCalledTimes(5);
+      const upsertCall = ctx.runMutation.mock.calls[2];
       expect(upsertCall[1]).toMatchObject({
         orgId: 'org123',
         status: 'grace', // past_due maps to grace
         cancelAtPeriodEnd: false,
       });
       // setTier should NOT overwrite status — only tier and monthlyUnits
-      const setTierCall = ctx.runMutation.mock.calls[2];
+      const setTierCall = ctx.runMutation.mock.calls[3];
       expect(setTierCall[1]).toEqual({ orgId: 'org123', tier: 'pro' });
     });
 
-    it('resolves org via customer ID fallback through org table', async () => {
+    it('resolves org via customer ID lookup on organizations table', async () => {
       const event = makeStripeEvent('customer.subscription.updated', {
         id: 'sub_new',
         customer: 'cus_1',
@@ -458,8 +462,6 @@ describe('POST /stripe/webhook', () => {
       mockConstructEvent.mockReturnValue(event);
       ctx.runMutation.mockResolvedValueOnce({ alreadyProcessed: false, eventDocId: 'doc_1' });
       // resolveOrgSubscription: getByStripeSubscriptionId → null
-      ctx.runQuery.mockResolvedValueOnce(null);
-      // getByStripeCustomerId → null
       ctx.runQuery.mockResolvedValueOnce(null);
       // getByStripeCustomerId on org table → org found
       ctx.runQuery.mockResolvedValueOnce({ _id: 'org123' });
@@ -474,15 +476,15 @@ describe('POST /stripe/webhook', () => {
       );
 
       expect(res.status).toBe(200);
-      // startProcessing + upsert + setTier + markProcessed
-      expect(ctx.runMutation).toHaveBeenCalledTimes(4);
-      const upsertCall = ctx.runMutation.mock.calls[1];
+      // startProcessing + setStripeCustomerId + upsert + setTier + markProcessed
+      expect(ctx.runMutation).toHaveBeenCalledTimes(5);
+      const upsertCall = ctx.runMutation.mock.calls[2];
       expect(upsertCall[1]).toMatchObject({
         orgId: 'org123',
         status: 'active', // trialing maps to active
       });
       // setTier — no price in items.data so tier falls back to hobby
-      const setTierCall = ctx.runMutation.mock.calls[2];
+      const setTierCall = ctx.runMutation.mock.calls[3];
       expect(setTierCall[1]).toEqual({ orgId: 'org123', tier: 'hobby' });
     });
   });
@@ -659,17 +661,21 @@ describe('POST /stripe/webhook', () => {
       );
 
       expect(res.status).toBe(200);
-      // startProcessing + upsertStripeSubscriptionState + markProcessed
-      expect(ctx.runMutation).toHaveBeenCalledTimes(3);
-      const upsertCall = ctx.runMutation.mock.calls[1];
+      // startProcessing + setStripeCustomerId + upsertStripeSubscriptionState + markProcessed
+      expect(ctx.runMutation).toHaveBeenCalledTimes(4);
+      expect(ctx.runMutation.mock.calls[1][1]).toEqual({
+        orgId: 'org123',
+        stripeCustomerId: 'cus_1',
+      });
+      const upsertCall = ctx.runMutation.mock.calls[2];
       expect(upsertCall[1]).toMatchObject({
         orgId: 'org123',
         status: 'active',
-        stripeCustomerId: 'cus_1',
         stripeSubscriptionId: 'sub_1',
         currentPeriodStart: 1702592000 * 1000,
         currentPeriodEnd: 1705184000 * 1000,
       });
+      expect(upsertCall[1]).not.toHaveProperty('stripeCustomerId');
     });
 
     it('skips addon credit when addonUnits is not a valid number', async () => {

@@ -8,7 +8,6 @@ import type { Doc } from '../_generated/dataModel';
 import { internal } from '../_generated/api';
 import type { Id } from '../_generated/dataModel';
 import { AGENT_VISIBILITY_DAYS, RETENTION_DAYS, type SubscriptionTier } from '@trace-flow/types';
-import { resolveApiKeyAnalyticsId } from '../lib/apiKeyHelpers';
 import { rateLimiter } from '../rateLimits';
 import { NORMALIZED_API_KEY_SQL, sanitizeAnalyticsKeyIds, sqlStringLiteral } from '../tinybirdSql';
 import { signPipesAccessGrant } from '../pipesAccessGrant';
@@ -237,13 +236,8 @@ export const generateWebReadToken = action({
 });
 
 /** Build comma-separated analytics key identifiers for JWT fixed_params. */
-export async function joinAnalyticsKeyIds(
-  apiKeys: { analyticsKeyId?: string; key?: string }[],
-): Promise<string> {
-  const ids = (await Promise.all(apiKeys.map((apiKey) => resolveApiKeyAnalyticsId(apiKey)))).filter(
-    (id): id is string => id !== null,
-  );
-  return sanitizeAnalyticsKeyIds(ids).join(',');
+export function joinAnalyticsKeyIds(apiKeys: { analyticsKeyId: string }[]): string {
+  return sanitizeAnalyticsKeyIds(apiKeys.map((apiKey) => apiKey.analyticsKeyId)).join(',');
 }
 
 export const LLM_API_KEY_DATASOURCES = [
@@ -453,13 +447,7 @@ export const deleteOrgTraces = internalAction({
   ),
   handler: async (ctx, args) => {
     const apiKeys = await ctx.runQuery(internal.apiKeys.listByOrgId, { orgId: args.orgId });
-    const analyticsKeyIds = (
-      await Promise.all(
-        apiKeys.map((apiKey: { analyticsKeyId?: string; key?: string }) =>
-          resolveApiKeyAnalyticsId(apiKey),
-        ),
-      )
-    ).filter((id): id is string => id !== null);
+    const analyticsKeyIds = apiKeys.map((apiKey) => apiKey.analyticsKeyId);
     const results = await runTraceDeleteStatements(
       buildOrgTraceDeleteConditions({ analyticsKeyIds, orgId: args.orgId }),
     );

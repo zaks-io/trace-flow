@@ -1,0 +1,104 @@
+import { internalMutation } from '../_generated/server';
+import { v } from 'convex/values';
+
+const DEFAULT_BATCH_SIZE = 100;
+const MAX_BATCH_SIZE = 250;
+
+/**
+ * Paginated, idempotent cleanup for legacy `subscriptions.stripeCustomerId` fields after
+ * TRA-518 stops all reads and writes on `subscriptions.stripeCustomerId` in favor of
+ * `organizations.stripeCustomerId`.
+ *
+ * - If `organizations.stripeCustomerId` already matches, unsets `subscriptions.stripeCustomerId`.
+ * - If `organizations.stripeCustomerId` is missing, backfills it on the organization and unsets
+ *   the subscription field in the same transaction.
+ * - If the organization is missing or holds a different `stripeCustomerId`, leaves the row
+ *   untouched and counts a conflict for operator inspection.
+ *
+ * Defaults to `dryRun: true` so operators can inspect counts before mutating.
+ */
+export const clearSubscriptionStripeCustomerIds = internalMutation({
+  args: {
+    cursor: v.optional(v.union(v.string(), v.null())),
+    batchSize: v.optional(v.number()),
+    dryRun: v.optional(v.boolean()),
+  },
+  returns: v.object({
+    dryRun: v.boolean(),
+    scanned: v.number(),
+    wouldPatch: v.number(),
+    wouldBackfillOrgs: v.number(),
+    patched: v.number(),
+    backfilledOrgs: v.number(),
+    skipped: v.number(),
+    conflicts: v.number(),
+    isDone: v.boolean(),
+    continueCursor: v.string(),
+  }),
+  handler: async (ctx, args) => {
+    const dryRun = args.dryRun ?? true;
+    if (args.batchSize !== undefined && !Number.isFinite(args.batchSize)) {
+      throw new Error('batchSize must be a finite number');
+    }
+    const numItems = Math.max(
+      1,
+      Math.min(MAX_BATCH_SIZE, Math.floor(args.batchSize ?? DEFAULT_BATCH_SIZE)),
+    );
+    const cursor = args.cursor ?? null;
+
+    const page = await ctx.db.query('subscriptions').paginate({ cursor, numItems });
+    const scanned = page.page.length;
+    let wouldPatch = 0;
+    let wouldBackfillOrgs = 0;
+    let patched = 0;
+    let backfilledOrgs = 0;
+    let skipped = 0;
+    let conflicts = 0;
+
+    for (const sub of page.page) {
+      if (sub.stripeCustomerId === undefined) {
+        skipped++;
+        continue;
+      }
+
+      const org = await ctx.db.get(sub.orgId);
+      if (!org) {
+        conflicts++;
+        continue;
+      }
+
+      if (org.stripeCustomerId && org.stripeCustomerId !== sub.stripeCustomerId) {
+        conflicts++;
+        continue;
+      }
+
+      const needsOrgBackfill = !org.stripeCustomerId;
+      if (needsOrgBackfill) {
+        wouldBackfillOrgs++;
+      }
+      wouldPatch++;
+
+      if (!dryRun) {
+        if (needsOrgBackfill) {
+          await ctx.db.patch(org._id, { stripeCustomerId: sub.stripeCustomerId });
+          backfilledOrgs++;
+        }
+        await ctx.db.patch(sub._id, { stripeCustomerId: undefined });
+        patched++;
+      }
+    }
+
+    return {
+      dryRun,
+      scanned,
+      wouldPatch,
+      wouldBackfillOrgs,
+      patched,
+      backfilledOrgs,
+      skipped,
+      conflicts,
+      isDone: page.isDone,
+      continueCursor: page.continueCursor,
+    };
+  },
+});

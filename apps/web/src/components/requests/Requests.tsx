@@ -15,13 +15,7 @@ import { PageToolbar } from '@/components/shared/PageToolbar';
 import { SetupCallout } from '@/components/onboarding/SetupCallout';
 import { RequestDetailSidePanel } from '@/components/requests/RequestDetailSidePanel';
 import { useUpstreamAccountOptions } from '@/hooks/useUpstreamAccountOptions';
-import {
-  DataTable,
-  allColumns,
-  defaultColumnVisibility,
-  type AlertFilterValue,
-} from '@/components/requests/data-table';
-import { evaluateAlertsForTraces } from '@/lib/alerts';
+import { DataTable, allColumns, defaultColumnVisibility } from '@/components/requests/data-table';
 import type { RequestRow } from '@/types/requests';
 
 function getRequestId(row: RequestRow): string | undefined {
@@ -29,15 +23,13 @@ function getRequestId(row: RequestRow): string | undefined {
 }
 
 interface RequestsProps {
-  preloadedAlerts: Preloaded<typeof api.alerts.listEnabled>;
   preloadedApiKeys: Preloaded<typeof api.apiKeys.listAnalytics>;
 }
 
-export default function Requests({ preloadedAlerts, preloadedApiKeys }: RequestsProps) {
+export default function Requests({ preloadedApiKeys }: RequestsProps) {
   const [selectedRequest, setSelectedRequest] = useState<RequestRow | null>(null);
   const [isLiveMode, setIsLiveMode] = useState(true);
   const [autoStoppedLiveMode, setAutoStoppedLiveMode] = useState(false);
-  const [alertFilter, setAlertFilter] = useState<AlertFilterValue>('all');
   const [mergedRequests, setMergedRequests] = useState<RequestRow[]>([]);
   const [initialLoadComplete, setInitialLoadComplete] = useState(false);
   const [latestReceivedAt, setLatestReceivedAt] = useState<number | null>(null);
@@ -58,7 +50,6 @@ export default function Requests({ preloadedAlerts, preloadedApiKeys }: Requests
     filters.apiKey,
   );
   const accountOptions = useUpstreamAccountOptions(filters.account);
-  const alerts = usePreloadedQuery(preloadedAlerts);
 
   useEffect(() => {
     if (filters.apiKey && apiKeyFilter && filters.apiKey !== apiKeyFilter) {
@@ -171,13 +162,6 @@ export default function Requests({ preloadedAlerts, preloadedApiKeys }: Requests
     return getRequestId(selectedRequest) ?? null;
   }, [selectedRequest]);
 
-  const alertSummary = useMemo(() => {
-    if (!alerts || alerts.length === 0 || requests.length === 0) {
-      return new Map();
-    }
-    return evaluateAlertsForTraces(requests, alerts);
-  }, [requests, alerts]);
-
   useEffect(() => {
     if (displayError && isLiveMode) {
       setAutoStoppedLiveMode(true);
@@ -239,10 +223,6 @@ export default function Requests({ preloadedAlerts, preloadedApiKeys }: Requests
         getRowId={getRowId}
         isLiveMode={isLiveMode}
         onLiveModeToggle={() => setIsLiveMode(!isLiveMode)}
-        alertSummary={alertSummary}
-        alerts={alerts ?? []}
-        alertFilter={alertFilter}
-        onAlertFilterChange={setAlertFilter}
         filters={filters}
         filterOptions={filterOptions}
         filterOptionsLoading={filterOptionsLoading}

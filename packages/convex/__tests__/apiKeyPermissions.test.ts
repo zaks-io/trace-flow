@@ -1,5 +1,7 @@
+import { analyticsKeyId } from '@trace-flow/utils';
 import { api, internal } from '../_generated/api';
 import { apiKeyPermissions, hasApiKeyPermission } from '../apiKeyPermissions';
+import { deriveApiKeyPrefix } from '../lib/apiKeyHelpers';
 import { initConvexTest } from './convexTest.setup';
 import { describe, expect, it } from 'vitest';
 
@@ -53,7 +55,7 @@ describe('API key permissions', () => {
       permissions: ['ingest'],
       keyPrefix: defaultCreated.keyPrefix,
     });
-    expect(defaultRow?.key).toBeUndefined();
+    expect(defaultRow).not.toHaveProperty('key');
     expect(defaultRow?.analyticsKeyId).toMatch(/^sha256:[0-9a-f]{64}$/);
     await expect(
       t.query(internal.integrations.cloudflare.getApiKeyAuthorizationData, {
@@ -114,7 +116,8 @@ describe('API key permissions', () => {
         joinedAt: 1,
       });
       return ctx.db.insert('apiKeys', {
-        key: 'legacy-ingest-key',
+        analyticsKeyId: await analyticsKeyId('legacy-ingest-key'),
+        keyPrefix: deriveApiKeyPrefix('legacy-ingest-key'),
         expiresAt: Date.now() + 60_000,
         userId,
         orgId,

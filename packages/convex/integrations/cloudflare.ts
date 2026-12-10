@@ -62,21 +62,15 @@ export const getApiKeyAuthorizationData = internalQuery({
   handler: async (ctx, args) => {
     if (!args.key) return null;
     const hashedId = await analyticsKeyId(args.key);
-    const apiKey =
-      (await ctx.db
-        .query('apiKeys')
-        .withIndex('by_analytics_key_id', (q) => q.eq('analyticsKeyId', hashedId))
-        .first()) ??
-      (await ctx.db
-        .query('apiKeys')
-        .withIndex('by_key', (q) => q.eq('key', args.key))
-        .first());
-    if (!apiKey?.orgId || !apiKey.userId) return null;
+    const apiKey = await ctx.db
+      .query('apiKeys')
+      .withIndex('by_analytics_key_id', (q) => q.eq('analyticsKeyId', hashedId))
+      .first();
+    if (!apiKey) return null;
     const user = await ctx.db.get(apiKey.userId);
     const active = user ? await getActiveOrganizationMembership(ctx, user) : null;
     if (active?.orgId !== apiKey.orgId) return null;
-    const { key: _plaintextKey, ...safeApiKey } = apiKey;
-    return safeApiKey;
+    return apiKey;
   },
 });
 

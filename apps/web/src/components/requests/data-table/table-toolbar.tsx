@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Search, ChevronDown, X, Filter, Settings2 } from 'lucide-react';
+import { Search, ChevronDown, X, Settings2 } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -16,11 +16,8 @@ import { sortFilterOptions } from '@/lib/sortFilterOptions';
 import type { TableFilters } from '@/hooks/useTableFilters';
 import type { FilterOptions } from '@/hooks/useFilterOptions';
 import type { UpstreamAccountOptions } from '@/hooks/useUpstreamAccountOptions';
-import type { Alert } from '@/types/alerts';
 import type { Table, ColumnDef, VisibilityState } from '@tanstack/react-table';
 import { readTraceColumnMeta } from './metadata';
-
-export type AlertFilterValue = string;
 
 interface FilterDropdownProps {
   label: string;
@@ -74,68 +71,6 @@ function FilterDropdown({
             className={cn(value === opt && 'bg-muted')}
           >
             {labelMap?.get(opt) ?? opt}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-interface AlertFilterDropdownProps {
-  value: AlertFilterValue;
-  alerts: Alert[];
-  onChange: (value: AlertFilterValue) => void;
-}
-
-function AlertFilterDropdown({ value, alerts, onChange }: AlertFilterDropdownProps) {
-  const sortedAlerts = useMemo(
-    () => [...alerts].sort((a, b) => a.name.localeCompare(b.name)),
-    [alerts],
-  );
-  const hasValue = value !== 'all';
-  const displayValue =
-    value === 'all'
-      ? 'Alerts'
-      : value === 'has-alerts'
-        ? 'Has Alerts'
-        : (alerts.find((a) => a._id === value)?.name ?? 'Alerts');
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium transition-all',
-          'hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/20',
-          hasValue
-            ? 'bg-primary/10 text-primary border border-primary/30'
-            : 'text-muted-foreground hover:text-foreground',
-        )}
-      >
-        <Filter className="h-3.5 w-3.5" />
-        <span className="max-w-[100px] truncate">{displayValue}</span>
-        <ChevronDown className="h-3.5 w-3.5 opacity-60" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-[160px]">
-        <DropdownMenuItem
-          onClick={() => onChange('all')}
-          className={cn(value === 'all' && 'bg-muted')}
-        >
-          All Requests
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onClick={() => onChange('has-alerts')}
-          className={cn(value === 'has-alerts' && 'bg-muted')}
-        >
-          Has Alerts
-        </DropdownMenuItem>
-        {sortedAlerts.length > 0 && <DropdownMenuSeparator />}
-        {sortedAlerts.map((alert) => (
-          <DropdownMenuItem
-            key={alert._id}
-            onClick={() => onChange(alert._id)}
-            className={cn(value === alert._id && 'bg-muted')}
-          >
-            {alert.name}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -272,9 +207,6 @@ interface TableToolbarProps<TData> {
   onFilterChange?: (key: keyof TableFilters, value: string | null) => void;
   onClearFilters?: () => void;
   hasActiveFilters?: boolean;
-  alerts?: Alert[];
-  alertFilter?: AlertFilterValue;
-  onAlertFilterChange?: (filter: AlertFilterValue) => void;
   isLiveMode?: boolean;
   onLiveModeToggle?: () => void;
   apiKeyOptions?: string[];
@@ -293,9 +225,6 @@ export function TableToolbar<TData>({
   onFilterChange,
   onClearFilters,
   hasActiveFilters,
-  alerts,
-  alertFilter = 'all',
-  onAlertFilterChange,
   isLiveMode,
   onLiveModeToggle,
   apiKeyOptions,
@@ -330,7 +259,6 @@ export function TableToolbar<TData>({
   }, [onFilterChange]);
 
   const showFilters = onFilterChange && filters && filterOptions;
-  const showAlertFilter = onAlertFilterChange && alerts && alerts.length > 0;
 
   return (
     <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2">
@@ -419,9 +347,6 @@ export function TableToolbar<TData>({
               <span className="text-xs text-destructive">Account filter failed to load</span>
             )}
           </>
-        )}
-        {showAlertFilter && (
-          <AlertFilterDropdown value={alertFilter} alerts={alerts} onChange={onAlertFilterChange} />
         )}
       </div>
 

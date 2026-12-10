@@ -48,7 +48,7 @@ function expectRetryAfter(retryAt: number | undefined, delayMs: number): number 
 
 async function seedOrg(t: ReturnType<typeof initConvexTest>, stripeSubscriptionId?: string) {
   const admin = t.withIdentity({ tokenIdentifier: 'deletion-admin' });
-  const orgId = await t.run(async (ctx) => {
+  const { orgId, ownerId } = await t.run(async (ctx) => {
     const ownerId = await ctx.db.insert('users', {
       email: 'deletion-admin@example.com',
       enabled: true,
@@ -70,9 +70,9 @@ async function seedOrg(t: ReturnType<typeof initConvexTest>, stripeSubscriptionI
         stripeSubscriptionId,
       });
     }
-    return orgId;
+    return { orgId, ownerId };
   });
-  return { orgId, admin };
+  return { orgId, ownerId, admin };
 }
 
 async function seedRetiringOrg(
@@ -471,10 +471,12 @@ describe('admin.deleteOrgData', () => {
 
   it('leaves a failed Stripe cancellation pending and resumes without redoing confirmed work', async () => {
     const t = initConvexTest();
-    const { orgId, admin } = await seedOrg(t, 'sub_pending');
+    const { orgId, ownerId, admin } = await seedOrg(t, 'sub_pending');
     const keyId = await t.run((ctx) =>
       ctx.db.insert('apiKeys', {
-        key: 'sk-test-deletion',
+        analyticsKeyId: `sha256:${'1'.repeat(64)}`,
+        keyPrefix: 'sk-test-',
+        userId: ownerId,
         orgId,
         expiresAt: Date.now() + 60_000,
       }),
@@ -680,10 +682,12 @@ describe('admin.deleteOrgData', () => {
 
   it('keeps API keys for Tinybird retries and skips the confirmed ingestion drain', async () => {
     const t = initConvexTest();
-    const { orgId, admin } = await seedOrg(t);
+    const { orgId, ownerId, admin } = await seedOrg(t);
     const keyId = await t.run((ctx) =>
       ctx.db.insert('apiKeys', {
-        key: 'sk-retry',
+        analyticsKeyId: `sha256:${'2'.repeat(64)}`,
+        keyPrefix: 'sk-retry',
+        userId: ownerId,
         orgId,
         expiresAt: Date.now() + 60_000,
       }),
@@ -727,15 +731,15 @@ describe('admin.deleteOrgData', () => {
     expect(providers.ingest).toHaveBeenCalledTimes(2);
   });
 
-  it("deletes all of a member's alerts before marking it removed, across batches", async () => {
+  it("deletes all of a member's MCP sessions before marking it removed, across batches", async () => {
     const t = initConvexTest();
     const { orgId, userId, membershipId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {
-        email: 'alerts@example.com',
+        email: 'sessions@example.com',
         enabled: true,
-        tokenIdentifier: 'alerts',
+        tokenIdentifier: 'sessions',
       });
-      const orgId = await ctx.db.insert('organizations', { name: 'Alerts', ownerId: userId });
+      const orgId = await ctx.db.insert('organizations', { name: 'Sessions', ownerId: userId });
       const membershipId = await ctx.db.insert('organizationMembers', {
         orgId,
         userId,
@@ -743,18 +747,14 @@ describe('admin.deleteOrgData', () => {
         status: 'active',
         joinedAt: 1,
       });
-      // One more alert than a batch can delete.
+      // One more session than a batch can delete.
       for (let i = 0; i <= 500; i++) {
-        await ctx.db.insert('alerts', {
-          name: `Alert ${i}`,
-          field: 'cost',
-          operator: '>',
-          value: i,
-          severity: 'warning',
-          enabled: true,
+        await ctx.db.insert('mcpSessions', {
+          sessionId: `session-${i}`,
           userId,
-          createdAt: 1,
-          updatedAt: 1,
+          protocolVersion: '2025-03-26',
+          state: 'ready',
+          expiresAt: Date.now() + 60_000,
         });
       }
       return { orgId, userId, membershipId };
@@ -772,18 +772,18 @@ describe('admin.deleteOrgData', () => {
     }
 
     const state = await t.run(async (ctx) => ({
-      alerts: await ctx.db
-        .query('alerts')
+      sessions: await ctx.db
+        .query('mcpSessions')
         .withIndex('by_user_id', (q) => q.eq('userId', userId))
         .collect(),
       membership: await ctx.db.get(membershipId),
     }));
     expect(batches).toBeGreaterThan(1);
-    expect(state.alerts).toEqual([]);
+    expect(state.sessions).toEqual([]);
     expect(state.membership).toMatchObject({ status: 'removed' });
   });
 
-  it('keeps the alerts of a member who has already joined another organization', async () => {
+  it('keeps the MCP sessions of a member who has already joined another organization', async () => {
     const t = initConvexTest();
     const { orgId, userId, membershipId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {
@@ -801,16 +801,12 @@ describe('admin.deleteOrgData', () => {
         status: 'active',
         joinedAt: 1,
       });
-      await ctx.db.insert('alerts', {
-        name: 'Alert in the new organization',
-        field: 'cost',
-        operator: '>',
-        value: 1,
-        severity: 'warning',
-        enabled: true,
+      await ctx.db.insert('mcpSessions', {
+        sessionId: 'session-in-new-org',
         userId,
-        createdAt: 1,
-        updatedAt: 1,
+        protocolVersion: '2025-03-26',
+        state: 'ready',
+        expiresAt: Date.now() + 60_000,
       });
       return { orgId, userId, membershipId };
     });
@@ -819,14 +815,46 @@ describe('admin.deleteOrgData', () => {
     const batch = await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
 
     const state = await t.run(async (ctx) => ({
-      alerts: await ctx.db
-        .query('alerts')
+      sessions: await ctx.db
+        .query('mcpSessions')
         .withIndex('by_user_id', (q) => q.eq('userId', userId))
         .collect(),
       membership: await ctx.db.get(membershipId),
     }));
     expect(batch.hasMore).toBe(false);
-    expect(state.alerts).toHaveLength(1);
+    expect(state.sessions).toHaveLength(1);
     expect(state.membership).toMatchObject({ status: 'removed' });
+  });
+
+  it('reads historical orgDeletions records that still carry legacy alerts counts', async () => {
+    const t = initConvexTest();
+    const { orgId, admin } = await seedOrg(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(orgId, { deletedAt: 1_000 });
+      await ctx.db.insert('orgDeletions', {
+        orgId,
+        step: 'complete',
+        convexDeleted: {
+          apiKeys: 1,
+          collectorCredentials: 0,
+          usage: 0,
+          addonPurchases: 0,
+          membersRemoved: 1,
+          invites: 0,
+          alerts: 3,
+          mcpSessions: 0,
+          mcpRefreshTokens: 0,
+          analystUsage: 0,
+          agentSessionOwners: 0,
+        },
+        stripeCanceled: false,
+        retryCount: 0,
+      });
+    });
+
+    await expect(admin.query(api.admin.admin.orgDeletionStatus, { orgId })).resolves.toMatchObject({
+      step: 'complete',
+      convexDeleted: { apiKeys: 1, alerts: 3 },
+    });
   });
 });

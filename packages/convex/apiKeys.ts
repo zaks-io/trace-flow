@@ -18,7 +18,7 @@ import { apiKeyPublicValidator, apiKeyValidator } from './validators';
 import { apiKeyPermissionValidator, type ApiKeyPermission } from './apiKeyPermissions';
 import { rateLimiter } from './rateLimits';
 import { analyticsKeyId } from '@trace-flow/utils';
-import { deriveApiKeyPrefix, resolveApiKeyAnalyticsId } from './lib/apiKeyHelpers';
+import { deriveApiKeyPrefix } from './lib/apiKeyHelpers';
 import type { Doc, Id } from './_generated/dataModel';
 
 // Removing a key erases its analytics. The Proxy honors a key's grant for 30 seconds and the
@@ -26,22 +26,18 @@ import type { Doc, Id } from './_generated/dataModel';
 // still in flight when the key was removed.
 export const API_KEY_ERASURE_SECOND_PASS_MS = 60 * 60_000;
 
-export { deriveApiKeyPrefix, resolveApiKeyAnalyticsId };
+export { deriveApiKeyPrefix };
 
 export function toPublicApiKey(apiKey: Doc<'apiKeys'>) {
-  const { key, analyticsKeyId: _analyticsKeyId, ...rest } = apiKey;
-  return {
-    ...rest,
-    keyPrefix: apiKey.keyPrefix ?? (key ? deriveApiKeyPrefix(key) : ''),
-  };
+  const { analyticsKeyId: _analyticsKeyId, ...rest } = apiKey;
+  return rest;
 }
 
 export function canAccessApiKey(
   user: Pick<Doc<'users'>, '_id' | 'orgId'>,
   apiKey: Pick<Doc<'apiKeys'>, 'userId' | 'orgId'>,
 ): boolean {
-  if (apiKey.userId !== user._id) return false;
-  return !apiKey.orgId || apiKey.orgId === user.orgId;
+  return apiKey.userId === user._id && apiKey.orgId === user.orgId;
 }
 
 async function listAccessibleKeys(ctx: QueryCtx) {
@@ -63,18 +59,10 @@ async function listAnalyticsKeys(ctx: QueryCtx) {
   const active = await getActiveOrganizationMembership(ctx, user);
   if (!active) return [];
 
-  const [orgKeys, userKeys] = await Promise.all([
-    ctx.db
-      .query('apiKeys')
-      .withIndex('by_org_id', (q) => q.eq('orgId', active.orgId))
-      .collect(),
-    ctx.db
-      .query('apiKeys')
-      .withIndex('by_user_id', (q) => q.eq('userId', user._id))
-      .collect(),
-  ]);
-  const seen = new Set(orgKeys.map((key) => key._id));
-  return [...orgKeys, ...userKeys.filter((key) => !seen.has(key._id) && !key.orgId)];
+  return await ctx.db
+    .query('apiKeys')
+    .withIndex('by_org_id', (q) => q.eq('orgId', active.orgId))
+    .collect();
 }
 
 export const list = query({
@@ -99,18 +87,11 @@ export const listAnalytics = query({
   handler: async (ctx) => {
     await requireAuthenticated(ctx);
     const apiKeys = await listAnalyticsKeys(ctx);
-    const resolved = await Promise.all(
-      apiKeys.map(async (apiKey) => {
-        const identifier = await resolveApiKeyAnalyticsId(apiKey);
-        if (!identifier) return null;
-        return {
-          _id: apiKey._id,
-          name: apiKey.name,
-          identifier,
-        };
-      }),
-    );
-    return resolved.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    return apiKeys.map((apiKey) => ({
+      _id: apiKey._id,
+      name: apiKey.name,
+      identifier: apiKey.analyticsKeyId,
+    }));
   },
 });
 
@@ -183,24 +164,6 @@ export const createKey = action({
   },
 });
 
-/**
- * Retired in TRA-516 so pre-deploy browser tabs (which discard the create result
- * and read plaintext keys from `list`) cannot mint an unrecoverable key during the
- * Convex-before-Web rollout window.
- */
-export const create = mutation({
-  args: {
-    permissions: v.optional(v.array(apiKeyPermissionValidator)),
-    expiresAt: v.number(),
-    name: v.optional(v.string()),
-  },
-  returns: v.id('apiKeys'),
-  handler: async (ctx) => {
-    await requireAuthenticated(ctx);
-    throw new ConvexError('This page is out of date. Reload the page to create an API key.');
-  },
-});
-
 export const update = mutation({
   args: {
     id: v.id('apiKeys'),
@@ -246,16 +209,13 @@ export const remove = mutation({
     }
 
     await ctx.db.delete(args.id);
-    const resolvedId = await resolveApiKeyAnalyticsId(apiKey);
-    if (resolvedId) {
-      const erasure = { analyticsKeyId: resolvedId };
-      await ctx.scheduler.runAfter(0, internal.integrations.tinybird.deleteApiKeyTraces, erasure);
-      await ctx.scheduler.runAfter(
-        API_KEY_ERASURE_SECOND_PASS_MS,
-        internal.integrations.tinybird.deleteApiKeyTraces,
-        erasure,
-      );
-    }
+    const erasure = { analyticsKeyId: apiKey.analyticsKeyId };
+    await ctx.scheduler.runAfter(0, internal.integrations.tinybird.deleteApiKeyTraces, erasure);
+    await ctx.scheduler.runAfter(
+      API_KEY_ERASURE_SECOND_PASS_MS,
+      internal.integrations.tinybird.deleteApiKeyTraces,
+      erasure,
+    );
     return null;
   },
 });
@@ -266,29 +226,13 @@ export const listForUser = internalQuery({
   returns: v.array(apiKeyValidator),
   handler: async (ctx, args) => {
     const user = await ctx.db.get(args.userId);
-    if (!user || !(await getActiveOrganizationMembership(ctx, user))) return [];
+    const active = user ? await getActiveOrganizationMembership(ctx, user) : null;
+    if (!active) return [];
 
-    const orgId = user.orgId;
-    if (orgId) {
-      const [orgKeys, userKeys] = await Promise.all([
-        ctx.db
-          .query('apiKeys')
-          .withIndex('by_org_id', (q) => q.eq('orgId', orgId))
-          .collect(),
-        ctx.db
-          .query('apiKeys')
-          .withIndex('by_user_id', (q) => q.eq('userId', args.userId))
-          .collect(),
-      ]);
-      const seen = new Set(orgKeys.map((key) => key._id));
-      return [...orgKeys, ...userKeys.filter((key) => !seen.has(key._id) && !key.orgId)];
-    }
-
-    const userKeys = await ctx.db
+    return await ctx.db
       .query('apiKeys')
-      .withIndex('by_user_id', (q) => q.eq('userId', args.userId))
+      .withIndex('by_org_id', (q) => q.eq('orgId', active.orgId))
       .collect();
-    return userKeys.filter((key) => canAccessApiKey(user, key));
   },
 });
 

@@ -3,9 +3,7 @@ import { parseSpanAttributes } from '@trace-flow/spans';
 import { GEN_AI, GEN_AI_USAGE, STATUS_CODE, isErrorStatus } from '@trace-flow/otel-conventions';
 import { formatCurrency, formatNumber } from '@/lib/format';
 import { AlertCircle, ChevronDown, ChevronRight, ChevronsUpDown } from 'lucide-react';
-import type { AlertSeverity } from '@/types/alerts';
 import {
-  alertSeverityStyles,
   formatDuration,
   getAdaptiveInterval,
   getBaggageAttributes,
@@ -34,7 +32,6 @@ export function AgentGanttChart({
   selectedSpanId,
   onSpanSelect,
   parentSpanId,
-  spanAlertSummary,
 }: AgentGanttChartProps) {
   const [timelineMode, setTimelineMode] = useState<TimelineMode>('duration');
   const [expandedSpans, setExpandedSpans] = useState<Set<string>>(new Set());
@@ -448,9 +445,6 @@ export function AgentGanttChart({
     setHoveredSpanId(null);
   };
 
-  const hoveredAlertSummary = hoveredSpanId ? spanAlertSummary?.get(hoveredSpanId) : null;
-  const hoveredTriggeredAlerts = hoveredAlertSummary?.triggeredAlerts ?? [];
-
   return (
     <div
       ref={containerRef}
@@ -555,10 +549,6 @@ export function AgentGanttChart({
         {visibleRows.map((row) => {
           const hasChildren = childrenMap.has(row.span.SpanId);
           const isExpanded = expandedSpans.has(row.span.SpanId);
-          const alertSummary = spanAlertSummary?.get(row.span.SpanId);
-          const alertStyles = alertSummary?.highestSeverity
-            ? alertSeverityStyles[alertSummary.highestSeverity]
-            : null;
           const isError =
             isErrorStatus(row.span.StatusCode) ||
             (hasChildren && !isExpanded && row.hasErrorDescendant);
@@ -703,7 +693,7 @@ export function AgentGanttChart({
                           row.span.StatusCode,
                           row.span,
                           row.depth,
-                        )} ${alertStyles?.glow ?? ''} ${row.isCacheHit ? 'bg-[repeating-linear-gradient(45deg,transparent,transparent_4px,rgba(255,255,255,0.05)_4px,rgba(255,255,255,0.05)_8px)]' : ''}`}
+                        )} ${row.isCacheHit ? 'bg-[repeating-linear-gradient(45deg,transparent,transparent_4px,rgba(255,255,255,0.05)_4px,rgba(255,255,255,0.05)_8px)]' : ''}`}
                         style={{
                           left: barLayout
                             ? `${barLayout.layout.get(row.span.SpanId)?.left ?? 0}%`
@@ -713,13 +703,7 @@ export function AgentGanttChart({
                             : `${row.width}%`,
                           minWidth: '4px',
                         }}
-                      >
-                        {alertStyles && (
-                          <div
-                            className={`absolute left-0 top-0 h-full w-[3px] rounded-l ${alertStyles.edge}`}
-                          />
-                        )}
-                      </div>
+                      />
                     );
                   })()}
                 </div>
@@ -872,24 +856,6 @@ export function AgentGanttChart({
                     </span>
                   ))}
               </div>
-            </div>
-          )}
-          {hoveredTriggeredAlerts.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap gap-1.5 border-t border-border/30 pt-1.5">
-              {hoveredTriggeredAlerts.map((ta, idx) => {
-                const severity = ta.alert.severity as AlertSeverity;
-                const style = alertSeverityStyles[severity];
-                const Icon = style.icon;
-                return (
-                  <span
-                    key={idx}
-                    className={`inline-flex items-center gap-1 whitespace-nowrap ${style.text}`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    <span>{ta.alert.name}</span>
-                  </span>
-                );
-              })}
             </div>
           )}
         </div>
