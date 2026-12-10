@@ -107,19 +107,128 @@ const DROP_MATCHERS: RegExp[] = [
 // Quoted credential assignments whose value starts with horizontal whitespace (`"VAR= val"`,
 // `'VAR= val'`), covering `env 'PGPASSWORD= secret'`, `export "PGPASSWORD= secret"`,
 // `echo 'PGPASSWORD= secret' >> .env`, and `set "PGPASSWORD= secret"`. Checked alongside
-// `SHELL_C_PREFIX` so POSIX shell `-c` scripts like `sh -c 'PGPASSWORD= psql'` stay preserved.
+// `isShellCPrefix` so POSIX shell `-c` scripts like `sh -c 'PGPASSWORD= psql'` stay preserved.
 const QUOTED_LEADING_SPACE_ASSIGN = new RegExp(
   String.raw`(?:"${CRED_VAR}=[ \t]+[^"\s]|'${CRED_VAR}=[ \t]+[^'\s])`,
   'gi',
 );
 
-// Matches a POSIX shell `-c` invocation immediately preceding the opening quote of a script
-// argument (e.g., `sh -c `, `bash -lc `, `bash -o pipefail -c `, `bash -co pipefail `,
-// `/bin/sh -e -c -- `).
-const SHELL_OPT = String.raw`(?:--(?:rcfile|init-file)(?:[ \t]+[^\s;&|]+|=[^\s;&|]+)|[+-][a-zA-Z]*[oO][ \t]+[a-zA-Z0-9_-]+|--?[a-zA-Z0-9-]+|\+[a-zA-Z0-9]+)`;
-const SHELL_C_PREFIX = new RegExp(
-  String.raw`(?:^|[\s;&|(])(?:[^\s;&|("']*\/)?(?:sh|bash|zsh|dash|ksh|ash|mksh)(?:[ \t]+${SHELL_OPT})*[ \t]+-(?:[a-zA-Z]*c[a-zA-Z]*[oO][ \t]+[a-zA-Z0-9_-]+|[a-zA-Z]*c[a-zA-Z]*)(?:[ \t]+${SHELL_OPT})*[ \t]+(?:--[ \t]+)?$`,
-);
+const POSIX_SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'mksh']);
+const ENV_VALUE_FLAGS = new Set(['-u', '-C', '-S', '--unset', '--chdir', '--split-string']);
+const ENV_ASSIGNMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const SHORT_SHELL_FLAGS = /^[A-Za-z0-9]+$/;
+
+function commandBasename(word: string): string {
+  const slash = word.lastIndexOf('/');
+  return slash === -1 ? word : word.slice(slash + 1);
+}
+
+function isEnvAssignmentWord(word: string): boolean {
+  const eq = word.indexOf('=');
+  return eq > 0 && ENV_ASSIGNMENT_NAME.test(word.slice(0, eq));
+}
+
+// Returns true when `prefix` ends with a POSIX shell `-c` invocation whose next argument is the
+// script string (e.g. `sh -c `, `bash -o pipefail -c `, `bash -oc pipefail `,
+// `bash --rcfile "project settings/bashrc" -c `).
+function isShellCPrefix(prefix: string): boolean {
+  if (!prefix.endsWith(' ') && !prefix.endsWith('\t')) return false;
+
+  const words: string[] = [];
+  let current = '';
+  let inWord = false;
+  let quote: "'" | '"' | null = null;
+  let escaped = false;
+
+  for (const ch of prefix) {
+    if (escaped) {
+      current += ch;
+      inWord = true;
+      escaped = false;
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else current += ch;
+    } else if (quote === '"') {
+      if (ch === '\\') escaped = true;
+      else if (ch === '"') quote = null;
+      else current += ch;
+    } else if (ch === '\\') {
+      escaped = true;
+      inWord = true;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      inWord = true;
+    } else if (ch === ';' || ch === '&' || ch === '|' || ch === '(' || ch === '\n' || ch === '\r') {
+      words.length = 0;
+      current = '';
+      inWord = false;
+    } else if (ch === ' ' || ch === '\t') {
+      if (inWord) {
+        words.push(current);
+        current = '';
+        inWord = false;
+      }
+    } else {
+      current += ch;
+      inWord = true;
+    }
+  }
+
+  if (quote !== null || escaped || inWord) return false;
+
+  let idx = 0;
+  while (idx < words.length && isEnvAssignmentWord(words[idx]!)) idx += 1;
+  if (idx < words.length && commandBasename(words[idx]!) === 'env') {
+    idx += 1;
+    while (idx < words.length) {
+      const w = words[idx]!;
+      if (w === '--') {
+        idx += 1;
+        break;
+      }
+      if (ENV_VALUE_FLAGS.has(w)) {
+        if (idx + 1 >= words.length) return false;
+        idx += 2;
+      } else if (w.startsWith('-') || isEnvAssignmentWord(w)) {
+        idx += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
+  const cmd = words[idx];
+  if (!cmd || !POSIX_SHELL_NAMES.has(commandBasename(cmd))) return false;
+
+  let sawC = false;
+  let i = idx + 1;
+  while (i < words.length) {
+    const w = words[i]!;
+    if (w === '--') return sawC && i + 1 === words.length;
+    if (w === '--rcfile' || w === '--init-file') {
+      if (i + 1 >= words.length) return false;
+      i += 2;
+    } else if (w.startsWith('--')) {
+      i += 1;
+    } else if ((w.startsWith('-') || w.startsWith('+')) && w.length > 1) {
+      const flags = w.slice(1);
+      if (!SHORT_SHELL_FLAGS.test(flags)) return false;
+      if (w.startsWith('-') && flags.includes('c')) sawC = true;
+      let optionArgs = 0;
+      for (const ch of flags) {
+        if (ch === 'o' || ch === 'O') optionArgs += 1;
+      }
+      if (i + 1 + optionArgs > words.length) return false;
+      i += 1 + optionArgs;
+    } else {
+      return false;
+    }
+  }
+
+  return sawC;
+}
 
 interface RedactionResult {
   value: string;
@@ -158,7 +267,7 @@ export function redactField(input: string): RedactionResult {
     }
   }
   for (const match of value.matchAll(QUOTED_LEADING_SPACE_ASSIGN)) {
-    if (!SHELL_C_PREFIX.test(value.slice(0, match.index))) {
+    if (!isShellCPrefix(value.slice(0, match.index))) {
       dropped += 1;
       shouldDrop = true;
     }

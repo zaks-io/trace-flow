@@ -111,7 +111,7 @@ static DROP_MATCHERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 /// Quoted credential assignments whose value starts with horizontal whitespace (`"VAR= val"`,
 /// `'VAR= val'`), covering `env 'PGPASSWORD= secret'`, `export "PGPASSWORD= secret"`,
 /// `echo 'PGPASSWORD= secret' >> .env`, and `set "PGPASSWORD= secret"`. Checked alongside
-/// `SHELL_C_PREFIX` so POSIX shell `-c` scripts like `sh -c 'PGPASSWORD= psql'` stay preserved.
+/// `is_shell_c_prefix` so POSIX shell `-c` scripts like `sh -c 'PGPASSWORD= psql'` stay preserved.
 static QUOTED_LEADING_SPACE_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r#"(?i)(?:"{CRED_VAR_PATTERN}=[ \t]+[^"\s]|'{CRED_VAR_PATTERN}=[ \t]+[^'\s])"#
@@ -119,16 +119,164 @@ static QUOTED_LEADING_SPACE_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
     .expect("quoted leading-space assignment matcher")
 });
 
-/// Matches a POSIX shell `-c` invocation immediately preceding the opening quote of a script
-/// argument (e.g., `sh -c `, `bash -lc `, `bash -o pipefail -c `, `bash -co pipefail `,
-/// `/bin/sh -e -c -- `).
-static SHELL_C_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-    const SHELL_OPT: &str = r"(?:--(?:rcfile|init-file)(?:[ \t]+[^\s;&|]+|=[^\s;&|]+)|[+-][a-zA-Z]*[oO][ \t]+[a-zA-Z0-9_-]+|--?[a-zA-Z0-9-]+|\+[a-zA-Z0-9]+)";
-    Regex::new(&format!(
-        r#"(?:^|[\s;&|(])(?:[^\s;&|("']*/)?(?:sh|bash|zsh|dash|ksh|ash|mksh)(?:[ \t]+{SHELL_OPT})*[ \t]+-(?:[a-zA-Z]*c[a-zA-Z]*[oO][ \t]+[a-zA-Z0-9_-]+|[a-zA-Z]*c[a-zA-Z]*)(?:[ \t]+{SHELL_OPT})*[ \t]+(?:--[ \t]+)?$"#
-    ))
-    .expect("shell -c prefix matcher")
-});
+fn command_basename(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
+}
+
+fn is_env_assignment_word(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Returns true when `prefix` ends with a POSIX shell `-c` invocation whose next argument is the
+/// script string (e.g. `sh -c `, `bash -o pipefail -c `, `bash -oc pipefail `,
+/// `bash --rcfile "project settings/bashrc" -c `).
+fn is_shell_c_prefix(prefix: &str) -> bool {
+    if !prefix.ends_with([' ', '\t']) {
+        return false;
+    }
+
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut in_word = false;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+
+    for ch in prefix.chars() {
+        if escaped {
+            current.push(ch);
+            in_word = true;
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            Some('"') => {
+                if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            _ => match ch {
+                '\\' => {
+                    escaped = true;
+                    in_word = true;
+                }
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    in_word = true;
+                }
+                ';' | '&' | '|' | '(' | '\n' | '\r' => {
+                    words.clear();
+                    current.clear();
+                    in_word = false;
+                }
+                ' ' | '\t' => {
+                    if in_word {
+                        words.push(std::mem::take(&mut current));
+                        in_word = false;
+                    }
+                }
+                _ => {
+                    current.push(ch);
+                    in_word = true;
+                }
+            },
+        }
+    }
+
+    if quote.is_some() || escaped || in_word {
+        return false;
+    }
+
+    let mut idx = 0;
+    while idx < words.len() && is_env_assignment_word(&words[idx]) {
+        idx += 1;
+    }
+    if idx < words.len() && command_basename(&words[idx]) == "env" {
+        idx += 1;
+        while idx < words.len() {
+            let w = words[idx].as_str();
+            if w == "--" {
+                idx += 1;
+                break;
+            }
+            if matches!(
+                w,
+                "-u" | "-C" | "-S" | "--unset" | "--chdir" | "--split-string"
+            ) {
+                if idx + 1 >= words.len() {
+                    return false;
+                }
+                idx += 2;
+            } else if w.starts_with('-') || is_env_assignment_word(w) {
+                idx += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    let Some(cmd) = words.get(idx) else {
+        return false;
+    };
+    if !matches!(
+        command_basename(cmd),
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "ash" | "mksh"
+    ) {
+        return false;
+    }
+
+    let mut saw_c = false;
+    let mut i = idx + 1;
+    while i < words.len() {
+        let w = words[i].as_str();
+        if w == "--" {
+            return saw_c && i + 1 == words.len();
+        }
+        if matches!(w, "--rcfile" | "--init-file") {
+            if i + 1 >= words.len() {
+                return false;
+            }
+            i += 2;
+        } else if w.starts_with("--") {
+            i += 1;
+        } else if (w.starts_with('-') || w.starts_with('+')) && w.len() > 1 {
+            let flags = &w[1..];
+            if !flags.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return false;
+            }
+            if w.starts_with('-') && flags.contains('c') {
+                saw_c = true;
+            }
+            let option_args = flags.bytes().filter(|&b| b == b'o' || b == b'O').count();
+            if i + 1 + option_args > words.len() {
+                return false;
+            }
+            i += 1 + option_args;
+        } else {
+            return false;
+        }
+    }
+
+    saw_c
+}
 
 // --- Residual PII masks (run last, only on a field we are keeping) ---
 
@@ -196,7 +344,7 @@ pub fn redact_field(input: &str) -> Redaction {
         }
     }
     for m in QUOTED_LEADING_SPACE_ASSIGN.find_iter(&value) {
-        if !SHELL_C_PREFIX.is_match(&value[..m.start()]) {
+        if !is_shell_c_prefix(&value[..m.start()]) {
             dropped += 1;
             should_drop = true;
         }
@@ -356,7 +504,9 @@ mod tests {
             "bash -lc 'PGPASSWORD= psql -c \"select 1\"'",
             "bash -o pipefail -c 'PGPASSWORD= psql'",
             "bash -co pipefail 'PGPASSWORD= psql'",
+            "bash -oc pipefail 'PGPASSWORD= psql'",
             "bash -c -o pipefail 'PGPASSWORD= psql'",
+            r#"bash --rcfile "project settings/bashrc" -c 'PGPASSWORD= psql'"#,
             "echo ok && sh -c 'PGPASSWORD= psql'",
             r#"PGPASSWORD="" psql -c "select 1""#,
             "set PGPASSWORD= && psql",
