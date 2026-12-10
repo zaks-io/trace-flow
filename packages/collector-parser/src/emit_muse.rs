@@ -40,6 +40,7 @@ struct ParsedMuseUsage {
     cache_read_tokens: i64,
     cache_creation_tokens: i64,
     reasoning_tokens: i64,
+    token_coverage: TokenCoverage,
     cache_coverage: CacheCoverage,
 }
 
@@ -69,20 +70,42 @@ fn parse_usage(event: &Value, provider_is_anthropic: bool) -> Option<ParsedMuseU
     let prompt_tokens = non_negative_i64(event, &["prompt_tokens", "promptTokens"])
         .or_else(|| non_negative_i64(usage, &["prompt_tokens", "promptTokens"]));
 
-    if raw_input.is_none() && raw_output.is_none() && cache_read.is_none() {
+    if raw_input.is_none()
+        && raw_output.is_none()
+        && cache_read.is_none()
+        && cache_creation.is_none()
+        && prompt_tokens.is_none()
+    {
         return None;
     }
 
     let cache_read_val = cache_read.unwrap_or(0);
     let cache_creation_val = cache_creation.unwrap_or(0);
-    let uncached_input = if let Some(total_prompt) = prompt_tokens {
-        total_prompt
-            .saturating_sub(cache_read_val)
-            .saturating_sub(cache_creation_val)
+    // Floor derived uncached input at 0 (never negative) and downgrade coverage to Partial when
+    // totals are missing or smaller than the reported cache buckets.
+    let (uncached_input, input_complete) = if let Some(total_prompt) = prompt_tokens {
+        let cache_total = cache_read_val.saturating_add(cache_creation_val);
+        if total_prompt >= cache_total {
+            (total_prompt - cache_total, true)
+        } else {
+            (0, false)
+        }
     } else if provider_is_anthropic {
-        raw_input.unwrap_or(0)
+        match raw_input {
+            Some(input) => (input, true),
+            None => (0, false),
+        }
     } else {
-        raw_input.unwrap_or(0).saturating_sub(cache_read_val)
+        match raw_input {
+            Some(input) if input >= cache_read_val => (input - cache_read_val, true),
+            Some(_) | None => (0, false),
+        }
+    };
+
+    let token_coverage = if input_complete && raw_output.is_some() {
+        TokenCoverage::Full
+    } else {
+        TokenCoverage::Partial
     };
 
     let cache_coverage = if cache_read.is_some() || cache_creation.is_some() {
@@ -97,6 +120,7 @@ fn parse_usage(event: &Value, provider_is_anthropic: bool) -> Option<ParsedMuseU
         cache_read_tokens: cache_read_val,
         cache_creation_tokens: cache_creation_val,
         reasoning_tokens: reasoning,
+        token_coverage,
         cache_coverage,
     })
 }
@@ -202,7 +226,7 @@ pub fn muse_message_facts(records: &[Value], ctx: &SessionContext) -> Vec<AgentM
                 u.cache_read_tokens,
                 u.cache_creation_tokens,
                 u.reasoning_tokens,
-                TokenCoverage::Full,
+                u.token_coverage,
                 u.cache_coverage,
             ),
             None => (
@@ -371,5 +395,84 @@ mod tests {
         assert_eq!(facts[0].cache_read_tokens, 10_000);
         assert_eq!(facts[0].cache_creation_tokens, 200);
         assert_eq!(facts[0].output_tokens, 300);
+        assert_eq!(facts[0].token_coverage, TokenCoverage::Full);
+    }
+
+    #[test]
+    fn partial_or_inconsistent_usage_never_emits_negative_input_tokens() {
+        let records = [
+            json!({
+                "seq": 1,
+                "recorded_at": 1_796_863_843_358_805i64,
+                "payload_type": "runtime.session.metadata",
+                "payload": { "record": { "provider_id": "meta", "model_id": "muse-wonder-full-1.0" } }
+            }),
+            // cache_read present with input_tokens omitted: must clamp uncached input to 0, not -500.
+            json!({
+                "seq": 2,
+                "recorded_at": 1_796_863_844_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "model_completed",
+                        "usage": {
+                            "cache_read_tokens": 500,
+                            "output_tokens": 40
+                        }
+                    }
+                }
+            }),
+            // cached_tokens exceeding input_tokens: must clamp uncached input to 0 and mark Partial.
+            json!({
+                "seq": 3,
+                "recorded_at": 1_796_863_845_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "model_completed",
+                        "usage": {
+                            "input_tokens": 200,
+                            "cached_tokens": 500,
+                            "output_tokens": 40
+                        }
+                    }
+                }
+            }),
+            // Missing output_tokens: must mark Partial.
+            json!({
+                "seq": 4,
+                "recorded_at": 1_796_863_846_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "model_completed",
+                        "usage": {
+                            "input_tokens": 1000,
+                            "cached_tokens": 400
+                        }
+                    }
+                }
+            }),
+        ];
+
+        let facts = muse_message_facts(&records, &ctx());
+        assert_eq!(facts.len(), 3);
+
+        assert_eq!(facts[0].input_tokens, 0);
+        assert_eq!(facts[0].cache_read_tokens, 500);
+        assert_eq!(facts[0].output_tokens, 40);
+        assert_eq!(facts[0].token_coverage, TokenCoverage::Partial);
+        assert_eq!(facts[0].cache_coverage, CacheCoverage::Full);
+
+        assert_eq!(facts[1].input_tokens, 0);
+        assert_eq!(facts[1].cache_read_tokens, 500);
+        assert_eq!(facts[1].token_coverage, TokenCoverage::Partial);
+
+        assert_eq!(facts[2].input_tokens, 600);
+        assert_eq!(facts[2].output_tokens, 0);
+        assert_eq!(facts[2].token_coverage, TokenCoverage::Partial);
     }
 }

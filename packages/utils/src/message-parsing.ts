@@ -68,10 +68,19 @@ function extractTextFromContent(content: unknown): {
         input?: unknown;
       };
 
-      if (typedBlock.type === 'text' && typeof typedBlock.text === 'string') {
+      if (
+        (typedBlock.type === 'text' ||
+          typedBlock.type === 'input_text' ||
+          typedBlock.type === 'output_text') &&
+        typeof typedBlock.text === 'string'
+      ) {
         displayParts.push(typedBlock.text);
         tokenParts.push(typedBlock.text);
-      } else if (typedBlock.type === 'image' || typedBlock.type === 'image_url') {
+      } else if (
+        typedBlock.type === 'image' ||
+        typedBlock.type === 'image_url' ||
+        typedBlock.type === 'input_image'
+      ) {
         hasImage = true;
         displayParts.push('[Image]');
         // Don't add to tokenParts - images don't count towards text tokens
@@ -161,7 +170,9 @@ function hasAnthropicMessageShape(body: Record<string, unknown>): boolean {
           typeof block === 'object' &&
           block !== null &&
           ((block as { type?: unknown }).type === 'tool_use' ||
-            (block as { type?: unknown }).type === 'tool_result'),
+            (block as { type?: unknown }).type === 'tool_result' ||
+            (block as { type?: unknown }).type === 'image' ||
+            (block as { type?: unknown }).type === 'document'),
       )
     );
   });
@@ -442,17 +453,19 @@ export function parseResponseBody(body: unknown, provider: string): MessageBreak
           arguments?: string;
         };
         if (typed.type === 'message' && Array.isArray(typed.content)) {
-          const text = typed.content
-            .map((part) => (typeof part?.text === 'string' ? part.text : ''))
-            .filter(Boolean)
-            .join('\n');
+          const { text, textForTokenCount, isImage, isToolCall, isToolResult, toolName } =
+            extractTextFromContent(typed.content);
           if (!text) continue;
           messages.push({
             index: messages.length,
             role: typed.role ?? 'assistant',
             content: text,
             contentPreview: createPreview(text),
-            estimatedTokens: estimateTokens(text),
+            estimatedTokens: estimateTokens(textForTokenCount),
+            isImage,
+            isToolCall,
+            isToolResult,
+            toolName,
           });
         } else if (typed.type === 'function_call') {
           messages.push(buildFunctionCallMessage(messages.length, typed.name, typed.arguments));

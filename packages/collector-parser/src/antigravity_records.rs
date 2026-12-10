@@ -147,6 +147,7 @@ pub fn paired_tool_calls<'a>(
                 continue;
             };
             let args = call.get("args");
+            let is_shell = is_shell_tool(tool_name);
             let result = results.get(call_idx).copied();
             let result_content = result
                 .and_then(|r| r.get("content"))
@@ -156,11 +157,20 @@ pub fn paired_tool_calls<'a>(
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let exit_code = result_content.and_then(parse_exit_code);
+            // Only shell-command tools emit Antigravity's command-runner exit-code framing; parsing
+            // file-reader/non-shell output would misclassify customer text containing "Exit code: 1".
+            let exit_code = is_shell
+                .then_some(result_content.and_then(parse_exit_code))
+                .flatten();
             let duration_ms = result_content.and_then(parse_header_duration_ms);
             let status = classify_result_status(result, result_error, exit_code);
+            // Non-shell tool `content` holds file/search bodies; never copy it into `error_excerpt`.
             let error_text = if status == AgentEventStatus::Failure {
-                result_error.or(result_content)
+                if is_shell {
+                    result_error.or(result_content)
+                } else {
+                    result_error
+                }
             } else {
                 None
             };
@@ -187,6 +197,15 @@ pub fn paired_tool_calls<'a>(
     }
 
     paired
+}
+
+/// True when an Antigravity tool executes a shell command whose `GENERIC` result carries
+/// command-runner status framing (`Command exited with code <N>.`).
+pub fn is_shell_tool(tool_name: &str) -> bool {
+    matches!(
+        tool_name.to_ascii_lowercase().as_str(),
+        "run_command" | "bash" | "shell" | "exec_command"
+    )
 }
 
 /// True when a `PLANNER_RESPONSE` invokes a subagent / delegated worker tool.
@@ -234,23 +253,15 @@ fn classify_result_status(
     }
 }
 
-/// Parses `Command exited with code <N>.` from Antigravity `GENERIC` command result content.
+/// Parses `Command exited with code <N>.` from Antigravity `GENERIC` shell-command result framing.
+/// Anchored to the entire trimmed line so incidental log output like `"Exit code: 1"` is ignored.
 pub fn parse_exit_code(content: &str) -> Option<i64> {
     for line in content.lines() {
         let trimmed = line.trim();
-        for prefix in [
-            "Command exited with code ",
-            "Exited with code ",
-            "Exit code: ",
-        ] {
-            if let Some(rest) = trimmed.strip_prefix(prefix) {
-                let digits: String = rest
-                    .chars()
-                    .take_while(|c| c.is_ascii_digit() || *c == '-')
-                    .collect();
-                if let Ok(code) = digits.parse::<i64>() {
-                    return Some(code);
-                }
+        if let Some(rest) = trimmed.strip_prefix("Command exited with code ") {
+            let code_str = rest.strip_suffix('.').unwrap_or(rest).trim();
+            if let Ok(code) = code_str.parse::<i64>() {
+                return Some(code);
             }
         }
     }
@@ -298,5 +309,43 @@ mod tests {
         let content = "Created At: 2026-12-10T01:00:00.000Z\nCompleted At: 2026-12-10T01:00:02.350Z\n\nCommand exited with code 2.\n";
         assert_eq!(parse_exit_code(content), Some(2));
         assert_eq!(parse_header_duration_ms(content), Some(2350));
+        assert_eq!(parse_exit_code("Exit code: 1\n"), None);
+    }
+
+    #[test]
+    fn non_shell_tools_ignore_exit_code_text_and_never_promote_content_to_error_text() {
+        let records = [
+            json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": 1,
+                "created_at": "2026-12-10T01:00:00.000Z",
+                "tool_calls": [
+                    { "name": "read_file", "args": { "Path": "\"/repo/app.log\"" } },
+                    { "name": "read_file", "args": { "Path": "\"/repo/broken.log\"" } }
+                ]
+            }),
+            json!({
+                "type": "GENERIC",
+                "step_index": 2,
+                "status": "DONE",
+                "content": "Exit code: 1\nCommand exited with code 1.\ncustomer-secret-body\n"
+            }),
+            json!({
+                "type": "GENERIC",
+                "step_index": 3,
+                "status": "ERROR",
+                "content": "partial-file-contents-that-must-not-upload"
+            }),
+        ];
+        let paired = paired_tool_calls(&records, &SessionContext::default());
+        assert_eq!(paired.len(), 2);
+
+        assert_eq!(paired[0].status, AgentEventStatus::Success);
+        assert_eq!(paired[0].exit_code, None);
+        assert_eq!(paired[0].error_text, None);
+
+        assert_eq!(paired[1].status, AgentEventStatus::Failure);
+        assert_eq!(paired[1].exit_code, None);
+        assert_eq!(paired[1].error_text, None);
     }
 }

@@ -704,5 +704,59 @@ describe('pricing', () => {
         pricing: validPricing,
       });
     });
+
+    it('prefers canonical exact variant pricing over an executor base-model alias override', async () => {
+      const executorBase: ModelPricing = {
+        ...validPricing,
+        promptCostPerMillion: 2_000_000,
+        source: 'manual',
+      };
+      const canonicalExact: ModelPricing = {
+        ...validPricing,
+        promptCostPerMillion: 9_000_000,
+        source: 'manual',
+      };
+
+      const agyStore = makeStore({
+        'pricing:antigravity:gemini-4-neon': executorBase,
+        'pricing:google:gemini-4-neon-high': canonicalExact,
+        'pricing:google:gemini-4-neon': validPricing,
+      });
+      const resolvedHigh = await resolvePricingWithFallbacks(
+        agyStore,
+        'antigravity',
+        'gemini-4-neon-high',
+      );
+      expect(resolvedHigh).toEqual({
+        key: 'pricing:google:gemini-4-neon-high',
+        pricing: canonicalExact,
+      });
+      expect(await getPricingWithFallbacks(agyStore, 'antigravity', 'gemini-4-neon-high')).toEqual(
+        canonicalExact,
+      );
+
+      // When no exact variant exists anywhere, the executor base override still beats canonical base.
+      const resolvedLow = await resolvePricingWithFallbacks(
+        agyStore,
+        'antigravity',
+        'gemini-4-neon-low',
+      );
+      expect(resolvedLow).toEqual({
+        key: 'pricing:antigravity:gemini-4-neon',
+        pricing: executorBase,
+      });
+
+      const museStore = makeStore({
+        'pricing:muse:muse-wonder-1.0': executorBase,
+        'pricing:meta:muse-wonder-full-1.0': canonicalExact,
+      });
+      expect(await resolvePricingWithFallbacks(museStore, 'muse', 'muse-wonder-full-1.0')).toEqual({
+        key: 'pricing:meta:muse-wonder-full-1.0',
+        pricing: canonicalExact,
+      });
+      expect(await getPricingWithFallbacks(museStore, 'muse', 'muse-wonder-full-1.0')).toEqual(
+        canonicalExact,
+      );
+    });
   });
 });

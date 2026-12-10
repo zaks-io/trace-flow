@@ -78,26 +78,54 @@ pub fn antigravity_session_fields(
 }
 
 /// Locates `(<app_data_dir>, <conversation_id>)` from a path of the form
-/// `<app_data_dir>/brain/<conversation_id>/.../transcript.jsonl`.
+/// `<app_data_dir>/brain/<conversation_id>/.system_generated/logs/transcript.jsonl`.
+///
+/// Matches from the right (anchored to the canonical `.system_generated/logs/<file>` suffix first)
+/// so an ancestor directory named `brain` (for example `/home/brain/.gemini/antigravity/brain/...`)
+/// never steals the conversation ID.
 fn locate_antigravity_conversation(path: &Path) -> (Option<PathBuf>, Option<String>) {
-    let mut prefix = PathBuf::new();
-    let mut iter = path.components().peekable();
-    while let Some(comp) = iter.next() {
-        if let Component::Normal(name) = comp {
-            if name == "brain" {
-                let conv_id = iter.next().and_then(|next| match next {
-                    Component::Normal(id) => id.to_str().map(str::to_string),
-                    _ => None,
-                });
-                let app_dir = if prefix.as_os_str().is_empty() {
-                    None
-                } else {
-                    Some(prefix)
-                };
-                return (app_dir, conv_id);
+    let components: Vec<Component<'_>> = path.components().collect();
+    let component_is = |comp: &Component<'_>, expected: &str| matches!(comp, Component::Normal(name) if name.to_str() == Some(expected));
+    let prefix_before = |idx: usize| -> Option<PathBuf> {
+        let mut prefix = PathBuf::new();
+        for comp in &components[..idx] {
+            prefix.push(comp);
+        }
+        (!prefix.as_os_str().is_empty()).then_some(prefix)
+    };
+
+    // Prefer the canonical Antigravity layout `.../brain/<conv_id>/.system_generated/logs/<file>`.
+    if components.len() >= 5 {
+        let brain_idx = components.len() - 5;
+        if component_is(&components[brain_idx], "brain")
+            && component_is(&components[brain_idx + 2], ".system_generated")
+            && component_is(&components[brain_idx + 3], "logs")
+        {
+            if let Component::Normal(id) = components[brain_idx + 1] {
+                if let Some(conv_id) = id.to_str().filter(|s| !s.is_empty()) {
+                    return (prefix_before(brain_idx), Some(conv_id.to_string()));
+                }
             }
         }
-        prefix.push(comp);
+    }
+
+    // Otherwise scan from the right for `.../brain/<conv_id>/<anything>` so the innermost
+    // Antigravity `brain/` directory wins over an ancestor directory named `brain`.
+    for idx in (0..components.len()).rev() {
+        if !component_is(&components[idx], "brain") {
+            continue;
+        }
+        if idx + 2 >= components.len() {
+            continue;
+        }
+        if let Component::Normal(id) = components[idx + 1] {
+            if let Some(conv_id) = id
+                .to_str()
+                .filter(|s| !s.is_empty() && !matches!(*s, ".system_generated" | "logs"))
+            {
+                return (prefix_before(idx), Some(conv_id.to_string()));
+            }
+        }
     }
 
     // Fallback for non-standard test fixtures: parent directory name if not `.system_generated`/`logs`.
@@ -166,24 +194,46 @@ fn file_uri_to_path(uri: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    let without_scheme = if let Some(rest) = trimmed.strip_prefix("file://localhost") {
-        rest
-    } else if let Some(rest) = trimmed.strip_prefix("file://") {
-        rest
+    let normalized = if let Some(rest) = trimmed.strip_prefix("file://") {
+        // RFC 8089 `file://` URIs:
+        // - `file:///path` or `file:///C:/path`: empty authority (local path).
+        // - `file://localhost/path` or `file://localhost/C:/path`: localhost authority (local path).
+        // - `file://server/share/path`: remote authority -> Windows UNC `\\server\share\path`.
+        let local_rest = if rest.starts_with('/') {
+            Some(rest)
+        } else if rest.len() >= 10
+            && rest[..9].eq_ignore_ascii_case("localhost")
+            && rest.as_bytes()[9] == b'/'
+        {
+            Some(&rest[9..])
+        } else {
+            None
+        };
+
+        if let Some(local) = local_rest {
+            let decoded = percent_decode(local);
+            // Windows file URIs look like `/C:/path`; strip the leading slash before a drive letter.
+            let bytes = decoded.as_bytes();
+            if bytes.len() >= 3
+                && bytes[0] == b'/'
+                && bytes[1].is_ascii_alphabetic()
+                && bytes[2] == b':'
+            {
+                decoded[1..].to_string()
+            } else {
+                decoded
+            }
+        } else {
+            let decoded = percent_decode(rest);
+            let unc_body = decoded.trim_start_matches(['/', '\\']);
+            if unc_body.is_empty() {
+                String::new()
+            } else {
+                format!(r"\\{}", unc_body.replace('/', r"\"))
+            }
+        }
     } else {
-        trimmed
-    };
-    let decoded = percent_decode(without_scheme);
-    // Windows file URIs look like `/C:/path`; strip the leading slash before a drive letter.
-    let bytes = decoded.as_bytes();
-    let normalized = if bytes.len() >= 3
-        && bytes[0] == b'/'
-        && bytes[1].is_ascii_alphabetic()
-        && bytes[2] == b':'
-    {
-        decoded[1..].to_string()
-    } else {
-        decoded
+        trimmed.to_string()
     };
     let normalized = normalized.trim();
     (!normalized.is_empty()).then(|| normalized.to_string())
@@ -322,27 +372,90 @@ mod tests {
 
     #[test]
     fn falls_back_cleanly_when_summaries_db_is_missing() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let src_dir = dir.path().join("src");
+        let file_path = src_dir.join("lib.rs");
+        let encoded_path = serde_json::to_string(file_path.to_str().unwrap()).unwrap();
         let records = [json!({
             "type": "PLANNER_RESPONSE",
             "step_index": 0,
             "created_at": "2026-12-10T01:00:00.000Z",
             "tool_calls": [
-                { "name": "read_file", "args": { "Path": "\"/work/trace-flow/src/lib.rs\"" } }
+                { "name": "read_file", "args": { "Path": encoded_path } }
             ]
         })];
 
-        let meta = antigravity_session_fields(
-            "/tmp/no-db/brain/conv-1/.system_generated/logs/transcript.jsonl",
-            &records,
-        );
+        let transcript = dir
+            .path()
+            .join("no-db")
+            .join("brain")
+            .join("conv-1")
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        let meta = antigravity_session_fields(transcript.to_str().unwrap(), &records);
         assert_eq!(meta.fields.vendor_session_id, "conv-1");
-        assert_eq!(meta.fields.cwd.as_deref(), Some("/work/trace-flow/src"));
+        assert_eq!(meta.fields.cwd.as_deref(), src_dir.to_str());
         assert_eq!(meta.parent_conversation_id, None);
         assert_eq!(meta.agent_depth, 0);
     }
 
     #[test]
-    fn decodes_windows_and_posix_file_uris() {
+    fn ancestor_directory_named_brain_does_not_collide_conversations() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let app_data = dir
+            .path()
+            .join("home")
+            .join("brain")
+            .join(".gemini")
+            .join("antigravity");
+        std::fs::create_dir_all(&app_data).unwrap();
+        let db_path = app_data.join("conversation_summaries.db");
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                workspace_uris TEXT NOT NULL,
+                parent_conversation_id TEXT NOT NULL DEFAULT '',
+                nesting_depth INTEGER NOT NULL DEFAULT 0
+            );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?1, ?2, '', 0)",
+            rusqlite::params!["conv-a", r#"["file:///work/repo-a"]"#],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?1, ?2, '', 0)",
+            rusqlite::params!["conv-b", r#"["file:///work/repo-b"]"#],
+        )
+        .unwrap();
+        drop(conn);
+
+        let transcript_a = app_data
+            .join("brain")
+            .join("conv-a")
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        let transcript_b = app_data
+            .join("brain")
+            .join("conv-b")
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+
+        let meta_a = antigravity_session_fields(transcript_a.to_str().unwrap(), &[]);
+        let meta_b = antigravity_session_fields(transcript_b.to_str().unwrap(), &[]);
+        assert_eq!(meta_a.fields.vendor_session_id, "conv-a");
+        assert_eq!(meta_a.fields.cwd.as_deref(), Some("/work/repo-a"));
+        assert_eq!(meta_b.fields.vendor_session_id, "conv-b");
+        assert_eq!(meta_b.fields.cwd.as_deref(), Some("/work/repo-b"));
+    }
+
+    #[test]
+    fn decodes_windows_unc_and_posix_file_uris() {
         assert_eq!(
             file_uri_to_path("file:///C:/Users/dev/repo"),
             Some("C:/Users/dev/repo".to_string())
@@ -350,6 +463,14 @@ mod tests {
         assert_eq!(
             file_uri_to_path("file://localhost/work/trace-flow"),
             Some("/work/trace-flow".to_string())
+        );
+        assert_eq!(
+            file_uri_to_path("file://fileserver/share/my%20repo"),
+            Some(r"\\fileserver\share\my repo".to_string())
+        );
+        assert_eq!(
+            file_uri_to_path("file://localhostname/share/repo"),
+            Some(r"\\localhostname\share\repo".to_string())
         );
     }
 }

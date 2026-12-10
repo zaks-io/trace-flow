@@ -1520,7 +1520,12 @@ mod tests {
 
         let agy_logs = home
             .path()
-            .join(".gemini/antigravity-acp/brain/agy-conv-1/.system_generated/logs");
+            .join(".gemini")
+            .join("antigravity-acp")
+            .join("brain")
+            .join("agy-conv-1")
+            .join(".system_generated")
+            .join("logs");
         let agy_chunks = agy_logs.join("chunks");
         std::fs::create_dir_all(&agy_chunks).unwrap();
         let agy_path = agy_logs.join("transcript.jsonl");
@@ -1528,12 +1533,17 @@ mod tests {
         std::fs::write(agy_logs.join("transcript_full.jsonl"), ANTIGRAVITY).unwrap();
         std::fs::write(agy_chunks.join("transcript.jsonl"), ANTIGRAVITY).unwrap();
 
-        let muse_dir = home
+        let muse_day = home
             .path()
-            .join(".muse/share/muse/sessions/2026/12/10/muse-sess-1");
-        let muse_view = home
-            .path()
-            .join(".muse/share/muse/sessions/2026/12/10/.msp-view-tmp");
+            .join(".muse")
+            .join("share")
+            .join("muse")
+            .join("sessions")
+            .join("2026")
+            .join("12")
+            .join("10");
+        let muse_dir = muse_day.join("muse-sess-1");
+        let muse_view = muse_day.join(".msp-view-tmp");
         std::fs::create_dir_all(&muse_dir).unwrap();
         std::fs::create_dir_all(&muse_view).unwrap();
         let muse_path = muse_dir.join("session.jsonl");

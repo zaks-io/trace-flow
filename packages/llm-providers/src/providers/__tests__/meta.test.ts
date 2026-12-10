@@ -35,6 +35,99 @@ describe('meta provider', () => {
     ]);
   });
 
+  it('parses image-only Anthropic Messages requests without system as image blocks', () => {
+    const body = JSON.stringify({
+      model: 'muse-wonder-1.0',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'image',
+              source: { type: 'base64', media_type: 'image/png', data: 'abc' },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(meta.parseRequestBody(body)).toEqual([
+      { role: 'user', index: 0, contentBlocks: [{ index: 0, type: 'image' }] },
+    ]);
+    expect(
+      meta.parseRequestBody(body, {
+        targetUrl: 'https://api.meta.ai/v1/messages',
+        operationName: 'chat',
+      }),
+    ).toEqual([{ role: 'user', index: 0, contentBlocks: [{ index: 0, type: 'image' }] }]);
+  });
+
+  it('parses OpenAI Responses API request bodies sent to /meta/v1/responses', () => {
+    const stringInput = meta.parseRequestBody(
+      JSON.stringify({
+        model: 'muse-wonder-1.0',
+        instructions: 'Be brief.',
+        input: 'Summarize this.',
+      }),
+      { targetUrl: 'https://api.meta.ai/v1/responses', operationName: 'chat' },
+    );
+    expect(stringInput).toEqual([
+      { role: 'system', index: 0, contentBlocks: [{ index: 0, type: 'text' }] },
+      { role: 'user', index: 1, contentBlocks: [{ index: 0, type: 'text' }] },
+    ]);
+
+    const multimodalInput = meta.parseRequestBody(
+      JSON.stringify({
+        model: 'muse-wonder-1.0',
+        input: [
+          { role: 'developer', content: 'Follow policy.' },
+          {
+            role: 'user',
+            content: [
+              { type: 'input_text', text: 'Describe this screenshot.' },
+              { type: 'input_image', image_url: 'https://example.com/a.png' },
+            ],
+          },
+          {
+            type: 'function_call',
+            call_id: 'call_1',
+            name: 'lookup_docs',
+            arguments: '{"q":"muse"}',
+          },
+          {
+            type: 'function_call_output',
+            call_id: 'call_1',
+            output: 'ok',
+          },
+        ],
+      }),
+      { targetUrl: 'https://api.meta.ai/v1/responses', operationName: 'chat' },
+    );
+    expect(multimodalInput).toEqual([
+      { role: 'system', index: 0, contentBlocks: [{ index: 0, type: 'text' }] },
+      {
+        role: 'user',
+        index: 1,
+        contentBlocks: [
+          { index: 0, type: 'text' },
+          { index: 1, type: 'image' },
+        ],
+      },
+      {
+        role: 'assistant',
+        index: 2,
+        contentBlocks: [
+          { index: 0, type: 'tool_call', toolUseId: 'call_1', toolName: 'lookup_docs' },
+        ],
+      },
+      {
+        role: 'tool',
+        index: 3,
+        contentBlocks: [{ index: 0, type: 'tool_result', toolResultId: 'call_1' }],
+      },
+    ]);
+  });
+
   it('keeps promptIncludesCache=true for OpenAI Responses and Chat Completions streams', () => {
     const chatState: SSEStreamData = { messages: [] };
     meta.handleSSEEvent(

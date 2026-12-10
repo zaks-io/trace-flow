@@ -955,4 +955,37 @@ describe('POST /v1/ingest', () => {
     expect(claim).not.toHaveBeenCalled();
     expect(queueSend).not.toHaveBeenCalled();
   });
+
+  it('strips credentials smuggled in command_program, command_family, or command_subcommand', async () => {
+    const { env, queueSend } = makeEnv({ creds: await validCredEntries() });
+    interceptAccepted();
+    const secret = `sk-${'9'.repeat(28)}`;
+    const leaked = envelope({
+      facts: facts({
+        tool_events: [
+          toolEventFact({
+            command_family: `OPENAI_API_KEY=${secret}`,
+            command_program: `OPENAI_API_KEY=${secret}`,
+            command_subcommand: secret,
+            command_excerpt: `OPENAI_API_KEY=${secret} curl https://api.example.com`,
+          }),
+        ],
+        file_events: [],
+        capability_snapshots: [],
+        pull_request_links: [],
+      }),
+    });
+
+    const res = await post(env, JSON.stringify(leaked), authHeaders);
+    expect(res.status).toBe(202);
+
+    const [message] = await queuedMessages(queueSend, env.AGENT_DELIVERIES);
+    const tool = message!.facts.tool_events[0]!;
+    expect(tool.command_family).toBe('');
+    expect(tool.command_program).toBe('');
+    expect(tool.command_subcommand).toBe('');
+    expect(tool.command_excerpt).toBe('');
+    expect(tool.dropped_sensitive).toBeGreaterThanOrEqual(3);
+    expect(JSON.stringify(tool)).not.toContain(secret);
+  });
 });

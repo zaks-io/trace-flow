@@ -613,7 +613,11 @@ mod tests {
     #[test]
     fn antigravity_walk_selects_only_compact_transcript_jsonl() {
         let dir = TempDir::new().unwrap();
-        let logs = dir.path().join("conv-1/.system_generated/logs");
+        let logs = dir
+            .path()
+            .join("conv-1")
+            .join(".system_generated")
+            .join("logs");
         let chunks = logs.join("chunks");
         fs::create_dir_all(&chunks).unwrap();
         fs::write(logs.join("transcript.jsonl"), "{}\n").unwrap();
@@ -623,14 +627,17 @@ mod tests {
         let walk = walk_transcripts_for(dir.path(), AgentSource::Antigravity);
         assert!(walk.is_complete());
         assert_eq!(walk.files.len(), 1);
-        assert!(walk.files[0].path.ends_with("/logs/transcript.jsonl"));
+        assert!(
+            Path::new(&walk.files[0].path).ends_with(Path::new("logs").join("transcript.jsonl"))
+        );
     }
 
     #[test]
     fn muse_walk_selects_only_session_jsonl_and_skips_msp_views() {
         let dir = TempDir::new().unwrap();
-        let session = dir.path().join("2026/12/10/sess-1");
-        let view = dir.path().join("2026/12/10/.msp-view-123");
+        let day = dir.path().join("2026").join("12").join("10");
+        let session = day.join("sess-1");
+        let view = day.join(".msp-view-123");
         fs::create_dir_all(&session).unwrap();
         fs::create_dir_all(&view).unwrap();
         fs::write(session.join("session.jsonl"), "{}\n").unwrap();
@@ -640,6 +647,6 @@ mod tests {
         let walk = walk_transcripts_for(dir.path(), AgentSource::Muse);
         assert!(walk.is_complete());
         assert_eq!(walk.files.len(), 1);
-        assert!(walk.files[0].path.ends_with("/sess-1/session.jsonl"));
+        assert!(Path::new(&walk.files[0].path).ends_with(Path::new("sess-1").join("session.jsonl")));
     }
 }

@@ -164,6 +164,21 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
     }
   >();
 
+  const ensureChoice = (index: number, defaultRole = 'assistant') => {
+    let existing = choicesMap.get(index);
+    if (!existing) {
+      existing = {
+        index,
+        role: defaultRole,
+        content: '',
+        tool_calls: new Map(),
+        finish_reason: null,
+      };
+      choicesMap.set(index, existing);
+    }
+    return existing;
+  };
+
   for (const event of events) {
     if (event.event === 'done' || event.data === '[DONE]') {
       continue;
@@ -176,20 +191,36 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
       continue;
     }
 
-    // Extract metadata from top-level (OpenAI) or message object (Anthropic)
-    const message = parsed.message as Record<string, unknown> | undefined;
+    const eventType = (typeof parsed.type === 'string' ? parsed.type : null) ?? event.event;
+    const responseObj =
+      parsed.response && typeof parsed.response === 'object'
+        ? (parsed.response as Record<string, unknown>)
+        : undefined;
+
+    // Extract metadata from top-level (OpenAI Chat), message object (Anthropic), or response object
+    // (OpenAI / Meta Responses API).
+    const message =
+      parsed.message && typeof parsed.message === 'object'
+        ? (parsed.message as Record<string, unknown>)
+        : undefined;
     if (parsed.id && !result.id) {
       result.id = parsed.id as string;
     } else if (message?.id && !result.id) {
       result.id = message.id as string;
+    } else if (typeof responseObj?.id === 'string' && !result.id) {
+      result.id = responseObj.id;
     }
     if (parsed.created && !result.created) {
       result.created = parsed.created as number;
+    } else if (typeof responseObj?.created_at === 'number' && !result.created) {
+      result.created = responseObj.created_at;
     }
     if (parsed.model && !result.model) {
       result.model = parsed.model as string;
     } else if (message?.model && !result.model) {
       result.model = message.model as string;
+    } else if (typeof responseObj?.model === 'string' && !result.model) {
+      result.model = responseObj.model;
     }
 
     // Merge usage from any event that has it
@@ -199,9 +230,119 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
     if (message?.usage) {
       result.usage = { ...result.usage, ...(message.usage as MergedSSEResponse['usage']) };
     }
+    if (responseObj?.usage && typeof responseObj.usage === 'object') {
+      result.usage = { ...result.usage, ...(responseObj.usage as MergedSSEResponse['usage']) };
+    }
+
+    // Handle OpenAI / Meta Responses API SSE events (`response.*`).
+    if (eventType === 'response.output_text.delta' && typeof parsed.delta === 'string') {
+      ensureChoice(0).content += parsed.delta;
+      continue;
+    }
+    if (eventType === 'response.output_item.added') {
+      const item =
+        parsed.item && typeof parsed.item === 'object'
+          ? (parsed.item as Record<string, unknown>)
+          : undefined;
+      if (item?.type === 'function_call') {
+        const choice = ensureChoice(0);
+        const toolIndex =
+          typeof parsed.output_index === 'number' ? parsed.output_index : choice.tool_calls.size;
+        choice.tool_calls.set(toolIndex, {
+          id:
+            typeof item.call_id === 'string'
+              ? item.call_id
+              : typeof item.id === 'string'
+                ? item.id
+                : '',
+          type: 'function',
+          function: {
+            name: typeof item.name === 'string' ? item.name : '',
+            arguments: typeof item.arguments === 'string' ? item.arguments : '',
+          },
+        });
+      }
+      continue;
+    }
+    if (
+      eventType === 'response.function_call_arguments.delta' &&
+      typeof parsed.delta === 'string'
+    ) {
+      const choice = ensureChoice(0);
+      const toolIndex = typeof parsed.output_index === 'number' ? parsed.output_index : 0;
+      if (!choice.tool_calls.has(toolIndex)) {
+        choice.tool_calls.set(toolIndex, {
+          id: '',
+          type: 'function',
+          function: { name: '', arguments: '' },
+        });
+      }
+      choice.tool_calls.get(toolIndex)!.function.arguments += parsed.delta;
+      continue;
+    }
+    if (
+      (eventType === 'response.completed' ||
+        eventType === 'response.incomplete' ||
+        eventType === 'response.failed') &&
+      responseObj
+    ) {
+      const choice = ensureChoice(0);
+      if (typeof responseObj.status === 'string') {
+        choice.finish_reason = responseObj.status;
+      }
+      if (Array.isArray(responseObj.output)) {
+        const needsText = choice.content.length === 0;
+        const needsTools = choice.tool_calls.size === 0;
+        const fallbackTexts: string[] = [];
+        let fallbackToolIndex = 0;
+        for (const item of responseObj.output) {
+          if (!item || typeof item !== 'object') continue;
+          const typed = item as {
+            type?: unknown;
+            content?: unknown;
+            call_id?: unknown;
+            id?: unknown;
+            name?: unknown;
+            arguments?: unknown;
+          };
+          if (needsText && typed.type === 'message' && Array.isArray(typed.content)) {
+            for (const part of typed.content) {
+              if (
+                part &&
+                typeof part === 'object' &&
+                typeof (part as { text?: unknown }).text === 'string'
+              ) {
+                fallbackTexts.push((part as { text: string }).text);
+              }
+            }
+          } else if (needsTools && typed.type === 'function_call') {
+            choice.tool_calls.set(fallbackToolIndex++, {
+              id:
+                typeof typed.call_id === 'string'
+                  ? typed.call_id
+                  : typeof typed.id === 'string'
+                    ? typed.id
+                    : '',
+              type: 'function',
+              function: {
+                name: typeof typed.name === 'string' ? typed.name : '',
+                arguments: typeof typed.arguments === 'string' ? typed.arguments : '',
+              },
+            });
+          }
+        }
+        if (needsText && fallbackTexts.length > 0) {
+          choice.content = fallbackTexts.join('\n');
+        }
+      }
+      continue;
+    }
 
     // Extract stop_reason from delta (Anthropic message_delta)
-    const delta = parsed.delta as Record<string, unknown> | undefined;
+    const delta =
+      parsed.delta && typeof parsed.delta === 'object'
+        ? (parsed.delta as Record<string, unknown>)
+        : undefined;
     if (delta?.stop_reason && choicesMap.size > 0) {
       const firstChoice = choicesMap.get(0);
       if (firstChoice) {
@@ -210,18 +351,9 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
     }
 
     // Handle Anthropic content_block_delta: delta.text
-    if (delta?.text) {
+    if (typeof delta?.text === 'string') {
       const index = (parsed.index as number) ?? 0;
-      if (!choicesMap.has(index)) {
-        choicesMap.set(index, {
-          index,
-          role: 'assistant',
-          content: '',
-          tool_calls: new Map(),
-          finish_reason: null,
-        });
-      }
-      choicesMap.get(index)!.content += delta.text as string;
+      ensureChoice(index).content += delta.text;
     }
 
     // Handle OpenAI format: choices[].delta

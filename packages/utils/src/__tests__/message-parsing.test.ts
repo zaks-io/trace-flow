@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatBodyForDisplay, mergeSSEEvents, type ParsedSSEEvent } from '../body-format';
 import { parseMessagesFromBody, parseResponseBody } from '../message-parsing';
 
 describe('message-parsing for Meta multi-protocol payloads', () => {
@@ -83,5 +84,54 @@ describe('message-parsing for Meta multi-protocol payloads', () => {
       'meta',
     );
     expect(res?.messages[0]?.content).toBe('4');
+  });
+
+  it('extracts input_text and input_image content blocks in Responses API arrays', () => {
+    const req = parseMessagesFromBody(
+      {
+        model: 'muse-wonder-1.0',
+        input: [
+          {
+            role: 'user',
+            content: [
+              { type: 'input_text', text: 'Inspect this diagram' },
+              { type: 'input_image', image_url: 'https://example.com/diagram.png' },
+            ],
+          },
+        ],
+      },
+      'meta',
+    );
+    expect(req?.messages).toHaveLength(1);
+    expect(req?.messages[0]?.content).toBe('Inspect this diagram\n[Image]');
+    expect(req?.messages[0]?.isImage).toBe(true);
+    expect(req?.messages[0]?.estimatedTokens).toBeGreaterThan(0);
+  });
+
+  it('renders merged Meta Responses SSE streams through parseResponseBody', () => {
+    const rawSse = [
+      'event: response.created',
+      'data: {"type":"response.created","response":{"id":"resp_meta_1","object":"response","created_at":1796860000,"model":"muse-wonder-1.0","status":"in_progress"}}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"Hello "}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"from Muse!"}',
+      '',
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{"id":"resp_meta_1","object":"response","created_at":1796860000,"model":"muse-wonder-1.0","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello from Muse!"}]}],"usage":{"input_tokens":120,"output_tokens":18,"total_tokens":138}}}',
+      '',
+      '',
+    ].join('\n');
+
+    const formatted = formatBodyForDisplay(rawSse);
+    expect(formatted?.format).toBe('sse');
+    const merged = mergeSSEEvents(formatted!.content as ParsedSSEEvent[]);
+    const parsed = parseResponseBody(merged, 'meta');
+    expect(parsed?.messages).toHaveLength(1);
+    expect(parsed?.messages[0]?.role).toBe('assistant');
+    expect(parsed?.messages[0]?.content).toBe('Hello from Muse!');
+    expect(parsed?.messages[0]?.estimatedTokens).toBeGreaterThan(0);
   });
 });

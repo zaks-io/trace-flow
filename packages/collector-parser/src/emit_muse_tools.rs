@@ -7,7 +7,7 @@
 use collector_contracts::facts::AgentToolEventFact;
 use serde_json::Value;
 
-use crate::command::classify_command;
+use crate::command::{classify_redacted_command, CommandClassification};
 use crate::muse_records::{arg_string, collect_tool_calls, MuseToolCall};
 use crate::redaction::redact_field;
 use crate::session_context::SessionContext;
@@ -61,15 +61,28 @@ fn shell_command(call: &MuseToolCall) -> Option<String> {
 
 fn tool_fact(call: &MuseToolCall, ctx: &SessionContext) -> AgentToolEventFact {
     let command = shell_command(call);
-    let command_ref = command.as_deref();
-    let classification = command_ref.map(classify_command).unwrap_or_default();
-    let (command_excerpt, command_dropped) = excerpt(command_ref, COMMAND_EXCERPT_CAP_BYTES);
+    // Redact the shell command before deriving command classification or navigation hints so an
+    // inline credential (`API_KEY=sk-... cmd` or `echo sk-...`) never survives in structural columns.
+    let (redacted_command, command_excerpt, command_dropped) = match command.as_deref() {
+        Some(raw) => {
+            let redacted = redact_field(raw);
+            let excerpt = cap_bytes(&redacted.value, COMMAND_EXCERPT_CAP_BYTES);
+            (Some(redacted.value), excerpt, i64::from(redacted.dropped))
+        }
+        None => (None, String::new(), 0),
+    };
+    let redacted_command_ref = redacted_command
+        .as_deref()
+        .filter(|value| !value.is_empty());
+    let classification = redacted_command_ref
+        .map(classify_redacted_command)
+        .unwrap_or_else(CommandClassification::default);
 
     let error_classification = classify_tool_error(call.status, call.error_text.as_deref());
     let (error_excerpt, error_dropped) =
         excerpt(call.error_text.as_deref(), ERROR_EXCERPT_CAP_BYTES);
 
-    let navigation = classify_navigation(command_ref);
+    let navigation = classify_navigation(redacted_command_ref);
     let mut remaining_hint_budget =
         TOOL_EXCERPT_TOTAL_CAP_BYTES.saturating_sub(command_excerpt.len() + error_excerpt.len());
     let (navigation_path_hint, navigation_path_dropped) = excerpt(
@@ -209,6 +222,62 @@ mod tests {
             AgentToolErrorCategory::RuntimeEnvMismatch
         );
         assert!(facts[1].dropped_sensitive >= 1);
-        assert!(!facts[1].command_excerpt.contains("sk-"));
+        let serialized_1 = serde_json::to_string(&facts[1]).unwrap();
+        assert!(!serialized_1.contains(&secret));
+        assert!(facts[1].command_program.is_empty());
+        assert!(facts[1].command_subcommand.is_empty());
+    }
+
+    #[test]
+    fn env_prefixed_credentials_never_leak_into_muse_command_classification() {
+        let secret = format!("sk-{}", "b".repeat(24));
+        let records = [
+            json!({
+                "seq": 1,
+                "recorded_at": 1_796_863_845_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_completed",
+                        "call_id": "call_env_secret",
+                        "tool_name": "bash",
+                        "args": { "command": format!("OPENAI_API_KEY={secret} curl https://api.example.com") },
+                        "status": "completed",
+                        "exit_code": 0
+                    }
+                }
+            }),
+            json!({
+                "seq": 2,
+                "recorded_at": 1_796_863_846_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_completed",
+                        "call_id": "call_env_plain",
+                        "tool_name": "bash",
+                        "args": { "command": "CUSTOM_SECRET=plainval curl https://api.example.com" },
+                        "status": "completed",
+                        "exit_code": 0
+                    }
+                }
+            }),
+        ];
+
+        let facts = muse_tool_facts(&records, &ctx());
+        assert_eq!(facts.len(), 2);
+
+        let serialized_0 = serde_json::to_string(&facts[0]).unwrap();
+        assert!(!serialized_0.contains(&secret));
+        assert!(facts[0].command_program.is_empty());
+        assert!(facts[0].command_family.is_empty());
+        assert!(facts[0].command_subcommand.is_empty());
+        assert!(facts[0].dropped_sensitive >= 1);
+
+        assert_eq!(facts[1].command_program, "curl");
+        assert_eq!(facts[1].command_family, "curl");
+        assert!(!facts[1].command_program.contains("plainval"));
     }
 }

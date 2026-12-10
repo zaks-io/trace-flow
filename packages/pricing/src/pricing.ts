@@ -99,27 +99,18 @@ export function resolveCatalogModelAlias(provider: string, model: string): strin
   return null;
 }
 
-async function resolveProviderWithAlias(
-  kv: PricingStore,
-  provider: string,
-  model: string,
-): Promise<ResolvedPricing | null> {
-  const direct = await resolvePricing(kv, provider, model);
-  if (direct) return direct;
-
-  const alias = resolveCatalogModelAlias(provider, model);
-  if (alias) {
-    return resolvePricing(kv, provider, alias);
-  }
-  return null;
-}
-
 /**
- * Resolves pricing with executor-override precedence:
- *  1. Exact / date-stripped / known variant alias under `provider`.
+ * Resolves pricing with exact-match-before-alias precedence:
+ *  1. Exact / date-stripped match under `provider`.
  *  2. If `provider` is a native executor/agent namespace (`codex`, `claude`, `antigravity`,
- *     `muse`), exact / date-stripped / known variant alias under its canonical first-party catalog
- *     provider (`openai`, `anthropic`, `google`, `meta`).
+ *     `muse`), exact / date-stripped match under its canonical first-party catalog provider
+ *     (`openai`, `anthropic`, `google`, `meta`).
+ *  3. Known variant alias under `provider`.
+ *  4. Known variant alias under the canonical first-party catalog provider.
+ *
+ * Checking canonical exact entries before executor base-model aliases ensures an exact variant
+ * price (e.g. `pricing:google:gemini-4-neon-high`) is never shadowed by a base-model override on
+ * the executor namespace (`pricing:antigravity:gemini-4-neon`).
  *
  * Invalid present catalog entries throw through {@link parseModelPricing} rather than falling
  * through to a lower-precedence key.
@@ -129,13 +120,32 @@ export async function resolvePricingWithFallbacks(
   provider: string,
   model: string,
 ): Promise<ResolvedPricing | null> {
-  const direct = await resolveProviderWithAlias(kv, provider, model);
-  if (direct) return direct;
-
   const canonical = Object.prototype.hasOwnProperty.call(CANONICAL_CATALOG_PROVIDERS, provider)
     ? CANONICAL_CATALOG_PROVIDERS[provider]
     : undefined;
-  return canonical ? resolveProviderWithAlias(kv, canonical, model) : null;
+
+  const direct = await resolvePricing(kv, provider, model);
+  if (direct) return direct;
+
+  if (canonical) {
+    const canonicalDirect = await resolvePricing(kv, canonical, model);
+    if (canonicalDirect) return canonicalDirect;
+  }
+
+  const alias = resolveCatalogModelAlias(provider, model);
+  if (alias) {
+    const aliasDirect = await resolvePricing(kv, provider, alias);
+    if (aliasDirect) return aliasDirect;
+  }
+
+  if (canonical) {
+    const canonicalAlias = resolveCatalogModelAlias(canonical, model);
+    if (canonicalAlias) {
+      return resolvePricing(kv, canonical, canonicalAlias);
+    }
+  }
+
+  return null;
 }
 
 export async function getPricing(
@@ -144,21 +154,6 @@ export async function getPricing(
   model: string,
 ): Promise<ModelPricing | null> {
   return (await lookupPricing(kv, provider, model))?.pricing ?? null;
-}
-
-async function lookupProviderWithAlias(
-  kv: PricingStore,
-  provider: string,
-  model: string,
-): Promise<ModelPricing | null> {
-  const direct = await getPricing(kv, provider, model);
-  if (direct) return direct;
-
-  const alias = resolveCatalogModelAlias(provider, model);
-  if (alias) {
-    return getPricing(kv, provider, alias);
-  }
-  return null;
 }
 
 /**
@@ -170,13 +165,32 @@ export async function getPricingWithFallbacks(
   provider: string,
   model: string,
 ): Promise<ModelPricing | null> {
-  const direct = await lookupProviderWithAlias(kv, provider, model);
-  if (direct) return direct;
-
   const canonical = Object.prototype.hasOwnProperty.call(CANONICAL_CATALOG_PROVIDERS, provider)
     ? CANONICAL_CATALOG_PROVIDERS[provider]
     : undefined;
-  return canonical ? lookupProviderWithAlias(kv, canonical, model) : null;
+
+  const direct = await getPricing(kv, provider, model);
+  if (direct) return direct;
+
+  if (canonical) {
+    const canonicalDirect = await getPricing(kv, canonical, model);
+    if (canonicalDirect) return canonicalDirect;
+  }
+
+  const alias = resolveCatalogModelAlias(provider, model);
+  if (alias) {
+    const aliasDirect = await getPricing(kv, provider, alias);
+    if (aliasDirect) return aliasDirect;
+  }
+
+  if (canonical) {
+    const canonicalAlias = resolveCatalogModelAlias(canonical, model);
+    if (canonicalAlias) {
+      return getPricing(kv, canonical, canonicalAlias);
+    }
+  }
+
+  return null;
 }
 
 /**

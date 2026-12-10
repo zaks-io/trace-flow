@@ -1,4 +1,4 @@
-import type { InputMessage, SSEStreamData } from '@trace-flow/types';
+import type { InputContentBlock, InputMessage, SSEStreamData } from '@trace-flow/types';
 import { PROVIDER_SCHEMAS } from '../schemas';
 import { anthropic } from './anthropic';
 import {
@@ -69,31 +69,137 @@ function isAnthropicStream(state: SSEStreamData): boolean {
   );
 }
 
-function parseMetaRequestBody(body: string): InputMessage[] | null {
+function normalizeMetaRole(role: string): InputMessage['role'] {
+  if (role === 'developer' || role === 'system') return 'system';
+  if (role === 'assistant') return 'assistant';
+  if (role === 'tool') return 'tool';
+  return 'user';
+}
+
+function parseResponsesRequestBody(parsed: {
+  instructions?: unknown;
+  input?: unknown;
+}): InputMessage[] | null {
+  const inputMessages: InputMessage[] = [];
+
+  if (typeof parsed.instructions === 'string' && parsed.instructions.length > 0) {
+    inputMessages.push({
+      role: 'system',
+      index: inputMessages.length,
+      contentBlocks: [{ index: 0, type: 'text' }],
+    });
+  }
+
+  if (typeof parsed.input === 'string') {
+    inputMessages.push({
+      role: 'user',
+      index: inputMessages.length,
+      contentBlocks: [{ index: 0, type: 'text' }],
+    });
+  } else if (Array.isArray(parsed.input)) {
+    for (const item of parsed.input) {
+      if (!item || typeof item !== 'object') continue;
+      const typed = item as {
+        type?: unknown;
+        role?: unknown;
+        content?: unknown;
+        call_id?: unknown;
+        name?: unknown;
+      };
+      if (typed.type === 'function_call_output') {
+        inputMessages.push({
+          role: 'tool',
+          index: inputMessages.length,
+          contentBlocks: [
+            {
+              index: 0,
+              type: 'tool_result',
+              toolResultId: typeof typed.call_id === 'string' ? typed.call_id : undefined,
+            },
+          ],
+        });
+      } else if (typed.type === 'function_call') {
+        inputMessages.push({
+          role: 'assistant',
+          index: inputMessages.length,
+          contentBlocks: [
+            {
+              index: 0,
+              type: 'tool_call',
+              toolUseId: typeof typed.call_id === 'string' ? typed.call_id : undefined,
+              toolName: typeof typed.name === 'string' ? typed.name : undefined,
+            },
+          ],
+        });
+      } else if (typeof typed.role === 'string') {
+        const contentBlocks: InputContentBlock[] = [];
+        if (typeof typed.content === 'string') {
+          contentBlocks.push({ index: 0, type: 'text' });
+        } else if (Array.isArray(typed.content)) {
+          for (const part of typed.content) {
+            if (!part || typeof part !== 'object') continue;
+            const partType = (part as { type?: unknown }).type;
+            if (partType === 'input_image' || partType === 'image_url') {
+              contentBlocks.push({ index: contentBlocks.length, type: 'image' });
+            } else {
+              contentBlocks.push({ index: contentBlocks.length, type: 'text' });
+            }
+          }
+        }
+        if (contentBlocks.length > 0) {
+          inputMessages.push({
+            role: normalizeMetaRole(typed.role),
+            index: inputMessages.length,
+            contentBlocks,
+          });
+        }
+      }
+    }
+  }
+
+  return inputMessages.length > 0 ? inputMessages : null;
+}
+
+function parseMetaRequestBody(body: string, ctx?: ResponseMetadataContext): InputMessage[] | null {
+  if (ctx?.targetUrl && ANTHROPIC_PATH_MARKER.test(ctx.targetUrl)) {
+    return anthropic.parseRequestBody(body);
+  }
   try {
     const parsed = JSON.parse(body) as {
       system?: unknown;
+      instructions?: unknown;
+      input?: unknown;
       messages?: { role?: string; content?: unknown }[];
     };
     if (!parsed || typeof parsed !== 'object') return null;
 
-    // Anthropic Messages requests carry top-level `system` or Anthropic `tool_use`/`tool_result` blocks.
+    const isExplicitOpenAIPath = Boolean(ctx?.targetUrl && OPENAI_PATH_MARKER.test(ctx.targetUrl));
+    // Anthropic Messages requests carry top-level `system` or Anthropic-specific content blocks
+    // (`tool_use`, `tool_result`, `image`, `document` — OpenAI uses `image_url`/`input_image`).
     const hasAnthropicShape =
-      parsed.system !== undefined ||
-      (Array.isArray(parsed.messages) &&
-        parsed.messages.some(
-          (msg) =>
-            Array.isArray(msg?.content) &&
-            msg.content.some(
-              (block) =>
-                block &&
-                typeof block === 'object' &&
-                ((block as { type?: unknown }).type === 'tool_use' ||
-                  (block as { type?: unknown }).type === 'tool_result'),
-            ),
-        ));
+      !isExplicitOpenAIPath &&
+      (parsed.system !== undefined ||
+        (Array.isArray(parsed.messages) &&
+          parsed.messages.some(
+            (msg) =>
+              Array.isArray(msg?.content) &&
+              msg.content.some(
+                (block) =>
+                  block &&
+                  typeof block === 'object' &&
+                  ((block as { type?: unknown }).type === 'tool_use' ||
+                    (block as { type?: unknown }).type === 'tool_result' ||
+                    (block as { type?: unknown }).type === 'image' ||
+                    (block as { type?: unknown }).type === 'document'),
+              ),
+          )));
     if (hasAnthropicShape) {
       return anthropic.parseRequestBody(body);
+    }
+
+    // OpenAI Responses API requests (`/meta/v1/responses`) carry `input` (and optional `instructions`).
+    if (typeof parsed.input === 'string' || Array.isArray(parsed.input)) {
+      return parseResponsesRequestBody(parsed);
     }
 
     // Meta Chat Completions supports `developer` as the high-precedence system role; normalize it

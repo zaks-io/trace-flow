@@ -357,6 +357,116 @@ describe('mergeSSEEvents', () => {
     });
   });
 
+  describe('OpenAI / Meta Responses API format', () => {
+    it('merges response.output_text.delta, tool calls, metadata, and usage', () => {
+      const events: ParsedSSEEvent[] = [
+        {
+          event: 'response.created',
+          data: JSON.stringify({
+            type: 'response.created',
+            response: {
+              id: 'resp_42',
+              object: 'response',
+              created_at: 1796860000,
+              model: 'muse-wonder-1.0',
+              status: 'in_progress',
+            },
+          }),
+        },
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 0,
+            delta: 'Checking ',
+          }),
+        },
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 0,
+            delta: 'weather.',
+          }),
+        },
+        {
+          event: 'response.output_item.added',
+          data: JSON.stringify({
+            type: 'response.output_item.added',
+            output_index: 1,
+            item: {
+              type: 'function_call',
+              call_id: 'call_wx',
+              name: 'get_weather',
+              arguments: '',
+            },
+          }),
+        },
+        {
+          event: 'response.function_call_arguments.delta',
+          data: JSON.stringify({
+            type: 'response.function_call_arguments.delta',
+            output_index: 1,
+            delta: '{"city":"SF"}',
+          }),
+        },
+        {
+          event: 'response.completed',
+          data: JSON.stringify({
+            type: 'response.completed',
+            response: {
+              id: 'resp_42',
+              status: 'completed',
+              usage: { input_tokens: 50, output_tokens: 12, total_tokens: 62 },
+            },
+          }),
+        },
+      ];
+
+      const result = mergeSSEEvents(events);
+      expect(result.id).toBe('resp_42');
+      expect(result.created).toBe(1796860000);
+      expect(result.model).toBe('muse-wonder-1.0');
+      expect(result.usage).toEqual({ input_tokens: 50, output_tokens: 12, total_tokens: 62 });
+      expect(result.choices[0]?.message.content).toBe('Checking weather.');
+      expect(result.choices[0]?.message.tool_calls).toEqual([
+        {
+          id: 'call_wx',
+          type: 'function',
+          function: { name: 'get_weather', arguments: '{"city":"SF"}' },
+        },
+      ]);
+      expect(result.choices[0]?.finish_reason).toBe('completed');
+    });
+
+    it('backfills output from response.completed when deltas are absent', () => {
+      const events: ParsedSSEEvent[] = [
+        {
+          event: 'response.completed',
+          data: JSON.stringify({
+            type: 'response.completed',
+            response: {
+              id: 'resp_done_only',
+              model: 'muse-spark-1.3',
+              status: 'completed',
+              output: [
+                {
+                  type: 'message',
+                  role: 'assistant',
+                  content: [{ type: 'output_text', text: 'Final answer' }],
+                },
+              ],
+            },
+          }),
+        },
+      ];
+
+      const result = mergeSSEEvents(events);
+      expect(result.choices[0]?.message.content).toBe('Final answer');
+      expect(result.choices[0]?.finish_reason).toBe('completed');
+    });
+  });
+
   describe('edge cases', () => {
     it('should handle empty events array', () => {
       const result = mergeSSEEvents([]);
