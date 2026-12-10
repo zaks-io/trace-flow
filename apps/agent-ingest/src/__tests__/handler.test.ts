@@ -1023,4 +1023,75 @@ describe('POST /v1/ingest', () => {
     expect(serialized).not.toContain('phrase');
     expect(serialized).not.toContain('PGPASSWORD');
   });
+
+  it('clears command classification fragments when the collector already dropped command_excerpt', async () => {
+    const { env, queueSend } = makeEnv({ creds: await validCredEntries() });
+    interceptAccepted();
+    const leaked = envelope({
+      facts: facts({
+        tool_events: [
+          toolEventFact({
+            // Simulates an older collector that dropped command_excerpt on PGPASSWORD="fixture phrase"
+            // but classified the raw command into password fragments before redaction.
+            command_family: 'PGPASSWORD="fixture',
+            command_program: 'PGPASSWORD="fixture',
+            command_subcommand: 'phrase"',
+            command_excerpt: '',
+            dropped_sensitive: 1,
+          }),
+        ],
+        file_events: [],
+        capability_snapshots: [],
+        pull_request_links: [],
+      }),
+    });
+
+    const res = await post(env, JSON.stringify(leaked), authHeaders);
+    expect(res.status).toBe(202);
+
+    const [message] = await queuedMessages(queueSend, env.AGENT_DELIVERIES);
+    const tool = message!.facts.tool_events[0]!;
+    expect(tool.command_program).toBe('');
+    expect(tool.command_family).toBe('');
+    expect(tool.command_subcommand).toBe('');
+    const serialized = JSON.stringify(message);
+    expect(serialized).not.toContain('fixture');
+    expect(serialized).not.toContain('phrase');
+    expect(serialized).not.toContain('PGPASSWORD');
+  });
+
+  it('drops PowerShell $env: credential assignments on ingest', async () => {
+    const { env, queueSend } = makeEnv({ creds: await validCredEntries() });
+    interceptAccepted();
+    const leaked = envelope({
+      facts: facts({
+        tool_events: [
+          toolEventFact({
+            command_family: 'phrase";',
+            command_program: 'phrase";',
+            command_subcommand: 'psql',
+            command_excerpt: '$env:PGPASSWORD="fixture phrase"; psql -c "select 1"',
+          }),
+        ],
+        file_events: [],
+        capability_snapshots: [],
+        pull_request_links: [],
+      }),
+    });
+
+    const res = await post(env, JSON.stringify(leaked), authHeaders);
+    expect(res.status).toBe(202);
+
+    const [message] = await queuedMessages(queueSend, env.AGENT_DELIVERIES);
+    const tool = message!.facts.tool_events[0]!;
+    expect(tool.command_excerpt).toBe('');
+    expect(tool.command_program).toBe('');
+    expect(tool.command_family).toBe('');
+    expect(tool.command_subcommand).toBe('');
+    expect(tool.dropped_sensitive).toBeGreaterThanOrEqual(1);
+    const serialized = JSON.stringify(message);
+    expect(serialized).not.toContain('fixture');
+    expect(serialized).not.toContain('phrase');
+    expect(serialized).not.toContain('PGPASSWORD');
+  });
 });

@@ -50,6 +50,8 @@ describe('redactField', () => {
     for (const sensitive of [
       'PGPASSWORD="fixture phrase" psql -c "select 1"',
       "PGPASSWORD='two words' psql",
+      '$env:PGPASSWORD="fixture phrase"; psql -c "select 1"',
+      "${env:API_KEY}='secret value'; curl https://api.example.com",
       'CUSTOM_SECRET=plainval curl https://api.example.com',
       'export API_TOKEN="alpha beta" && curl https://api.example.com',
     ]) {

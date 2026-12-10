@@ -477,30 +477,28 @@ function isEmpty(facts: AgentIngestQueueFacts | AgentIngestEnvelope['facts']): b
 /** Re-runs the redaction backstop over free-text and command-classification fields, capping excerpts. */
 function reRedact(facts: AgentIngestEnvelope['facts']): void {
   for (const t of facts.tool_events) {
-    const rawCommandExcerpt = t.command_excerpt;
-    const cmd = redactField(rawCommandExcerpt);
+    const cmd = redactField(t.command_excerpt);
     t.command_excerpt = capExcerpt(cmd.value, MAX_COMMAND_EXCERPT);
-    const commandDroppedAsSecret =
-      rawCommandExcerpt.length > 0 && cmd.dropped > 0 && cmd.value === '';
 
-    // Structural command columns are derived from shell input; clear all three when the command
-    // excerpt itself was dropped as a credential (e.g. a quoted password split into `program`) or
-    // when any column trips a redaction matcher directly.
-    let structuralDropped = 0;
-    if (commandDroppedAsSecret) {
+    // Structural command columns are derived from shell input. Always re-redact them to count
+    // direct secret hits, and clear all three whenever `command_excerpt` is empty (whether the
+    // collector already dropped a credential-bearing command or ingest just dropped it) so no
+    // split password fragment (e.g. `PGPASSWORD="fixture` / `phrase"`) can survive.
+    const sameFamilyAndProgram = t.command_family === t.command_program;
+    const cmdProgram = redactField(t.command_program);
+    const cmdFamily = sameFamilyAndProgram ? cmdProgram : redactField(t.command_family);
+    const cmdSubcommand = redactField(t.command_subcommand);
+    const structuralDropped =
+      cmdProgram.dropped + (sameFamilyAndProgram ? 0 : cmdFamily.dropped) + cmdSubcommand.dropped;
+
+    if (t.command_excerpt === '') {
       t.command_program = '';
       t.command_family = '';
       t.command_subcommand = '';
     } else {
-      const sameFamilyAndProgram = t.command_family === t.command_program;
-      const cmdProgram = redactField(t.command_program);
-      const cmdFamily = sameFamilyAndProgram ? cmdProgram : redactField(t.command_family);
-      const cmdSubcommand = redactField(t.command_subcommand);
       t.command_program = cmdProgram.dropped > 0 ? '' : cmdProgram.value;
       t.command_family = cmdFamily.dropped > 0 ? '' : cmdFamily.value;
       t.command_subcommand = cmdSubcommand.dropped > 0 ? '' : cmdSubcommand.value;
-      structuralDropped =
-        cmdProgram.dropped + (sameFamilyAndProgram ? 0 : cmdFamily.dropped) + cmdSubcommand.dropped;
     }
 
     const errExcerpt = redactField(t.error_excerpt);

@@ -56,12 +56,27 @@ pub fn classify_command(command: &str) -> CommandClassification {
     }
 }
 
-/// True when a shell token is a leading `NAME=value` environment assignment (POSIX identifier
-/// followed by `=`). Values can hold inline credentials (`API_KEY=sk-...`), so secret-safe
-/// classification skips these before reading the executable name.
+/// Structural column bounds — strictly below `AGENT_INGEST_LIMITS.maxFactStringBytes` (2048 B)
+/// so a long quoted shell argument can never cause ingest to reject an otherwise valid session.
+const MAX_COMMAND_PROGRAM_BYTES: usize = 256;
+const MAX_COMMAND_SUBCOMMAND_BYTES: usize = 128;
+
+/// True when a shell token is a leading `NAME=value` environment assignment (POSIX identifier or
+/// PowerShell `$env:NAME` followed by `=`). Values can hold inline credentials (`API_KEY=sk-...`),
+/// so secret-safe classification skips these before reading the executable name.
 fn is_env_assignment(token: &str) -> bool {
-    let Some((name, _)) = token.split_once('=') else {
+    let Some((raw_name, _)) = token.split_once('=') else {
         return false;
+    };
+    let name = if raw_name.len() > 5 && raw_name[..5].eq_ignore_ascii_case("$env:") {
+        &raw_name[5..]
+    } else if raw_name.len() > 7
+        && raw_name[..6].eq_ignore_ascii_case("${env:")
+        && raw_name.ends_with('}')
+    {
+        &raw_name[6..raw_name.len() - 1]
+    } else {
+        raw_name
     };
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
@@ -73,20 +88,16 @@ fn is_env_assignment(token: &str) -> bool {
 
 /// Splits a shell command into quote-aware tokens so a quoted assignment such as
 /// `APP_LABEL="two words" psql` remains a single `KEY=value` token rather than spilling the second
-/// quoted word into `command_program`.
+/// quoted word into `command_program`. Preserves literal backslashes before ordinary characters so
+/// Windows executable paths (`"C:\Program Files\Git\bin\git.exe"`) retain their path separators.
 fn split_shell_tokens(command: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut in_single = false;
     let mut in_double = false;
-    let mut escaped = false;
+    let mut chars = command.chars().peekable();
 
-    for ch in command.chars() {
-        if escaped {
-            current.push(ch);
-            escaped = false;
-            continue;
-        }
+    while let Some(ch) = chars.next() {
         if in_single {
             if ch == '\'' {
                 in_single = false;
@@ -97,14 +108,24 @@ fn split_shell_tokens(command: &str) -> Vec<String> {
         }
         if in_double {
             match ch {
-                '\\' => escaped = true,
+                '\\' if chars.peek() == Some(&'"') => {
+                    chars.next();
+                    current.push('"');
+                }
                 '"' => in_double = false,
                 _ => current.push(ch),
             }
             continue;
         }
         match ch {
-            '\\' => escaped = true,
+            '\\' if chars
+                .peek()
+                .is_some_and(|next| next.is_whitespace() || matches!(*next, '"' | '\'')) =>
+            {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
             '\'' => in_single = true,
             '"' => in_double = true,
             c if c.is_whitespace() => {
@@ -121,13 +142,14 @@ fn split_shell_tokens(command: &str) -> Vec<String> {
     tokens
 }
 
-/// Classifies an already-redacted shell command while ensuring inline env assignments or masked
-/// tokens never leak into `command_program`, `command_family`, or `command_subcommand`.
+/// Classifies an already-redacted shell command while ensuring inline env assignments, masked
+/// tokens, or oversized quoted arguments never leak into or blow `command_program`,
+/// `command_family`, or `command_subcommand`.
 ///
 /// Callers must pass the output of [`crate::redaction::redact_field`] so any command containing a
 /// high-confidence credential was already dropped to `""`. Leading `KEY=value` assignments (even
-/// multiword quoted ones) are skipped before classifying the executable, and any remaining `=` or
-/// `[REDACTED]` token is cleared rather than emitted as a program or subcommand.
+/// multiword quoted ones) are skipped before classifying the executable; any multiword,
+/// assignment-shaped, masked, or oversized argument leaves `subcommand` empty.
 pub fn classify_redacted_command(redacted_command: &str) -> CommandClassification {
     let owned_tokens = split_shell_tokens(redacted_command);
     let mut tokens = owned_tokens
@@ -140,17 +162,26 @@ pub fn classify_redacted_command(redacted_command: &str) -> CommandClassificatio
     if first.contains('=') || first.contains("[REDACTED]") {
         return CommandClassification::default();
     }
-    let program = program_name(first).to_string();
+    let program = program_name(first);
+    if program.is_empty()
+        || program.len() > MAX_COMMAND_PROGRAM_BYTES
+        || program.chars().any(char::is_whitespace)
+    {
+        return CommandClassification::default();
+    }
     let subcommand = match tokens.next() {
         Some(second)
             if !second.starts_with('-')
                 && !second.contains(['/', '\\', '='])
-                && !second.contains("[REDACTED]") =>
+                && !second.contains("[REDACTED]")
+                && !second.chars().any(char::is_whitespace)
+                && second.len() <= MAX_COMMAND_SUBCOMMAND_BYTES =>
         {
             second.to_string()
         }
         _ => String::new(),
     };
+    let program = program.to_string();
     CommandClassification {
         family: program.clone(),
         program,
@@ -265,5 +296,26 @@ mod tests {
             classify_redacted_command(""),
             CommandClassification::default()
         );
+    }
+
+    #[test]
+    fn redacted_classifier_preserves_quoted_windows_paths_and_drops_oversized_or_multiword_args() {
+        let win = classify_redacted_command(r#""C:\Program Files\Git\bin\git.exe" status"#);
+        assert_eq!(win.program, "git.exe");
+        assert_eq!(win.family, "git.exe");
+        assert_eq!(win.subcommand, "status");
+
+        let unquoted_win = classify_redacted_command(r"C:\Tools\git.exe diff");
+        assert_eq!(unquoted_win.program, "git.exe");
+        assert_eq!(unquoted_win.subcommand, "diff");
+
+        let multiword = classify_redacted_command(r#"echo "hello world from shell""#);
+        assert_eq!(multiword.program, "echo");
+        assert_eq!(multiword.subcommand, "");
+
+        let long_arg = format!(r#"echo "{}""#, "a".repeat(3000));
+        let oversized = classify_redacted_command(&long_arg);
+        assert_eq!(oversized.program, "echo");
+        assert_eq!(oversized.subcommand, "");
     }
 }

@@ -266,7 +266,10 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
     if (eventType?.startsWith('response.')) {
       sawResponsesEvent = true;
     }
-    if (eventType === 'response.output_text.delta' && typeof parsed.delta === 'string') {
+    if (
+      (eventType === 'response.output_text.delta' || eventType === 'response.refusal.delta') &&
+      typeof parsed.delta === 'string'
+    ) {
       const outputIndex = typeof parsed.output_index === 'number' ? parsed.output_index : 0;
       const contentIndex = typeof parsed.content_index === 'number' ? parsed.content_index : 0;
       const msg = ensureResponseMessage(outputIndex);
@@ -330,36 +333,40 @@ export function mergeSSEEvents(events: ParsedSSEEvent[]): MergedSSEResponse {
             arguments?: unknown;
           };
           if (typed.type === 'message' && Array.isArray(typed.content)) {
-            const existing = responseItems.get(outputIndex);
-            if (!existing || (existing.kind === 'message' && existing.parts.size === 0)) {
-              const msg = ensureResponseMessage(
-                outputIndex,
-                typeof typed.role === 'string' ? typed.role : 'assistant',
-              );
-              const contentParts = typed.content as unknown[];
-              for (let partIndex = 0; partIndex < contentParts.length; partIndex++) {
-                const part = contentParts[partIndex];
-                if (
-                  part &&
-                  typeof part === 'object' &&
-                  typeof (part as { text?: unknown }).text === 'string'
-                ) {
-                  msg.parts.set(partIndex, (part as { text: string }).text);
-                }
+            const msg = ensureResponseMessage(
+              outputIndex,
+              typeof typed.role === 'string' ? typed.role : 'assistant',
+            );
+            const contentParts = typed.content as unknown[];
+            for (let partIndex = 0; partIndex < contentParts.length; partIndex++) {
+              const part = contentParts[partIndex];
+              if (!part || typeof part !== 'object') continue;
+              const partRecord = part as { text?: unknown; refusal?: unknown };
+              const terminalText =
+                typeof partRecord.text === 'string'
+                  ? partRecord.text
+                  : typeof partRecord.refusal === 'string'
+                    ? partRecord.refusal
+                    : null;
+              // Reconcile per content_index: prefer non-empty terminal text while preserving
+              // streamed deltas when the terminal payload omits or blanks a part.
+              if (terminalText !== null && terminalText.length > 0) {
+                msg.parts.set(partIndex, terminalText);
               }
             }
-          } else if (typed.type === 'function_call' && !responseItems.has(outputIndex)) {
-            responseItems.set(outputIndex, {
-              kind: 'function_call',
-              id:
-                typeof typed.call_id === 'string'
-                  ? typed.call_id
-                  : typeof typed.id === 'string'
-                    ? typed.id
-                    : '',
-              name: typeof typed.name === 'string' ? typed.name : '',
-              arguments: typeof typed.arguments === 'string' ? typed.arguments : '',
-            });
+          } else if (typed.type === 'function_call') {
+            const toolCall = ensureResponseToolCall(outputIndex);
+            if (typeof typed.call_id === 'string' && typed.call_id.length > 0) {
+              toolCall.id = typed.call_id;
+            } else if (typeof typed.id === 'string' && typed.id.length > 0 && !toolCall.id) {
+              toolCall.id = typed.id;
+            }
+            if (typeof typed.name === 'string' && typed.name.length > 0) {
+              toolCall.name = typed.name;
+            }
+            if (typeof typed.arguments === 'string' && typed.arguments.length > 0) {
+              toolCall.arguments = typed.arguments;
+            }
           }
         }
       }

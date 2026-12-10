@@ -63,6 +63,7 @@ function extractTextFromContent(content: unknown): {
       const typedBlock = block as {
         type?: string;
         text?: string;
+        refusal?: string;
         name?: string;
         content?: unknown;
         input?: unknown;
@@ -76,6 +77,9 @@ function extractTextFromContent(content: unknown): {
       ) {
         displayParts.push(typedBlock.text);
         tokenParts.push(typedBlock.text);
+      } else if (typedBlock.type === 'refusal' && typeof typedBlock.refusal === 'string') {
+        displayParts.push(typedBlock.refusal);
+        tokenParts.push(typedBlock.refusal);
       } else if (
         typedBlock.type === 'image' ||
         typedBlock.type === 'image_url' ||

@@ -154,4 +154,36 @@ describe('message-parsing for Meta multi-protocol payloads', () => {
     );
     expect(multiParsed?.messages.map((m) => m.content)).toEqual(['First', 'Second']);
   });
+
+  it('renders refusal-only Responses replies in both JSON and SSE formats', () => {
+    const jsonRefusal = parseResponseBody(
+      {
+        output: [
+          {
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'refusal', refusal: 'I cannot assist with that.' }],
+          },
+        ],
+      },
+      'meta',
+    );
+    expect(jsonRefusal?.messages).toHaveLength(1);
+    expect(jsonRefusal?.messages[0]?.content).toBe('I cannot assist with that.');
+    expect(jsonRefusal?.messages[0]?.estimatedTokens).toBeGreaterThan(0);
+
+    const sseRefusal = [
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{"id":"resp_ref_json","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"Refused by policy."}]}]}}',
+      '',
+      '',
+    ].join('\n');
+    const formatted = formatBodyForDisplay(sseRefusal);
+    const parsed = parseResponseBody(
+      mergeSSEEvents(formatted!.content as ParsedSSEEvent[]),
+      'meta',
+    );
+    expect(parsed?.messages).toHaveLength(1);
+    expect(parsed?.messages[0]?.content).toBe('Refused by policy.');
+  });
 });

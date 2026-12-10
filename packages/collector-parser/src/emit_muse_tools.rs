@@ -361,4 +361,56 @@ mod tests {
             .unwrap()
             .contains("PRIVATE_GREP_MATCH_LINE"));
     }
+
+    #[test]
+    fn long_quoted_argument_never_exceeds_command_subcommand_limit_and_powershell_password_drops() {
+        let long_prose = format!(r#"echo "{}""#, "word ".repeat(600));
+        let records = [
+            json!({
+                "seq": 1,
+                "recorded_at": 1_796_863_845_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_completed",
+                        "call_id": "call_long_echo",
+                        "tool_name": "bash",
+                        "args": { "command": long_prose },
+                        "status": "completed",
+                        "exit_code": 0
+                    }
+                }
+            }),
+            json!({
+                "seq": 2,
+                "recorded_at": 1_796_863_846_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_completed",
+                        "call_id": "call_ps_pw",
+                        "tool_name": "shell",
+                        "args": { "command": r#"$env:PGPASSWORD="fixture phrase"; psql -c "select 1""# },
+                        "status": "completed",
+                        "exit_code": 0
+                    }
+                }
+            }),
+        ];
+        let facts = muse_tool_facts(&records, &ctx());
+        assert_eq!(facts.len(), 2);
+        assert_eq!(facts[0].command_program, "echo");
+        assert!(facts[0].command_subcommand.is_empty());
+        assert!(facts[0].command_excerpt.len() <= COMMAND_EXCERPT_CAP_BYTES);
+
+        let serialized_pw = serde_json::to_string(&facts[1]).unwrap();
+        assert!(facts[1].command_excerpt.is_empty());
+        assert!(facts[1].command_program.is_empty());
+        assert!(facts[1].dropped_sensitive >= 1);
+        assert!(!serialized_pw.contains("fixture"));
+        assert!(!serialized_pw.contains("phrase"));
+        assert!(!serialized_pw.contains("PGPASSWORD"));
+    }
 }

@@ -485,6 +485,94 @@ describe('mergeSSEEvents', () => {
       expect(result.choices[1]?.message.content).toBe('Second');
     });
 
+    it('reconciles terminal-only content parts, function arguments, and refusal deltas', () => {
+      const mixedEvents: ParsedSSEEvent[] = [
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 0,
+            content_index: 0,
+            delta: 'Part one',
+          }),
+        },
+        {
+          event: 'response.output_item.added',
+          data: JSON.stringify({
+            type: 'response.output_item.added',
+            output_index: 1,
+            item: {
+              type: 'function_call',
+              call_id: 'call_late_args',
+              name: 'lookup',
+              arguments: '',
+            },
+          }),
+        },
+        {
+          event: 'response.completed',
+          data: JSON.stringify({
+            type: 'response.completed',
+            response: {
+              id: 'resp_reconcile',
+              status: 'completed',
+              output: [
+                {
+                  type: 'message',
+                  role: 'assistant',
+                  content: [
+                    { type: 'output_text', text: 'Part one' },
+                    { type: 'output_text', text: 'Part two from terminal' },
+                  ],
+                },
+                {
+                  type: 'function_call',
+                  call_id: 'call_late_args',
+                  name: 'lookup',
+                  arguments: '{"id":7}',
+                },
+              ],
+            },
+          }),
+        },
+      ];
+
+      const mixed = mergeSSEEvents(mixedEvents);
+      expect(mixed.choices).toHaveLength(2);
+      expect(mixed.choices[0]?.message.content).toBe('Part one\nPart two from terminal');
+      expect(mixed.choices[1]?.message.tool_calls?.[0]?.function.arguments).toBe('{"id":7}');
+
+      const refusalEvents: ParsedSSEEvent[] = [
+        {
+          event: 'response.refusal.delta',
+          data: JSON.stringify({
+            type: 'response.refusal.delta',
+            output_index: 0,
+            content_index: 0,
+            delta: 'Cannot comply ',
+          }),
+        },
+        {
+          event: 'response.refusal.delta',
+          data: JSON.stringify({
+            type: 'response.refusal.delta',
+            output_index: 0,
+            content_index: 0,
+            delta: 'with that request.',
+          }),
+        },
+        {
+          event: 'response.completed',
+          data: JSON.stringify({
+            type: 'response.completed',
+            response: { id: 'resp_refusal', status: 'completed' },
+          }),
+        },
+      ];
+      const refusal = mergeSSEEvents(refusalEvents);
+      expect(refusal.choices[0]?.message.content).toBe('Cannot comply with that request.');
+    });
+
     it('backfills output from response.completed when deltas are absent', () => {
       const events: ParsedSSEEvent[] = [
         {
