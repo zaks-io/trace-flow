@@ -95,11 +95,11 @@ workflow logic lives in the centrally managed org skills pinned by
   the same flags, so full runs also validate all MCP environments. Local
   `bun run ci:check` runs the same package tasks for every workspace. Specialized
   path-filtered hosted gates remain separate: workflow/actionlint helpers,
-  duplicate code, Rust, desktop, and Tinybird schema/cloud deploy check. Local
+  duplicate code, Rust (which compiles and tests CLI and desktop crates), and Tinybird schema/cloud deploy check. Local
   `ci:check` does not cover all those hosted gates; `bun run knip` also remains
   a separate local check.
 - Separate hosted gates: `Tinybird Schema Check`, `Duplicate Code Check`,
-  `Affected Package Checks`, `Lint GitHub Actions`, `Rust Collector`, `Tauri Desktop Build`, and deploy workflow
+  `Affected Package Checks`, `Lint GitHub Actions`, `Rust Collector`, and deploy workflow
   `Deployment Status`
 - Coverage and secret-scan scope: `bun run test:coverage` exists but is not a
   required hosted gate; no gitleaks/trivy/semgrep/secret-scan workflow was

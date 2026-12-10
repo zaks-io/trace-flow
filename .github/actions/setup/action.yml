@@ -1,19 +1,8 @@
 name: Setup workspace
-description: Check out the repository and install the pinned workspace toolchain.
-inputs:
-  fetch-depth:
-    description: Git history depth, or 0 for the complete affected comparison history.
-    default: '2'
-  persist-credentials:
-    description: Retain checkout credentials only when the caller already requires them.
-    default: 'false'
+description: Install the pinned workspace toolchain and dependencies after checkout.
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-      with:
-        fetch-depth: ${{ inputs.fetch-depth }}
-        persist-credentials: ${{ inputs.persist-credentials }}
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         bun-version-file: package.json

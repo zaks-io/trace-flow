@@ -15,6 +15,8 @@ const claude = workflow('claude');
 const ci = workflow('ci');
 const preview = workflow('preview');
 const deploy = workflow('deploy');
+const desktopRelease = workflow('desktop-release');
+const cliRelease = workflow('cli-release');
 const setup = YAML.parse(
   readFileSync(new URL('../../.github/actions/setup/action.yml', import.meta.url), 'utf8'),
 );
@@ -559,6 +561,18 @@ function matchesFilter(filters, name, path) {
   return filters[name].some((pattern) => new Glob(pattern).match(path));
 }
 
+function matchesWorkflowPaths(patterns, filePath) {
+  let matched = false;
+  for (const pattern of patterns) {
+    if (pattern.startsWith('!')) {
+      if (new Glob(pattern.slice(1)).match(filePath)) matched = false;
+    } else if (new Glob(pattern).match(filePath)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
 describe('affected package CI', () => {
   test('replaces only package filters and gates with the affected graph', () => {
     const filters = YAML.parse(
@@ -566,7 +580,6 @@ describe('affected package CI', () => {
     );
     expect(Object.keys(filters).sort()).toEqual([
       'agent_identity_vectors',
-      'desktop',
       'duplicates',
       'root',
       'rust',
@@ -603,12 +616,10 @@ describe('affected package CI', () => {
     );
     expect(job.env.TURBO_SCM_HEAD).toBe('${{ github.sha }}');
     expect(job.env.VITEST_MAX_WORKERS).toBe(2);
-    for (const step of job.steps.filter(
-      (step) =>
-        step.uses?.startsWith('actions/checkout@') || step.uses === './.github/actions/setup',
-    )) {
-      expect(step.with['fetch-depth']).toBe(0);
-    }
+    const checkouts = job.steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0].with['fetch-depth']).toBe(0);
+    expect(job.steps.some((step) => step.uses === './.github/actions/setup')).toBe(true);
   });
 
   test('root changes include toolchain setup and dependency patches', () => {
@@ -739,9 +750,9 @@ describe('affected package CI', () => {
     expect(spawnSync('bash', ['-euo', 'pipefail', '-c', script]).status).toBe(exitCode);
   });
 
-  test('shared setup uses the same immutable toolchain pins as bootstrap checkout', () => {
+  test('shared setup installs pinned runtimes without a duplicate checkout', () => {
     expect(setup.runs.using).toBe('composite');
-    expect(setup.inputs['persist-credentials'].default).toBe('false');
+    expect(setup.runs.steps.some((step) => step.uses?.startsWith('actions/checkout@'))).toBe(false);
     for (const step of setup.runs.steps.filter((step) => step.uses)) {
       expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
     }
@@ -758,6 +769,10 @@ describe('affected package CI', () => {
     expect(setup.runs.steps.find((step) => step.name === 'Install dependencies').run).toBe(
       'bun install --frozen-lockfile',
     );
+    const checkoutRef = ci.jobs.affected.steps.find((step) =>
+      step.uses?.startsWith('actions/checkout@'),
+    ).uses;
+    expect(checkoutRef).toMatch(/^actions\/checkout@[a-f0-9]{40}$/);
     for (const delivery of [ci, deploy]) {
       for (const job of Object.values(delivery.jobs)) {
         const shared = job.steps?.findIndex((step) => step.uses === './.github/actions/setup');
@@ -765,10 +780,133 @@ describe('affected package CI', () => {
         const bootstrap = job.steps
           .slice(0, shared)
           .find((step) => step.uses?.startsWith('actions/checkout@'));
-        expect(bootstrap.uses).toBe(setup.runs.steps[0].uses);
-        const persistence = job.steps[shared].with?.['persist-credentials'] ?? false;
-        expect(persistence).toBe(bootstrap.with?.['persist-credentials'] ?? true);
+        expect(bootstrap?.uses).toBe(checkoutRef);
       }
+    }
+  });
+
+  test('runner placement, Rust cache v2.9.3, and Rust/Desktop triggers avoid CI waste', () => {
+    // Only Affected Package Checks uses Blacksmith (x64 4vCPU); all other jobs run free on GitHub.
+    expect(ci.jobs.affected['runs-on']).toBe('blacksmith-4vcpu-ubuntu-2404');
+    expect(ci.jobs).not.toHaveProperty('desktop-build');
+    expect(ci.jobs.status.needs).not.toContain('desktop-build');
+
+    for (const [workflowName, wf] of [
+      ['ci', ci],
+      ['deploy', deploy],
+      ['preview', preview],
+      ['desktop-release', desktopRelease],
+      ['cli-release', cliRelease],
+    ]) {
+      for (const [jobName, job] of Object.entries(wf.jobs)) {
+        if (workflowName === 'ci' && jobName === 'affected') continue;
+        expect(JSON.stringify(job['runs-on'] ?? '')).not.toContain('blacksmith-');
+        expect(JSON.stringify(job.strategy?.matrix ?? '')).not.toContain('blacksmith-');
+      }
+    }
+    const desktopSetupScript = desktopRelease.jobs.setup.steps.find(
+      (step) => step.id === 'matrix',
+    ).run;
+    expect(desktopSetupScript).not.toContain('blacksmith-');
+    expect(
+      readFileSync(new URL('../../dist-workspace.toml', import.meta.url), 'utf8'),
+    ).not.toContain('blacksmith-');
+
+    // Every Rust cache uses v2.9.3+ (Cargo V2 build-dir fix) with the v1-rust prefix.
+    const rustCacheRef = 'Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0';
+    let rustCacheCount = 0;
+    for (const wf of [ci, deploy, desktopRelease]) {
+      for (const job of Object.values(wf.jobs)) {
+        for (const step of job.steps ?? []) {
+          if (!step.uses?.startsWith('Swatinem/rust-cache@')) continue;
+          expect(step.uses).toBe(rustCacheRef);
+          expect(step.with?.['prefix-key']).toBe('v1-rust');
+          rustCacheCount++;
+        }
+      }
+    }
+    expect(rustCacheCount).toBe(3);
+
+    // JS-only and unrelated workflow edits must not trigger Rust CI or Desktop Releases.
+    const ciFilters = YAML.parse(
+      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
+    );
+    for (const ignored of ['package.json', 'bun.lock', 'turbo.json', '.github/workflows/ci.yml']) {
+      expect(matchesFilter(ciFilters, 'rust', ignored)).toBe(false);
+    }
+    const deployRustFilters = YAML.parse(
+      deploy.jobs.ci.steps.find((step) => step.id === 'filter').with.filters,
+    );
+    for (const included of [
+      'Cargo.toml',
+      'Cargo.lock',
+      'apps/cli/src/main.rs',
+      'apps/desktop/src-tauri/src/lib.rs',
+      'fixtures/agent-envelope.sample.json',
+      'fixtures/agent-fact-identity-vectors.json',
+      'fixtures/redaction-canary.json',
+      'packages/collector-sync/src/lib.rs',
+    ]) {
+      expect(matchesFilter(ciFilters, 'rust', included)).toBe(true);
+      expect(matchesFilter(deployRustFilters, 'rust', included)).toBe(true);
+    }
+
+    // Token-scope helper edits must still run Tinybird Schema Check (--validate-datafiles .).
+    for (const tokenHelper of [
+      'scripts/ci/configure-agent-tinybird-tokens.mjs',
+      'scripts/ci/configure-agent-tinybird-tokens-datafiles.mjs',
+    ]) {
+      expect(matchesFilter(ciFilters, 'tinybird', tokenHelper)).toBe(true);
+    }
+
+    const releasePaths = desktopRelease.on.push.paths;
+    expect(releasePaths).not.toContain('package.json');
+    expect(releasePaths).not.toContain('bun.lock');
+    for (const ignored of [
+      'package.json',
+      'bun.lock',
+      'apps/desktop/README.md',
+      'packages/collector-contracts/tests/round_trip.rs',
+      'packages/collector-sync/src/sync_cycle/tests/isolation.rs',
+      'packages/collector-api-client/src/tests.rs',
+      'packages/collector-sync/src/cursor_window_tests.rs',
+      'packages/collector-sync/src/example_test.rs',
+    ]) {
+      expect(matchesWorkflowPaths(releasePaths, ignored)).toBe(false);
+    }
+    for (const included of [
+      '.github/workflows/desktop-release.yml',
+      'Cargo.toml',
+      'Cargo.lock',
+      'apps/desktop/package.json',
+      'apps/desktop/src-tauri/src/lib.rs',
+      'packages/collector-sync/src/lib.rs',
+      'packages/collector-api-client/src/lib.rs',
+    ]) {
+      expect(matchesWorkflowPaths(releasePaths, included)).toBe(true);
+    }
+
+    // Keep @tauri-apps/cli exact-pinned so bundler upgrades touch apps/desktop/package.json.
+    const desktopPkg = JSON.parse(
+      readFileSync(new URL('../../apps/desktop/package.json', import.meta.url), 'utf8'),
+    );
+    expect(desktopPkg.devDependencies['@tauri-apps/cli']).toMatch(/^\d+\.\d+\.\d+$/);
+
+    // Deploy gates Rust setup/build steps fail-safely on Rust changes (and always on dispatch).
+    const deployRustSteps = deploy.jobs.ci.steps.filter((step) =>
+      [
+        'Install Linux system dependencies',
+        'Install Rust',
+        'Cache Rust',
+        'Rust format',
+        'Rust test',
+        'Rust clippy',
+        'Build CLI release artifact',
+      ].includes(step.name),
+    );
+    expect(deployRustSteps).toHaveLength(7);
+    for (const step of deployRustSteps) {
+      expect(step.if).toBe("steps.filter.outputs.rust != 'false'");
     }
   });
 
