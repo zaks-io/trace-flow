@@ -5,6 +5,25 @@ DESCRIPTION >
 NODE published
 SQL >
     %
+    WITH
+        {{ Int64(start_time_ms, 0) }} AS requested_start_ms,
+        {{ Int64(end_time_ms, 0) }} AS requested_end_ms,
+        toUnixTimestamp64Milli(toDateTime64(now(), 3)) AS now_ms,
+        if(requested_end_ms = 0, now_ms, requested_end_ms) AS window_end_ms,
+        if(requested_start_ms = 0, window_end_ms - 7 * 86400000, requested_start_ms) AS window_start_ms,
+        least(window_start_ms, window_end_ms) AS earlier_ms,
+        greatest(window_start_ms, window_end_ms) AS later_ms,
+        earlier_ms - (later_ms - earlier_ms) AS prior_start_ms,
+        -- Notable changes reads a 28-day baseline as well as the equal prior window.
+        least(prior_start_ms, earlier_ms - 28 * 86400000) AS scan_start_ms,
+        later_ms AS scan_end_ms,
+        -- Leave neighboring UTC days available to the local-day timeseries.
+        toIntervalDay(if({{ String(granularity, 'auto') }} = 'day', 1, 0)) AS timezone_pad,
+        greatest(
+            toDate(fromUnixTimestamp64Milli(scan_start_ms)) - timezone_pad,
+            toDate(now() - toIntervalDay({{ Int32(retention_days, 7) }}))
+        ) AS first_snapshot_day,
+        toDate(fromUnixTimestamp64Milli(scan_end_ms)) + timezone_pad AS last_snapshot_day
     SELECT s.*
     FROM agent_usage_daily_snapshots AS s FINAL
     INNER JOIN (
@@ -18,8 +37,10 @@ SQL >
               addYears(today(), -1)
           )
           AND SnapshotDay <= today()
+          AND SnapshotDay BETWEEN first_snapshot_day AND last_snapshot_day
         GROUP BY SnapshotDay
     ) AS m
       ON s.SnapshotDay = m.SnapshotDay
       AND s.SnapshotGeneration = m.SnapshotGeneration
-    WHERE s.OrgId = {{ String(org_id, '') }}
+    PREWHERE s.OrgId = {{ String(org_id, '') }}
+      AND s.SnapshotDay BETWEEN first_snapshot_day AND last_snapshot_day

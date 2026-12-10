@@ -98,6 +98,11 @@ views 'Scenarios' {
   dynamic view exploreAgentSessions {
     #gated
     title 'Reading data / Inspect agent sessions, cost and signals'
+    description '''
+      Usage, tools, and runaway candidate discovery read a bounded set of snapshot days. Session
+      summaries and runaway scoring merge the retained activity for each session before applying
+      the last-event window.
+    '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0021-agent-analytics-statistical-methods.md 'ADR 0021 · Statistical methods catalog'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/signal-catalog.md 'Signal definitions'

@@ -20,8 +20,16 @@ SQL >
         argMax(status, (DecidedAt, IngestedAt, review_unit_attribution_pk)) AS status,
         argMax(rule_version, (DecidedAt, IngestedAt, review_unit_attribution_pk)) AS rule_version
     FROM agent_review_unit_attribution_versions AS rua FINAL
-    WHERE rua.OrgId = {{ String(org_id, '') }}
-      AND rua.IsDeleted = 0
+    PREWHERE rua.OrgId = {{ String(org_id, '') }}
+      -- Link decisions can precede or follow session activity. Apply the fact retention
+      -- window here, and use the signed tier and requested end for sessions below.
+      AND toDate(rua.DecidedAt) >= if(
+          toMonth(today()) = 2 AND toDayOfMonth(today()) = 29,
+          toDate(concat(toString(toYear(today()) - 1), '-03-01')),
+          addYears(today(), -1)
+      )
+      AND toDate(rua.DecidedAt) <= today()
+    WHERE rua.IsDeleted = 0
       AND rua.rule_version = 'direct_link_v1'
     GROUP BY session_pk
     HAVING status = 'attributed'

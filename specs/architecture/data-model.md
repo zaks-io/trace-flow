@@ -208,6 +208,7 @@ read models include:
 | `agent_usage_hourly_snapshots` / `agent_usage_daily_snapshots`           | time bucket by org/source/repo/model        | Cost, token, cache, message, and session trends   |
 | `agent_tool_usage_hourly_snapshots` / `agent_tool_usage_daily_snapshots` | time bucket by org/source/repo/tool         | Tool mix and failure-rate trends                  |
 | `agent_repositories_snapshots`                                           | one normalized repo identity per event date | Repo lookup and filter support                    |
+| `agent_context_call_buckets_hourly_snapshots`                            | hour, session, dimensions, and context bin  | Weighted context percentiles and overage          |
 
 ADR 0019 adds the next derived signal layer (`agent_session_signals`, file-attention signals, repo rollups, and daily baselines). Product endpoints should read bounded serving models instead of broad raw fact scans.
 
@@ -217,7 +218,16 @@ ADR 0019 adds the next derived signal layer (`agent_session_signals`, file-atten
 - The organization coordinator assigns accepted delivery revisions. Later revisions replace the same
   natural fact identity; event-date corrections tombstone the previous date.
 - Canonical snapshot reads apply `FINAL` within the organization and captured dates. Product reads
-  select the latest published snapshot generation per date.
+  select the latest published snapshot generation per date. Usage and tool reads prune snapshot
+  days to the date ranges needed for current, prior, or baseline values. Runaway scoring prunes
+  candidate discovery to the selected days, then aggregates retained history for those sessions.
+- Session summaries merge messages, tool events, and file events across all retained days before
+  filtering by the last event. Review-unit decisions follow the retained evidence window because
+  PR links can precede or follow the activity used in a session summary.
+- Context copies round input and cache tokens down to the nearest 1,000 before grouping calls.
+  Reads apply the same bins after deduplicating retained snapshots so older exact keys preserve
+  their call weights. Tinybird's forward queries preserve the original replacement keys during
+  [schema migration](https://www.tinybird.co/docs/forward/guides/evolve-data-source).
 - `AGENT_DEAD_LETTERS` preserves dead letters in the shared `__dlq__` instance. Recovery uses only
   shardId `"__dlq__"`; `retire-dead-letter` resolves records while retaining their payloads. The
   retirement migration deletes the old fact-ledger class and all its storage.
