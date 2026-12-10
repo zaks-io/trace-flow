@@ -156,8 +156,7 @@ export const backfillAll = internalMutation({
 
       const ownerMembership = await ctx.db
         .query('organizationMembers')
-        .withIndex('by_user_id', (q) => q.eq('userId', org.ownerId))
-        .filter((q) => q.eq(q.field('orgId'), org._id))
+        .withIndex('by_user_org', (q) => q.eq('userId', org.ownerId).eq('orgId', org._id))
         .first();
       if (!ownerMembership) {
         await ctx.db.insert('organizationMembers', {

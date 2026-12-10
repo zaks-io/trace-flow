@@ -10,6 +10,18 @@ crons.weekly(
   internal.billing.stripeEvents.cleanupOldEvents,
 );
 
+crons.weekly(
+  'cleanup old cost alert deliveries',
+  { dayOfWeek: 'sunday', hourUTC: 4, minuteUTC: 15 },
+  internal.costAlerts.cleanupOldDeliveries,
+);
+
+crons.weekly(
+  'cleanup stale agent session owners',
+  { dayOfWeek: 'sunday', hourUTC: 4, minuteUTC: 30 },
+  internal.agentSessionOwners.cleanupStaleOwners,
+);
+
 crons.hourly(
   'recover stale cost alert monitors',
   { minuteUTC: 5 },

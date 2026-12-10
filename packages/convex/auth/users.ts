@@ -115,8 +115,7 @@ async function ensureOrgMembership(
   const role = organization.ownerId === userId ? 'owner' : 'member';
   const existing = await ctx.db
     .query('organizationMembers')
-    .withIndex('by_user_id', (q) => q.eq('userId', userId))
-    .filter((q) => q.eq(q.field('orgId'), orgId))
+    .withIndex('by_user_org', (q) => q.eq('userId', userId).eq('orgId', orgId))
     .first();
 
   if (existing) {
@@ -145,8 +144,7 @@ async function getAcceptedInviteForEmail(ctx: MutationCtx, email: string) {
 
   const invite = await ctx.db
     .query('invites')
-    .withIndex('by_email', (q) => q.eq('email', normalizedEmail))
-    .filter((q) => q.eq(q.field('status'), 'accepted'))
+    .withIndex('by_email_status', (q) => q.eq('email', normalizedEmail).eq('status', 'accepted'))
     .first();
   if (!invite?.orgId) return invite;
   return isLiveOrganization(await ctx.db.get(invite.orgId)) ? invite : null;

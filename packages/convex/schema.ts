@@ -285,6 +285,7 @@ export default defineSchema({
   })
     .index('by_org_id', ['orgId'])
     .index('by_org_id_attempted_at', ['orgId', 'attemptedAt'])
+    .index('by_attempted_at', ['attemptedAt'])
     .index('by_alert_id', ['costAlertId'])
     .index('by_channel_id', ['channelId'])
     .index('by_idempotency_key', ['idempotencyKey']),
@@ -352,6 +353,7 @@ export default defineSchema({
     expiresAt: v.number(),
   })
     .index('by_email', ['email'])
+    .index('by_email_status', ['email', 'status'])
     .index('by_token', ['token'])
     .index('by_status', ['status'])
     .index('by_org_id_status', ['orgId', 'status']),
@@ -367,6 +369,7 @@ export default defineSchema({
   })
     .index('by_org_id', ['orgId'])
     .index('by_user_id', ['userId'])
+    .index('by_user_org', ['userId', 'orgId'])
     .index('by_org_id_status', ['orgId', 'status']),
 
   addonPurchases: defineTable({
@@ -392,7 +395,7 @@ export default defineSchema({
     error: v.optional(v.string()),
   })
     .index('by_event_id', ['eventId'])
-    .index('by_status', ['status']),
+    .index('by_status_processed_at', ['status', 'processedAt']),
 
   waitlist: defineTable({
     email: v.string(),
@@ -407,7 +410,7 @@ export default defineSchema({
   feedback: defineTable({
     userId: v.id('users'),
     message: v.string(),
-  }),
+  }).index('by_user_id', ['userId']),
 
   // Hidden desktop Collector Credentials. Separate from user-facing `apiKeys`:
   // never shown on the API Keys page, never an `api_keys` JWT fixed_param, and
@@ -440,17 +443,21 @@ export default defineSchema({
   }).index('by_code_hash', ['codeHash']),
 
   // First-writer ownership claim for an Agent Session. The first accepted upload
-  // of `OrgId + session_pk` claims it for that `UserId`; a later upload of the
-  // same transcript under a different user is a permanent `session_owner_conflict`,
-  // not an overwrite. Keeps `UserId` out of Tinybird row identity while pinning
-  // ingestion ownership. `by_org_session` is the OCC first-writer guard.
+  // of `OrgId + session_pk` claims it for that `UserId`; while retained, a later
+  // upload of the same transcript under a different user is a `session_owner_conflict`,
+  // not an overwrite. Active owner uploads refresh `lastSeenAt` (at most daily),
+  // and weekly cleanup prunes claims inactive for over 370 days (past Tinybird's
+  // 365-day fact TTL). `by_org_session` is the OCC first-writer guard.
   agentSessionOwners: defineTable({
     orgId: v.id('organizations'),
     sessionPk: v.string(),
     userId: v.id('users'),
     collectorId: v.string(),
     claimedAt: v.number(),
-  }).index('by_org_session', ['orgId', 'sessionPk']),
+    lastSeenAt: v.optional(v.number()),
+  })
+    .index('by_org_session', ['orgId', 'sessionPk'])
+    .index('by_last_seen_at', ['lastSeenAt']),
 
   // Worker-side compatibility policy, owned in Convex (not env vars) so minimum
   // versions and the emergency denylist change without a Worker deploy. The

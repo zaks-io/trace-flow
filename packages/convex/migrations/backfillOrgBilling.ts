@@ -13,8 +13,7 @@ export const backfillOrgBilling = internalMutation({
       if (!user.orgId) continue;
       const existingMembership = await ctx.db
         .query('organizationMembers')
-        .withIndex('by_user_id', (q) => q.eq('userId', user._id))
-        .filter((q) => q.eq(q.field('orgId'), user.orgId!))
+        .withIndex('by_user_org', (q) => q.eq('userId', user._id).eq('orgId', user.orgId!))
         .first();
 
       if (!existingMembership) {

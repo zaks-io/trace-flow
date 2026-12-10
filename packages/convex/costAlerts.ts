@@ -892,3 +892,28 @@ export const recordDelivery = internalMutation({
     return await ctx.db.insert('costAlertDeliveries', args);
   },
 });
+
+export const COST_ALERT_DELIVERY_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+const DELIVERY_RETENTION_BATCH_SIZE = 500;
+
+export const cleanupOldDeliveries = internalMutation({
+  args: {},
+  returns: v.object({ deleted: v.number() }),
+  handler: async (ctx) => {
+    const cutoff = Date.now() - COST_ALERT_DELIVERY_RETENTION_MS;
+    const oldDeliveries = await ctx.db
+      .query('costAlertDeliveries')
+      .withIndex('by_attempted_at', (q) => q.lt('attemptedAt', cutoff))
+      .take(DELIVERY_RETENTION_BATCH_SIZE);
+
+    for (const delivery of oldDeliveries) {
+      await ctx.db.delete(delivery._id);
+    }
+
+    if (oldDeliveries.length === DELIVERY_RETENTION_BATCH_SIZE) {
+      await ctx.scheduler.runAfter(0, internal.costAlerts.cleanupOldDeliveries, {});
+    }
+
+    return { deleted: oldDeliveries.length };
+  },
+});
