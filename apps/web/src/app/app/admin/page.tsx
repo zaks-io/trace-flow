@@ -494,7 +494,7 @@ export default function AdminPage() {
             description="Upsert built-in model pricing from defaults"
             onRun={async () => {
               const r = await syncDefaults();
-              return `Synced ${r.synced} entries`;
+              return `Updated ${r.synced} default pricing entries`;
             }}
           />
           <SyncActionRow
@@ -503,7 +503,7 @@ export default function AdminPage() {
             description="Fetch latest model pricing from OpenRouter API"
             onRun={async () => {
               const r = await importFromOpenRouter();
-              return `Imported ${r.imported} models`;
+              return `Updated pricing for ${r.imported} models`;
             }}
           />
           <SyncActionRow
