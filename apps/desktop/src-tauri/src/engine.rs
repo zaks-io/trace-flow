@@ -473,6 +473,10 @@ pub fn refresh_sources(bus: &AppStateBus, configured: Option<&SourceHomes>) {
         match d.source {
             collector_contracts::AgentSource::Claude => counts.claude_files = d.file_count as u32,
             collector_contracts::AgentSource::Codex => counts.codex_files = d.file_count as u32,
+            collector_contracts::AgentSource::Antigravity => {
+                counts.antigravity_files = d.file_count as u32;
+            }
+            collector_contracts::AgentSource::Muse => counts.muse_files = d.file_count as u32,
             collector_contracts::AgentSource::Cursor => {}
         }
     }

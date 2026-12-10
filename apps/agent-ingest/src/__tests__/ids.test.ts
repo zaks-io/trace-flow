@@ -288,13 +288,25 @@ describe('Codex native parent identity', () => {
     });
 
   it('derives the parent session key from source and raw parent ID', async () => {
-    const result = await assembleQueueFacts(facts({ messages: [child()] }), 'codex');
-    expect(result.queueFacts.messages[0]!.parent_session_pk).toBe(
-      await hashToUuid(['codex', 'parent-thread']),
-    );
-    expect(result.queueFacts.messages[0]!.parent_session_pk).not.toBe(
-      result.queueFacts.messages[0]!.session_pk,
-    );
+    for (const source of ['codex', 'antigravity', 'muse'] as const) {
+      const result = await assembleQueueFacts(facts({ messages: [child()] }), source);
+      expect(result.queueFacts.messages[0]!.parent_session_pk).toBe(
+        await hashToUuid([source, 'parent-thread']),
+      );
+      expect(result.queueFacts.messages[0]!.parent_session_pk).not.toBe(
+        result.queueFacts.messages[0]!.session_pk,
+      );
+    }
+  });
+
+  it('validates antigravity and muse native parent envelopes', () => {
+    for (const source of ['antigravity', 'muse'] as const) {
+      const candidate = envelope({
+        batch: { ...envelope().batch, source },
+        facts: facts({ messages: [child()] }),
+      });
+      expect(validateAgentIngestEnvelope(candidate)).toBeNull();
+    }
   });
 
   it.each([

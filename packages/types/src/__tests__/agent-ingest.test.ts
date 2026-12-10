@@ -52,7 +52,13 @@ const oneOf =
   (v: unknown): v is T =>
     typeof v === 'string' && (allowed as readonly string[]).includes(v);
 
-const isSource = oneOf(['claude', 'codex', 'cursor'] as const satisfies readonly AgentSource[]);
+const isSource = oneOf([
+  'claude',
+  'codex',
+  'cursor',
+  'antigravity',
+  'muse',
+] as const satisfies readonly AgentSource[]);
 const isRole = oneOf([
   'user',
   'assistant',

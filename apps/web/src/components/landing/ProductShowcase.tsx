@@ -40,8 +40,9 @@ export function ProductShowcase() {
               Find the sessions worth a closer look
             </h3>
             <p className="mt-3 text-sm leading-6 text-muted-foreground">
-              The desktop app reads Claude Code and Codex CLI history, plus Cursor on macOS. It
-              parses sessions on your machine and uploads analytics, not transcripts.
+              The desktop app reads Claude Code, Codex CLI, Antigravity, and Muse Code history, plus
+              Cursor on macOS. It parses sessions on your machine and uploads analytics, not
+              transcripts.
             </p>
             <ul className="mt-8 space-y-5">
               <Capability

@@ -87,6 +87,8 @@ mod tests {
             source_homes: SourceHomes {
                 claude_config_dirs: vec![PathBuf::from("/agents/claude")],
                 codex_homes: vec![PathBuf::from("/agents/codex")],
+                antigravity_homes: vec![PathBuf::from("/agents/antigravity")],
+                muse_homes: vec![PathBuf::from("/agents/muse")],
             },
         };
         file.save(&settings).unwrap();

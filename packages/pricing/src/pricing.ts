@@ -75,12 +75,153 @@ export async function resolvePricing(
   return resolved ? { key: resolved.key, pricing: parseModelPricing(resolved.pricing) } : null;
 }
 
+const CANONICAL_CATALOG_PROVIDERS: Readonly<Record<string, string>> = {
+  codex: 'openai',
+  claude: 'anthropic',
+  antigravity: 'google',
+  muse: 'meta',
+};
+
+const ANTIGRAVITY_EFFORT_SUFFIX = /^(gemini-.+)-(?:low|medium|high|xhigh)$/;
+
+/**
+ * Returns the catalog base-model alias for a known provider/model variant, or null when the model
+ * has no alias fallback. Exact catalog entries always win before this alias is consulted.
+ */
+export function resolveCatalogModelAlias(provider: string, model: string): string | null {
+  if (provider === 'antigravity' || provider === 'google') {
+    const match = ANTIGRAVITY_EFFORT_SUFFIX.exec(model);
+    return match?.[1] ?? null;
+  }
+  if ((provider === 'meta' || provider === 'muse') && model === 'muse-wonder-full-1.0') {
+    return 'muse-wonder-1.0';
+  }
+  return null;
+}
+
+/**
+ * Infers the first-party model catalog provider for well-known model families when a multi-model
+ * agent executor (`antigravity`, `muse`) runs a model outside its default catalog (for example,
+ * a Muse session using `claude-opus-4-7` or `gpt-5.5`, or Antigravity using Claude).
+ */
+function inferModelCatalogProvider(model: string): string | undefined {
+  const lower = model.toLowerCase();
+  if (lower.startsWith('claude-')) return 'anthropic';
+  if (lower.startsWith('gemini-')) return 'google';
+  if (lower.startsWith('muse-') || lower.startsWith('llama-')) return 'meta';
+  if (lower.startsWith('gpt-') || lower.startsWith('codex-') || /^o[134](?:$|[-.])/.test(lower)) {
+    return 'openai';
+  }
+  return undefined;
+}
+
+function canonicalCatalogProviders(provider: string, model: string): string[] {
+  const providers: string[] = [];
+  const pushUnique = (candidate: string | undefined) => {
+    if (candidate && candidate !== provider && !providers.includes(candidate)) {
+      providers.push(candidate);
+    }
+  };
+  if (provider === 'muse' || provider === 'antigravity') {
+    pushUnique(inferModelCatalogProvider(model));
+  }
+  if (Object.prototype.hasOwnProperty.call(CANONICAL_CATALOG_PROVIDERS, provider)) {
+    pushUnique(CANONICAL_CATALOG_PROVIDERS[provider]);
+  }
+  return providers;
+}
+
+/**
+ * Resolves pricing with exact-match-before-alias precedence:
+ *  1. Exact / date-stripped match under `provider`.
+ *  2. If `provider` is a native executor/agent namespace (`codex`, `claude`, `antigravity`,
+ *     `muse`), exact / date-stripped match under its canonical first-party catalog provider(s)
+ *     (including inferred first-party family catalogs for multi-provider executors `muse` and
+ *     `antigravity`, e.g. `claude-*` → `anthropic`).
+ *  3. Known variant alias under `provider`.
+ *  4. Known variant alias under the canonical first-party catalog provider(s).
+ *
+ * Checking canonical exact entries before executor base-model aliases ensures an exact variant
+ * price (e.g. `pricing:google:gemini-4-neon-high`) is never shadowed by a base-model override on
+ * the executor namespace (`pricing:antigravity:gemini-4-neon`).
+ *
+ * Invalid present catalog entries throw through {@link parseModelPricing} rather than falling
+ * through to a lower-precedence key.
+ */
+export async function resolvePricingWithFallbacks(
+  kv: PricingStore,
+  provider: string,
+  model: string,
+): Promise<ResolvedPricing | null> {
+  const canonicals = canonicalCatalogProviders(provider, model);
+
+  const direct = await resolvePricing(kv, provider, model);
+  if (direct) return direct;
+
+  for (const canonical of canonicals) {
+    const canonicalDirect = await resolvePricing(kv, canonical, model);
+    if (canonicalDirect) return canonicalDirect;
+  }
+
+  const alias = resolveCatalogModelAlias(provider, model);
+  if (alias) {
+    const aliasDirect = await resolvePricing(kv, provider, alias);
+    if (aliasDirect) return aliasDirect;
+  }
+
+  for (const canonical of canonicals) {
+    const canonicalAlias = resolveCatalogModelAlias(canonical, model);
+    if (canonicalAlias) {
+      const resolved = await resolvePricing(kv, canonical, canonicalAlias);
+      if (resolved) return resolved;
+    }
+  }
+
+  return null;
+}
+
 export async function getPricing(
   kv: PricingStore,
   provider: string,
   model: string,
 ): Promise<ModelPricing | null> {
   return (await lookupPricing(kv, provider, model))?.pricing ?? null;
+}
+
+/**
+ * Non-strict counterpart to {@link resolvePricingWithFallbacks} for callers that read legacy KV
+ * rows without requiring full canonical provenance fields (`source`/`updatedAt`).
+ */
+export async function getPricingWithFallbacks(
+  kv: PricingStore,
+  provider: string,
+  model: string,
+): Promise<ModelPricing | null> {
+  const canonicals = canonicalCatalogProviders(provider, model);
+
+  const direct = await getPricing(kv, provider, model);
+  if (direct) return direct;
+
+  for (const canonical of canonicals) {
+    const canonicalDirect = await getPricing(kv, canonical, model);
+    if (canonicalDirect) return canonicalDirect;
+  }
+
+  const alias = resolveCatalogModelAlias(provider, model);
+  if (alias) {
+    const aliasDirect = await getPricing(kv, provider, alias);
+    if (aliasDirect) return aliasDirect;
+  }
+
+  for (const canonical of canonicals) {
+    const canonicalAlias = resolveCatalogModelAlias(canonical, model);
+    if (canonicalAlias) {
+      const resolved = await getPricing(kv, canonical, canonicalAlias);
+      if (resolved) return resolved;
+    }
+  }
+
+  return null;
 }
 
 /**

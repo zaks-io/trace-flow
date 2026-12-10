@@ -50,11 +50,14 @@ impl SyncStatus {
     }
 }
 
-/// Per-source `.jsonl` file counts on this machine. Cursor transcripts are not supported.
+/// Per-source `.jsonl` file counts on this machine. Cursor uses its SQLite state store.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SourceCounts {
     pub claude_files: u32,
     pub codex_files: u32,
+    pub antigravity_files: u32,
+    pub muse_files: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

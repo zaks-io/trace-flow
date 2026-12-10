@@ -310,7 +310,7 @@ export function buildTransaction(
   let inputMessages: InputMessage[] | undefined;
   if (requestBody && validated.operationName !== 'decision') {
     try {
-      inputMessages = provider.parseRequestBody(requestBody) ?? undefined;
+      inputMessages = provider.parseRequestBody(requestBody, parsingContext) ?? undefined;
     } catch {
       logger.error('proxy.request_body_parse_failed');
     }

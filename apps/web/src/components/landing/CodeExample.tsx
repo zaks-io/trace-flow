@@ -65,6 +65,25 @@ const google = createGoogleGenerativeAI({
     highlightLines: [4, 5, 6, 7],
   },
   {
+    name: 'Meta',
+    before: `import OpenAI from 'openai';
+
+const client = new OpenAI({
+  apiKey: process.env.MODEL_API_KEY,
+  baseURL: 'https://api.meta.ai/v1',
+});`,
+    after: `import OpenAI from 'openai';
+
+const client = new OpenAI({
+  apiKey: process.env.MODEL_API_KEY,
+  baseURL: 'https://gateway.trace-flow.dev/meta/v1',
+  defaultHeaders: {
+    'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY,
+  },
+});`,
+    highlightLines: [4, 5, 6, 7],
+  },
+  {
     name: 'OpenRouter',
     before: `import OpenAI from 'openai';
 

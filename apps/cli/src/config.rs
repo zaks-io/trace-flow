@@ -66,6 +66,8 @@ pub struct Input {
 pub enum InputSource {
     Claude,
     Codex,
+    Antigravity,
+    Muse,
 }
 
 impl InputSource {
@@ -73,6 +75,8 @@ impl InputSource {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+            Self::Muse => "muse",
         }
     }
 
@@ -80,6 +84,8 @@ impl InputSource {
         match self {
             Self::Claude => AgentSource::Claude,
             Self::Codex => AgentSource::Codex,
+            Self::Antigravity => AgentSource::Antigravity,
+            Self::Muse => AgentSource::Muse,
         }
     }
 }
@@ -95,10 +101,10 @@ fn default_first_backfill() -> String {
 const HEADER: &str = "\
 # Trace Flow Collector configuration, read by `trace-flow sync --watch` and the other commands.
 #
-# Each [[inputs]] entry is one agent home: the directory CLAUDE_CONFIG_DIR or CODEX_HOME would
-# name. Paths are absolute or start with ~/, and may contain * globs. Globs are expanded again on
-# every cycle, so homes created later are picked up without a restart. `name` is the label status
-# and logs show instead of the path.
+# Each [[inputs]] entry is one agent home: the directory CLAUDE_CONFIG_DIR, CODEX_HOME,
+# ANTIGRAVITY_APP_DATA_DIR, or MUSE_DATA_DIR would name. Paths are absolute or start with ~/, and
+# may contain * globs. Globs are expanded again on every cycle, so homes created later are picked
+# up without a restart. `name` is the label status and logs show instead of the path.
 #
 # Restart the service after editing: systemctl [--user] restart trace-flow.service
 ";
@@ -135,6 +141,8 @@ impl Config {
         for (source, dirs) in [
             (InputSource::Claude, &homes.claude_config_dirs),
             (InputSource::Codex, &homes.codex_homes),
+            (InputSource::Antigravity, &homes.antigravity_homes),
+            (InputSource::Muse, &homes.muse_homes),
         ] {
             for (index, dir) in dirs.iter().enumerate() {
                 let label = source.label();
@@ -164,6 +172,21 @@ impl Config {
                 name: "codex".to_string(),
                 source: InputSource::Codex,
                 path: "/home/*/.codex".to_string(),
+            },
+            Input {
+                name: "antigravity".to_string(),
+                source: InputSource::Antigravity,
+                path: "/home/*/.gemini/antigravity*".to_string(),
+            },
+            Input {
+                name: "muse".to_string(),
+                source: InputSource::Muse,
+                path: "/home/*/.muse/share/muse".to_string(),
+            },
+            Input {
+                name: "muse-local".to_string(),
+                source: InputSource::Muse,
+                path: "/home/*/.local/share/muse".to_string(),
             },
         ])
     }
@@ -315,6 +338,8 @@ impl Input {
         match self.source {
             InputSource::Claude => source_homes.claude_config_dirs = homes,
             InputSource::Codex => source_homes.codex_homes = homes,
+            InputSource::Antigravity => source_homes.antigravity_homes = homes,
+            InputSource::Muse => source_homes.muse_homes = homes,
         }
         source_homes
     }
@@ -513,10 +538,15 @@ mod tests {
         let homes = SourceHomes {
             claude_config_dirs: vec![home.join(".claude"), PathBuf::from("/srv/claude")],
             codex_homes: vec![home.join(".codex")],
+            antigravity_homes: vec![home.join(".gemini/antigravity-acp")],
+            muse_homes: vec![home.join(".muse/share/muse")],
         };
         let config = Config::for_user(home, &homes);
         let names: Vec<_> = config.inputs.iter().map(|i| i.name.as_str()).collect();
-        assert_eq!(names, ["claude", "claude-2", "codex"]);
+        assert_eq!(
+            names,
+            ["claude", "claude-2", "codex", "antigravity", "muse"]
+        );
         assert_eq!(config.inputs[0].path, "~/.claude");
         assert_eq!(config.inputs[1].path, "/srv/claude");
         assert_eq!(config.source_homes(home).unwrap(), homes);

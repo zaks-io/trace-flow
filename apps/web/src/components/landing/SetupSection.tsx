@@ -60,8 +60,8 @@ export function SetupSection() {
               </ol>
               <div className="self-start rounded-xl border border-border bg-card/50 p-6">
                 <p className="text-sm leading-6 text-muted-foreground">
-                  Works with Claude Code and Codex CLI on macOS and Windows. Cursor capture is macOS
-                  only. Coding-agent analytics is in alpha.
+                  Works with Claude Code, Codex CLI, Antigravity, and Muse Code on macOS and
+                  Windows. Cursor capture is macOS only. Coding-agent analytics is in alpha.
                 </p>
                 <Link
                   href="/docs/collector"

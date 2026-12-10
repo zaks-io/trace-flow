@@ -22,11 +22,13 @@ select **Start syncing**.
 
 ## Supported sources
 
-| Source      | Store                                                         | Support                                        |
-| ----------- | ------------------------------------------------------------- | ---------------------------------------------- |
-| Claude Code | `~/.claude/projects`                                          | macOS and Windows desktop, macOS and Linux CLI |
-| Codex CLI   | `~/.codex/sessions`                                           | macOS and Windows desktop, macOS and Linux CLI |
-| Cursor      | macOS global `state.vscdb`, read in place without changing it | macOS                                          |
+| Source      | Store                                                            | Support                                        |
+| ----------- | ---------------------------------------------------------------- | ---------------------------------------------- |
+| Claude Code | `~/.claude/projects`                                             | macOS and Windows desktop, macOS and Linux CLI |
+| Codex CLI   | `~/.codex/sessions`                                              | macOS and Windows desktop, macOS and Linux CLI |
+| Antigravity | `~/.gemini/antigravity*/brain/.../logs/transcript.jsonl`         | macOS and Windows desktop, macOS and Linux CLI |
+| Muse Code   | `~/.muse/share/muse/sessions` and `~/.local/share/muse/sessions` | macOS and Windows desktop, macOS and Linux CLI |
+| Cursor      | macOS global `state.vscdb`, read in place without changing it    | macOS                                          |
 
 The collector parses transcripts locally and uploads redacted typed facts. The normal analytics path
 does not upload raw transcripts.
@@ -98,7 +100,7 @@ exists. Edit it to add homes or globs, then restart the service:
 ```toml
 [[inputs]]
 name = "agents-codex"         # shown in status and logs instead of the path
-source = "codex"              # claude or codex
+source = "codex"              # claude, codex, antigravity, or muse
 path = "/srv/agents/*/.codex" # globs are expanded again every cycle
 ```
 

@@ -357,6 +357,250 @@ describe('mergeSSEEvents', () => {
     });
   });
 
+  describe('OpenAI / Meta Responses API format', () => {
+    it('merges response.output_text.delta, tool calls, metadata, and usage', () => {
+      const events: ParsedSSEEvent[] = [
+        {
+          event: 'response.created',
+          data: JSON.stringify({
+            type: 'response.created',
+            response: {
+              id: 'resp_42',
+              object: 'response',
+              created_at: 1796860000,
+              model: 'muse-wonder-1.0',
+              status: 'in_progress',
+            },
+          }),
+        },
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 0,
+            delta: 'Checking ',
+          }),
+        },
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 0,
+            delta: 'weather.',
+          }),
+        },
+        {
+          event: 'response.output_item.added',
+          data: JSON.stringify({
+            type: 'response.output_item.added',
+            output_index: 1,
+            item: {
+              type: 'function_call',
+              call_id: 'call_wx',
+              name: 'get_weather',
+              arguments: '',
+            },
+          }),
+        },
+        {
+          event: 'response.function_call_arguments.delta',
+          data: JSON.stringify({
+            type: 'response.function_call_arguments.delta',
+            output_index: 1,
+            delta: '{"city":"SF"}',
+          }),
+        },
+        {
+          event: 'response.completed',
+          data: JSON.stringify({
+            type: 'response.completed',
+            response: {
+              id: 'resp_42',
+              status: 'completed',
+              usage: { input_tokens: 50, output_tokens: 12, total_tokens: 62 },
+            },
+          }),
+        },
+      ];
+
+      const result = mergeSSEEvents(events);
+      expect(result.id).toBe('resp_42');
+      expect(result.created).toBe(1796860000);
+      expect(result.model).toBe('muse-wonder-1.0');
+      expect(result.usage).toEqual({ input_tokens: 50, output_tokens: 12, total_tokens: 62 });
+      expect(result.choices).toHaveLength(2);
+      expect(result.choices[0]?.message.content).toBe('Checking weather.');
+      expect(result.choices[0]?.finish_reason).toBe('completed');
+      expect(result.choices[1]?.message.tool_calls).toEqual([
+        {
+          id: 'call_wx',
+          type: 'function',
+          function: { name: 'get_weather', arguments: '{"city":"SF"}' },
+        },
+      ]);
+      expect(result.choices[1]?.finish_reason).toBe('completed');
+    });
+
+    it('preserves output_index and content_index boundaries across multiple streamed messages', () => {
+      const events: ParsedSSEEvent[] = [
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 0,
+            content_index: 0,
+            delta: 'First',
+          }),
+        },
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 0,
+            content_index: 1,
+            delta: 'part two',
+          }),
+        },
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 1,
+            content_index: 0,
+            delta: 'Second',
+          }),
+        },
+        {
+          event: 'response.completed',
+          data: JSON.stringify({
+            type: 'response.completed',
+            response: { id: 'resp_multi', status: 'completed' },
+          }),
+        },
+      ];
+
+      const result = mergeSSEEvents(events);
+      expect(result.choices).toHaveLength(2);
+      expect(result.choices[0]?.message.content).toBe('First\npart two');
+      expect(result.choices[1]?.message.content).toBe('Second');
+    });
+
+    it('reconciles terminal-only content parts, function arguments, and refusal deltas', () => {
+      const mixedEvents: ParsedSSEEvent[] = [
+        {
+          event: 'response.output_text.delta',
+          data: JSON.stringify({
+            type: 'response.output_text.delta',
+            output_index: 0,
+            content_index: 0,
+            delta: 'Part one',
+          }),
+        },
+        {
+          event: 'response.output_item.added',
+          data: JSON.stringify({
+            type: 'response.output_item.added',
+            output_index: 1,
+            item: {
+              type: 'function_call',
+              call_id: 'call_late_args',
+              name: 'lookup',
+              arguments: '',
+            },
+          }),
+        },
+        {
+          event: 'response.completed',
+          data: JSON.stringify({
+            type: 'response.completed',
+            response: {
+              id: 'resp_reconcile',
+              status: 'completed',
+              output: [
+                {
+                  type: 'message',
+                  role: 'assistant',
+                  content: [
+                    { type: 'output_text', text: 'Part one' },
+                    { type: 'output_text', text: 'Part two from terminal' },
+                  ],
+                },
+                {
+                  type: 'function_call',
+                  call_id: 'call_late_args',
+                  name: 'lookup',
+                  arguments: '{"id":7}',
+                },
+              ],
+            },
+          }),
+        },
+      ];
+
+      const mixed = mergeSSEEvents(mixedEvents);
+      expect(mixed.choices).toHaveLength(2);
+      expect(mixed.choices[0]?.message.content).toBe('Part one\nPart two from terminal');
+      expect(mixed.choices[1]?.message.tool_calls?.[0]?.function.arguments).toBe('{"id":7}');
+
+      const refusalEvents: ParsedSSEEvent[] = [
+        {
+          event: 'response.refusal.delta',
+          data: JSON.stringify({
+            type: 'response.refusal.delta',
+            output_index: 0,
+            content_index: 0,
+            delta: 'Cannot comply ',
+          }),
+        },
+        {
+          event: 'response.refusal.delta',
+          data: JSON.stringify({
+            type: 'response.refusal.delta',
+            output_index: 0,
+            content_index: 0,
+            delta: 'with that request.',
+          }),
+        },
+        {
+          event: 'response.completed',
+          data: JSON.stringify({
+            type: 'response.completed',
+            response: { id: 'resp_refusal', status: 'completed' },
+          }),
+        },
+      ];
+      const refusal = mergeSSEEvents(refusalEvents);
+      expect(refusal.choices[0]?.message.content).toBe('Cannot comply with that request.');
+    });
+
+    it('backfills output from response.completed when deltas are absent', () => {
+      const events: ParsedSSEEvent[] = [
+        {
+          event: 'response.completed',
+          data: JSON.stringify({
+            type: 'response.completed',
+            response: {
+              id: 'resp_done_only',
+              model: 'muse-spark-1.3',
+              status: 'completed',
+              output: [
+                {
+                  type: 'message',
+                  role: 'assistant',
+                  content: [{ type: 'output_text', text: 'Final answer' }],
+                },
+              ],
+            },
+          }),
+        },
+      ];
+
+      const result = mergeSSEEvents(events);
+      expect(result.choices[0]?.message.content).toBe('Final answer');
+      expect(result.choices[0]?.finish_reason).toBe('completed');
+    });
+  });
+
   describe('edge cases', () => {
     it('should handle empty events array', () => {
       const result = mergeSSEEvents([]);

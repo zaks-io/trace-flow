@@ -139,7 +139,43 @@ export const DEFAULT_PRICING: DefaultPricing[] = [
   },
 
   // Google Gemini models
+  // Gemini 4.x
+  {
+    provider: 'google',
+    model: 'gemini-4-neon',
+    promptCostPerMillion: 3_000_000,
+    completionCostPerMillion: 15_000_000,
+    cacheReadCostPerMillion: 150_000,
+  },
+  {
+    provider: 'google',
+    model: 'gemini-4-argon',
+    promptCostPerMillion: 4_000_000,
+    completionCostPerMillion: 20_000_000,
+    cacheReadCostPerMillion: 200_000,
+  },
+  {
+    provider: 'google',
+    model: 'gemini-4-carbon',
+    promptCostPerMillion: 4_000_000,
+    completionCostPerMillion: 20_000_000,
+    cacheReadCostPerMillion: 200_000,
+  },
+  {
+    provider: 'google',
+    model: 'gemini-4-hydrogen',
+    promptCostPerMillion: 1_500_000,
+    completionCostPerMillion: 7_500_000,
+    cacheReadCostPerMillion: 75_000,
+  },
   // Gemini 3.x
+  {
+    provider: 'google',
+    model: 'gemini-3.8-flash',
+    promptCostPerMillion: 750_000,
+    completionCostPerMillion: 3_750_000,
+    cacheReadCostPerMillion: 75_000,
+  },
   {
     provider: 'google',
     model: 'gemini-3.1-pro-preview',
@@ -436,5 +472,42 @@ export const DEFAULT_PRICING: DefaultPricing[] = [
     model: 'gemma2-9b-it',
     promptCostPerMillion: 200_000,
     completionCostPerMillion: 200_000,
+  },
+
+  // Meta Muse models
+  {
+    provider: 'meta',
+    model: 'muse-wonder-1.0',
+    promptCostPerMillion: 4_000_000,
+    completionCostPerMillion: 20_000_000,
+    cacheReadCostPerMillion: 200_000,
+  },
+  {
+    provider: 'meta',
+    model: 'muse-spark-1.3',
+    promptCostPerMillion: 1_250_000,
+    completionCostPerMillion: 4_250_000,
+    cacheReadCostPerMillion: 150_000,
+  },
+  {
+    provider: 'meta',
+    model: 'muse-spark-1.3-contributor',
+    promptCostPerMillion: 100_000,
+    completionCostPerMillion: 200_000,
+    cacheReadCostPerMillion: 2_000,
+  },
+  {
+    provider: 'meta',
+    model: 'muse-ember-1.1',
+    promptCostPerMillion: 70_000,
+    completionCostPerMillion: 350_000,
+    cacheReadCostPerMillion: 2_000,
+  },
+  {
+    provider: 'meta',
+    model: 'muse-ember-1.0',
+    promptCostPerMillion: 100_000,
+    completionCostPerMillion: 500_000,
+    cacheReadCostPerMillion: 4_000,
   },
 ];

@@ -9,17 +9,28 @@ describe('account plan list prices', () => {
     ['claude_max_20x', 200],
     ['chatgpt_plus', 20],
     ['chatgpt_pro', 200],
-  ])('prices %s at $%i a month', (plan, monthlyUsd) => {
+    ['google_ai_pro', 19.99],
+    ['google_ai_ultra_5x', 99.99],
+    ['google_ai_ultra_20x', 199.99],
+    ['muse_everyday', 5],
+    ['muse_high', 15],
+    ['muse_power', 50],
+    ['muse_maximum', 200],
+  ])('prices %s at $%d a month', (plan, monthlyUsd) => {
     expect(planListPrice(plan)).toBe(monthlyUsd);
   });
 
-  it.each(['chatgpt_free', 'chatgpt_team', 'chatgpt_enterprise', 'unknown'])(
-    'leaves %s without a list price',
-    (plan) => {
-      expect(planListPrice(plan)).toBeNull();
-      expect(accountPlanPrice(plan)?.label).toBeTruthy();
-    },
-  );
+  it.each([
+    'chatgpt_free',
+    'chatgpt_team',
+    'chatgpt_enterprise',
+    'google_free',
+    'google_gemini_enterprise',
+    'unknown',
+  ])('leaves %s without a list price', (plan) => {
+    expect(planListPrice(plan)).toBeNull();
+    expect(accountPlanPrice(plan)?.label).toBeTruthy();
+  });
 
   it.each(['', 'claude_max', 'constructor', 'toString', '__proto__'])(
     'treats %j as an unrecognized plan',

@@ -26,6 +26,9 @@ use collector_contracts::envelope::AgentIngestFacts;
 use serde_json::Value;
 
 use crate::claude_records::drop_reappended_records;
+use crate::emit_antigravity::antigravity_message_facts;
+use crate::emit_antigravity_files::antigravity_file_facts;
+use crate::emit_antigravity_tools::antigravity_tool_facts;
 use crate::emit_claude::claude_message_facts;
 use crate::emit_claude_files::claude_file_facts;
 use crate::emit_claude_tools::claude_tool_facts;
@@ -36,7 +39,13 @@ use crate::emit_codex_tools::codex_tool_facts;
 use crate::emit_cursor::cursor_message_facts;
 use crate::emit_cursor_files::cursor_file_facts;
 use crate::emit_cursor_tools::cursor_tool_facts;
-use crate::emit_pr_links::{claude_pr_link_facts, codex_pr_link_facts, cursor_pr_link_facts};
+use crate::emit_muse::muse_message_facts;
+use crate::emit_muse_files::muse_file_facts;
+use crate::emit_muse_tools::muse_tool_facts;
+use crate::emit_pr_links::{
+    antigravity_pr_link_facts, claude_pr_link_facts, codex_pr_link_facts, cursor_pr_link_facts,
+    muse_pr_link_facts,
+};
 use crate::session_context::SessionContext;
 
 /// Run every emitter for `source` over one session's `records` and collect the typed
@@ -71,6 +80,20 @@ pub fn session_facts(
             // Cursor capability snapshots (cursorRules/mcpDescriptors) are deferred enrichment.
             capability_snapshots: Vec::new(),
             pull_request_links: cursor_pr_link_facts(records, ctx),
+        },
+        AgentSource::Antigravity => AgentIngestFacts {
+            messages: antigravity_message_facts(records, ctx),
+            tool_events: antigravity_tool_facts(records, ctx),
+            file_events: antigravity_file_facts(records, ctx),
+            capability_snapshots: Vec::new(),
+            pull_request_links: antigravity_pr_link_facts(records, ctx),
+        },
+        AgentSource::Muse => AgentIngestFacts {
+            messages: muse_message_facts(records, ctx),
+            tool_events: muse_tool_facts(records, ctx),
+            file_events: muse_file_facts(records, ctx),
+            capability_snapshots: Vec::new(),
+            pull_request_links: muse_pr_link_facts(records, ctx),
         },
     }
 }
@@ -265,5 +288,127 @@ mod tests {
         assert!(!facts.tool_events.is_empty());
         assert!(!facts.file_events.is_empty());
         assert!(!facts.pull_request_links.is_empty());
+    }
+
+    #[test]
+    fn antigravity_fans_out_to_messages_tools_files_and_pr_links() {
+        let records = json!([
+            {
+                "type": "USER_INPUT",
+                "step_index": 0,
+                "created_at": "2026-12-10T01:00:00.000Z",
+                "content": "ship fix"
+            },
+            {
+                "type": "PLANNER_RESPONSE",
+                "step_index": 1,
+                "created_at": "2026-12-10T01:00:02.000Z",
+                "model": "gemini-4-neon-xhigh",
+                "input_tokens": 500,
+                "cache_read_tokens": 4000,
+                "output_tokens": 300,
+                "content": "opened https://github.com/acme/trace-flow/pull/99",
+                "tool_calls": [
+                    { "name": "edit_file", "args": { "Path": "\"/work/trace-flow/src/lib.rs\"" } }
+                ]
+            },
+            {
+                "type": "GENERIC",
+                "step_index": 2,
+                "status": "DONE",
+                "content": "Created At: 2026-12-10T01:00:02.000Z\nCompleted At: 2026-12-10T01:00:03.000Z\n"
+            }
+        ])
+        .as_array()
+        .unwrap()
+        .clone();
+
+        let c = ctx();
+        let facts = session_facts(AgentSource::Antigravity, &records, &c);
+        assert_eq!(facts.messages, antigravity_message_facts(&records, &c));
+        assert_eq!(facts.tool_events, antigravity_tool_facts(&records, &c));
+        assert_eq!(facts.file_events, antigravity_file_facts(&records, &c));
+        assert_eq!(
+            facts.pull_request_links,
+            antigravity_pr_link_facts(&records, &c)
+        );
+        assert!(facts.capability_snapshots.is_empty());
+        assert_eq!(facts.messages.len(), 2);
+        assert_eq!(facts.tool_events.len(), 1);
+        assert_eq!(facts.file_events.len(), 1);
+        assert_eq!(facts.pull_request_links.len(), 1);
+    }
+
+    #[test]
+    fn muse_fans_out_to_messages_tools_files_and_pr_links() {
+        let records = json!([
+            {
+                "schema_version": 1,
+                "seq": 1,
+                "recorded_at": 1_796_863_843_358_805i64,
+                "payload_type": "runtime.session.metadata",
+                "payload": {
+                    "record": {
+                        "workspace_root": "/work/trace-flow",
+                        "provider_id": "meta",
+                        "model_id": "muse-wonder-full-1.0"
+                    }
+                }
+            },
+            {
+                "seq": 2,
+                "recorded_at": 1_796_863_844_000_000i64,
+                "payload_type": "runtime.user_intent.accepted",
+                "payload": { "intent_id": "intent-1", "text": "fix it" }
+            },
+            {
+                "seq": 3,
+                "recorded_at": 1_796_863_845_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_completed",
+                        "call_id": "call-1",
+                        "tool_name": "edit_file",
+                        "args": { "file_path": "/work/trace-flow/src/lib.rs" },
+                        "status": "completed",
+                        "output": "https://github.com/acme/trace-flow/pull/100"
+                    }
+                }
+            },
+            {
+                "seq": 4,
+                "recorded_at": 1_796_863_846_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "model_completed",
+                        "usage": {
+                            "input_tokens": 3000,
+                            "cached_tokens": 2000,
+                            "output_tokens": 400,
+                            "reasoning_tokens": 100
+                        }
+                    }
+                }
+            }
+        ])
+        .as_array()
+        .unwrap()
+        .clone();
+
+        let c = ctx();
+        let facts = session_facts(AgentSource::Muse, &records, &c);
+        assert_eq!(facts.messages, muse_message_facts(&records, &c));
+        assert_eq!(facts.tool_events, muse_tool_facts(&records, &c));
+        assert_eq!(facts.file_events, muse_file_facts(&records, &c));
+        assert_eq!(facts.pull_request_links, muse_pr_link_facts(&records, &c));
+        assert!(facts.capability_snapshots.is_empty());
+        assert_eq!(facts.messages.len(), 2);
+        assert_eq!(facts.tool_events.len(), 1);
+        assert_eq!(facts.file_events.len(), 1);
+        assert_eq!(facts.pull_request_links.len(), 1);
     }
 }

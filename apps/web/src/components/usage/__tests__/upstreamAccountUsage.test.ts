@@ -99,6 +99,9 @@ describe('upstream account usage display', () => {
   it('labels a reported plan by product name and hides unknown or unrecognized plans', () => {
     expect(planLabel({ plan: 'claude_max_20x' })).toBe('Claude Max 20x');
     expect(planLabel({ plan: 'chatgpt_team' })).toBe('ChatGPT Business');
+    expect(planLabel({ plan: 'google_ai_pro' })).toBe('Google AI Pro');
+    expect(planLabel({ plan: 'google_ai_ultra_20x' })).toBe('Google AI Ultra 20x');
+    expect(planLabel({ plan: 'muse_maximum' })).toBe('Muse Code Maximum');
     expect(planLabel(row)).toBeNull();
     expect(planLabel({ plan: 'unknown' })).toBeNull();
     expect(planLabel({ plan: 'claude_max_40x' })).toBeNull();

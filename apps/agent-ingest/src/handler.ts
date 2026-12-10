@@ -474,11 +474,33 @@ function isEmpty(facts: AgentIngestQueueFacts | AgentIngestEnvelope['facts']): b
   );
 }
 
-/** Re-runs the redaction backstop over the only free-text fields, capping excerpts to their column. */
+/** Re-runs the redaction backstop over free-text and command-classification fields, capping excerpts. */
 function reRedact(facts: AgentIngestEnvelope['facts']): void {
   for (const t of facts.tool_events) {
     const cmd = redactField(t.command_excerpt);
     t.command_excerpt = capExcerpt(cmd.value, MAX_COMMAND_EXCERPT);
+
+    // Structural command columns are derived from shell input. Always re-redact them to count
+    // direct secret hits, and clear all three whenever `command_excerpt` is empty (whether the
+    // collector already dropped a credential-bearing command or ingest just dropped it) so no
+    // split password fragment (e.g. `PGPASSWORD="fixture` / `phrase"`) can survive.
+    const sameFamilyAndProgram = t.command_family === t.command_program;
+    const cmdProgram = redactField(t.command_program);
+    const cmdFamily = sameFamilyAndProgram ? cmdProgram : redactField(t.command_family);
+    const cmdSubcommand = redactField(t.command_subcommand);
+    const structuralDropped =
+      cmdProgram.dropped + (sameFamilyAndProgram ? 0 : cmdFamily.dropped) + cmdSubcommand.dropped;
+
+    if (t.command_excerpt === '') {
+      t.command_program = '';
+      t.command_family = '';
+      t.command_subcommand = '';
+    } else {
+      t.command_program = cmdProgram.dropped > 0 ? '' : cmdProgram.value;
+      t.command_family = cmdFamily.dropped > 0 ? '' : cmdFamily.value;
+      t.command_subcommand = cmdSubcommand.dropped > 0 ? '' : cmdSubcommand.value;
+    }
+
     const errExcerpt = redactField(t.error_excerpt);
     t.error_excerpt = capExcerpt(errExcerpt.value, MAX_ERROR_EXCERPT);
     let remaining = Math.max(
@@ -498,6 +520,7 @@ function reRedact(facts: AgentIngestEnvelope['facts']): void {
     );
     t.dropped_sensitive =
       (t.dropped_sensitive ?? 0) +
+      structuralDropped +
       cmd.dropped +
       errExcerpt.dropped +
       navigationPath.dropped +
