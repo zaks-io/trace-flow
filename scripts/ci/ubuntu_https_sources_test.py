@@ -116,6 +116,99 @@ class UbuntuHttpsSourcesTest(unittest.TestCase):
                 discover_source_files(apt_root)
             self.assertEqual(source.read_text(encoding="utf-8"), original)
 
+    def test_upgrades_github_hosted_apt_mirrors_and_validates_mirror_paths(self) -> None:
+        with TemporaryDirectory() as directory:
+            apt_root = Path(directory)
+            source_directory = apt_root / "sources.list.d"
+            source_directory.mkdir()
+            deb822 = source_directory / "ubuntu.sources"
+            apt_mirrors = apt_root / "apt-mirrors.txt"
+            deb822.write_text(
+                "Types: deb\n"
+                "URIs: mirror+file:/etc/apt/apt-mirrors.txt\n"
+                "Suites: resolute resolute-updates resolute-backports\n"
+                "Components: main universe restricted multiverse\n\n"
+                "Types: deb\n"
+                "URIs: mirror+file:/etc/apt/apt-mirrors.txt\n"
+                "Suites: resolute-security\n"
+                "Components: main universe restricted multiverse\n",
+                encoding="utf-8",
+            )
+            apt_mirrors.write_text(
+                "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+                "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+                "https://security.ubuntu.com/ubuntu/\tpriority:3\n",
+                encoding="utf-8",
+            )
+
+            result = upgrade_source_files(discover_source_files(apt_root))
+
+            self.assertEqual(result.files_changed, 1)
+            self.assertEqual(result.replacements, 1)
+            self.assertEqual(result.official_uris, 3)
+            self.assertEqual(
+                apt_mirrors.read_text(encoding="utf-8"),
+                "https://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+                "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+                "https://security.ubuntu.com/ubuntu/\tpriority:3\n",
+            )
+
+            apt_mirrors.unlink()
+            with self.assertRaisesRegex(RuntimeError, "apt-mirrors.txt"):
+                discover_source_files(apt_root)
+
+        with TemporaryDirectory() as directory:
+            apt_root = Path(directory)
+            traditional = apt_root / "sources.list"
+            traditional.write_text(
+                "deb mirror+file:///etc/apt/apt-mirrors.txt jammy main\n",
+                encoding="utf-8",
+            )
+            apt_mirrors = apt_root / "apt-mirrors.txt"
+            apt_mirrors.write_text(
+                "http://us-east-2.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\n",
+                encoding="utf-8",
+            )
+
+            result = upgrade_source_files(discover_source_files(apt_root))
+            self.assertEqual(result.files_changed, 1)
+            self.assertEqual(result.replacements, 1)
+            self.assertEqual(result.official_uris, 1)
+            self.assertEqual(
+                apt_mirrors.read_text(encoding="utf-8"),
+                "https://us-east-2.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\n",
+            )
+
+        with TemporaryDirectory() as directory:
+            apt_root = Path(directory)
+            source_directory = apt_root / "sources.list.d"
+            source_directory.mkdir()
+            (source_directory / "ubuntu.sources").write_text(
+                "Types: deb\n"
+                "URIs: mirror+file:/etc/apt/../passwd\n"
+                "Suites: noble\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "unsupported Ubuntu mirror path"):
+                discover_source_files(apt_root)
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            apt_root = root / "apt"
+            source_directory = apt_root / "sources.list.d"
+            source_directory.mkdir(parents=True)
+            outside = root / "outside-mirrors.txt"
+            outside.write_text("http://archive.ubuntu.com/ubuntu/\n", encoding="utf-8")
+            (apt_root / "apt-mirrors.txt").symlink_to(outside)
+            (source_directory / "ubuntu.sources").write_text(
+                "Types: deb\n"
+                "URIs: mirror+file:/etc/apt/apt-mirrors.txt\n"
+                "Suites: noble\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "unsupported Ubuntu mirror path"):
+                discover_source_files(apt_root)
+
     def test_workflows_upgrade_sources_before_installing_packages(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
         upgrade = 'sudo "$(command -v python3)" scripts/ci/ubuntu_https_sources.py'

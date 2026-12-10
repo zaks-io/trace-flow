@@ -774,8 +774,8 @@ describe('affected package CI', () => {
   });
 
   test('runner placement, Rust cache v2.9.3, and Rust/Desktop triggers avoid CI waste', () => {
-    // Only Affected Package Checks uses Blacksmith (ARM4); all other jobs run free on GitHub.
-    expect(ci.jobs.affected['runs-on']).toBe('blacksmith-4vcpu-ubuntu-2404-arm');
+    // Only Affected Package Checks uses Blacksmith (x64 4vCPU); all other jobs run free on GitHub.
+    expect(ci.jobs.affected['runs-on']).toBe('blacksmith-4vcpu-ubuntu-2404');
     expect(ci.jobs).not.toHaveProperty('desktop-build');
     expect(ci.jobs.status.needs).not.toContain('desktop-build');
 
@@ -822,14 +822,21 @@ describe('affected package CI', () => {
     for (const ignored of ['package.json', 'bun.lock', 'turbo.json', '.github/workflows/ci.yml']) {
       expect(matchesFilter(ciFilters, 'rust', ignored)).toBe(false);
     }
+    const deployRustFilters = YAML.parse(
+      deploy.jobs.ci.steps.find((step) => step.id === 'filter').with.filters,
+    );
     for (const included of [
       'Cargo.toml',
       'Cargo.lock',
       'apps/cli/src/main.rs',
       'apps/desktop/src-tauri/src/lib.rs',
+      'fixtures/agent-envelope.sample.json',
+      'fixtures/agent-fact-identity-vectors.json',
+      'fixtures/redaction-canary.json',
       'packages/collector-sync/src/lib.rs',
     ]) {
       expect(matchesFilter(ciFilters, 'rust', included)).toBe(true);
+      expect(matchesFilter(deployRustFilters, 'rust', included)).toBe(true);
     }
 
     const releasePaths = desktopRelease.on.push.paths;

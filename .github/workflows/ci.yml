@@ -67,7 +67,9 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'dist-workspace.toml'
+              - 'fixtures/agent-envelope.sample.json'
               - 'fixtures/agent-fact-identity-vectors.json'
+              - 'fixtures/redaction-canary.json'
               - 'packages/collector-*/**'
               - 'apps/cli/**'
               - 'apps/desktop/**'
@@ -123,7 +125,7 @@ jobs:
 
   affected:
     name: Affected Package Checks
-    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     needs: [changes]
     permissions:
       contents: read
