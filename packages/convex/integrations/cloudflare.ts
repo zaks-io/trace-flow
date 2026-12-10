@@ -15,6 +15,7 @@ import type { Doc, Id } from '../_generated/dataModel';
 import {
   CloudflareKvClient,
   KV_BATCH_SIZE,
+  reconcileKvWrite,
   runCloudflareKvSync,
   type KvConfig,
   type KvEntry,
@@ -175,11 +176,9 @@ export const syncCollectorCredToKV = internalAction({
           await kv.value(config, key, 'DELETE');
           return;
         }
-        try {
-          await kv.value(config, key, 'PUT', collectorValue(current));
-        } finally {
-          await scheduleCollectorCleanup(ctx, [args.hashedSecret]);
-        }
+        await reconcileKvWrite(kv.value(config, key, 'PUT', collectorValue(current)), () =>
+          scheduleCollectorCleanup(ctx, [args.hashedSecret]),
+        );
       },
     );
     return null;
@@ -240,6 +239,7 @@ export const syncSubscriptionToKV = internalAction({
     await runCloudflareKvSync(
       {
         functionName: 'cloudflare.syncSubscriptionToKV',
+        orgId,
         keyKind: 'subscription',
         operation: current ? 'write' : 'delete',
         retryCount: args.retryCount,
@@ -251,14 +251,13 @@ export const syncSubscriptionToKV = internalAction({
       },
       async (kv) => {
         const config = getCloudflareConfig();
-        try {
-          if (value === null) await kv.value(config, key, 'DELETE');
-          else await kv.value(config, key, 'PUT', value);
-        } finally {
-          await ctx.runMutation(internal.integrations.cloudflare.repairSubscriptionSync, {
+        const write =
+          value === null ? kv.value(config, key, 'DELETE') : kv.value(config, key, 'PUT', value);
+        await reconcileKvWrite(write, () =>
+          ctx.runMutation(internal.integrations.cloudflare.repairSubscriptionSync, {
             records: [{ orgId, value }],
-          });
-        }
+          }),
+        );
       },
     );
     return null;
@@ -357,6 +356,7 @@ export const deleteCollectorBatchFromKV = internalAction({
 });
 
 async function scheduleCollectorCleanup(ctx: ActionCtx, hashes: string[]) {
+  if (!hashes.length) return;
   const inactive = await ctx.runQuery(internal.integrations.cloudflare.getInactiveCollectorHashes, {
     hashes,
   });
@@ -367,30 +367,16 @@ async function scheduleCollectorCleanup(ctx: ActionCtx, hashes: string[]) {
   }
 }
 
-async function writeCollectorPage(
-  ctx: ActionCtx,
-  kv: CloudflareKvClient,
-  config: KvConfig,
-  entries: KvEntry[],
-) {
-  if (!entries.length) return;
-  try {
-    await kv.bulkWrite(config, entries);
-  } finally {
-    // A revocation can complete while a bulk write is in flight. Check even after a partial failure.
-    await scheduleCollectorCleanup(
-      ctx,
-      entries.map(({ key }) => key.slice('collector:'.length)),
-    );
-  }
-}
-
 const syncPageArgs = {
   keyKind: v.union(v.literal('subscription'), v.literal('collector_credential')),
   cursor: v.union(v.string(), v.null()),
   retryCount: v.optional(v.number()),
 };
-const syncCounts = v.object({ subSynced: v.number(), collectorCredSynced: v.number() });
+const syncCounts = v.object({
+  subSynced: v.number(),
+  collectorCredSynced: v.number(),
+  retryScheduled: v.boolean(),
+});
 
 export const getSyncPage = internalQuery({
   args: { keyKind: syncPageArgs.keyKind, cursor: syncPageArgs.cursor },
@@ -418,12 +404,10 @@ export const getSyncPage = internalQuery({
       .query('collectorCredentials')
       .paginate(pagination);
     const records = await Promise.all(
-      page
-        .filter((cred) => cred.status === 'active')
-        .map(async (cred) => ({
-          key: collectorKvKey(cred.hashedSecret),
-          value: (await activeCollectorCredential(ctx, cred)) ? collectorValue(cred) : null,
-        })),
+      page.map(async (cred) => ({
+        key: collectorKvKey(cred.hashedSecret),
+        value: (await activeCollectorCredential(ctx, cred)) ? collectorValue(cred) : null,
+      })),
     );
     return { records, continueCursor, isDone };
   },
@@ -471,34 +455,32 @@ async function syncRemaining(ctx: ActionCtx, start: SyncPage): Promise<SyncCount
       async (kv) => {
         if (page.records.length) {
           const config = collector ? getCollectorCredsConfig() : getCloudflareConfig();
-          if (collector) {
-            await writeCollectorPage(ctx, kv, config, writes);
-            await kv.bulkDelete(config, deletes);
-          } else {
-            try {
-              await kv.bulkWrite(config, writes);
-              await kv.bulkDelete(config, deletes);
-            } finally {
-              await ctx.runMutation(internal.integrations.cloudflare.repairSubscriptionSync, {
-                records: page.records.map(({ key, value }) => ({
-                  orgId: key.slice('sub:'.length) as Id<'organizations'>,
-                  value,
-                })),
-              });
-            }
-          }
+          const write = kv.bulkWrite(config, writes).then(() => kv.bulkDelete(config, deletes));
+          await reconcileKvWrite(write, () =>
+            collector
+              ? scheduleCollectorCleanup(
+                  ctx,
+                  writes.map(({ key }) => key.slice('collector:'.length)),
+                )
+              : ctx.runMutation(internal.integrations.cloudflare.repairSubscriptionSync, {
+                  records: page.records.map(({ key, value }) => ({
+                    orgId: key.slice('sub:'.length) as Id<'organizations'>,
+                    value,
+                  })),
+                }),
+          );
         }
         return page.records.length;
       },
     );
-    if (synced === undefined) return counts;
+    if (synced === undefined) return { ...counts, retryScheduled: true };
     if (collector) counts.collectorCredSynced += synced;
     else counts.subSynced += synced;
 
     retryCount = undefined;
     cursor = page.continueCursor;
     if (!page.isDone) continue;
-    if (collector) return counts;
+    if (collector) return { ...counts, retryScheduled: false };
     keyKind = 'collector_credential';
     cursor = null;
   }

@@ -80,10 +80,14 @@ describe('Cloudflare live KV sync', () => {
 
     await expect(
       t.withIdentity({ tokenIdentifier }).action(api.integrations.cloudflare.syncAll, {}),
-    ).resolves.toEqual({ subSynced: 1, collectorCredSynced: KV_BATCH_SIZE + 1 });
+    ).resolves.toEqual({
+      subSynced: 1,
+      collectorCredSynced: KV_BATCH_SIZE + 2,
+      retryScheduled: false,
+    });
 
     const calls = vi.mocked(fetch).mock.calls;
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
     const subscription = calls.find(([url]) => String(url).includes('subscription-namespace'))!;
     expect(String(subscription[0])).toMatch(/\/bulk$/);
     expect(subscription[1]?.method).toBe('PUT');
@@ -101,7 +105,9 @@ describe('Cloudflare live KV sync', () => {
       cancelAtPeriodEnd: true,
     });
     const collectorBatches = calls
-      .filter(([url]) => String(url).includes('collector-namespace'))
+      .filter(
+        ([url, init]) => String(url).includes('collector-namespace') && init?.method === 'PUT',
+      )
       .map(([url, init]) => {
         expect(String(url)).toMatch(/\/bulk$/);
         expect(init?.method).toBe('PUT');
@@ -109,6 +115,9 @@ describe('Cloudflare live KV sync', () => {
       });
     expect(collectorBatches.map((batch) => batch.length)).toEqual([KV_BATCH_SIZE, 1]);
     const collectors = collectorBatches.flat();
+    const removal = calls.find(([url]) => String(url).includes('collector-namespace/bulk/delete'));
+    expect(removal?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(removal?.[1]?.body))).toEqual(['collector:revoked-hash']);
     expect(new Set(collectors.map(({ key }) => key))).toEqual(
       new Set(Array.from({ length: KV_BATCH_SIZE + 1 }, (_, i) => `collector:active-hash-${i}`)),
     );
@@ -119,6 +128,39 @@ describe('Cloudflare live KV sync', () => {
       createdAt: expect.any(Number),
       userId: expect.any(String),
     });
+  });
+
+  it('reports a pending full sync and reconciles revoked credentials on the scheduled retry', async () => {
+    vi.useFakeTimers();
+    const t = initConvexTest();
+    const tokenIdentifier = 'retry-admin';
+    await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', {
+        tokenIdentifier,
+        email: 'retry@example.test',
+        enabled: true,
+        isAdmin: true,
+      });
+      const orgId = await ctx.db.insert('organizations', { name: 'Org', ownerId: userId });
+      await ctx.db.insert('collectorCredentials', {
+        orgId,
+        userId,
+        hashedSecret: 'stale',
+        collectorId: 'collector',
+        status: 'revoked',
+      });
+    });
+    const mock = vi.mocked(fetch);
+    mock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+    const admin = t.withIdentity({ tokenIdentifier });
+    await expect(admin.action(api.integrations.cloudflare.syncAll, {})).resolves.toEqual({
+      subSynced: 0,
+      collectorCredSynced: 0,
+      retryScheduled: true,
+    });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(mock.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', body: '["collector:stale"]' });
   });
 
   it('clears a Collector Credential revoked while a bulk write is in flight', async () => {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CloudflareKvClient,
   cloudflareKvValuesUrl,
+  reconcileKvWrite,
   runCloudflareKvSync,
 } from '../integrations/cloudflareApi';
 
@@ -23,6 +24,43 @@ describe('cloudflareKvValuesUrl', () => {
       'http://host.docker.internal:8791/accounts/local/storage/kv/namespaces/ns_456/values',
     );
   });
+});
+
+it.each([200, 429])('retries a failed repair after an HTTP %i write', async (status) => {
+  const scheduleRetry = vi.fn().mockResolvedValue(undefined);
+  const repair = vi.fn().mockRejectedValue(new Error('transaction failed'));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(null, { status, headers: { 'Retry-After': '180' } })),
+  );
+  try {
+    await runCloudflareKvSync(
+      {
+        functionName: 'cloudflare.syncSubscriptionToKV',
+        keyKind: 'subscription',
+        operation: 'write',
+        scheduleRetry,
+      },
+      (kv) =>
+        reconcileKvWrite(
+          kv.value(
+            { accountId: 'account', apiToken: 'test', namespaceId: 'ns' },
+            'sub:test',
+            'PUT',
+            '{}',
+          ),
+          repair,
+        ),
+    );
+    expect(repair).toHaveBeenCalledOnce();
+    expect(scheduleRetry).toHaveBeenCalledOnce();
+    expect(scheduleRetry.mock.calls[0]![0]).toBeGreaterThanOrEqual(
+      status === 429 ? 180_000 : 30_000,
+    );
+    expect(scheduleRetry.mock.calls[0]![1]).toBe(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('splits serialized bulk payloads by UTF-8 bytes', async () => {

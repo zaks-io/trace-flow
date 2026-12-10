@@ -523,7 +523,10 @@ export default function AdminPage() {
             description="Push all subscriptions and collector credentials to Cloudflare KV"
             onRun={async () => {
               const r = await syncAll();
-              return `Synced ${r.subSynced} subscriptions, ${r.collectorCredSynced} collector credentials`;
+              const completed = `Synced ${r.subSynced} subscriptions, ${r.collectorCredSynced} collector credentials`;
+              return r.retryScheduled
+                ? `${completed}. Remaining work queued for retry.`
+                : completed;
             }}
           />
         </div>

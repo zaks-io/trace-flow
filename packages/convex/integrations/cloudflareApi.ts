@@ -39,6 +39,25 @@ class KvError extends Error {
   }
 }
 
+// A partially applied write still needs a race check. If both operations fail, preserve
+// Cloudflare's retry delay; a failed race check alone also requires a fresh reconciliation.
+export async function reconcileKvWrite(write: Promise<unknown>, repair: () => Promise<unknown>) {
+  const [result] = await Promise.allSettled([write]);
+  try {
+    await repair();
+  } catch {
+    if (
+      result.status === 'rejected' &&
+      result.reason instanceof KvError &&
+      result.reason.retryable
+    ) {
+      throw result.reason;
+    }
+    throw new KvError(null, true, 0, 'Cloudflare KV reconciliation check failed');
+  }
+  if (result.status === 'rejected') throw result.reason;
+}
+
 function retryAfterMs(response: Response): number {
   const header = response.headers.get('Retry-After')?.trim();
   if (!header || !/^\d+$/.test(header)) return 0;
@@ -191,6 +210,7 @@ export class CloudflareKvClient {
 
 interface KvSyncRun {
   functionName: string;
+  orgId?: string;
   keyKind: 'collector_credential' | 'subscription' | 'pricing' | 'openrouter_catalog';
   operation: 'write' | 'delete' | 'reconcile';
   includesRevocation?: boolean;
@@ -216,6 +236,7 @@ export async function runCloudflareKvSync<T>(
   });
   const retries = run.retryCount ?? 0;
   const fields = () => ({
+    ...(run.orgId ? { orgId: run.orgId } : {}),
     keyKind: run.keyKind,
     operation: run.operation,
     attempt: retries + 1,
