@@ -6,6 +6,7 @@ import {
   MAX_AGENT_SNAPSHOT_LEASE_MS,
   type ReserveAgentDeliveryInput,
 } from '../agent-delivery-coordinator-contract';
+import { AgentDeliveryCoordinator } from '../agent-delivery-coordinator';
 import type { AgentConsumerEnv } from '../context';
 import { captureAxiomRecords, enableAxiom } from './axiom-telemetry-fixture';
 import { finishSnapshotCopies } from './snapshot-coordinator-helpers';
@@ -28,6 +29,26 @@ function reservation(deliveryId = crypto.randomUUID()): ReserveAgentDeliveryInpu
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('starts a new dirty period after loading a clean coordinator left by an older release', async () => {
+  const orgId = crypto.randomUUID();
+  await runInDurableObject(coordinatorFor(orgId), async (_instance, state) => {
+    const oldTime = Date.now() - 3_600_000;
+    state.storage.kv.put('snapshot_dirty_since_ms', oldTime);
+    await state.storage.setAlarm(Date.now() + 10_000);
+    const upgraded = new AgentDeliveryCoordinator(state, env);
+    const delivery = reservation();
+    upgraded.reserve(delivery);
+    await upgraded.finishDelivery({
+      deliveryId: delivery.deliveryId,
+      payloadSha256: delivery.payloadSha256,
+      orgId,
+      hasReservation: true,
+      plannedDirtyDays: delivery.dirtyDays,
+    });
+    expect((await upgraded.getSnapshotSchedule({})).dirtySinceMs).toBeGreaterThan(oldTime);
+  });
 });
 
 it('records the active-delivery threshold and retained incomplete days after committing', async () => {

@@ -254,6 +254,28 @@ describe('durable snapshot runner', () => {
     expect(firstCopyChecks.some(({ data }) => data?.status === 'error')).toBe(false);
   });
 
+  it('logs a recovered Copy failure even when attaching its receipt fails', async () => {
+    const records = captureAxiomRecords();
+    const f = await makeSnapshotRunner(undefined, axiomBindings);
+    vi.mocked(startSnapshotCopy).mockRejectedValueOnce(new Error('response lost'));
+    await f.wake();
+    vi.mocked(discoverSnapshotCopy).mockResolvedValueOnce({ id: 'recovered-job', status: 'error' });
+    const attach = vi.fn().mockRejectedValue(new Error('claim expired'));
+    const coordinator = new Proxy(f.coordinator, {
+      get(target, name) {
+        return name === 'attachSnapshotCopyJob' ? attach : Reflect.get(target, name);
+      },
+    });
+    vi.spyOn(f.env.AGENT_DELIVERY_COORDINATOR, 'getByName').mockReturnValue(coordinator);
+
+    await f.wake();
+
+    expect(attach).toHaveBeenCalledOnce();
+    const checks = records.filter(({ event }) => event === 'agent_snapshot.check');
+    expect(checks).toHaveLength(1);
+    expect(checks[0]?.data).toMatchObject({ status: 'error', recovery: true, recoveryChecks: 1 });
+  });
+
   it('resets dirtyAgeMs for a new delivery arriving after publication clears all dirty days', async () => {
     const records = captureAxiomRecords();
     const f = await makeSnapshotRunner(undefined, axiomBindings);

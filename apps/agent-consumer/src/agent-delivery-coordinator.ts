@@ -125,6 +125,13 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     initializeAgentSnapshotProgress(this.ctx.storage);
     initializeSnapshotChecks(this.ctx.storage);
     initializeSnapshotFailure(this.ctx.storage);
+    // Older versions could reopen a clean gate before the alarm cleared its dirty timestamp.
+    if (
+      this.ctx.storage.kv.get('snapshot_dirty_since_ms') !== undefined &&
+      countRows(this.ctx.storage, 'dirty_days') === 0
+    ) {
+      this.ctx.storage.kv.delete('snapshot_dirty_since_ms');
+    }
   }
 
   reserve(input: ReserveAgentDeliveryInput): {
@@ -228,6 +235,11 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     deliverySequence: number;
     dirtyDays: string[];
   } {
+    const { deliverySequence, dirtyDays } = this.completeReservation(input);
+    return { deliverySequence, dirtyDays };
+  }
+
+  private completeReservation(input: { deliveryId: string; payloadSha256: string }) {
     assertExactKeys(input, ['deliveryId', 'payloadSha256'], 'complete delivery');
     const deliveryId = validateDeliveryId(input.deliveryId);
     const payloadSha256 = validatePayloadSha256(input.payloadSha256);
@@ -237,8 +249,8 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
       markDirtyDays(this.ctx.storage, dirtyDays, false);
       recordSnapshotProducer(this.ctx.storage, dirtyDays);
       deleteReservation(this.ctx.storage, deliveryId);
-      pruneRetainedDayMetadata(this.ctx.storage, Date.now());
-      return { deliverySequence: reservation.delivery_sequence, dirtyDays };
+      const clearedAll = pruneRetainedDayMetadata(this.ctx.storage, Date.now());
+      return { deliverySequence: reservation.delivery_sequence, dirtyDays, clearedAll };
     });
   }
 
@@ -286,13 +298,18 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     );
     const { deliveryId, payloadSha256, orgId, hasReservation } = input;
     const plannedDirtyDays = validateDeliveryPlanDays(input.plannedDirtyDays);
+    let dirtyWorkRemains: boolean;
     if (hasReservation) {
-      const completed = this.complete({ deliveryId, payloadSha256 });
+      const completed = this.completeReservation({ deliveryId, payloadSha256 });
+      dirtyWorkRemains = !completed.clearedAll;
       if (!sameStrings(completed.dirtyDays, plannedDirtyDays)) {
         throw new Error('Completed delivery dirty days do not match its persisted plan');
       }
+    } else {
+      dirtyWorkRemains =
+        plannedDirtyDays.length > 0 && countRows(this.ctx.storage, 'dirty_days') > 0;
     }
-    if (plannedDirtyDays.length > 0 && countRows(this.ctx.storage, 'dirty_days') > 0) {
+    if (plannedDirtyDays.length > 0 && dirtyWorkRemains) {
       await this.scheduleSnapshot({ orgId });
     }
     return { next: this.getNextDelivery() };

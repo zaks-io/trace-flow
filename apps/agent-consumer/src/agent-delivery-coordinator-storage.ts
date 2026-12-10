@@ -152,8 +152,7 @@ export function deleteReservation(storage: DurableObjectStorage, deliveryId: str
   storage.sql.exec('DELETE FROM active_deliveries WHERE delivery_id = ?', deliveryId);
 }
 
-export function pruneRetainedDayMetadata(storage: DurableObjectStorage, now: number): void {
-  const hadDirtyDays = countRows(storage, 'dirty_days') > 0;
+export function pruneRetainedDayMetadata(storage: DurableObjectStorage, now: number): boolean {
   const { oldestDirtyDay, todayDirtyDay } = retainedDayBounds(now);
   storage.sql.exec(
     'DELETE FROM snapshot_producer_traces WHERE dirty_day < ? OR dirty_day > ?',
@@ -169,17 +168,19 @@ export function pruneRetainedDayMetadata(storage: DurableObjectStorage, now: num
     todayDirtyDay,
   );
   for (const table of ['incomplete_days', 'dirty_days'] as const) {
-    storage.sql.exec(
+    const deleted = storage.sql.exec(
       `DELETE FROM ${table}
        WHERE (dirty_day < ? OR dirty_day > ?)
          AND dirty_day NOT IN (SELECT dirty_day FROM snapshot_days)`,
       oldestDirtyDay,
       todayDirtyDay,
     );
+    if (table === 'dirty_days' && deleted.rowsWritten > 0 && countRows(storage, table) === 0) {
+      storage.kv.delete('snapshot_dirty_since_ms');
+      return true;
+    }
   }
-  if (hadDirtyDays && countRows(storage, 'dirty_days') === 0) {
-    storage.kv.delete('snapshot_dirty_since_ms');
-  }
+  return false;
 }
 
 export function countRows(storage: DurableObjectStorage, table: CountedTable): number {

@@ -249,6 +249,7 @@ async function executeAgentSnapshot(
         }
         jobId = found.id;
         status = found.status;
+        logCheck(status);
         stage = 'attach-copy-receipt';
         await coordinator.attachSnapshotCopyJob({ ...key, jobId });
       } else {
@@ -270,8 +271,8 @@ async function executeAgentSnapshot(
           return await continueRun(progress);
         }
         status = observed;
+        logCheck(status);
       }
-      logCheck(status);
       if (status !== 'done' && status !== 'error') return await continueRun(progress);
       if (!jobId) throw new Error('Terminal snapshot job has no receipt');
       stage = 'settle-copy';
