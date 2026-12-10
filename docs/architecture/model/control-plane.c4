@@ -144,7 +144,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/agentIngest.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Sundays 04:30 UTC: deletes up to 500 stale Agent Session ownership claims inactive for over 370 days']
+          schedule ['Sundays 04:30 UTC: stamps legacy Agent Session ownership claims without lastSeenAt and prunes claims inactive for over 370 days in 500-row batches']
         }
 
         authorize = route 'GET /collector/authorize' {
@@ -290,7 +290,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/cost-alert-webhooks.md 'Webhook payload and delivery'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Hourly per enabled monitor: evaluates and schedules the next run', 'Hourly at :05: reschedules up to 50 overdue monitors', 'Sundays 04:15 UTC: deletes up to 500 cost alert deliveries older than 90 days']
+          schedule ['Hourly per enabled monitor: evaluates and schedules the next run', 'Hourly at :05: reschedules up to 50 overdue monitors', 'Sundays 04:15 UTC: prunes cost alert deliveries older than 90 days in 500-row batches']
         }
       }
 

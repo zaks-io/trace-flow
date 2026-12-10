@@ -1,3 +1,4 @@
+import { internal } from './_generated/api';
 import { internalMutation } from './_generated/server';
 import { v } from 'convex/values';
 import type { Id } from './_generated/dataModel';
@@ -114,38 +115,42 @@ export const claimSessionsBatch = internalMutation({
 
 export const cleanupStaleOwners = internalMutation({
   args: {},
-  returns: v.object({ deleted: v.number() }),
+  returns: v.object({ deleted: v.number(), backfilled: v.number() }),
   handler: async (ctx) => {
-    const cutoff = Date.now() - SESSION_OWNER_RETENTION_MS;
+    const now = Date.now();
+    const cutoff = now - SESSION_OWNER_RETENTION_MS;
+    let backfilled = 0;
     let deleted = 0;
 
-    // 1. Stamped rows whose lastSeenAt has aged past retention (numbers sort after undefined).
-    const staleStamped = await ctx.db
+    // 1. Stamp pre-rollout rows (lastSeenAt === undefined) with `now` rather than deleting by
+    // claimedAt: a session claimed earlier may have uploaded facts right up to rollout, so
+    // claimedAt cannot guarantee its 365-day Tinybird facts have expired.
+    const legacyRows = await ctx.db
       .query('agentSessionOwners')
-      .withIndex('by_last_seen_at_claimed_at', (q) =>
-        q.gte('lastSeenAt', 0).lt('lastSeenAt', cutoff),
-      )
+      .withIndex('by_last_seen_at', (q) => q.eq('lastSeenAt', undefined))
       .take(CLEANUP_BATCH_SIZE);
-    for (const row of staleStamped) {
-      await ctx.db.delete(row._id);
-      deleted++;
+    for (const row of legacyRows) {
+      await ctx.db.patch(row._id, { lastSeenAt: now });
+      backfilled++;
     }
 
-    // 2. Legacy rows without lastSeenAt whose claimedAt has aged past retention.
-    const remaining = CLEANUP_BATCH_SIZE - deleted;
+    // 2. Delete stamped rows inactive past retention (numbers sort after undefined).
+    const remaining = CLEANUP_BATCH_SIZE - backfilled;
     if (remaining > 0) {
-      const staleLegacy = await ctx.db
+      const staleStamped = await ctx.db
         .query('agentSessionOwners')
-        .withIndex('by_last_seen_at_claimed_at', (q) =>
-          q.eq('lastSeenAt', undefined).lt('claimedAt', cutoff),
-        )
+        .withIndex('by_last_seen_at', (q) => q.gte('lastSeenAt', 0).lt('lastSeenAt', cutoff))
         .take(remaining);
-      for (const row of staleLegacy) {
+      for (const row of staleStamped) {
         await ctx.db.delete(row._id);
         deleted++;
       }
     }
 
-    return { deleted };
+    if (backfilled + deleted === CLEANUP_BATCH_SIZE) {
+      await ctx.scheduler.runAfter(0, internal.agentSessionOwners.cleanupStaleOwners, {});
+    }
+
+    return { deleted, backfilled };
   },
 });

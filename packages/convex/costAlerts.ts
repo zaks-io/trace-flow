@@ -910,6 +910,10 @@ export const cleanupOldDeliveries = internalMutation({
       await ctx.db.delete(delivery._id);
     }
 
+    if (oldDeliveries.length === DELIVERY_RETENTION_BATCH_SIZE) {
+      await ctx.scheduler.runAfter(0, internal.costAlerts.cleanupOldDeliveries, {});
+    }
+
     return { deleted: oldDeliveries.length };
   },
 });

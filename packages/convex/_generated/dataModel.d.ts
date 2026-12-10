@@ -83,7 +83,7 @@ export type DataModel = {
     indexes: {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
-      by_last_seen_at_claimed_at: ["lastSeenAt", "claimedAt", "_creationTime"];
+      by_last_seen_at: ["lastSeenAt", "_creationTime"];
       by_org_session: ["orgId", "sessionPk", "_creationTime"];
     };
     searchIndexes: {};

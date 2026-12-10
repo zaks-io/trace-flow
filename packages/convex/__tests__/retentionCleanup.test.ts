@@ -81,7 +81,7 @@ describe('costAlerts.cleanupOldDeliveries', () => {
     expect(remaining.map((row) => row.idempotencyKey)).toEqual(['recent-1']);
   });
 
-  it('bounds deletion to 500 deliveries per run', async () => {
+  it('drains >500 expired deliveries via scheduled continuation batches', async () => {
     vi.useFakeTimers();
     const now = Date.UTC(2026, 11, 10, 4, 15, 0);
     vi.setSystemTime(now);
@@ -128,9 +128,7 @@ describe('costAlerts.cleanupOldDeliveries', () => {
     expect(await t.mutation(internal.costAlerts.cleanupOldDeliveries, {})).toEqual({
       deleted: 500,
     });
-    expect(await t.mutation(internal.costAlerts.cleanupOldDeliveries, {})).toEqual({
-      deleted: 10,
-    });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(await t.run((ctx) => ctx.db.query('costAlertDeliveries').collect())).toEqual([]);
   });
 });

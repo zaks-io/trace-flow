@@ -443,10 +443,11 @@ export default defineSchema({
   }).index('by_code_hash', ['codeHash']),
 
   // First-writer ownership claim for an Agent Session. The first accepted upload
-  // of `OrgId + session_pk` claims it for that `UserId`; a later upload of the
-  // same transcript under a different user is a permanent `session_owner_conflict`,
-  // not an overwrite. Keeps `UserId` out of Tinybird row identity while pinning
-  // ingestion ownership. `by_org_session` is the OCC first-writer guard.
+  // of `OrgId + session_pk` claims it for that `UserId`; while retained, a later
+  // upload of the same transcript under a different user is a `session_owner_conflict`,
+  // not an overwrite. Active owner uploads refresh `lastSeenAt` (at most daily),
+  // and weekly cleanup prunes claims inactive for over 370 days (past Tinybird's
+  // 365-day fact TTL). `by_org_session` is the OCC first-writer guard.
   agentSessionOwners: defineTable({
     orgId: v.id('organizations'),
     sessionPk: v.string(),
@@ -456,7 +457,7 @@ export default defineSchema({
     lastSeenAt: v.optional(v.number()),
   })
     .index('by_org_session', ['orgId', 'sessionPk'])
-    .index('by_last_seen_at_claimed_at', ['lastSeenAt', 'claimedAt']),
+    .index('by_last_seen_at', ['lastSeenAt']),
 
   // Worker-side compatibility policy, owned in Convex (not env vars) so minimum
   // versions and the emergency denylist change without a Worker deploy. The

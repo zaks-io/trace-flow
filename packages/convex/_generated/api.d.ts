@@ -1547,7 +1547,7 @@ export declare const internal: {
       "mutation",
       "internal",
       {},
-      { deleted: number }
+      { backfilled: number; deleted: number }
     >;
   };
   agentSnapshotCleanup: {

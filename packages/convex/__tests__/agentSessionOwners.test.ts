@@ -129,12 +129,12 @@ describe('agentSessionOwners.claimSessionsBatch', () => {
 });
 
 describe('agentSessionOwners.cleanupStaleOwners', () => {
-  it('prunes stamped and legacy stale owners while preserving active and refreshed long-lived sessions', async () => {
+  it('stamps pre-rollout legacy rows instead of deleting by claimedAt, and prunes stale stamped rows', async () => {
     vi.useFakeTimers();
     const now = Date.UTC(2026, 11, 10, 4, 30, 0);
     vi.setSystemTime(now);
 
-    const { t, userId, orgId } = await seedOrganization();
+    const { t, userId, otherUserId, orgId } = await seedOrganization();
     const staleAt = now - SESSION_OWNER_RETENTION_MS - DAY_MS;
     const recentAt = now - 5 * DAY_MS;
 
@@ -148,10 +148,10 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
         claimedAt: staleAt,
         lastSeenAt: staleAt,
       });
-      // Stale legacy row (no lastSeenAt) -> delete
+      // Legacy row (no lastSeenAt) with old claimedAt -> stamp with `now`, do NOT delete early
       await ctx.db.insert('agentSessionOwners', {
         orgId,
-        sessionPk: 'stale-legacy',
+        sessionPk: 'old-legacy',
         userId,
         collectorId: 'c1',
         claimedAt: staleAt,
@@ -165,7 +165,7 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
         claimedAt: staleAt,
         lastSeenAt: recentAt,
       });
-      // Recent legacy row (no lastSeenAt) -> keep
+      // Recent legacy row (no lastSeenAt) -> stamp with `now`
       await ctx.db.insert('agentSessionOwners', {
         orgId,
         sessionPk: 'recent-legacy',
@@ -185,17 +185,48 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
     });
 
     const result = await t.mutation(internal.agentSessionOwners.cleanupStaleOwners, {});
-    expect(result).toEqual({ deleted: 2 });
+    expect(result).toEqual({ deleted: 1, backfilled: 2 });
 
     const remaining = await t.run((ctx) => ctx.db.query('agentSessionOwners').collect());
     expect(remaining.map((r) => r.sessionPk).sort()).toEqual([
       'long-lived-active',
+      'old-legacy',
       'recent-legacy',
       'recent-stamped',
     ]);
+
+    const stampedLegacy = remaining.find((r) => r.sessionPk === 'old-legacy');
+    expect(stampedLegacy?.lastSeenAt).toBeGreaterThanOrEqual(now);
+
+    // Pre-rollout legacy session still rejects cross-user claims until 370d after stamping
+    const conflict = await t.mutation(internal.agentSessionOwners.claimSessionsBatch, {
+      orgId,
+      userId: otherUserId,
+      sessionPks: ['old-legacy'],
+      collectorId: 'c2',
+    });
+    expect(conflict).toEqual([
+      { sessionPk: 'old-legacy', status: 'conflict', ownerUserId: userId },
+    ]);
+
+    // After 370+ days of inactivity past the stamp, cleanup deletes it and another user can claim
+    vi.setSystemTime(now + SESSION_OWNER_RETENTION_MS + DAY_MS);
+    const later = await t.mutation(internal.agentSessionOwners.cleanupStaleOwners, {});
+    expect(later).toEqual({ deleted: 4, backfilled: 0 });
+    expect(await t.run((ctx) => ctx.db.query('agentSessionOwners').collect())).toEqual([]);
+
+    const reclaimed = await t.mutation(internal.agentSessionOwners.claimSessionsBatch, {
+      orgId,
+      userId: otherUserId,
+      sessionPks: ['old-legacy'],
+      collectorId: 'c2',
+    });
+    expect(reclaimed).toEqual([
+      { sessionPk: 'old-legacy', status: 'claimed', ownerUserId: otherUserId },
+    ]);
   });
 
-  it('bounds deletion to 500 rows per run across stamped and legacy entries', async () => {
+  it('drains >500 backfills and deletions via scheduled continuation batches', async () => {
     vi.useFakeTimers();
     const now = Date.UTC(2026, 11, 10, 4, 30, 0);
     vi.setSystemTime(now);
@@ -207,6 +238,15 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
       for (let i = 0; i < 300; i++) {
         await ctx.db.insert('agentSessionOwners', {
           orgId,
+          sessionPk: `legacy-${i}`,
+          userId,
+          collectorId: 'c1',
+          claimedAt: staleAt,
+        });
+      }
+      for (let i = 0; i < 250; i++) {
+        await ctx.db.insert('agentSessionOwners', {
+          orgId,
           sessionPk: `stale-stamped-${i}`,
           userId,
           collectorId: 'c1',
@@ -214,23 +254,17 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
           lastSeenAt: staleAt,
         });
       }
-      for (let i = 0; i < 250; i++) {
-        await ctx.db.insert('agentSessionOwners', {
-          orgId,
-          sessionPk: `stale-legacy-${i}`,
-          userId,
-          collectorId: 'c1',
-          claimedAt: staleAt,
-        });
-      }
     });
 
     const first = await t.mutation(internal.agentSessionOwners.cleanupStaleOwners, {});
-    expect(first).toEqual({ deleted: 500 });
+    expect(first).toEqual({ backfilled: 300, deleted: 200 });
 
-    const second = await t.mutation(internal.agentSessionOwners.cleanupStaleOwners, {});
-    expect(second).toEqual({ deleted: 50 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
 
-    expect(await t.run((ctx) => ctx.db.query('agentSessionOwners').collect())).toEqual([]);
+    const remaining = await t.run((ctx) => ctx.db.query('agentSessionOwners').collect());
+    expect(remaining).toHaveLength(300);
+    expect(
+      remaining.every((r) => r.sessionPk.startsWith('legacy-') && r.lastSeenAt !== undefined),
+    ).toBe(true);
   });
 });
