@@ -58,6 +58,9 @@ export const syncToKV = internalAction({
         if (!pricing) return;
         const entry = pricingEntry(pricing);
         await kv.value(getPricingKvConfig(), entry.key, 'PUT', entry.value, entry.expiration_ttl);
+        await ctx.runMutation(internal.billing.modelPricing.markKvPublishedInternal, {
+          published: [{ id: pricing._id, updatedAt: pricing.updatedAt }],
+        });
       },
     );
     return null;
@@ -83,7 +86,12 @@ export const syncBatchToKV = internalAction({
       async (kv) => {
         const rows = await ctx.runQuery(internal.billing.modelPricing.getBatchInternal, { keys });
         // A retry publishes current prices. A failed or removed row must never trigger a bulk delete.
-        if (rows.length) await kv.bulkWrite(getPricingKvConfig(), rows.map(pricingEntry));
+        if (rows.length) {
+          await kv.bulkWrite(getPricingKvConfig(), rows.map(pricingEntry));
+          await ctx.runMutation(internal.billing.modelPricing.markKvPublishedInternal, {
+            published: rows.map(({ _id, updatedAt }) => ({ id: _id, updatedAt })),
+          });
+        }
         return rows.length;
       },
     );

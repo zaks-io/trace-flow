@@ -395,4 +395,341 @@ describe('pricing import KV batches', () => {
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(calls).toBe(3);
   });
+
+  it('repairs non-OpenRouter rows on the next unchanged catalog import after five failed KV writes, then makes zero writes', async () => {
+    const t = initConvexTest();
+    const models = ['model-a', 'model-b'];
+    const payload = {
+      openai: {
+        models: Object.fromEntries(
+          models.map((model) => [model, { cost: { input: 2, output: 6, cache_read: 0.2 } }]),
+        ),
+      },
+    };
+    let failKv = true;
+    const published = new Map<string, string>();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === 'https://models.dev/api.json') {
+        return Response.json(payload);
+      }
+      expect(String(input)).toMatch(/\/bulk$/);
+      expect(init?.method).toBe('PUT');
+      if (failKv) return new Response('unavailable', { status: 503 });
+      const batch = JSON.parse(String(init?.body)) as { key: string; value: string }[];
+      for (const entry of batch) published.set(entry.key, entry.value);
+      return result(batch.length);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
+    ).resolves.toEqual({ imported: 2, skipped: 0 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const failedWrites = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(failedWrites).toHaveLength(5);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('"retryExhausted":true'));
+    expect(published.size).toBe(0);
+
+    const beforeRecovery = await t.query(internal.billing.modelPricing.listAll, {});
+    expect(beforeRecovery.every((row) => row.kvPublishedUpdatedAt === undefined)).toBe(true);
+
+    failKv = false;
+    fetchMock.mockClear();
+    vi.setSystemTime(Date.now() + 24 * 60 * 60_000);
+    await expect(
+      t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
+    ).resolves.toEqual({ imported: 0, skipped: 2 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    const repairWrites = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(repairWrites).toHaveLength(1);
+    expect(Array.from(published.keys()).sort()).toEqual([
+      'pricing:openai:model-a',
+      'pricing:openai:model-b',
+    ]);
+    for (const rawValue of published.values()) {
+      const parsed = JSON.parse(rawValue) as Record<string, unknown>;
+      expect(parsed).toMatchObject({
+        promptCostPerMillion: 2_000_000,
+        completionCostPerMillion: 6_000_000,
+        cacheReadCostPerMillion: 200_000,
+        source: 'models.dev',
+      });
+      expect(parsed).not.toHaveProperty('kvPublishedUpdatedAt');
+    }
+
+    const afterRecovery = await t.query(internal.billing.modelPricing.listAll, {});
+    expect(
+      afterRecovery.every(
+        (row) =>
+          row.kvPublishedUpdatedAt !== undefined && row.kvPublishedUpdatedAt === row.updatedAt,
+      ),
+    ).toBe(true);
+
+    fetchMock.mockClear();
+    vi.setSystemTime(Date.now() + 24 * 60 * 60_000);
+    await expect(
+      t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
+    ).resolves.toEqual({ imported: 0, skipped: 2 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(
+      fetchMock.mock.calls.filter(([url]) => String(url).startsWith('https://cloudflare.test')),
+    ).toHaveLength(0);
+    expect(await t.query(internal.billing.modelPricing.listAll, {})).toEqual(afterRecovery);
+  });
+
+  it('repairs a manual override on unchanged admin re-save while preserving manual overrides during catalog imports', async () => {
+    const t = initConvexTest();
+    const tokenIdentifier = 'pricing-admin-resave';
+    await t.run((ctx) =>
+      ctx.db.insert('users', {
+        tokenIdentifier,
+        email: 'admin@example.test',
+        enabled: true,
+        isAdmin: true,
+      }),
+    );
+    const admin = t.withIdentity({ tokenIdentifier });
+    const manualRow = {
+      provider: 'openai',
+      model: 'manual-recovery-model',
+      promptCostPerMillion: 7_000_000,
+      completionCostPerMillion: 14_000_000,
+      source: 'manual' as const,
+    };
+
+    let failKv = true;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === 'https://models.dev/api.json') {
+        return Response.json({
+          openai: {
+            models: {
+              'manual-recovery-model': { cost: { input: 1, output: 2 } },
+            },
+          },
+        });
+      }
+      if (failKv) return new Response('unavailable', { status: 503 });
+      if (String(input).endsWith('/bulk')) {
+        return result(JSON.parse(String(init?.body)).length);
+      }
+      return new Response('');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await admin.mutation(api.billing.modelPricing.upsert, manualRow);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(5);
+
+    failKv = false;
+    fetchMock.mockClear();
+    await expect(
+      t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
+    ).resolves.toEqual({ imported: 0, skipped: 1 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
+
+    await admin.mutation(api.billing.modelPricing.upsert, manualRow);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const resavePuts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(resavePuts).toHaveLength(1);
+    expect(JSON.parse(String(resavePuts[0]?.[1]?.body))).toMatchObject({
+      promptCostPerMillion: 7_000_000,
+      completionCostPerMillion: 14_000_000,
+      source: 'manual',
+    });
+
+    fetchMock.mockClear();
+    await admin.mutation(api.billing.modelPricing.upsert, manualRow);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
+  });
+
+  it('does not confirm a concurrent rate update when an older in-flight KV write finishes', async () => {
+    const t = initConvexTest();
+    const target = { provider: 'openai', model: 'concurrent-model' };
+    await t.mutation(internal.billing.modelPricing.upsertInternal, {
+      ...target,
+      promptCostPerMillion: 2_000_000,
+      completionCostPerMillion: 4_000_000,
+      source: 'models.dev',
+    });
+
+    let updatedConcurrently = false;
+    const published: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === 'https://models.dev/api.json') {
+        return Response.json({
+          openai: {
+            models: {
+              'concurrent-model': { cost: { input: 9, output: 4 } },
+            },
+          },
+        });
+      }
+      if (!updatedConcurrently) {
+        updatedConcurrently = true;
+        // Same frozen timestamp as the first write: updatedAt must still advance so stale confirmation is ignored.
+        await t.mutation(internal.billing.modelPricing.upsertInternal, {
+          ...target,
+          promptCostPerMillion: 9_000_000,
+          completionCostPerMillion: 4_000_000,
+          source: 'models.dev',
+        });
+        return new Response('');
+      }
+      const batch = JSON.parse(String(init?.body)) as { value: string }[];
+      for (const entry of batch) published.push(JSON.parse(entry.value));
+      return result(batch.length);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await t.action(internal.billing.pricingSync.syncToKV, target);
+    const afterStaleWrite = await t.query(internal.billing.modelPricing.getInternal, target);
+    expect(afterStaleWrite?.promptCostPerMillion).toBe(9_000_000);
+    expect(afterStaleWrite?.kvPublishedUpdatedAt).toBeUndefined();
+
+    fetchMock.mockClear();
+    await expect(
+      t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
+    ).resolves.toEqual({ imported: 0, skipped: 1 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(published).toEqual([
+      expect.objectContaining({
+        promptCostPerMillion: 9_000_000,
+        completionCostPerMillion: 4_000_000,
+      }),
+    ]);
+
+    fetchMock.mockClear();
+    await expect(
+      t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
+    ).resolves.toEqual({ imported: 0, skipped: 1 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
+  });
+
+  it('confirms legacy rows without kvPublishedUpdatedAt once on unchanged import and makes zero writes thereafter', async () => {
+    const t = initConvexTest();
+    const legacyUpdatedAt = Date.now() - 60_000;
+    await t.run((ctx) =>
+      ctx.db.insert('modelPricing', {
+        provider: 'openai',
+        model: 'legacy-model',
+        promptCostPerMillion: 3_000_000,
+        completionCostPerMillion: 9_000_000,
+        source: 'models.dev',
+        updatedAt: legacyUpdatedAt,
+      }),
+    );
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === 'https://models.dev/api.json') {
+        return Response.json({
+          openai: {
+            models: {
+              'legacy-model': { cost: { input: 3, output: 9 } },
+            },
+          },
+        });
+      }
+      return result(JSON.parse(String(init?.body)).length);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
+    ).resolves.toEqual({ imported: 0, skipped: 1 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+    const confirmed = await t.query(internal.billing.modelPricing.getInternal, {
+      provider: 'openai',
+      model: 'legacy-model',
+    });
+    expect(confirmed?.updatedAt).toBe(legacyUpdatedAt);
+    expect(confirmed?.kvPublishedUpdatedAt).toBe(legacyUpdatedAt);
+
+    fetchMock.mockClear();
+    await expect(
+      t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
+    ).resolves.toEqual({ imported: 0, skipped: 1 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
+  });
+
+  it('isolates malformed models.dev entries (including size 0 context thresholds) so valid models persist', async () => {
+    const t = initConvexTest();
+    const published = new Map<string, Record<string, unknown>>();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === 'https://models.dev/api.json') {
+        return Response.json({
+          anthropic: {
+            models: {
+              'claude-valid': { cost: { input: 3, output: 15, cache_read: 0.3 } },
+              'claude-null-entry': null,
+            },
+          },
+          openai: {
+            models: {
+              'gpt-zero-threshold': {
+                cost: {
+                  input: 5,
+                  output: 25,
+                  tiers: [{ input: 10, output: 45, tier: { type: 'context', size: 0 } }],
+                },
+              },
+              'gpt-valid-tiered': {
+                cost: {
+                  input: 5,
+                  output: 30,
+                  tiers: [{ input: 10, output: 45, tier: { type: 'context', size: 272_000 } }],
+                },
+              },
+              'gpt-negative-rate': { cost: { input: -1, output: 10 } },
+              'gpt-malformed-tiers': {
+                cost: { input: 2, output: 8, tiers: [null, { input: 4, output: 16 }] },
+              },
+            },
+          },
+        });
+      }
+      const batch = JSON.parse(String(init?.body)) as { key: string; value: string }[];
+      for (const entry of batch) published.set(entry.key, JSON.parse(entry.value));
+      return result(batch.length);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
+    ).resolves.toEqual({ imported: 4, skipped: 2 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    const rows = await t.query(internal.billing.modelPricing.listAll, {});
+    expect(rows.map((row) => `${row.provider}:${row.model}`).sort()).toEqual([
+      'anthropic:claude-valid',
+      'openai:gpt-malformed-tiers',
+      'openai:gpt-valid-tiered',
+      'openai:gpt-zero-threshold',
+    ]);
+    const zeroThreshold = rows.find((row) => row.model === 'gpt-zero-threshold');
+    expect(zeroThreshold).toMatchObject({
+      promptCostPerMillion: 5_000_000,
+      completionCostPerMillion: 25_000_000,
+    });
+    expect(zeroThreshold?.contextTier).toBeUndefined();
+
+    const validTiered = rows.find((row) => row.model === 'gpt-valid-tiered');
+    expect(validTiered?.contextTier).toMatchObject({
+      thresholdTokens: 272_000,
+      promptCostPerMillion: 10_000_000,
+      completionCostPerMillion: 45_000_000,
+    });
+
+    expect(Array.from(published.keys()).sort()).toEqual([
+      'pricing:anthropic:claude-valid',
+      'pricing:openai:gpt-malformed-tiers',
+      'pricing:openai:gpt-valid-tiered',
+      'pricing:openai:gpt-zero-threshold',
+    ]);
+  });
 });

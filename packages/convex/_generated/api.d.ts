@@ -699,6 +699,7 @@ export declare const api: {
             reasoningCostPerMillion?: number;
             thresholdTokens: number;
           };
+          kvPublishedUpdatedAt?: number;
           model: string;
           promptCostPerMillion: number;
           provider: string;
@@ -1809,6 +1810,7 @@ export declare const internal: {
             reasoningCostPerMillion?: number;
             thresholdTokens: number;
           };
+          kvPublishedUpdatedAt?: number;
           model: string;
           promptCostPerMillion: number;
           provider: string;
@@ -1893,6 +1895,7 @@ export declare const internal: {
             reasoningCostPerMillion?: number;
             thresholdTokens: number;
           };
+          kvPublishedUpdatedAt?: number;
           model: string;
           promptCostPerMillion: number;
           provider: string;
@@ -1999,6 +2002,7 @@ export declare const internal: {
             reasoningCostPerMillion?: number;
             thresholdTokens: number;
           };
+          kvPublishedUpdatedAt?: number;
           model: string;
           promptCostPerMillion: number;
           provider: string;
@@ -2062,6 +2066,12 @@ export declare const internal: {
           source: "manual" | "openrouter" | "default" | "models.dev";
           updatedAt: number;
         }>
+      >;
+      markKvPublishedInternal: FunctionReference<
+        "mutation",
+        "internal",
+        { published: Array<{ id: Id<"modelPricing">; updatedAt: number }> },
+        null
       >;
       upsertBatchInternal: FunctionReference<
         "mutation",

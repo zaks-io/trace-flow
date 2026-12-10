@@ -50,6 +50,7 @@ export const pricingUpsertArgs = {
 export const modelPricingFields = {
   ...pricingUpsertArgs,
   updatedAt: v.number(),
+  kvPublishedUpdatedAt: v.optional(v.number()),
 };
 
 export const modelPricingDoc = v.object({

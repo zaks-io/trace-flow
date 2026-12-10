@@ -20,7 +20,7 @@ import { convexToJson, v, type Infer } from 'convex/values';
 import { requireAuthenticated } from '../auth/auth';
 import { requireAdmin, requireEnabledUser } from '../auth/users';
 import { internal } from '../_generated/api';
-import type { Doc } from '../_generated/dataModel';
+import type { Doc, Id } from '../_generated/dataModel';
 import { DEFAULT_PRICING } from './defaultPricing';
 import { modelPricingDoc, pricingKeyValidator, pricingUpsertArgs } from './pricingSchema';
 import { KV_BATCH_SIZE } from '../integrations/cloudflareApi';
@@ -57,18 +57,20 @@ async function writeModelPricing(
     return { id: existing._id, written: false, syncKv: false };
   const { provider, model, ...rates } = args;
   const now = Date.now();
-  const data: Omit<Doc<'modelPricing'>, '_id' | '_creationTime'> = {
+  // Ensure every write advances updatedAt so concurrent KV confirmations cannot match a newer edit.
+  const nextUpdatedAt = existing ? Math.max(now, existing.updatedAt + 1) : now;
+  const data: Omit<Doc<'modelPricing'>, '_id' | '_creationTime' | 'kvPublishedUpdatedAt'> = {
     provider,
     model,
     ...parseModelPricing({
       ...rates,
       serviceTiers: args.serviceTiers ?? existing?.serviceTiers,
-      updatedAt: now,
+      updatedAt: nextUpdatedAt,
     }),
   };
 
   if (existing) {
-    const { _id, _creationTime, ...current } = existing;
+    const { _id, _creationTime, kvPublishedUpdatedAt, ...current } = existing;
     if (
       JSON.stringify(convexToJson(current)) ===
       JSON.stringify(convexToJson({ ...data, updatedAt: current.updatedAt }))
@@ -78,10 +80,10 @@ async function writeModelPricing(
         existing.source === 'openrouter' &&
         now - current.updatedAt >= OPENROUTER_RENEWAL_AGE_MS
       ) {
-        await ctx.db.patch(_id, { updatedAt: now });
+        await ctx.db.patch(_id, { updatedAt: nextUpdatedAt });
         return { id: _id, written: false, syncKv: true };
       }
-      return { id: _id, written: false, syncKv: false };
+      return { id: _id, written: false, syncKv: kvPublishedUpdatedAt !== current.updatedAt };
     }
     await ctx.db.replace(_id, data);
     return { id: existing._id, written: true, syncKv: true };
@@ -151,6 +153,33 @@ export const upsertInternal = internalMutation({
   handler: async (ctx, args) => {
     const { id, written } = await writeModelPricing(ctx, args, true);
     return written ? id : null;
+  },
+});
+
+export const markKvPublishedInternal = internalMutation({
+  args: {
+    published: v.array(
+      v.object({
+        id: v.id('modelPricing'),
+        updatedAt: v.number(),
+      }),
+    ),
+  },
+  returns: v.null(),
+  handler: async (ctx, { published }) => {
+    const latestById = new Map<Id<'modelPricing'>, number>();
+    for (const { id, updatedAt } of published) {
+      const current = latestById.get(id);
+      if (current === undefined || updatedAt > current) latestById.set(id, updatedAt);
+    }
+    await Promise.all(
+      Array.from(latestById, async ([id, updatedAt]) => {
+        const row = await ctx.db.get(id);
+        if (row?.updatedAt !== updatedAt || row.kvPublishedUpdatedAt === updatedAt) return;
+        await ctx.db.patch(id, { kvPublishedUpdatedAt: updatedAt });
+      }),
+    );
+    return null;
   },
 });
 
@@ -347,12 +376,6 @@ interface ModelsDevModel {
   cost?: ModelsDevCost;
 }
 
-interface ModelsDevProvider {
-  models?: Record<string, ModelsDevModel>;
-}
-
-type ModelsDevApi = Record<string, ModelsDevProvider>;
-
 interface ConvertedTier {
   thresholdTokens: number;
   promptCostPerMillion: number;
@@ -369,20 +392,35 @@ interface ConvertedPricing {
   contextTier?: ConvertedTier;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /**
  * models.dev publishes dollars per million tokens; our catalog stores microdollars per million.
- * Returns null for a non-finite or negative rate so untrusted JSON can't corrupt a pricing row (and
- * every downstream cost) with NaN/Infinity/negative microdollars.
+ * Returns null for a non-finite, negative, or overflowing rate so untrusted JSON can't corrupt a
+ * pricing row (and every downstream cost) with NaN/Infinity/negative microdollars.
  */
-function dollarsToMicrodollars(dollarsPerMillion: number): number | null {
-  if (!Number.isFinite(dollarsPerMillion) || dollarsPerMillion < 0) return null;
-  return Math.round(dollarsPerMillion * 1_000_000);
+function dollarsToMicrodollars(dollarsPerMillion: unknown): number | null {
+  if (
+    typeof dollarsPerMillion !== 'number' ||
+    !Number.isFinite(dollarsPerMillion) ||
+    dollarsPerMillion < 0
+  ) {
+    return null;
+  }
+  const microdollars = Math.round(dollarsPerMillion * 1_000_000);
+  return Number.isSafeInteger(microdollars) ? microdollars : null;
 }
 
 /** Optional rate: a present-but-invalid value is dropped (undefined), an absent one stays absent. */
-function optionalMicrodollars(dollarsPerMillion: number | undefined): number | undefined {
+function optionalMicrodollars(dollarsPerMillion: unknown): number | undefined {
   if (dollarsPerMillion === undefined) return undefined;
   return dollarsToMicrodollars(dollarsPerMillion) ?? undefined;
+}
+
+function validContextThreshold(size: unknown): number | null {
+  return typeof size === 'number' && Number.isSafeInteger(size) && size > 0 ? size : null;
 }
 
 /**
@@ -393,21 +431,26 @@ function optionalMicrodollars(dollarsPerMillion: number | undefined): number | u
  * Exported for the headless conversion unit test.
  */
 export function convertModelsDevModel(model: ModelsDevModel): ConvertedPricing | null {
-  const cost = model.cost;
-  if (!cost) return null;
+  const cost = isRecord(model) ? model.cost : undefined;
+  if (!isRecord(cost)) return null;
 
   const promptCostPerMillion = dollarsToMicrodollars(cost.input);
   const completionCostPerMillion = dollarsToMicrodollars(cost.output);
   if (promptCostPerMillion === null || completionCostPerMillion === null) return null;
 
-  const contextTierCost = cost.tiers?.find((t) => t.tier.type === 'context');
+  const contextTierCost = Array.isArray(cost.tiers)
+    ? cost.tiers.find(
+        (t): t is ModelsDevTierCost => isRecord(t) && isRecord(t.tier) && t.tier.type === 'context',
+      )
+    : undefined;
+  const tierThreshold = contextTierCost ? validContextThreshold(contextTierCost.tier.size) : null;
   const tierPrompt = contextTierCost ? dollarsToMicrodollars(contextTierCost.input) : null;
   const tierCompletion = contextTierCost ? dollarsToMicrodollars(contextTierCost.output) : null;
-  // Drop a context tier whose required rates are invalid rather than store a corrupt threshold rate.
+  // Drop a context tier whose threshold or required rates are invalid rather than store a corrupt tier.
   const contextTier: ConvertedTier | undefined =
-    contextTierCost && tierPrompt !== null && tierCompletion !== null
+    contextTierCost && tierThreshold !== null && tierPrompt !== null && tierCompletion !== null
       ? {
-          thresholdTokens: contextTierCost.tier.size,
+          thresholdTokens: tierThreshold,
           promptCostPerMillion: tierPrompt,
           completionCostPerMillion: tierCompletion,
           cacheReadCostPerMillion: optionalMicrodollars(contextTierCost.cache_read),
@@ -444,28 +487,46 @@ export const importFromModelsDevInternal = internalAction({
       throw new Error(`models.dev API error: ${response.status}`);
     }
 
-    const data: ModelsDevApi = await response.json();
+    const data: unknown = await response.json();
+    if (!isRecord(data)) {
+      throw new Error('models.dev API returned invalid payload');
+    }
     const prices: ModelPricingWrite[] = [];
     let skipped = 0;
 
     for (const provider of MODELS_DEV_FIRST_PARTY_PROVIDERS) {
-      const models = data[provider]?.models;
-      if (!models) continue;
+      const providerEntry = data[provider];
+      const models = isRecord(providerEntry) ? providerEntry.models : undefined;
+      if (!isRecord(models)) continue;
 
       for (const [model, entry] of Object.entries(models)) {
-        const converted = convertModelsDevModel(entry);
-        if (!converted) {
-          skipped++;
-          continue;
-        }
+        try {
+          const converted = convertModelsDevModel(entry as ModelsDevModel);
+          if (!converted) {
+            skipped++;
+            continue;
+          }
 
-        prices.push({ provider, model, ...converted, source: 'models.dev' });
+          const candidate: ModelPricingWrite = {
+            provider,
+            model,
+            ...converted,
+            source: 'models.dev',
+          };
+          parseModelPricing({ ...candidate, updatedAt: 0 });
+          prices.push(candidate);
+        } catch {
+          // A malformed upstream entry must not roll back valid models in the batch.
+          skipped++;
+        }
       }
     }
 
-    const imported = await ctx.runMutation(internal.billing.modelPricing.upsertBatchInternal, {
-      prices,
-    });
+    const imported = prices.length
+      ? await ctx.runMutation(internal.billing.modelPricing.upsertBatchInternal, {
+          prices,
+        })
+      : 0;
     return { imported, skipped: skipped + prices.length - imported };
   },
 });
