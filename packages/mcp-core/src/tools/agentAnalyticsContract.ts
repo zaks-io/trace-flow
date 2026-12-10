@@ -1,4 +1,5 @@
 import {
+  AGENT_SOURCES,
   DEFAULT_ATTENTION_THRESHOLD_TOKENS,
   MAX_ATTENTION_THRESHOLD_TOKENS,
   MIN_ATTENTION_THRESHOLD_TOKENS,
@@ -40,7 +41,7 @@ const REVIEW_UNIT_ORDER_VALUES = [
   'message_count',
   'recent',
 ] as const;
-const SOURCE_VALUES = ['claude', 'codex', 'cursor'] as const;
+const SOURCE_VALUES = AGENT_SOURCES;
 
 type AgentView = keyof typeof AGENT_VIEWS;
 type Row = Record<string, unknown>;

@@ -530,7 +530,13 @@ describe('dispatchToolCall', () => {
     expect(mintToken).not.toHaveBeenCalled();
     const result = response.result as { content: [{ text: string }] };
     const payload = JSON.parse(result.content[0].text);
-    expect(payload.filters.sources.allowed_values).toEqual(['claude', 'codex', 'cursor']);
+    expect(payload.filters.sources.allowed_values).toEqual([
+      'claude',
+      'codex',
+      'cursor',
+      'antigravity',
+      'muse',
+    ]);
   });
 
   it('maps thrown tool errors to JSON-RPC internal errors', async () => {

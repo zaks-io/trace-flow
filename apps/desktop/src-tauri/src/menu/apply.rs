@@ -32,6 +32,14 @@ pub fn apply_state<R: Runtime>(handles: &MenuHandles<R>, state: &AppState) {
         "Codex \u{00B7} {} files",
         state.sources.codex_files
     ));
+    let _ = handles.src_antigravity.set_text(format!(
+        "Antigravity \u{00B7} {} files",
+        state.sources.antigravity_files
+    ));
+    let _ = handles.src_muse.set_text(format!(
+        "Muse Code \u{00B7} {} files",
+        state.sources.muse_files
+    ));
 
     let pause_label = match state.sync {
         SyncStatus::Paused => "Start syncing",

@@ -26,6 +26,8 @@ pub struct MenuHandles<R: Runtime> {
     pub status_header: MenuItem<R>,
     pub src_claude: MenuItem<R>,
     pub src_codex: MenuItem<R>,
+    pub src_antigravity: MenuItem<R>,
+    pub src_muse: MenuItem<R>,
     pub action_pause: MenuItem<R>,
     pub action_update: MenuItem<R>,
     pub autostart: CheckMenuItem<R>,
@@ -45,6 +47,9 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(Menu<R>, MenuHandle
     let status_header = action("open_window", "\u{25CB} Not connected").map_err(tauri_err)?;
     let src_claude = action("open_window", "Claude Code \u{00B7} \u{2014}").map_err(tauri_err)?;
     let src_codex = action("open_window", "Codex \u{00B7} \u{2014}").map_err(tauri_err)?;
+    let src_antigravity =
+        action("open_window", "Antigravity \u{00B7} \u{2014}").map_err(tauri_err)?;
+    let src_muse = action("open_window", "Muse Code \u{00B7} \u{2014}").map_err(tauri_err)?;
 
     let action_open = action("open_window", "Open Trace Flow\u{2026}").map_err(tauri_err)?;
     let action_reconnect = action("action_reconnect", "Reconnect\u{2026}").map_err(tauri_err)?;
@@ -67,6 +72,8 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(Menu<R>, MenuHandle
         .item(&sep()?)
         .item(&src_claude)
         .item(&src_codex)
+        .item(&src_antigravity)
+        .item(&src_muse)
         .item(&sep()?)
         .item(&action_open)
         .item(&action_reconnect)
@@ -86,6 +93,8 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(Menu<R>, MenuHandle
         status_header,
         src_claude,
         src_codex,
+        src_antigravity,
+        src_muse,
         action_pause,
         action_update,
         autostart,

@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: Apache-2.0
+// Original Trace Flow code. One unpriced `AgentToolEventFact` per Antigravity `PLANNER_RESPONSE`
+// tool call paired with its following `GENERIC` result step, with structural command/error/
+// navigation classification and redacted capped excerpts.
+
+//! Antigravity `AgentToolEventFact` emission.
+
+use collector_contracts::facts::AgentToolEventFact;
+use serde_json::Value;
+
+use crate::antigravity_records::{arg_string, paired_tool_calls, PairedAntigravityTool};
+use crate::command::classify_command;
+use crate::redaction::redact_field;
+use crate::session_context::SessionContext;
+use crate::tool_signals::{classify_navigation, classify_tool_error};
+
+const COMMAND_EXCERPT_CAP_BYTES: usize = 1024;
+const ERROR_EXCERPT_CAP_BYTES: usize = 4096;
+const NAVIGATION_HINT_CAP_BYTES: usize = 256;
+const TOOL_EXCERPT_TOTAL_CAP_BYTES: usize = 5 * 1024;
+
+fn cap_bytes(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_string()
+}
+
+fn excerpt(raw: Option<&str>, cap: usize) -> (String, i64) {
+    match raw {
+        Some(text) => {
+            let redacted = redact_field(text);
+            (cap_bytes(&redacted.value, cap), i64::from(redacted.dropped))
+        }
+        None => (String::new(), 0),
+    }
+}
+
+fn shell_command(tool: &PairedAntigravityTool<'_>) -> Option<String> {
+    let name = tool.tool_name.to_ascii_lowercase();
+    if matches!(
+        name.as_str(),
+        "run_command" | "bash" | "shell" | "exec_command"
+    ) {
+        return arg_string(tool.args, &["CommandLine", "command", "cmd"]);
+    }
+    None
+}
+
+fn tool_fact(tool: &PairedAntigravityTool<'_>, ctx: &SessionContext) -> AgentToolEventFact {
+    let command = shell_command(tool);
+    let command_ref = command.as_deref();
+    let classification = command_ref.map(classify_command).unwrap_or_default();
+    let (command_excerpt, command_dropped) = excerpt(command_ref, COMMAND_EXCERPT_CAP_BYTES);
+
+    let error_classification = classify_tool_error(tool.status, tool.error_text);
+    let (error_excerpt, error_dropped) = excerpt(tool.error_text, ERROR_EXCERPT_CAP_BYTES);
+
+    let navigation = classify_navigation(command_ref);
+    let mut remaining_hint_budget =
+        TOOL_EXCERPT_TOTAL_CAP_BYTES.saturating_sub(command_excerpt.len() + error_excerpt.len());
+    let (navigation_path_hint, navigation_path_dropped) = excerpt(
+        (!navigation.path_hint.is_empty()).then_some(navigation.path_hint.as_str()),
+        remaining_hint_budget.min(NAVIGATION_HINT_CAP_BYTES),
+    );
+    remaining_hint_budget = remaining_hint_budget.saturating_sub(navigation_path_hint.len());
+    let (navigation_pattern_hint, navigation_pattern_dropped) = excerpt(
+        (!navigation.pattern_hint.is_empty()).then_some(navigation.pattern_hint.as_str()),
+        remaining_hint_budget.min(NAVIGATION_HINT_CAP_BYTES),
+    );
+
+    AgentToolEventFact {
+        vendor_session_id: ctx.vendor_session_id.clone(),
+        vendor_message_id: Some(tool.message_id.clone()),
+        tool_use_id: Some(format!("{}:call:{}", tool.message_id, tool.call_index)),
+        source_block_index: tool.call_index,
+        event_at: tool.event_at,
+        tool_name: tool.tool_name.to_string(),
+        command_family: classification.family,
+        command_program: classification.program,
+        command_subcommand: classification.subcommand,
+        status: tool.status,
+        error_category: error_classification.category,
+        error_category_coverage: error_classification.coverage,
+        exit_code: tool.exit_code,
+        duration_ms: tool.duration_ms,
+        is_navigation: navigation.is_navigation,
+        navigation_kind: navigation.kind,
+        navigation_hint_coverage: navigation.hint_coverage,
+        navigation_path_hint,
+        navigation_pattern_hint,
+        repo_relative_paths: Vec::new(),
+        extracted_provider: String::new(),
+        extracted_repo: String::new(),
+        extracted_pr_number: None,
+        command_excerpt,
+        error_excerpt,
+        extracted_subagent_agent_id: String::new(),
+        extracted_subagent_model: String::new(),
+        extracted_subagent_input_tokens: 0,
+        extracted_subagent_output_tokens: 0,
+        extracted_subagent_cache_read_tokens: 0,
+        extracted_subagent_cache_creation_tokens: 0,
+        dropped_sensitive: command_dropped
+            + error_dropped
+            + navigation_path_dropped
+            + navigation_pattern_dropped,
+    }
+}
+
+/// Emits one [`AgentToolEventFact`] per tool call in an Antigravity `transcript.jsonl`.
+pub fn antigravity_tool_facts(records: &[Value], ctx: &SessionContext) -> Vec<AgentToolEventFact> {
+    paired_tool_calls(records, ctx)
+        .iter()
+        .map(|tool| tool_fact(tool, ctx))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use collector_contracts::enums::{AgentEventStatus, AgentToolErrorCategory};
+    use serde_json::json;
+
+    fn ctx() -> SessionContext {
+        SessionContext {
+            vendor_session_id: "agy-conv-1".to_string(),
+            vendor_started_at: Some(1_796_860_000_000),
+            ..SessionContext::default()
+        }
+    }
+
+    #[test]
+    fn pairs_run_command_and_extracts_duration_exit_code_and_redaction() {
+        let token = format!("ghp_{}", "0".repeat(36));
+        let records = [
+            json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": 4,
+                "created_at": "2026-12-10T01:00:00.000Z",
+                "tool_calls": [
+                    { "name": "run_command", "args": { "CommandLine": "\"git status --short\"" } },
+                    { "name": "run_command", "args": { "CommandLine": format!("\"curl -H token={token}\"") } },
+                    { "name": "read_file", "args": { "Path": "\"/missing/file.rs\"" } }
+                ]
+            }),
+            json!({
+                "type": "GENERIC",
+                "step_index": 5,
+                "status": "DONE",
+                "content": "Created At: 2026-12-10T01:00:00.000Z\nCompleted At: 2026-12-10T01:00:01.250Z\n\nCommand exited with code 0.\n"
+            }),
+            json!({
+                "type": "GENERIC",
+                "step_index": 6,
+                "status": "DONE",
+                "content": "Created At: 2026-12-10T01:00:01.250Z\nCompleted At: 2026-12-10T01:00:01.500Z\n\nCommand exited with code 1.\n"
+            }),
+            json!({
+                "type": "GENERIC",
+                "step_index": 7,
+                "status": "ERROR",
+                "error": "No such file or directory: /Users/janedoe/secret.rs"
+            }),
+        ];
+
+        let facts = antigravity_tool_facts(&records, &ctx());
+        assert_eq!(facts.len(), 3);
+
+        assert_eq!(facts[0].tool_name, "run_command");
+        assert_eq!(facts[0].command_program, "git");
+        assert_eq!(facts[0].command_family, "git");
+        assert_eq!(facts[0].command_subcommand, "status");
+        assert_eq!(facts[0].status, AgentEventStatus::Success);
+        assert_eq!(facts[0].exit_code, Some(0));
+        assert_eq!(facts[0].duration_ms, Some(1250));
+        assert_eq!(facts[0].tool_use_id.as_deref(), Some("step:4:call:0"));
+
+        assert_eq!(facts[1].status, AgentEventStatus::Failure);
+        assert_eq!(facts[1].exit_code, Some(1));
+        assert!(facts[1].dropped_sensitive >= 1);
+        assert!(!facts[1].command_excerpt.contains("ghp_"));
+
+        assert_eq!(facts[2].tool_name, "read_file");
+        assert_eq!(facts[2].status, AgentEventStatus::Failure);
+        assert_eq!(facts[2].error_category, AgentToolErrorCategory::MissingFile);
+        assert!(!facts[2].error_excerpt.contains("janedoe"));
+        assert!(facts[2].dropped_sensitive >= 1);
+    }
+}

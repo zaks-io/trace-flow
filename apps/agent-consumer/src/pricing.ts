@@ -1,21 +1,23 @@
 import type { AgentMessageQueueFact, AgentSource, LLMTokenUsage } from '@trace-flow/types';
 import {
   calculateCost,
-  getPricing,
+  getPricingWithFallbacks,
   microdollarsToDollars,
   type ModelPricing,
 } from '@trace-flow/pricing';
 
 /**
- * Maps an agent `source` to the first-party pricing provider its model labels are cataloged under.
- * The models.dev import (2d) pins first-party `anthropic` / `openai` entries; Cursor house models
- * are normalized there as a fast-follow, so until then a Cursor message resolves to no rate and
- * prices to `null` (graceful, source-agnostic — never a wrong rate).
+ * Maps an agent `source` to the pricing namespace queried first. `antigravity` and `muse` keep
+ * their own namespace so exact overrides win before `getPricingWithFallbacks` resolves to the
+ * canonical `google` / `meta` catalog (and known effort/variant aliases). Cursor house models have
+ * no first-party fallback and resolve to `null` unless explicitly cataloged.
  */
 const SOURCE_PROVIDER: Record<AgentSource, string> = {
   claude: 'anthropic',
   codex: 'openai',
   cursor: 'cursor',
+  antigravity: 'antigravity',
+  muse: 'muse',
 };
 
 /**
@@ -34,7 +36,7 @@ export class PriceCache {
     if (cached !== undefined) {
       return cached;
     }
-    const pricing = await getPricing(this.kv, provider, model);
+    const pricing = await getPricingWithFallbacks(this.kv, provider, model);
     this.cache.set(key, pricing);
     return pricing;
   }

@@ -465,11 +465,15 @@ model {
   }
   traceflow.desktop.engine -> codingAgents.codex 'reads local JSONL rollouts'
   traceflow.desktop.engine -> codingAgents.cursor 'reads a SQLite snapshot on macOS'
+  traceflow.desktop.engine -> codingAgents.antigravity 'reads compact transcript.jsonl sessions'
+  traceflow.desktop.engine -> codingAgents.muse 'reads local session.jsonl streams'
   traceflow.cli.watch -> codingAgents.claudeCode 'scans configured Claude Code inputs'
   traceflow.cli.watch -> codingAgents.codex 'scans configured Codex inputs' {
     navigateTo cliSync
   }
   traceflow.cli.watch -> codingAgents.cursor 'reads supported Cursor inputs on macOS'
+  traceflow.cli.watch -> codingAgents.antigravity 'scans configured Antigravity inputs'
+  traceflow.cli.watch -> codingAgents.muse 'scans configured Muse Code inputs'
   traceflow.desktop.engine -> traceflow.collectorState 'reads and advances cursors after 2xx' {
     navigateTo collectorSignIn
   }

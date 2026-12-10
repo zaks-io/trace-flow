@@ -116,7 +116,7 @@ _Avoid_: "tracing gate", "ingest gate" (used to mean similar things but blur wit
 ### LLM domain
 
 **Provider**:
-One of `openai`, `anthropic`, `google`, `openrouter`, `groq`. Each Provider is a module under `packages/llm-providers/src/providers/` that owns request-body parsing, response metadata + token extraction (whole-body and streaming), SSE event handling, and routing config behind a single `Provider` interface. Callers reach the adapter via `getProvider(id)` or `route.provider` instead of switching on `ProviderId`.
+One of `openai`, `anthropic`, `google`, `meta`, `openrouter`, `groq`, `typesafe`. Each Provider is a module under `packages/llm-providers/src/providers/` that owns request-body parsing, response metadata + token extraction (whole-body and streaming), SSE event handling, and routing config behind a single `Provider` interface. Callers reach the adapter via `getProvider(id)` or `route.provider` instead of switching on `ProviderId`.
 _Avoid_: "vendor", "backend".
 
 **Route**:

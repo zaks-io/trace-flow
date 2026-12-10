@@ -28,6 +28,7 @@ use collector_contracts::AgentSource;
 use collector_parser::session_context::SessionContext;
 use serde_json::Value;
 
+use crate::antigravity_session::antigravity_session_fields;
 use crate::claude_session::{
     agent_depth_from_transcript_path, claude_session_fields, ClaudeSessionFields,
 };
@@ -37,6 +38,7 @@ use crate::codex_session::codex_session_fields;
 use crate::cursor::{CursorStore, FileCursor};
 use crate::discovery::{head_hash, DiscoveredFile};
 use crate::git::GitRemoteCache;
+use crate::muse_session::muse_session_fields;
 use crate::session_git::SessionGit;
 use crate::sync_cycle::{SyncUnit, UnitCursor};
 use crate::transcript_file::{is_compressed, resident_bytes, uncompressed_path, BoundedText};
@@ -219,6 +221,42 @@ async fn assemble_records(
                 )
                 .await?;
             (fields, meta, String::new(), None, String::new())
+        }
+        AgentSource::Antigravity => {
+            let agy = antigravity_session_fields(&file.path, &records);
+            let meta = store
+                .resolve_session_git(
+                    source,
+                    uncompressed_path(&file.path),
+                    agy.fields.cwd.as_deref(),
+                    cache,
+                )
+                .await?;
+            (
+                agy.fields,
+                meta,
+                String::new(),
+                Some(agy.agent_depth),
+                agy.parent_conversation_id.unwrap_or_default(),
+            )
+        }
+        AgentSource::Muse => {
+            let muse = muse_session_fields(&file.path, &records);
+            let meta = store
+                .resolve_session_git(
+                    source,
+                    uncompressed_path(&file.path),
+                    muse.fields.cwd.as_deref(),
+                    cache,
+                )
+                .await?;
+            (
+                muse.fields,
+                meta,
+                String::new(),
+                Some(muse.agent_depth),
+                muse.parent_session_id.unwrap_or_default(),
+            )
         }
     };
     let mut ctx = build_session_context(&fields, &file.path, meta.as_ref(), &head_sha);

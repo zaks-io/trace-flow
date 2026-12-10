@@ -86,6 +86,43 @@ impl DiscoveryWalk {
 /// than failing the whole walk; they increment [`DiscoveryWalk::skipped_errors`] so the embedder
 /// can keep those files in the next incremental window instead of advancing the watermark.
 pub fn walk_transcripts(root: &Path) -> DiscoveryWalk {
+    walk_transcripts_filtered(root, None)
+}
+
+/// Source-aware transcript walk.
+///
+/// - **Antigravity**: matches only `transcript.jsonl` and skips `chunks/` (ignoring
+///   `transcript_full.jsonl` and chunk sidecars so conversations are never double-counted).
+/// - **Muse**: matches only `session.jsonl` and skips `.msp-view*` cache directories.
+/// - **Claude / Codex / Cursor**: matches all `.jsonl` (and `.jsonl.zst` when no plain sibling
+///   exists), identical to [`walk_transcripts`].
+pub fn walk_transcripts_for(root: &Path, source: AgentSource) -> DiscoveryWalk {
+    walk_transcripts_filtered(root, Some(source))
+}
+
+fn should_descend(entry: &walkdir::DirEntry, source: Option<AgentSource>) -> bool {
+    if entry.depth() == 0 || !entry.file_type().is_dir() {
+        return true;
+    }
+    let Some(name) = entry.file_name().to_str() else {
+        return true;
+    };
+    match source {
+        Some(AgentSource::Antigravity) => name != "chunks",
+        Some(AgentSource::Muse) => !name.starts_with(".msp-view"),
+        _ => true,
+    }
+}
+
+fn matches_source_file(name: &str, source: Option<AgentSource>) -> bool {
+    match source {
+        Some(AgentSource::Antigravity) => name == "transcript.jsonl",
+        Some(AgentSource::Muse) => name == "session.jsonl",
+        _ => is_transcript_name(name),
+    }
+}
+
+fn walk_transcripts_filtered(root: &Path, source: Option<AgentSource>) -> DiscoveryWalk {
     match root.try_exists() {
         Ok(false) => return DiscoveryWalk::default(),
         Ok(true) => {}
@@ -98,7 +135,11 @@ pub fn walk_transcripts(root: &Path) -> DiscoveryWalk {
     }
     let mut files = Vec::new();
     let mut skipped_errors = 0;
-    for entry in WalkDir::new(root).follow_links(false) {
+    for entry in WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| should_descend(entry, source))
+    {
         let entry = match entry {
             Ok(entry) => entry,
             Err(_) => {
@@ -112,7 +153,7 @@ pub fn walk_transcripts(root: &Path) -> DiscoveryWalk {
         let Some(name) = entry.file_name().to_str() else {
             continue;
         };
-        if !is_transcript_name(name) {
+        if !matches_source_file(name, source) {
             continue;
         }
         let Some(path) = entry.path().to_str() else {
@@ -567,5 +608,38 @@ mod tests {
         let path = write(&dir, "s.jsonl", body);
         assert_eq!(read_head_hash(&path).unwrap(), head_hash(body));
         assert!(head_hash(body).starts_with("sha256:"));
+    }
+
+    #[test]
+    fn antigravity_walk_selects_only_compact_transcript_jsonl() {
+        let dir = TempDir::new().unwrap();
+        let logs = dir.path().join("conv-1/.system_generated/logs");
+        let chunks = logs.join("chunks");
+        fs::create_dir_all(&chunks).unwrap();
+        fs::write(logs.join("transcript.jsonl"), "{}\n").unwrap();
+        fs::write(logs.join("transcript_full.jsonl"), "{}\n").unwrap();
+        fs::write(chunks.join("transcript.jsonl"), "{}\n").unwrap();
+
+        let walk = walk_transcripts_for(dir.path(), AgentSource::Antigravity);
+        assert!(walk.is_complete());
+        assert_eq!(walk.files.len(), 1);
+        assert!(walk.files[0].path.ends_with("/logs/transcript.jsonl"));
+    }
+
+    #[test]
+    fn muse_walk_selects_only_session_jsonl_and_skips_msp_views() {
+        let dir = TempDir::new().unwrap();
+        let session = dir.path().join("2026/12/10/sess-1");
+        let view = dir.path().join("2026/12/10/.msp-view-123");
+        fs::create_dir_all(&session).unwrap();
+        fs::create_dir_all(&view).unwrap();
+        fs::write(session.join("session.jsonl"), "{}\n").unwrap();
+        fs::write(session.join("other.jsonl"), "{}\n").unwrap();
+        fs::write(view.join("session.jsonl"), "{}\n").unwrap();
+
+        let walk = walk_transcripts_for(dir.path(), AgentSource::Muse);
+        assert!(walk.is_complete());
+        assert_eq!(walk.files.len(), 1);
+        assert!(walk.files[0].path.ends_with("/sess-1/session.jsonl"));
     }
 }

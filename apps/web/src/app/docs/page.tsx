@@ -43,9 +43,9 @@ export default function DocsIndexPage() {
         <div className="rounded-2xl border border-primary/20 bg-primary/5 p-6">
           <h2 className="text-lg font-semibold text-foreground">New workspace?</h2>
           <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-            Start with Quick Start for model API traffic. For local Claude Code, Codex CLI, or
-            Cursor activity, use the Coding-Agent Collector guide. If an agent is wiring the gateway
-            into a repository, give it <code>/agents.md</code>.
+            Start with Quick Start for model API traffic. For local Claude Code, Codex CLI, Cursor,
+            Antigravity, or Muse Code activity, use the Coding-Agent Collector guide. If an agent is
+            wiring the gateway into a repository, give it <code>/agents.md</code>.
           </p>
         </div>
       </section>

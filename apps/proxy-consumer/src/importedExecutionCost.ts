@@ -9,7 +9,7 @@ import {
 } from '@trace-flow/otel-conventions';
 import {
   priceCanonicalUsage,
-  resolvePricing,
+  resolvePricingWithFallbacks,
   type CanonicalUsage,
   type CanonicalCost,
   type PricingStore,
@@ -80,11 +80,7 @@ async function resolveImportedPricing(
   provider: string,
   model: string,
 ): Promise<ResolvedPricing | null> {
-  const resolved = await resolvePricing(kv, provider, model);
-  if (resolved) return resolved;
-  const catalogProvider =
-    provider === 'codex' ? 'openai' : provider === 'claude' ? 'anthropic' : null;
-  return catalogProvider ? resolvePricing(kv, catalogProvider, model) : null;
+  return resolvePricingWithFallbacks(kv, provider, model);
 }
 
 export async function priceImportedTraces(

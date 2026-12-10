@@ -2,6 +2,7 @@ import type { ProviderId } from '../types';
 import { anthropic } from './anthropic';
 import { google } from './google';
 import { groq } from './groq';
+import { meta } from './meta';
 import { openai } from './openai';
 import { openrouter } from './openrouter';
 import { typesafe } from './typesafe';
@@ -13,6 +14,7 @@ export const PROVIDERS: Record<ProviderId, Provider> = {
   google,
   openrouter,
   groq,
+  meta,
   typesafe,
 };
 

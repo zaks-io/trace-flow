@@ -77,6 +77,55 @@ describe('priceMessage', () => {
     expect(cost).toBe(microdollarsToDollars(3));
   });
 
+  it('prices antigravity effort-suffixed models via the google catalog', async () => {
+    const { kv } = makeKv({
+      'pricing:google:gemini-4-neon': {
+        promptCostPerMillion: 3_000_000,
+        completionCostPerMillion: 15_000_000,
+        cacheReadCostPerMillion: 150_000,
+        updatedAt: 0,
+        source: 'models.dev',
+      },
+    });
+    const cost = await priceMessage(
+      messageFact({
+        model: 'gemini-4-neon-xhigh',
+        input_tokens: 100_000,
+        cache_read_tokens: 200_000,
+        output_tokens: 10_000,
+      }),
+      'antigravity',
+      new PriceCache(kv),
+    );
+    // 100k*$3/M = $0.30 + 200k*$0.15/M = $0.03 + 10k*$15/M = $0.15 => $0.48
+    expect(cost).toBe(0.48);
+  });
+
+  it('prices muse models via the meta catalog including muse-wonder-full-1.0 fallback', async () => {
+    const { kv } = makeKv({
+      'pricing:meta:muse-wonder-1.0': {
+        promptCostPerMillion: 4_000_000,
+        completionCostPerMillion: 20_000_000,
+        cacheReadCostPerMillion: 200_000,
+        updatedAt: 0,
+        source: 'models.dev',
+      },
+    });
+    const cost = await priceMessage(
+      messageFact({
+        model: 'muse-wonder-full-1.0',
+        input_tokens: 100_000,
+        cache_read_tokens: 500_000,
+        output_tokens: 10_000,
+        reasoning_tokens: 4_000,
+      }),
+      'muse',
+      new PriceCache(kv),
+    );
+    // 100k*$4/M = $0.40 + 500k*$0.20/M = $0.10 + 10k*$20/M = $0.20 (reasoning counted once) => $0.70
+    expect(cost).toBe(0.7);
+  });
+
   it('prices cursor as null until its house models are normalized (2d)', async () => {
     const { kv } = makeKv({ 'pricing:anthropic:claude-opus-4-7': PRICING });
     const cost = await priceMessage(

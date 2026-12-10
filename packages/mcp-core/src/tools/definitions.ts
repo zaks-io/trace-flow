@@ -1,4 +1,5 @@
 import {
+  AGENT_SOURCES,
   DEFAULT_ATTENTION_THRESHOLD_TOKENS,
   MAX_ATTENTION_THRESHOLD_TOKENS,
   MIN_ATTENTION_THRESHOLD_TOKENS,
@@ -70,7 +71,7 @@ const AGENT_FILTERS_PROPERTY = {
   properties: {
     sources: {
       type: 'array',
-      items: { type: 'string', enum: ['claude', 'codex', 'cursor'] },
+      items: { type: 'string', enum: [...AGENT_SOURCES] },
       description: 'Agent sources to include.',
     },
     models: {

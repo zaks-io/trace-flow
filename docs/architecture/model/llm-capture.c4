@@ -386,6 +386,11 @@ model {
     technology 'HTTPS /google/*'
     navigateTo llmRequestCapture
   }
+  traceflow.proxy.forwarder -> providers.meta 'forwards the request with the caller\'s Provider credentials' {
+    #llm-capture
+    technology 'HTTPS /meta/*'
+    navigateTo llmRequestCapture
+  }
   traceflow.proxy.forwarder -> providers.openrouter 'forwards the request with the caller\'s Provider credentials' {
     #llm-capture
     technology 'HTTPS /openrouter/*'

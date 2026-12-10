@@ -32,7 +32,7 @@ model {
   }
 
   codingAgents = external 'Local coding agents' {
-    summary 'Claude Code, Codex and Cursor writing session transcripts on the user\'s machine'
+    summary 'Claude Code, Codex, Cursor, Antigravity and Muse Code writing session transcripts on the user\'s machine'
 
     claudeCode = external 'Claude Code' {
       summary 'JSONL transcripts under ~/.claude/projects and any CLAUDE_CONFIG_DIR'
@@ -43,6 +43,12 @@ model {
     cursor = external 'Cursor' {
       summary 'cursorDiskKV rows in User/globalStorage/state.vscdb, read from a read-only SQLite snapshot on macOS'
     }
+    antigravity = external 'Antigravity' {
+      summary 'Compact transcript.jsonl files under ~/.gemini/antigravity*/brain and any ANTIGRAVITY_APP_DATA_DIR, enriched from conversation_summaries.db'
+    }
+    muse = external 'Muse Code' {
+      summary 'Versioned session.jsonl files under ~/.muse/share/muse/sessions, ~/.local/share/muse/sessions and any MUSE_DATA_DIR'
+    }
   }
 
   mcpClient = external 'MCP client' {
@@ -50,7 +56,7 @@ model {
   }
 
   providers = external 'LLM providers' {
-    summary 'Upstream model APIs the Proxy forwards to under /openai, /anthropic, /google, /openrouter, /groq and /typesafe. Their API keys pass through untouched'
+    summary 'Upstream model APIs the Proxy forwards to under /openai, /anthropic, /google, /meta, /openrouter, /groq and /typesafe. Their API keys pass through untouched'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/providers.md 'Provider integration spec'
 
     openai = external 'OpenAI' {
@@ -67,6 +73,9 @@ model {
       style {
         icon tech:google-gemini
       }
+    }
+    meta = external 'Meta AI' {
+      summary 'OpenAI Responses, OpenAI Chat Completions and Anthropic Messages endpoints on api.meta.ai'
     }
     openrouter = external 'OpenRouter'
     groq = external 'Groq'

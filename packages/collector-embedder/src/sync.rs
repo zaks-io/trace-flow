@@ -237,7 +237,7 @@ pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
         let roots = source_homes.roots(source);
         store.set_replay_facts(cfg.replay);
         let mut cursor_db_read = None;
-        if roots.is_empty() {
+        if source == AgentSource::Cursor {
             let (units, read) =
                 assemble_cursor_source_units(&store, &cfg, &paths, window, &mut report)?;
             cursor_db_read = read;
@@ -253,7 +253,7 @@ pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
                 )
                 .await?;
             }
-        } else {
+        } else if !roots.is_empty() {
             discovery_passes += 1;
             let mut files = FactSources::discover(
                 &roots,
@@ -1503,5 +1503,100 @@ mod tests {
         assert_eq!(claude.1.advanced, 1);
         assert_eq!(*hits.lock().unwrap(), 2);
         assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn antigravity_and_muse_transcripts_sync_while_skipping_sidecar_files() {
+        const ANTIGRAVITY: &[u8] = br#"{"type":"USER_INPUT","step_index":0,"created_at":"2026-12-10T01:00:00.000Z","content":"hello"}
+{"type":"PLANNER_RESPONSE","step_index":1,"created_at":"2026-12-10T01:00:02.000Z","model":"gemini-4-neon-xhigh","input_tokens":100,"cache_read_tokens":500,"output_tokens":40}
+"#;
+        const MUSE: &[u8] = br#"{"schema_version":1,"seq":1,"recorded_at":1796863843358805,"stream":{"kind":"session","id":"muse-sess-1"},"payload_type":"runtime.session.metadata","payload":{"record":{"workspace_root":"/work/repo","provider_id":"meta","model_id":"muse-wonder-full-1.0"}}}
+{"schema_version":1,"seq":2,"recorded_at":1796863844000000,"payload_type":"runtime.user_intent.accepted","payload":{"intent_id":"i1"}}
+{"schema_version":1,"seq":3,"recorded_at":1796863845000000,"payload_type":"runtime.session","payload":{"kind":"run","event":{"kind":"model_completed","usage":{"input_tokens":1000,"cached_tokens":600,"output_tokens":80,"reasoning_tokens":20}}}}
+"#;
+
+        let home = crate::test_support::private_tempdir();
+        let state = crate::test_support::private_tempdir();
+
+        let agy_logs = home
+            .path()
+            .join(".gemini/antigravity-acp/brain/agy-conv-1/.system_generated/logs");
+        let agy_chunks = agy_logs.join("chunks");
+        std::fs::create_dir_all(&agy_chunks).unwrap();
+        let agy_path = agy_logs.join("transcript.jsonl");
+        std::fs::write(&agy_path, ANTIGRAVITY).unwrap();
+        std::fs::write(agy_logs.join("transcript_full.jsonl"), ANTIGRAVITY).unwrap();
+        std::fs::write(agy_chunks.join("transcript.jsonl"), ANTIGRAVITY).unwrap();
+
+        let muse_dir = home
+            .path()
+            .join(".muse/share/muse/sessions/2026/12/10/muse-sess-1");
+        let muse_view = home
+            .path()
+            .join(".muse/share/muse/sessions/2026/12/10/.msp-view-tmp");
+        std::fs::create_dir_all(&muse_dir).unwrap();
+        std::fs::create_dir_all(&muse_view).unwrap();
+        let muse_path = muse_dir.join("session.jsonl");
+        std::fs::write(&muse_path, MUSE).unwrap();
+        std::fs::write(muse_view.join("session.jsonl"), MUSE).unwrap();
+
+        let uploaded = Arc::new(Mutex::new(Vec::<(AgentSource, usize)>::new()));
+        let ingest_url = spawn_http({
+            let uploaded = Arc::clone(&uploaded);
+            move |raw| {
+                let env: collector_contracts::AgentIngestEnvelope =
+                    serde_json::from_str(&request_json(&raw)).unwrap();
+                uploaded
+                    .lock()
+                    .unwrap()
+                    .push((env.batch.source, env.facts.messages.len()));
+                raw_response(
+                    202,
+                    "Accepted",
+                    r#"{"accepted":true,"sessions":1,"skipped_conflict":0}"#,
+                )
+            }
+        })
+        .await;
+
+        let outcome = run_fact_sync(
+            home.path(),
+            state.path(),
+            ingest_url,
+            false,
+            1_796_865_000_000,
+        )
+        .await;
+
+        let agy = outcome
+            .reports
+            .iter()
+            .find(|(source, _)| *source == AgentSource::Antigravity)
+            .unwrap();
+        assert_eq!(agy.1.source_files_scanned, 1);
+        assert_eq!(agy.1.advanced, 1);
+
+        let muse = outcome
+            .reports
+            .iter()
+            .find(|(source, _)| *source == AgentSource::Muse)
+            .unwrap();
+        assert_eq!(muse.1.source_files_scanned, 1);
+        assert_eq!(muse.1.advanced, 1);
+
+        let uploaded = uploaded.lock().unwrap();
+        assert_eq!(
+            *uploaded,
+            vec![(AgentSource::Antigravity, 2), (AgentSource::Muse, 2)]
+        );
+        let store = cursor_store(state.path());
+        assert!(store
+            .get(AgentSource::Antigravity, agy_path.to_str().unwrap())
+            .unwrap()
+            .is_some());
+        assert!(store
+            .get(AgentSource::Muse, muse_path.to_str().unwrap())
+            .unwrap()
+            .is_some());
     }
 }

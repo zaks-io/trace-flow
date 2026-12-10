@@ -7,7 +7,7 @@ For your own deployment, see [self-hosted setup](/docs/quick-start#self-hosted-d
 Trace Flow has two inputs:
 
 1. The gateway observes an application's model API requests.
-2. The local collector observes Claude Code, Codex CLI, and Cursor sessions.
+2. The local collector observes Claude Code, Codex CLI, Cursor, Antigravity, and Muse Code sessions.
 
 Use the gateway instructions below when the user asks you to integrate Trace Flow into a codebase.
 Use the [collector guide](https://trace-flow.dev/docs/collector.md) when the user wants to observe
@@ -95,6 +95,7 @@ organization analytics; MCP tools currently have no write operations.
 | OpenAI     | `/openai/v1`     |
 | Anthropic  | `/anthropic/v1`  |
 | Google     | `/google/v1beta` |
+| Meta       | `/meta/v1`       |
 | OpenRouter | `/openrouter/v1` |
 | Groq       | `/groq/v1`       |
 | TypeSafe   | `/typesafe/v1`   |
@@ -251,7 +252,7 @@ The collector is a separate local application. It parses supported stores locall
 and uploads typed facts with a Collector Credential kept in the OS keychain, or on Linux in an
 owner-only file. It does not send raw transcripts through the normal analytics path.
 
-Current sources are Claude Code, Codex CLI, and Cursor on macOS. Signed desktop downloads, the CLI
+Current sources are Claude Code, Codex CLI, Antigravity, Muse Code, and Cursor on macOS. Signed desktop downloads, the CLI
 installer, and the Linux systemd service are documented at
 <https://trace-flow.dev/docs/collector.md>.
 

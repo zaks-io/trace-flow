@@ -705,6 +705,8 @@ pub(crate) fn source_key(source: AgentSource) -> &'static str {
         AgentSource::Claude => "claude",
         AgentSource::Codex => "codex",
         AgentSource::Cursor => "cursor",
+        AgentSource::Antigravity => "antigravity",
+        AgentSource::Muse => "muse",
     }
 }
 
@@ -812,6 +814,8 @@ fn source_identity(source: AgentSource) -> &'static str {
         AgentSource::Claude => "claude",
         AgentSource::Codex => "codex",
         AgentSource::Cursor => "cursor",
+        AgentSource::Antigravity => "antigravity",
+        AgentSource::Muse => "muse",
     }
 }
 

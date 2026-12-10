@@ -9,6 +9,8 @@ Supported sources:
 - Claude Code: `~/.claude/projects`
 - Codex CLI: `~/.codex/sessions`
 - Cursor on macOS: the global `state.vscdb` store, read in place and read-only
+- Antigravity: `~/.gemini/antigravity*` (`brain/<conversation_id>/.system_generated/logs/transcript.jsonl`)
+- Muse Code: `~/.muse/share/muse/sessions` and `~/.local/share/muse/sessions` (`session.jsonl`)
 
 Raw transcripts do not leave the machine through the fact-ingest path.
 

@@ -1,5 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getPricing, calculateCost, microdollarsToDollars, formatCostAsString } from '../pricing';
+import {
+  getPricing,
+  getPricingWithFallbacks,
+  resolveCatalogModelAlias,
+  resolvePricingWithFallbacks,
+  calculateCost,
+  microdollarsToDollars,
+  formatCostAsString,
+  type PricingStore,
+} from '../pricing';
 import type { ModelPricing } from '../model-pricing';
 import { TYPESAFE_JEV_PRICING } from '../typesafe';
 import type { LLMTokenUsage } from '@trace-flow/types';
@@ -622,6 +631,78 @@ describe('pricing', () => {
     it('should handle sub-microdollar precision correctly', () => {
       // 12345 microdollars = 0.012345 dollars
       expect(formatCostAsString(12345)).toBe('0.012345');
+    });
+  });
+
+  describe('resolvePricingWithFallbacks', () => {
+    const validPricing: ModelPricing = {
+      promptCostPerMillion: 3_000_000,
+      completionCostPerMillion: 15_000_000,
+      cacheReadCostPerMillion: 150_000,
+      updatedAt: 100,
+      source: 'models.dev',
+    };
+
+    const makeStore = (entries: Record<string, unknown>): PricingStore => ({
+      get: async <T = unknown>(key: string) => (entries[key] as T | undefined) ?? null,
+    });
+
+    it('maps known variant aliases only for their owning providers', () => {
+      expect(resolveCatalogModelAlias('antigravity', 'gemini-4-neon-xhigh')).toBe('gemini-4-neon');
+      expect(resolveCatalogModelAlias('google', 'gemini-3.8-flash-high')).toBe('gemini-3.8-flash');
+      expect(resolveCatalogModelAlias('antigravity', 'gemini-4-neon-medium')).toBe('gemini-4-neon');
+      expect(resolveCatalogModelAlias('antigravity', 'gemini-4-neon-low')).toBe('gemini-4-neon');
+      expect(resolveCatalogModelAlias('antigravity', 'claude-opus-5-5-high')).toBeNull();
+      expect(resolveCatalogModelAlias('meta', 'muse-wonder-full-1.0')).toBe('muse-wonder-1.0');
+      expect(resolveCatalogModelAlias('muse', 'muse-wonder-full-1.0')).toBe('muse-wonder-1.0');
+      expect(resolveCatalogModelAlias('openai', 'muse-wonder-full-1.0')).toBeNull();
+    });
+
+    it('resolves antigravity effort-suffixed models against google base pricing', async () => {
+      const store = makeStore({ 'pricing:google:gemini-4-neon': validPricing });
+      const resolved = await resolvePricingWithFallbacks(
+        store,
+        'antigravity',
+        'gemini-4-neon-xhigh',
+      );
+      expect(resolved).toEqual({
+        key: 'pricing:google:gemini-4-neon',
+        pricing: validPricing,
+      });
+      expect(await getPricingWithFallbacks(store, 'antigravity', 'gemini-4-neon-high')).toEqual(
+        validPricing,
+      );
+    });
+
+    it('prefers exact catalog entries over variant and provider fallbacks', async () => {
+      const override: ModelPricing = {
+        ...validPricing,
+        promptCostPerMillion: 6_000_000,
+        source: 'manual',
+      };
+      const store = makeStore({
+        'pricing:google:gemini-4-neon': validPricing,
+        'pricing:google:gemini-4-neon-xhigh': override,
+      });
+      const resolved = await resolvePricingWithFallbacks(
+        store,
+        'antigravity',
+        'gemini-4-neon-xhigh',
+      );
+      expect(resolved?.key).toBe('pricing:google:gemini-4-neon-xhigh');
+      expect(resolved?.pricing.promptCostPerMillion).toBe(6_000_000);
+    });
+
+    it('resolves muse and meta muse-wonder-full-1.0 via muse-wonder-1.0', async () => {
+      const store = makeStore({ 'pricing:meta:muse-wonder-1.0': validPricing });
+      expect(await resolvePricingWithFallbacks(store, 'meta', 'muse-wonder-full-1.0')).toEqual({
+        key: 'pricing:meta:muse-wonder-1.0',
+        pricing: validPricing,
+      });
+      expect(await resolvePricingWithFallbacks(store, 'muse', 'muse-wonder-full-1.0')).toEqual({
+        key: 'pricing:meta:muse-wonder-1.0',
+        pricing: validPricing,
+      });
     });
   });
 });

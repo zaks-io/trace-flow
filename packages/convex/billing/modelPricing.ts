@@ -267,7 +267,7 @@ const MODELS_DEV_API_URL = 'https://models.dev/api.json';
 const MODELS_DEV_FETCH_TIMEOUT_MS = 15_000;
 
 /** models.dev re-lists ~25 gateway providers; pin only the first parties (ADR + ROADMAP watch-item). */
-const MODELS_DEV_FIRST_PARTY_PROVIDERS = ['anthropic', 'openai'] as const;
+export const MODELS_DEV_FIRST_PARTY_PROVIDERS = ['anthropic', 'openai', 'google', 'meta'] as const;
 
 interface ModelsDevTierCost {
   input: number;
@@ -367,13 +367,13 @@ export function convertModelsDevModel(model: ModelsDevModel): ConvertedPricing |
 }
 
 /**
- * Daily-cron import: refresh first-party `anthropic`/`openai` pricing from models.dev. Each model is
- * stored verbatim by its models.dev key (which publishes both dated and undated family keys, so
- * `getPricing`'s exact-then-date-stripped lookup resolves either form), then pushed to the
- * worker-facing KV catalog so the agent consumer prices against the fresh rate. A KV-sync failure
- * surfaces as the 2f priced-coverage% alert, never silent staleness. `codex-auto-review` and the
- * Cursor house models are intentionally NOT aliased here — they carry no first-party rate and resolve
- * null (counted in the coverage denominator), per the ADR.
+ * Daily-cron import: refresh first-party `anthropic`/`openai`/`google`/`meta` pricing from
+ * models.dev. Each model is stored verbatim by its models.dev key (which publishes both dated and
+ * undated family keys, so `getPricing`'s exact-then-date-stripped lookup resolves either form),
+ * then pushed to the worker-facing KV catalog so the proxy and agent consumers price against the
+ * fresh rate. A KV-sync failure surfaces as the 2f priced-coverage% alert, never silent staleness.
+ * `codex-auto-review` and the Cursor house models are intentionally NOT aliased here — they carry
+ * no first-party rate and resolve null (counted in the coverage denominator), per the ADR.
  */
 export const importFromModelsDevInternal = internalAction({
   args: {},

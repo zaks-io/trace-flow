@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+// Original Trace Flow code. One unpriced `AgentToolEventFact` per Muse tool call, with structural
+// command/error/navigation classification and redacted capped excerpts.
+
+//! Muse Code `AgentToolEventFact` emission.
+
+use collector_contracts::facts::AgentToolEventFact;
+use serde_json::Value;
+
+use crate::command::classify_command;
+use crate::muse_records::{arg_string, collect_tool_calls, MuseToolCall};
+use crate::redaction::redact_field;
+use crate::session_context::SessionContext;
+use crate::tool_signals::{classify_navigation, classify_tool_error};
+
+const COMMAND_EXCERPT_CAP_BYTES: usize = 1024;
+const ERROR_EXCERPT_CAP_BYTES: usize = 4096;
+const NAVIGATION_HINT_CAP_BYTES: usize = 256;
+const TOOL_EXCERPT_TOTAL_CAP_BYTES: usize = 5 * 1024;
+
+fn cap_bytes(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_string()
+}
+
+fn excerpt(raw: Option<&str>, cap: usize) -> (String, i64) {
+    match raw {
+        Some(text) => {
+            let redacted = redact_field(text);
+            (cap_bytes(&redacted.value, cap), i64::from(redacted.dropped))
+        }
+        None => (String::new(), 0),
+    }
+}
+
+fn shell_command(call: &MuseToolCall) -> Option<String> {
+    let name = call.tool_name.to_ascii_lowercase();
+    if matches!(
+        name.as_str(),
+        "bash" | "shell" | "exec" | "exec_command" | "run_command" | "terminal"
+    ) {
+        return arg_string(
+            call.args.as_ref(),
+            &[
+                "command",
+                "cmd",
+                "command_line",
+                "commandLine",
+                "commandText",
+            ],
+        );
+    }
+    None
+}
+
+fn tool_fact(call: &MuseToolCall, ctx: &SessionContext) -> AgentToolEventFact {
+    let command = shell_command(call);
+    let command_ref = command.as_deref();
+    let classification = command_ref.map(classify_command).unwrap_or_default();
+    let (command_excerpt, command_dropped) = excerpt(command_ref, COMMAND_EXCERPT_CAP_BYTES);
+
+    let error_classification = classify_tool_error(call.status, call.error_text.as_deref());
+    let (error_excerpt, error_dropped) =
+        excerpt(call.error_text.as_deref(), ERROR_EXCERPT_CAP_BYTES);
+
+    let navigation = classify_navigation(command_ref);
+    let mut remaining_hint_budget =
+        TOOL_EXCERPT_TOTAL_CAP_BYTES.saturating_sub(command_excerpt.len() + error_excerpt.len());
+    let (navigation_path_hint, navigation_path_dropped) = excerpt(
+        (!navigation.path_hint.is_empty()).then_some(navigation.path_hint.as_str()),
+        remaining_hint_budget.min(NAVIGATION_HINT_CAP_BYTES),
+    );
+    remaining_hint_budget = remaining_hint_budget.saturating_sub(navigation_path_hint.len());
+    let (navigation_pattern_hint, navigation_pattern_dropped) = excerpt(
+        (!navigation.pattern_hint.is_empty()).then_some(navigation.pattern_hint.as_str()),
+        remaining_hint_budget.min(NAVIGATION_HINT_CAP_BYTES),
+    );
+
+    AgentToolEventFact {
+        vendor_session_id: ctx.vendor_session_id.clone(),
+        vendor_message_id: Some(call.event_id.clone()),
+        tool_use_id: call.tool_call_id.clone(),
+        source_block_index: call.block_index,
+        event_at: call.event_at,
+        tool_name: call.tool_name.clone(),
+        command_family: classification.family,
+        command_program: classification.program,
+        command_subcommand: classification.subcommand,
+        status: call.status,
+        error_category: error_classification.category,
+        error_category_coverage: error_classification.coverage,
+        exit_code: call.exit_code,
+        duration_ms: call.duration_ms,
+        is_navigation: navigation.is_navigation,
+        navigation_kind: navigation.kind,
+        navigation_hint_coverage: navigation.hint_coverage,
+        navigation_path_hint,
+        navigation_pattern_hint,
+        repo_relative_paths: Vec::new(),
+        extracted_provider: String::new(),
+        extracted_repo: String::new(),
+        extracted_pr_number: None,
+        command_excerpt,
+        error_excerpt,
+        extracted_subagent_agent_id: String::new(),
+        extracted_subagent_model: String::new(),
+        extracted_subagent_input_tokens: 0,
+        extracted_subagent_output_tokens: 0,
+        extracted_subagent_cache_read_tokens: 0,
+        extracted_subagent_cache_creation_tokens: 0,
+        dropped_sensitive: command_dropped
+            + error_dropped
+            + navigation_path_dropped
+            + navigation_pattern_dropped,
+    }
+}
+
+/// Emits one [`AgentToolEventFact`] per tool invocation in a Muse `session.jsonl`.
+pub fn muse_tool_facts(records: &[Value], ctx: &SessionContext) -> Vec<AgentToolEventFact> {
+    collect_tool_calls(records, ctx)
+        .iter()
+        .map(|call| tool_fact(call, ctx))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use collector_contracts::enums::{AgentEventStatus, AgentToolErrorCategory};
+    use serde_json::json;
+
+    fn ctx() -> SessionContext {
+        SessionContext {
+            vendor_session_id: "muse-sess-1".to_string(),
+            vendor_started_at: Some(1_796_863_843_358),
+            ..SessionContext::default()
+        }
+    }
+
+    #[test]
+    fn correlates_started_and_completed_shell_calls_with_redaction() {
+        let secret = format!("sk-{}", "a".repeat(24));
+        let records = [
+            json!({
+                "seq": 4,
+                "recorded_at": 1_796_863_845_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_started",
+                        "call_id": "call_1",
+                        "tool_name": "bash",
+                        "args": "{\"command\": \"cargo test --workspace\"}"
+                    }
+                }
+            }),
+            json!({
+                "seq": 5,
+                "recorded_at": 1_796_863_846_200_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_completed",
+                        "call_id": "call_1",
+                        "status": "completed",
+                        "exit_code": 0,
+                        "duration_ms": 1200
+                    }
+                }
+            }),
+            json!({
+                "seq": 6,
+                "recorded_at": 1_796_863_847_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_failed",
+                        "call_id": "call_2",
+                        "tool_name": "bash",
+                        "args": { "command": format!("echo {secret}") },
+                        "error": "bash: bun: command not found"
+                    }
+                }
+            }),
+        ];
+
+        let facts = muse_tool_facts(&records, &ctx());
+        assert_eq!(facts.len(), 2);
+
+        assert_eq!(facts[0].tool_use_id.as_deref(), Some("call_1"));
+        assert_eq!(facts[0].command_program, "cargo");
+        assert_eq!(facts[0].command_subcommand, "test");
+        assert_eq!(facts[0].status, AgentEventStatus::Success);
+        assert_eq!(facts[0].exit_code, Some(0));
+        assert_eq!(facts[0].duration_ms, Some(1200));
+
+        assert_eq!(facts[1].status, AgentEventStatus::Failure);
+        assert_eq!(
+            facts[1].error_category,
+            AgentToolErrorCategory::RuntimeEnvMismatch
+        );
+        assert!(facts[1].dropped_sensitive >= 1);
+        assert!(!facts[1].command_excerpt.contains("sk-"));
+    }
+}
