@@ -118,6 +118,7 @@ fn tool_fact(tool: &PairedAntigravityTool<'_>, ctx: &SessionContext) -> AgentToo
         extracted_subagent_cache_creation_tokens: 0,
         dropped_sensitive: command_dropped
             + error_dropped
+            + i64::from(tool.dropped_mixed_output)
             + navigation_path_dropped
             + navigation_pattern_dropped,
     }
@@ -274,5 +275,34 @@ mod tests {
         assert!(!serde_json::to_string(&facts[3])
             .unwrap()
             .contains("PRIVATE_CUSTOMER_FILE_LINE"));
+    }
+
+    #[test]
+    fn failed_shell_command_withholds_mixed_stdout_and_counts_drop() {
+        let records = [
+            json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": 20,
+                "created_at": "2026-12-10T01:00:00.000Z",
+                "tool_calls": [
+                    { "name": "run_command", "args": { "CommandLine": "\"cat notes.txt && exit 1\"" } }
+                ]
+            }),
+            json!({
+                "type": "GENERIC",
+                "step_index": 21,
+                "status": "DONE",
+                "content": "Created At: 2026-12-10T01:01:00.000Z\nCompleted At: 2026-12-10T01:01:02.000Z\n\nCommand exited with code 1.\nPRIVATE_CUSTOMER_STDOUT_LINE\n"
+            }),
+        ];
+        let facts = antigravity_tool_facts(&records, &ctx());
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].status, AgentEventStatus::Failure);
+        assert_eq!(facts[0].exit_code, Some(1));
+        assert!(facts[0].error_excerpt.is_empty());
+        assert_eq!(facts[0].dropped_sensitive, 1);
+        assert!(!serde_json::to_string(&facts[0])
+            .unwrap()
+            .contains("PRIVATE_CUSTOMER_STDOUT_LINE"));
     }
 }

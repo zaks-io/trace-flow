@@ -55,6 +55,28 @@ describe('message-parsing for Meta multi-protocol payloads', () => {
       'meta',
     );
     expect(res?.messages[0]?.content).toBe('Done.');
+
+    // Malformed captured 400 body with null system array element must not throw during render.
+    const malformedSystem = parseMessagesFromBody(
+      {
+        system: [null, { type: 'text', text: 'Valid rule' }],
+        messages: [{ role: 'user', content: 'hi' }],
+      },
+      'meta',
+    );
+    expect(malformedSystem?.messages.map((m) => [m.role, m.content])).toEqual([
+      ['system', 'Valid rule'],
+      ['user', 'hi'],
+    ]);
+
+    const nullOnlySystem = parseMessagesFromBody(
+      {
+        system: [null],
+        messages: [{ role: 'user', content: 'hi' }],
+      },
+      'meta',
+    );
+    expect(nullOnlySystem?.messages.map((m) => [m.role, m.content])).toEqual([['user', 'hi']]);
   });
 
   it('parses Meta OpenAI Responses API requests and responses', () => {

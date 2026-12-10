@@ -41,12 +41,17 @@ pub fn step_event_id(record: &Value, record_pos: usize) -> String {
     }
 }
 
-/// Record timestamp in epoch ms from `created_at`, falling back to `ctx.vendor_started_at` or `0`.
-pub fn record_event_at(record: &Value, ctx: &SessionContext) -> i64 {
+/// Explicit top-level `created_at` timestamp in epoch ms without session-start fallback.
+fn explicit_record_timestamp(record: &Value) -> Option<i64> {
     record
         .get("created_at")
         .and_then(Value::as_str)
         .and_then(rfc3339_to_epoch_ms)
+}
+
+/// Record timestamp in epoch ms from `created_at`, falling back to `ctx.vendor_started_at` or `0`.
+pub fn record_event_at(record: &Value, ctx: &SessionContext) -> i64 {
+    explicit_record_timestamp(record)
         .or(ctx.vendor_started_at)
         .unwrap_or(0)
 }
@@ -91,6 +96,7 @@ pub struct PairedAntigravityTool<'a> {
     pub exit_code: Option<i64>,
     pub duration_ms: Option<i64>,
     pub error_text: Option<&'a str>,
+    pub dropped_mixed_output: bool,
     pub result_content: Option<&'a str>,
 }
 
@@ -157,26 +163,30 @@ pub fn paired_tool_calls<'a>(
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            // Only shell-command tools emit Antigravity's command-runner exit-code framing; parsing
-            // file-reader/non-shell output would misclassify customer text containing "Exit code: 1".
-            let exit_code = is_shell
-                .then_some(result_content.and_then(parse_exit_code))
-                .flatten();
-            let duration_ms = result_content.and_then(parse_header_duration_ms);
-            let status = classify_result_status(result, result_error, exit_code);
-            // Non-shell tool `content` holds file/search bodies; never copy it into `error_excerpt`.
-            let error_text = if status == AgentEventStatus::Failure {
-                if is_shell {
-                    result_error.or(result_content)
-                } else {
-                    result_error
-                }
+            // Only shell-command tools emit Antigravity's command-runner exit-code framing; check
+            // `is_shell` lazily so large `read_file` outputs are never scanned.
+            let exit_code = if is_shell {
+                result_content.and_then(parse_exit_code)
             } else {
                 None
             };
+            let duration_ms = result_content.and_then(parse_header_duration_ms);
+            let status = classify_result_status(result, result_error, exit_code);
+            // Never fall back to mixed shell `content` (which can include printed file or query
+            // output); use only an explicit `error` diagnostic and count mixed output withheld on
+            // failed shell tools.
+            let error_text = (status == AgentEventStatus::Failure)
+                .then_some(result_error)
+                .flatten();
+            let dropped_mixed_output = status == AgentEventStatus::Failure
+                && is_shell
+                && result_error.is_none()
+                && result_content.is_some_and(|c| !c.trim().is_empty());
+            // Prefer the result's own timestamp (top-level `created_at`, then `Created At:` header)
+            // before falling back to the planner turn timestamp, avoiding stale `vendor_started_at`.
             let event_at = result
-                .map(|r| record_event_at(r, ctx))
-                .filter(|&ts| ts > 0)
+                .and_then(explicit_record_timestamp)
+                .or_else(|| result_content.and_then(parse_header_created_at_ms))
                 .unwrap_or(planner_at);
 
             paired.push(PairedAntigravityTool {
@@ -189,6 +199,7 @@ pub fn paired_tool_calls<'a>(
                 exit_code,
                 duration_ms,
                 error_text,
+                dropped_mixed_output,
                 result_content,
             });
         }
@@ -262,6 +273,19 @@ pub fn parse_exit_code(content: &str) -> Option<i64> {
             let code_str = rest.strip_suffix('.').unwrap_or(rest).trim();
             if let Ok(code) = code_str.parse::<i64>() {
                 return Some(code);
+            }
+        }
+    }
+    None
+}
+
+/// Parses the `Created At: <RFC3339>` header emitted at the top of Antigravity `GENERIC` tool
+/// result content, returning epoch milliseconds.
+pub fn parse_header_created_at_ms(content: &str) -> Option<i64> {
+    for line in content.lines().take(12) {
+        if let Some(rest) = line.strip_prefix("Created At:") {
+            if let Some(ts) = rfc3339_to_epoch_ms(rest.trim()) {
+                return Some(ts);
             }
         }
     }
@@ -347,5 +371,49 @@ mod tests {
         assert_eq!(paired[1].status, AgentEventStatus::Failure);
         assert_eq!(paired[1].exit_code, None);
         assert_eq!(paired[1].error_text, None);
+        assert!(!paired[1].dropped_mixed_output);
+    }
+
+    #[test]
+    fn prefers_result_header_timestamp_over_vendor_started_at_and_withholds_mixed_shell_output() {
+        let ctx = SessionContext {
+            vendor_started_at: Some(1_796_860_000_000),
+            ..SessionContext::default()
+        };
+        let records = [
+            json!({
+                "type": "PLANNER_RESPONSE",
+                "step_index": 5,
+                "created_at": "2026-12-10T01:00:00.000Z",
+                "tool_calls": [
+                    { "name": "run_command", "args": { "CommandLine": "\"cat customer.txt && false\"" } },
+                    { "name": "read_file", "args": { "Path": "\"/repo/a.rs\"" } }
+                ]
+            }),
+            json!({
+                "type": "GENERIC",
+                "step_index": 6,
+                "status": "DONE",
+                "content": "Created At: 2026-12-10T01:05:00.000Z\nCompleted At: 2026-12-10T01:05:01.000Z\n\nCommand exited with code 1.\nPRIVATE_CUSTOMER_STDOUT\n"
+            }),
+            json!({
+                "type": "GENERIC",
+                "step_index": 7,
+                "status": "DONE",
+                "content": "file body without timestamp headers"
+            }),
+        ];
+        let paired = paired_tool_calls(&records, &ctx);
+        assert_eq!(paired.len(), 2);
+
+        // First tool uses GENERIC `Created At:` header (01:05:00Z), not vendor_started_at.
+        assert_eq!(paired[0].event_at, 1_796_864_700_000);
+        assert_eq!(paired[0].status, AgentEventStatus::Failure);
+        assert_eq!(paired[0].exit_code, Some(1));
+        assert_eq!(paired[0].error_text, None);
+        assert!(paired[0].dropped_mixed_output);
+
+        // Second tool has no top-level timestamp or header, so it falls back to planner_at (01:00:00Z).
+        assert_eq!(paired[1].event_at, 1_796_864_400_000);
     }
 }

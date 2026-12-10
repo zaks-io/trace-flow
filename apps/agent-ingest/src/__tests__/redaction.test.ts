@@ -50,9 +50,11 @@ describe('redactField', () => {
     for (const sensitive of [
       'PGPASSWORD="fixture phrase" psql -c "select 1"',
       "PGPASSWORD='two words' psql",
+      'PGPASSWORD=""\'fixture_secret\' psql -c "select 1"',
       'PGPASSWORD=}"fixture phrase" psql',
       ': "${PGPASSWORD=fallback_secret}"',
-      '$env:PGPASSWORD="fixture phrase"; psql -c "select 1"',
+      ': "${PGPASSWORD:=fixture_phrase}"',
+      '$env:PGPASSWORD = "fixture phrase"; psql -c "select 1"',
       '&{$env:PGPASSWORD=secret}',
       "${env:API_KEY}='secret value'; curl https://api.example.com",
       'CUSTOM_SECRET=plainval curl https://api.example.com',
@@ -68,7 +70,10 @@ describe('redactField', () => {
       'PWD=/work/repo ls',
       'MAX_TOKENS=4096 bun test',
       'APP_LABEL="two words" psql',
+      'PGPASSWORD= psql -c "select 1"',
+      'PGPASSWORD="" psql -c "select 1"',
       ': "${PGPASSWORD=}"',
+      ': "${PGPASSWORD:=}"',
     ]) {
       expect(redactField(benign)).toEqual({ value: benign, dropped: 0 });
     }

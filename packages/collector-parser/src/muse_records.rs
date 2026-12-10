@@ -141,25 +141,62 @@ pub fn extract_model_update(record: &Value) -> Option<&str> {
     non_empty_str(payload, MODEL_KEYS)
 }
 
-/// Parses a tool's `args` / `arguments` / `raw_args` / `input` field into a JSON `Value` (decoding
-/// JSON strings when the runtime stored verbatim argument JSON text).
+/// Parses a tool's `args` / `arguments` / `raw_args` / `input` field into a non-empty JSON object
+/// (decoding JSON strings when the runtime stored verbatim argument JSON text). Empty `{}` objects
+/// are treated as missing (`None`) so later completion events can backfill real arguments.
 pub fn parse_tool_args(obj: &Value) -> Option<Value> {
     for key in ["args", "arguments", "raw_args", "rawArgs", "input"] {
         let Some(val) = obj.get(key) else {
             continue;
         };
-        if val.is_object() {
-            return Some(val.clone());
+        if let Some(map) = val.as_object() {
+            if !map.is_empty() {
+                return Some(val.clone());
+            }
+            continue;
         }
         if let Some(s) = val.as_str() {
             if let Ok(parsed) = serde_json::from_str::<Value>(s) {
-                if parsed.is_object() {
+                if parsed.as_object().is_some_and(|map| !map.is_empty()) {
                     return Some(parsed);
                 }
             }
         }
     }
     None
+}
+
+/// Fills missing or empty keys on `target` from `incoming` without overwriting populated values.
+fn merge_tool_args(target: &mut Option<Value>, incoming: Option<Value>) {
+    let Some(incoming) = incoming else {
+        return;
+    };
+    let Some(existing) = target.as_mut() else {
+        *target = Some(incoming);
+        return;
+    };
+    if let (Some(dest), Some(src)) = (existing.as_object_mut(), incoming.as_object()) {
+        for (key, value) in src {
+            let missing_or_empty = match dest.get(key) {
+                None | Some(Value::Null) => true,
+                Some(Value::String(s)) => s.trim().is_empty(),
+                _ => false,
+            };
+            if missing_or_empty {
+                dest.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// True when a Muse record represents a model completion (either a nested `runtime.session` run
+/// event with `kind == "model_completed"` or a direct `runtime.model.completed` record).
+pub fn is_model_completed(record: &Value, event: &Value) -> bool {
+    event
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|k| k.eq_ignore_ascii_case("model_completed"))
+        || payload_type(record) == Some("runtime.model.completed")
 }
 
 /// Reads the first non-empty string value from `args` matching any candidate key.
@@ -198,6 +235,7 @@ pub struct MuseToolCall {
     pub exit_code: Option<i64>,
     pub duration_ms: Option<i64>,
     pub error_text: Option<String>,
+    pub dropped_mixed_output: bool,
     pub output_text: Option<String>,
 }
 
@@ -258,6 +296,11 @@ fn status_from_muse(event: &Value, exit_code: Option<i64>) -> AgentEventStatus {
 
 fn extract_tool_call_id(obj: &Value) -> Option<String> {
     non_empty_str(obj, &["tool_call_id", "toolCallId", "call_id", "callId"]).map(str::to_string)
+}
+
+/// Items inside a `model_completed` `tool_calls` array may use `"id"` in addition to `"call_id"`.
+fn extract_tool_call_item_id(item: &Value) -> Option<String> {
+    extract_tool_call_id(item).or_else(|| non_empty_str(item, &["id"]).map(str::to_string))
 }
 
 fn extract_tool_name(obj: &Value) -> Option<String> {
@@ -338,19 +381,24 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
             .unwrap_or("")
             .to_ascii_lowercase();
 
-        // 1. Model-emitted batch of tool calls attached to a `model_completed` event.
-        if kind == "model_completed" {
+        // 1. Model-emitted batch of tool calls attached to a `model_completed` or direct
+        //    `runtime.model.completed` event.
+        if is_model_completed(record, event) {
             if let Some(batch) = event.get("tool_calls").and_then(Value::as_array) {
                 for (sub_idx, item) in batch.iter().enumerate() {
                     let Some(tool_name) = extract_tool_name(item) else {
                         continue;
                     };
-                    let tool_call_id = extract_tool_call_id(item);
-                    let idx = calls.len();
+                    let tool_call_id = extract_tool_call_item_id(item);
+                    let parsed_args = parse_tool_args(item);
                     if let Some(ref cid) = tool_call_id {
-                        if index_by_call_id.contains_key(cid) {
+                        if let Some(&existing_idx) = index_by_call_id.get(cid) {
+                            merge_tool_args(&mut calls[existing_idx].args, parsed_args);
                             continue;
                         }
+                    }
+                    let idx = calls.len();
+                    if let Some(ref cid) = tool_call_id {
                         index_by_call_id.insert(cid.clone(), idx);
                     }
                     calls.push(MuseToolCall {
@@ -359,11 +407,12 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
                         block_index: sub_idx as i64,
                         event_at,
                         tool_name,
-                        args: parse_tool_args(item),
+                        args: parsed_args,
                         status: AgentEventStatus::Unknown,
                         exit_code: None,
                         duration_ms: None,
                         error_text: None,
+                        dropped_mixed_output: false,
                         output_text: None,
                     });
                 }
@@ -380,11 +429,10 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
                 continue;
             };
             let tool_call_id = extract_tool_call_id(event);
+            let parsed_args = parse_tool_args(event);
             if let Some(ref cid) = tool_call_id {
                 if let Some(&existing_idx) = index_by_call_id.get(cid) {
-                    if calls[existing_idx].args.is_none() {
-                        calls[existing_idx].args = parse_tool_args(event);
-                    }
+                    merge_tool_args(&mut calls[existing_idx].args, parsed_args);
                     continue;
                 }
             }
@@ -395,14 +443,17 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
             calls.push(MuseToolCall {
                 event_id,
                 tool_call_id,
-                block_index: idx as i64,
+                // Single-call records carry a unique `event_id` (`seq:<n>`), so record-local
+                // `block_index = 0` stays invariant even when earlier records gain facts later.
+                block_index: 0,
                 event_at,
                 tool_name,
-                args: parse_tool_args(event),
+                args: parsed_args,
                 status: AgentEventStatus::Unknown,
                 exit_code: None,
                 duration_ms: None,
                 error_text: None,
+                dropped_mixed_output: false,
                 output_text: None,
             });
             continue;
@@ -426,21 +477,21 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
             let status = status_from_muse(event, exit_code);
             let output_text = extract_output_text(event);
             let explicit_error = extract_error_text(event);
+            let parsed_args = parse_tool_args(event);
 
             if let Some(ref cid) = tool_call_id {
                 if let Some(&existing_idx) = index_by_call_id.get(cid) {
                     let entry = &mut calls[existing_idx];
-                    // Only shell tools may fall back to `output_text` on failure; non-shell file
-                    // and search tools carry customer file contents in `output_text`.
-                    let error_text = if status == AgentEventStatus::Failure {
-                        if is_shell_tool(&entry.tool_name) {
-                            explicit_error.or_else(|| output_text.clone())
-                        } else {
-                            explicit_error
-                        }
-                    } else {
-                        None
-                    };
+                    // Never fall back to mixed `output`/`stdout` for `error_text` (even for shell
+                    // tools, stdout can include arbitrary customer data). Record mixed output
+                    // withheld on failed shell calls so `dropped_sensitive` reflects the drop.
+                    let error_text = (status == AgentEventStatus::Failure)
+                        .then_some(explicit_error)
+                        .flatten();
+                    let dropped_mixed_output = status == AgentEventStatus::Failure
+                        && is_shell_tool(&entry.tool_name)
+                        && error_text.is_none()
+                        && output_text.as_deref().is_some_and(|s| !s.trim().is_empty());
                     entry.status = status;
                     if exit_code.is_some() {
                         entry.exit_code = exit_code;
@@ -450,11 +501,12 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
                     } else if event_at > entry.event_at && entry.event_at > 0 {
                         entry.duration_ms = Some(event_at - entry.event_at);
                     }
-                    if entry.args.is_none() {
-                        entry.args = parse_tool_args(event);
-                    }
+                    merge_tool_args(&mut entry.args, parsed_args);
                     if error_text.is_some() {
                         entry.error_text = error_text;
+                    }
+                    if dropped_mixed_output {
+                        entry.dropped_mixed_output = true;
                     }
                     if output_text.is_some() {
                         entry.output_text = output_text;
@@ -466,15 +518,13 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
             let Some(tool_name) = extract_tool_name(event) else {
                 continue;
             };
-            let error_text = if status == AgentEventStatus::Failure {
-                if is_shell_tool(&tool_name) {
-                    explicit_error.or_else(|| output_text.clone())
-                } else {
-                    explicit_error
-                }
-            } else {
-                None
-            };
+            let error_text = (status == AgentEventStatus::Failure)
+                .then_some(explicit_error)
+                .flatten();
+            let dropped_mixed_output = status == AgentEventStatus::Failure
+                && is_shell_tool(&tool_name)
+                && error_text.is_none()
+                && output_text.as_deref().is_some_and(|s| !s.trim().is_empty());
             let idx = calls.len();
             if let Some(ref cid) = tool_call_id {
                 index_by_call_id.insert(cid.clone(), idx);
@@ -482,14 +532,15 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
             calls.push(MuseToolCall {
                 event_id,
                 tool_call_id,
-                block_index: idx as i64,
+                block_index: 0,
                 event_at,
                 tool_name,
-                args: parse_tool_args(event),
+                args: parsed_args,
                 status,
                 exit_code,
                 duration_ms,
                 error_text,
+                dropped_mixed_output,
                 output_text,
             });
         }

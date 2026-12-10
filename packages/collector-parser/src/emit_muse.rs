@@ -20,8 +20,8 @@ use collector_contracts::facts::AgentMessageFact;
 use serde_json::Value;
 
 use crate::muse_records::{
-    extract_model_update, payload_type, record_event_at, record_event_id, run_event,
-    session_provider_id,
+    extract_model_update, is_model_completed, payload_type, record_event_at, record_event_id,
+    run_event, session_provider_id,
 };
 use crate::session_context::SessionContext;
 
@@ -209,10 +209,7 @@ pub fn muse_message_facts(records: &[Value], ctx: &SessionContext) -> Vec<AgentM
         let Some(event) = run_event(record) else {
             continue;
         };
-        let is_model_completed = event.get("kind").and_then(Value::as_str)
-            == Some("model_completed")
-            || pt == "runtime.model.completed";
-        if !is_model_completed {
+        if !is_model_completed(record, event) {
             continue;
         }
 

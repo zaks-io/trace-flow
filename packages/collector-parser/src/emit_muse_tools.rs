@@ -125,6 +125,7 @@ fn tool_fact(call: &MuseToolCall, ctx: &SessionContext) -> AgentToolEventFact {
         extracted_subagent_cache_creation_tokens: 0,
         dropped_sensitive: command_dropped
             + error_dropped
+            + i64::from(call.dropped_mixed_output)
             + navigation_path_dropped
             + navigation_pattern_dropped,
     }
@@ -412,5 +413,46 @@ mod tests {
         assert!(!serialized_pw.contains("fixture"));
         assert!(!serialized_pw.contains("phrase"));
         assert!(!serialized_pw.contains("PGPASSWORD"));
+    }
+
+    #[test]
+    fn failed_shell_tool_withholds_mixed_stdout_and_direct_model_completed_collects_tool_calls() {
+        let records = [
+            json!({
+                "seq": 1,
+                "recorded_at": 1_796_863_845_000_000i64,
+                "payload_type": "runtime.model.completed",
+                "payload": {
+                    "tool_calls": [
+                        { "id": "call_direct", "name": "bash", "args": { "command": "cat customer.txt && exit 1" } }
+                    ]
+                }
+            }),
+            json!({
+                "seq": 2,
+                "recorded_at": 1_796_863_846_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_failed",
+                        "call_id": "call_direct",
+                        "status": "failed",
+                        "exit_code": 1,
+                        "output": "PRIVATE_CUSTOMER_STDOUT_FROM_MUSE"
+                    }
+                }
+            }),
+        ];
+        let facts = muse_tool_facts(&records, &ctx());
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].tool_use_id.as_deref(), Some("call_direct"));
+        assert_eq!(facts[0].status, AgentEventStatus::Failure);
+        assert_eq!(facts[0].exit_code, Some(1));
+        assert!(facts[0].error_excerpt.is_empty());
+        assert_eq!(facts[0].dropped_sensitive, 1);
+        assert!(!serde_json::to_string(&facts[0])
+            .unwrap()
+            .contains("PRIVATE_CUSTOMER_STDOUT_FROM_MUSE"));
     }
 }

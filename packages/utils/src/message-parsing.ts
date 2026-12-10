@@ -200,25 +200,37 @@ export function parseMessagesFromBody(
       messages?: { role: string; content: unknown }[];
     };
 
-    // Add system message if present
+    // Add system message if present (defensively validate untrusted captured body entries).
     if (anthropicBody.system) {
       let systemText: string;
       if (typeof anthropicBody.system === 'string') {
         systemText = anthropicBody.system;
       } else if (Array.isArray(anthropicBody.system)) {
-        systemText = anthropicBody.system.map((b) => b.text ?? '').join('\n');
+        systemText = (anthropicBody.system as unknown[])
+          .map((block) => {
+            if (typeof block === 'string') return block;
+            if (block && typeof block === 'object') {
+              const text = (block as { text?: unknown }).text;
+              return typeof text === 'string' ? text : '';
+            }
+            return '';
+          })
+          .filter(Boolean)
+          .join('\n');
       } else {
         systemText = JSON.stringify(anthropicBody.system);
       }
 
-      const tokens = estimateTokens(systemText);
-      messages.push({
-        index: 0,
-        role: 'system',
-        content: systemText,
-        contentPreview: createPreview(systemText),
-        estimatedTokens: tokens,
-      });
+      if (systemText) {
+        const tokens = estimateTokens(systemText);
+        messages.push({
+          index: 0,
+          role: 'system',
+          content: systemText,
+          contentPreview: createPreview(systemText),
+          estimatedTokens: tokens,
+        });
+      }
     }
 
     // Add messages

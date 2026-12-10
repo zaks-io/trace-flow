@@ -113,6 +113,20 @@
       "input": "PGPASSWORD=}fixture psql -c \"select 1\"",
       "secret": "}fixture",
       "expect": "drop"
+    },
+    {
+      "name": "concatenated-empty-quote-password",
+      "category": "env_value",
+      "input": "PGPASSWORD=\"\"'fixture_secret' psql -c \"select 1\"",
+      "secret": "fixture_secret",
+      "expect": "drop"
+    },
+    {
+      "name": "parameter-expansion-colon-default",
+      "category": "env_value",
+      "input": ": \"${PGPASSWORD:=fixture_phrase}\"",
+      "secret": "fixture_phrase",
+      "expect": "drop"
     }
   ]
 }

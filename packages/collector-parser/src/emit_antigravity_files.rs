@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::antigravity_records::{arg_string, paired_tool_calls};
 use crate::paths::relativize_repo_path;
+use crate::redaction::redact_field;
 use crate::session_context::SessionContext;
 
 fn file_operation(tool_name: &str) -> Option<AgentFileOperation> {
@@ -51,14 +52,16 @@ pub fn antigravity_file_facts(records: &[Value], ctx: &SessionContext) -> Vec<Ag
         ) else {
             continue;
         };
+        let normalized = relativize_repo_path(repo_root, &raw_path);
+        let redacted = redact_field(&normalized);
         facts.push(AgentFileEventFact {
             vendor_session_id: ctx.vendor_session_id.clone(),
             vendor_message_id: Some(tool.message_id),
             source_block_index: tool.call_index,
-            normalized_repo_path: relativize_repo_path(repo_root, &raw_path),
+            normalized_repo_path: redacted.value,
             operation,
             event_at: tool.event_at,
-            dropped_sensitive: 0,
+            dropped_sensitive: i64::from(redacted.dropped),
         });
     }
 
@@ -107,5 +110,23 @@ mod tests {
         assert_eq!(facts[2].operation, AgentFileOperation::Write);
         assert_eq!(facts[2].normalized_repo_path, OUTSIDE_REPO);
         assert!(!facts[2].normalized_repo_path.contains("janedoe"));
+    }
+
+    #[test]
+    fn redacts_repo_relative_filenames_carrying_credentials_before_upload() {
+        let token = format!("ghp_{}", "0".repeat(36));
+        let records = [json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 3,
+            "created_at": "2026-12-10T01:00:00.000Z",
+            "tool_calls": [
+                { "name": "read_file", "args": { "Path": format!("\"/work/trace-flow/tmp/{token}.txt\"") } }
+            ]
+        })];
+        let facts = antigravity_file_facts(&records, &ctx("/work/trace-flow"));
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].normalized_repo_path, "");
+        assert!(facts[0].dropped_sensitive >= 1);
+        assert!(!serde_json::to_string(&facts[0]).unwrap().contains(&token));
     }
 }
