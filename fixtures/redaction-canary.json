@@ -148,6 +148,20 @@
       "input": ": \"${PGPASSWORD= fixture_phrase}\"",
       "secret": "fixture_phrase",
       "expect": "drop"
+    },
+    {
+      "name": "quoted-dotenv-leading-space-password",
+      "category": "env_value",
+      "input": "echo 'PGPASSWORD= fixture_phrase' >> .env",
+      "secret": "fixture_phrase",
+      "expect": "drop"
+    },
+    {
+      "name": "cmd-nested-quoted-set-password",
+      "category": "env_value",
+      "input": "cmd /c \"set \"PGPASSWORD= fixture_phrase\" && psql\"",
+      "secret": "fixture_phrase",
+      "expect": "drop"
     }
   ]
 }

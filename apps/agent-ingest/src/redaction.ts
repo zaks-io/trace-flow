@@ -63,13 +63,15 @@ const DROP_MATCHERS: RegExp[] = [
   /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/g,
   // `$HOME`-rooted path (home dir + the file it points at must not survive).
   /\$HOME(?:\/\S+)?/g,
-  // Direct POSIX / cmd.exe / dotenv credential assignments (`VAR=VALUE`, no space around `=`,
-  // including multiword quoted values, concatenated quotes like `PGPASSWORD=""'secret'`, and
-  // brace-prefixed values like `PGPASSWORD=}"fixture phrase"`). Excludes whitespace after `=` so
-  // empty POSIX assignments (`PGPASSWORD= psql`) do not consume the command, and excludes `{` as
-  // a leading delimiter so `${PGPASSWORD=}` defaults are handled separately.
+  // Direct POSIX / cmd.exe / dotenv credential assignments (`VAR=VALUE`, no space around `=` when
+  // unquoted, including multiword quoted values, concatenated quotes like `PGPASSWORD=""'secret'`,
+  // and brace-prefixed values like `PGPASSWORD=}"fixture phrase"`). Unquoted assignments require
+  // `=` directly adjacent to the value so empty POSIX assignments (`PGPASSWORD= psql`) do not
+  // consume the command; quoted assignments (`"VAR= val"`, `'VAR= val'`) allow horizontal
+  // whitespace after `=` for dotenv strings and `set "VAR= val"`. Excludes `{` as a leading
+  // delimiter so `${PGPASSWORD=}` defaults are handled separately.
   new RegExp(
-    String.raw`(?:(?:^|[\s;&|(])${CRED_VAR}=${VAL_ANY}|"${CRED_VAR}=${VAL_IN_DQUOTE}|'${CRED_VAR}=${VAL_IN_SQUOTE})`,
+    String.raw`(?:(?:^|[\s;&|(])${CRED_VAR}=${VAL_ANY}|"${CRED_VAR}=[ \t]*${VAL_IN_DQUOTE}|'${CRED_VAR}=[ \t]*${VAL_IN_SQUOTE})`,
     'gi',
   ),
   // Spaced assignments (`VAR = VALUE`, e.g., dotenv / INI / TOML / Python / SQL). Requires
@@ -78,11 +80,11 @@ const DROP_MATCHERS: RegExp[] = [
     String.raw`(?:(?:^|[\s;&|(])${CRED_VAR}[ \t]+=[ \t]*${VAL_ANY}|"${CRED_VAR}[ \t]+=[ \t]*${VAL_IN_DQUOTE}|'${CRED_VAR}[ \t]+=[ \t]*${VAL_IN_SQUOTE})`,
     'gi',
   ),
-  // `cmd.exe` `set` assignments whose value starts with leading whitespace (`set VAR= value`,
-  // `set "VAR= value"`) or quoted shell metacharacters (`set "VAR=&secret"`). Preserves empty
-  // clears (`set VAR= && psql`, `set "VAR=" && echo "ok"`).
+  // `cmd.exe` `set` assignments whose value starts with leading whitespace (`set VAR= value`)
+  // or quoted shell metacharacters (`set "VAR=&secret"`). Preserves empty clears
+  // (`set VAR= && psql`, `set "VAR=" && echo "ok"`).
   new RegExp(
-    String.raw`(?:(?:^|[\s;&|(@])set[ \t]+${CRED_VAR}=[ \t]+${VAL_ANY}|"@?set[ \t]+${CRED_VAR}=[ \t]+${VAL_IN_DQUOTE}|'@?set[ \t]+${CRED_VAR}=[ \t]+${VAL_IN_SQUOTE}|(?:^|[\s;&|('@])set[ \t]+"${CRED_VAR}=(?:[ \t]+[^"\s]|[;&|][^"\s]*))`,
+    String.raw`(?:(?:^|[\s;&|(@])set[ \t]+${CRED_VAR}=[ \t]+${VAL_ANY}|"@?set[ \t]+${CRED_VAR}=[ \t]+${VAL_IN_DQUOTE}|'@?set[ \t]+${CRED_VAR}=[ \t]+${VAL_IN_SQUOTE}|(?:^|[\s;&|('"@])set[ \t]+"${CRED_VAR}=[ \t]*[;&|][^"\s]*)`,
     'gi',
   ),
   // PowerShell `$env:` / `${env:}` credential assignments (permits whitespace around `=`,

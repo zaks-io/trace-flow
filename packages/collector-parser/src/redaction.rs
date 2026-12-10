@@ -67,24 +67,27 @@ static DROP_MATCHERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----".to_string(),
         // `$HOME`-rooted path (home dir and the file it points at must not survive).
         r"\$HOME(?:/\S+)?".to_string(),
-        // Direct POSIX / cmd.exe / dotenv credential assignments (`VAR=VALUE`, no space around `=`,
-        // including multiword quoted values, concatenated quotes like `PGPASSWORD=""'secret'`, and
-        // brace-prefixed values like `PGPASSWORD=}"fixture phrase"`). Excludes whitespace after `=`
-        // so empty POSIX assignments (`PGPASSWORD= psql`) do not consume the command, and excludes
-        // `{` as a leading delimiter so `${PGPASSWORD=}` defaults are handled separately.
+        // Direct POSIX / cmd.exe / dotenv credential assignments (`VAR=VALUE`, no space around `=`
+        // when unquoted, including multiword quoted values, concatenated quotes like
+        // `PGPASSWORD=""'secret'`, and brace-prefixed values like `PGPASSWORD=}"fixture phrase"`).
+        // Unquoted assignments require `=` directly adjacent to the value so empty POSIX
+        // assignments (`PGPASSWORD= psql`) do not consume the command; quoted assignments
+        // (`"VAR= val"`, `'VAR= val'`) allow horizontal whitespace after `=` for dotenv strings and
+        // `set "VAR= val"`. Excludes `{` as a leading delimiter so `${PGPASSWORD=}` defaults are
+        // handled separately.
         format!(
-            r#"(?i)(?:(?:^|[\s;&|(]){CRED_VAR}={VAL_ANY}|"{CRED_VAR}={VAL_IN_DQUOTE}|'{CRED_VAR}={VAL_IN_SQUOTE})"#
+            r#"(?i)(?:(?:^|[\s;&|(]){CRED_VAR}={VAL_ANY}|"{CRED_VAR}=[ \t]*{VAL_IN_DQUOTE}|'{CRED_VAR}=[ \t]*{VAL_IN_SQUOTE})"#
         ),
         // Spaced assignments (`VAR = VALUE`, e.g., dotenv / INI / TOML / Python / SQL). Requires
         // horizontal whitespace before `=` so empty POSIX `PGPASSWORD= psql` never matches.
         format!(
             r#"(?i)(?:(?:^|[\s;&|(]){CRED_VAR}[ \t]+=[ \t]*{VAL_ANY}|"{CRED_VAR}[ \t]+=[ \t]*{VAL_IN_DQUOTE}|'{CRED_VAR}[ \t]+=[ \t]*{VAL_IN_SQUOTE})"#
         ),
-        // `cmd.exe` `set` assignments whose value starts with leading whitespace (`set VAR= value`,
-        // `set "VAR= value"`) or quoted shell metacharacters (`set "VAR=&secret"`). Preserves empty
-        // clears (`set VAR= && psql`, `set "VAR=" && echo "ok"`).
+        // `cmd.exe` `set` assignments whose value starts with leading whitespace (`set VAR= value`)
+        // or quoted shell metacharacters (`set "VAR=&secret"`). Preserves empty clears
+        // (`set VAR= && psql`, `set "VAR=" && echo "ok"`).
         format!(
-            r#"(?i)(?:(?:^|[\s;&|(@])set[ \t]+{CRED_VAR}=[ \t]+{VAL_ANY}|"@?set[ \t]+{CRED_VAR}=[ \t]+{VAL_IN_DQUOTE}|'@?set[ \t]+{CRED_VAR}=[ \t]+{VAL_IN_SQUOTE}|(?:^|[\s;&|('@])set[ \t]+"{CRED_VAR}=(?:[ \t]+[^"\s]|[;&|][^"\s]*))"#
+            r#"(?i)(?:(?:^|[\s;&|(@])set[ \t]+{CRED_VAR}=[ \t]+{VAL_ANY}|"@?set[ \t]+{CRED_VAR}=[ \t]+{VAL_IN_DQUOTE}|'@?set[ \t]+{CRED_VAR}=[ \t]+{VAL_IN_SQUOTE}|(?:^|[\s;&|('"@])set[ \t]+"{CRED_VAR}=[ \t]*[;&|][^"\s]*)"#
         ),
         // PowerShell `$env:` / `${env:}` credential assignments (permits whitespace around `=`,
         // handles compact script blocks `&{$env:PGPASSWORD="fixture phrase";psql}`, preserves
@@ -285,11 +288,14 @@ mod tests {
             r#"PGPASSWORD=""'fixture_secret' psql -c "select 1""#,
             r#"PGPASSWORD=}"fixture phrase" psql"#,
             "echo 'PGPASSWORD = fixture_phrase' >> .env",
+            "echo 'PGPASSWORD= fixture_phrase' >> .env",
             r#"echo "PGPASSWORD = fixture_phrase" >> .env"#,
+            r#"echo "PGPASSWORD= fixture_phrase" >> .env"#,
             r#"PGPASSWORD = "fixture phrase""#,
             r#"set PGPASSWORD= fixture_phrase && psql -c "select 1""#,
             r#"set "PGPASSWORD= fixture_phrase" && psql"#,
             r#"cmd /c "set PGPASSWORD= fixture_phrase && psql""#,
+            r#"cmd /c "set "PGPASSWORD= fixture_phrase" && psql""#,
             r#": "${PGPASSWORD=fallback_secret}""#,
             r#": "${PGPASSWORD:=fixture_phrase}""#,
             r#": "${PGPASSWORD= fixture_phrase}""#,
@@ -315,7 +321,9 @@ mod tests {
             "set PGPASSWORD= && psql",
             r#"set "PGPASSWORD=" && echo "ok""#,
             r#"cmd /c "set PGPASSWORD= && psql""#,
+            r#"cmd /c "set "PGPASSWORD=" && psql""#,
             "echo 'PGPASSWORD =' >> .env",
+            "echo 'PGPASSWORD=' >> .env",
             r#"echo "PGPASSWORD =" && echo "ok""#,
             r#": "${PGPASSWORD=}""#,
             r#": "${PGPASSWORD:=}""#,
