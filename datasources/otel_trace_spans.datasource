@@ -24,20 +24,6 @@ SCHEMA >
     `TierAtIngestion` LowCardinality(String) DEFAULT 'hobby' `json:$.TierAtIngestion`,
     `RetentionExpiresAt` Int64 DEFAULT 0 `json:$.RetentionExpiresAt`
 
-# The ApiKey codec change makes Tinybird rewrite existing rows with this query.
-FORWARD_QUERY >
-    SELECT * REPLACE (
-        CAST(
-            if(
-                ApiKey = '' OR match(ApiKey, '^sha256:[0-9a-f]{64}$'),
-                ApiKey,
-                concat('sha256:', lower(hex(SHA256(ApiKey))))
-            ),
-            'LowCardinality(String)'
-        ) AS ApiKey,
-        if(RetentionExpiresAt = 0, ReceivedAt + 2592000000000000, RetentionExpiresAt) AS RetentionExpiresAt
-    )
-
 ENGINE "MergeTree"
 ENGINE_SORTING_KEY "ApiKey, ReceivedAt, TraceId, SpanId"
 ENGINE_PARTITION_KEY "toYYYYMMDD(toDateTime(ReceivedAt / 1000000000))"

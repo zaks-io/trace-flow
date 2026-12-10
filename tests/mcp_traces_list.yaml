@@ -31,6 +31,6 @@
 - name: unset_status
   description: reports an unset span status as unset instead of error
   expected_http_status: 200
-  parameters: api_keys=key_status_unset&start_time_ns=1790812800000000000&retention_days=3650&limit=1&offset=0
+  parameters: api_keys=sha256:738da5e810608b272d19e7fd5f2cea06b33cb9b5f1bb23f84f5ebd6126bdb16a&start_time_ns=1790812800000000000&retention_days=3650&limit=1&offset=0
   expected_result: |
     {"trace_id":"aaaaaaaaaaaa4aaa8aaaaaaaaaaaaab1","timestamp":"2026-10-01T12:00:00.000Z","duration_ms":1000,"status":"unset","provider":"anthropic","model":"claude-opus-4-8","prompt_tokens":100,"completion_tokens":50,"total_tokens":150,"cost_usd":0.01,"total_count":1}

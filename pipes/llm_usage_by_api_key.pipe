@@ -14,7 +14,7 @@ SQL >
         toDateTime(end_ns / 1000000000) AS end_dt,
         dateDiff('day', start_dt, end_dt) AS range_days
     SELECT
-        api_key,
+        CAST(ApiKey, 'String') AS api_key,
         countMerge(RequestCount) AS request_count,
         sumMerge(InputTokens) AS input_tokens,
         sumMerge(UncachedInputTokens) AS uncached_input_tokens,
@@ -42,11 +42,7 @@ SQL >
         quantileMerge(0.95)(P95DurationNano) / 1000000 AS p95_duration_ms
     FROM (
         SELECT
-            if(
-                match(ApiKey, '^sha256:[0-9a-f]{64}$'),
-                ApiKey,
-                concat('sha256:', lower(hex(SHA256(ApiKey))))
-            ) AS api_key,
+            ApiKey,
             RequestCount,
             InputTokens,
             UncachedInputTokens,
@@ -76,10 +72,7 @@ SQL >
             AND BucketStart >= start_dt
             AND BucketStart >= now() - toIntervalDay({{ Int32(retention_days, 7) }})
             AND BucketStart <= end_dt
-            AND (
-                ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
-                OR has(arrayMap(key_identifier -> if(match(key_identifier, '^sha256:[0-9a-f]{64}$'), key_identifier, concat('sha256:', lower(hex(SHA256(key_identifier))))), splitByChar(',', {{ String(api_keys, '') }})), if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))))
-            )
+            AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
             AND ApiKey != ''
             {% if defined(provider) %}
             AND Provider = {{ String(provider) }}
@@ -97,18 +90,11 @@ SQL >
             AND StatusCode = {{ String(status) }}
             {% end %}
             {% if defined(api_key_filter) %}
-            AND (
-                ApiKey = {{ String(api_key_filter) }}
-                OR if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))) = if(match({{ String(api_key_filter) }}, '^sha256:[0-9a-f]{64}$'), {{ String(api_key_filter) }}, concat('sha256:', lower(hex(SHA256({{ String(api_key_filter) }})))))
-            )
+            AND ApiKey = {{ String(api_key_filter) }}
             {% end %}
         UNION ALL
         SELECT
-            if(
-                match(ApiKey, '^sha256:[0-9a-f]{64}$'),
-                ApiKey,
-                concat('sha256:', lower(hex(SHA256(ApiKey))))
-            ) AS api_key,
+            ApiKey,
             RequestCount,
             InputTokens,
             UncachedInputTokens,
@@ -139,10 +125,7 @@ SQL >
             AND BucketStart >= start_dt
             AND BucketStart >= now() - toIntervalDay({{ Int32(retention_days, 7) }})
             AND BucketStart <= end_dt
-            AND (
-                ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
-                OR has(arrayMap(key_identifier -> if(match(key_identifier, '^sha256:[0-9a-f]{64}$'), key_identifier, concat('sha256:', lower(hex(SHA256(key_identifier))))), splitByChar(',', {{ String(api_keys, '') }})), if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))))
-            )
+            AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
             AND ApiKey != ''
             {% if defined(provider) %}
             AND Provider = {{ String(provider) }}
@@ -160,18 +143,11 @@ SQL >
             AND StatusCode = {{ String(status) }}
             {% end %}
             {% if defined(api_key_filter) %}
-            AND (
-                ApiKey = {{ String(api_key_filter) }}
-                OR if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))) = if(match({{ String(api_key_filter) }}, '^sha256:[0-9a-f]{64}$'), {{ String(api_key_filter) }}, concat('sha256:', lower(hex(SHA256({{ String(api_key_filter) }})))))
-            )
+            AND ApiKey = {{ String(api_key_filter) }}
             {% end %}
         UNION ALL
         SELECT
-            if(
-                match(ApiKey, '^sha256:[0-9a-f]{64}$'),
-                ApiKey,
-                concat('sha256:', lower(hex(SHA256(ApiKey))))
-            ) AS api_key,
+            ApiKey,
             RequestCount,
             InputTokens,
             UncachedInputTokens,
@@ -201,10 +177,7 @@ SQL >
             AND BucketStart >= start_dt
             AND BucketStart >= now() - toIntervalDay({{ Int32(retention_days, 7) }})
             AND BucketStart <= end_dt
-            AND (
-                ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
-                OR has(arrayMap(key_identifier -> if(match(key_identifier, '^sha256:[0-9a-f]{64}$'), key_identifier, concat('sha256:', lower(hex(SHA256(key_identifier))))), splitByChar(',', {{ String(api_keys, '') }})), if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))))
-            )
+            AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
             AND ApiKey != ''
             {% if defined(provider) %}
             AND Provider = {{ String(provider) }}
@@ -222,13 +195,10 @@ SQL >
             AND StatusCode = {{ String(status) }}
             {% end %}
             {% if defined(api_key_filter) %}
-            AND (
-                ApiKey = {{ String(api_key_filter) }}
-                OR if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))) = if(match({{ String(api_key_filter) }}, '^sha256:[0-9a-f]{64}$'), {{ String(api_key_filter) }}, concat('sha256:', lower(hex(SHA256({{ String(api_key_filter) }})))))
-            )
+            AND ApiKey = {{ String(api_key_filter) }}
             {% end %}
     )
-    GROUP BY api_key
+    GROUP BY ApiKey
     ORDER BY total_cost_usd DESC
     LIMIT 10
 

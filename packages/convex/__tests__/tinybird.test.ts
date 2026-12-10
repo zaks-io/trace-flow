@@ -266,9 +266,7 @@ describe('Tinybird org deletion SQL', () => {
     ]);
     expect(
       statements.find((statement) => statement.datasource === 'llm_request_facts')?.condition,
-    ).toBe(
-      `if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))) IN ('${analyticsKeyId}')`,
-    );
+    ).toBe(`ApiKey IN ('${analyticsKeyId}')`);
     expect(
       statements.find((statement) => statement.datasource === 'agent_message_fact_versions')
         ?.condition,

@@ -44,16 +44,7 @@ SCHEMA >
 # Pin history across upstream llm_request_facts rebuilds; re-running the MV from facts would drop
 # buckets older than the facts retention.
 FORWARD_QUERY >
-    SELECT * REPLACE (
-        CAST(
-            if(
-                ApiKey = '' OR match(ApiKey, '^sha256:[0-9a-f]{64}$'),
-                ApiKey,
-                concat('sha256:', lower(hex(SHA256(ApiKey))))
-            ),
-            'LowCardinality(String)'
-        ) AS ApiKey
-    )
+    SELECT *
 
 ENGINE "AggregatingMergeTree"
 ENGINE_SORTING_KEY "ApiKey, BucketStart, Provider, Model, OperationName, BaggageOperation, StatusCode, BaggageUserId"

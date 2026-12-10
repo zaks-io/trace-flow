@@ -10,16 +10,7 @@ SCHEMA >
     `LastSeenAt` AggregateFunction(max, Int64)
 
 FORWARD_QUERY >
-    SELECT * REPLACE (
-        CAST(
-            if(
-                ApiKey = '' OR match(ApiKey, '^sha256:[0-9a-f]{64}$'),
-                ApiKey,
-                concat('sha256:', lower(hex(SHA256(ApiKey))))
-            ),
-            'LowCardinality(String)'
-        ) AS ApiKey
-    )
+    SELECT *
 
 ENGINE "AggregatingMergeTree"
 ENGINE_SORTING_KEY "ApiKey, Provider, Model, StatusCode, BaggageOperation"

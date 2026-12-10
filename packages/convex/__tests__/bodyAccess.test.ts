@@ -75,9 +75,7 @@ describe('body access token helpers', () => {
     });
 
     expect(sql).toContain('FROM otel_trace_spans');
-    expect(sql).toContain(
-      `if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))) IN ('sha256:${'1'.repeat(64)}','sha256:${'2'.repeat(64)}')`,
-    );
+    expect(sql).toContain(`ApiKey IN ('sha256:${'1'.repeat(64)}','sha256:${'2'.repeat(64)}')`);
     expect(sql).toContain(
       "JSONExtractString(SpanAttributes, 'gen_ai.request_id') = 'req_''quoted'",
     );
