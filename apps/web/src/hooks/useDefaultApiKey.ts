@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation } from 'convex/react';
+import { useAction } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
 import {
   DEFAULT_API_KEY_NAME,
@@ -22,7 +22,7 @@ export function useDefaultApiKey<T extends ApiKeyLike>(
   isCreatingDefaultKey: boolean;
   defaultKeyError: string | null;
 } {
-  const createApiKey = useMutation(api.apiKeys.create);
+  const createApiKey = useAction(api.apiKeys.createKey);
   const [createdDefaultKey, setCreatedDefaultKey] = useState<string | null>(null);
   const [isCreatingDefaultKey, setIsCreatingDefaultKey] = useState(false);
   const [defaultKeyError, setDefaultKeyError] = useState<string | null>(null);

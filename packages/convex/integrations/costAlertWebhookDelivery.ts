@@ -206,7 +206,12 @@ function buildCostAlertWebhookHeaders(
   });
 
   for (const header of normalizeWebhookHeaders(config.headers)) {
-    headers.set(header.key, header.value);
+    try {
+      headers.set(header.key, header.value);
+    } catch {
+      // Never propagate Node's Headers TypeError verbatim: it includes the raw header value.
+      throw new Error(`Invalid value for webhook header "${header.key}"`);
+    }
   }
 
   if (config.secret) {

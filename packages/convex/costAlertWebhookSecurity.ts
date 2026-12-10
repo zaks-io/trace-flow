@@ -60,7 +60,10 @@ export function normalizeWebhookHostname(hostname: string): string {
   return withoutBrackets.endsWith('.') ? withoutBrackets.slice(0, -1) : withoutBrackets;
 }
 
-export function normalizeWebhookHeaders(headers: WebhookHeader[] | undefined): WebhookHeader[] {
+export function normalizeWebhookHeaders(
+  headers: WebhookHeader[] | undefined,
+  options?: { allowPlaceholderValue?: string },
+): WebhookHeader[] {
   const normalized: WebhookHeader[] = [];
 
   for (const header of headers ?? []) {
@@ -70,7 +73,7 @@ export function normalizeWebhookHeaders(headers: WebhookHeader[] | undefined): W
       continue;
     }
 
-    validateWebhookHeader(key, value);
+    validateWebhookHeader(key, value, options?.allowPlaceholderValue);
     normalized.push({ key, value });
   }
 
@@ -126,7 +129,21 @@ export function isIpAddress(address: string): boolean {
   return parseIpv4Address(address) !== null || parseIpv6Address(address) !== null;
 }
 
-function validateWebhookHeader(key: string, value: string): void {
+function hasInvalidWebhookHeaderValueChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    // Allow HTAB, printable ASCII (0x20-0x7e), and obs-text (0x80-0xff) matching HTTP/Fetch
+    // ByteString header values. Reject NUL, CR/LF, other C0 controls, DEL, and > 0xff.
+    const isAllowed =
+      code === 0x09 || (code >= 0x20 && code <= 0x7e) || (code >= 0x80 && code <= 0xff);
+    if (!isAllowed) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateWebhookHeader(key: string, value: string, allowPlaceholderValue?: string): void {
   if (!HEADER_NAME_PATTERN.test(key)) {
     throw new Error(`Invalid webhook header name: ${key}`);
   }
@@ -135,7 +152,11 @@ function validateWebhookHeader(key: string, value: string): void {
     throw new Error(`Webhook header "${key}" is not allowed`);
   }
 
-  if (value.includes('\r') || value.includes('\n')) {
+  if (allowPlaceholderValue !== undefined && value === allowPlaceholderValue) {
+    return;
+  }
+
+  if (hasInvalidWebhookHeaderValueChar(value)) {
     throw new Error(`Webhook header "${key}" contains invalid characters`);
   }
 }

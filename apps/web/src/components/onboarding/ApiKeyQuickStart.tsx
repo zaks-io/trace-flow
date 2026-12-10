@@ -8,6 +8,7 @@ type ApiKeyQuickStartProps = {
   apiKey: string | null;
   title?: string;
   description?: string;
+  keyLabel?: string;
   statusMessage?: string | null;
 };
 
@@ -40,6 +41,7 @@ export function ApiKeyQuickStart({
   apiKey,
   title = 'Your Trace Flow API key',
   description = 'Trace Flow generated a default key for you. Copy it into your environment, then hand off the setup prompt to your coding agent.',
+  keyLabel = 'Default key',
   statusMessage,
 }: ApiKeyQuickStartProps) {
   const shellSnippet = apiKey
@@ -64,7 +66,7 @@ export function ApiKeyQuickStart({
         <div className="rounded-xl border border-border/60 bg-background/80 p-4">
           <div className="mb-3 flex items-start justify-between gap-3">
             <div>
-              <p className="text-sm font-medium text-foreground">Default key</p>
+              <p className="text-sm font-medium text-foreground">{keyLabel}</p>
               <p className="text-xs text-muted-foreground">
                 This is the key your app or agent should use when sending traffic through Trace
                 Flow.

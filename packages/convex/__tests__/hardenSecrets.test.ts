@@ -153,14 +153,25 @@ describe('TRA-516 secret hardening runtime behavior', () => {
     expect(await t.run((ctx) => ctx.db.query('mcpAuthCodes').collect())).toEqual([]);
   });
 
-  it('rejects presenting an analyticsKeyId hash as a raw API key during authorization', async () => {
+  it('rejects presenting an analyticsKeyId hash as a raw API key and retires the legacy create mutation', async () => {
     const { t, tokenIdentifier } = await seedOrgAndOwner();
     const owner = t.withIdentity({ tokenIdentifier });
-    const created = await owner.mutation(api.apiKeys.create, {
+
+    // Stale browser tabs calling legacy `apiKeys.create` receive a reload prompt without minting a row
+    await expect(
+      owner.mutation(api.apiKeys.create, {
+        expiresAt: Date.now() + 86_400_000,
+        name: 'Stale Tab Key',
+      }),
+    ).rejects.toThrow('Reload the page to create an API key');
+    expect(await t.run((ctx) => ctx.db.query('apiKeys').collect())).toEqual([]);
+
+    const created = await owner.action(api.apiKeys.createKey, {
       expiresAt: Date.now() + 86_400_000,
       name: 'Hashed Key',
     });
     const stored = await t.run((ctx) => ctx.db.get(created.id));
+    expect(stored?.key).toBeUndefined();
     expect(stored?.analyticsKeyId).toBe(await analyticsKeyId(created.key));
 
     await expect(
@@ -337,7 +348,52 @@ describe('TRA-516 secret hardening runtime behavior', () => {
           headers: [{ key: 'x-custom', value: WEBHOOK_SECRET_PLACEHOLDER }],
         },
       }),
-    ).rejects.toThrow('Re-enter values for duplicate webhook header "x-custom"');
+    ).rejects.toThrow('Re-enter all values for duplicate webhook header "x-custom"');
+
+    // Removing the first row, keeping the second masked, and appending a replacement keeps
+    // count=2 but would misalign indices — must also reject rather than restoring row 0
+    await expect(
+      owner.mutation(api.costAlerts.updateChannel, {
+        id: channelId,
+        config: {
+          type: 'webhook',
+          url: 'https://hooks.example.com/dups-v3',
+          headers: [
+            { key: 'x-custom', value: WEBHOOK_SECRET_PLACEHOLDER },
+            { key: 'x-custom', value: 'third-secret' },
+          ],
+        },
+      }),
+    ).rejects.toThrow('Re-enter all values for duplicate webhook header "x-custom"');
+
+    // Re-entering all duplicate values succeeds cleanly
+    await owner.mutation(api.costAlerts.updateChannel, {
+      id: channelId,
+      config: {
+        type: 'webhook',
+        url: 'https://hooks.example.com/dups-v3',
+        headers: [
+          { key: 'x-custom', value: 'second-secret-updated' },
+          { key: 'x-custom', value: 'third-secret' },
+        ],
+      },
+    });
+    const replaced = await t.run((ctx) => ctx.db.get(channelId));
+    if (replaced?.config.type !== 'webhook') throw new Error('Expected webhook config');
+    await expect(
+      decryptField(
+        replaced.config.headers![0]!.value,
+        { purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader, binding: `${orgId}:x-custom` },
+        replaced.encryptionVersion,
+      ),
+    ).resolves.toBe('second-secret-updated');
+    await expect(
+      decryptField(
+        replaced.config.headers![1]!.value,
+        { purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader, binding: `${orgId}:x-custom` },
+        replaced.encryptionVersion,
+      ),
+    ).resolves.toBe('third-secret');
   });
 });
 

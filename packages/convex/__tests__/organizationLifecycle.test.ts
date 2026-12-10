@@ -38,7 +38,7 @@ describe('deleted organization authorization', () => {
     const asUser = t.withIdentity({ tokenIdentifier });
 
     await expect(
-      asUser.mutation(api.apiKeys.create, {
+      asUser.action(api.apiKeys.createKey, {
         expiresAt: Date.now() + 60_000,
         name: 'live control',
       }),
@@ -68,7 +68,7 @@ describe('deleted organization authorization', () => {
     await t.run((ctx) => ctx.db.patch(orgId, { deletionStartedAt: Date.now() }));
 
     await expect(
-      asUser.mutation(api.apiKeys.create, {
+      asUser.action(api.apiKeys.createKey, {
         expiresAt: Date.now() + 60_000,
         name: 'stale org',
       }),

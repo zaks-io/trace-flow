@@ -231,6 +231,46 @@ describe('cost alert helpers', () => {
     expect(caughtError?.message).not.toContain('decrypted-secret-header');
   });
 
+  it('rejects control, NUL, and non-Latin1 webhook header values without leaking the value', async () => {
+    for (const badValue of [
+      'secret\0with-nul',
+      'secret\x07with-bel',
+      'secret\x7fwith-del',
+      'secret-emoji-\u{1f600}',
+    ]) {
+      expect(() =>
+        normalizeChannelConfig({
+          type: 'webhook',
+          url: 'https://receiver.example/hook',
+          headers: [{ key: 'X-Api-Token', value: badValue }],
+        }),
+      ).toThrow('Webhook header "X-Api-Token" contains invalid characters');
+
+      let deliveryError: Error | null = null;
+      try {
+        await sendCostAlertWebhookNotification(
+          {
+            url: 'https://receiver.example/hook',
+            headers: [{ key: 'X-Api-Token', value: badValue }],
+          },
+          { ok: true },
+          'delivery-bad-header',
+          {
+            resolveAddresses: async () => ['93.184.216.34'],
+            sendRequest: async () => ({ ok: true, status: 204, body: '' }),
+          },
+        );
+      } catch (error) {
+        deliveryError = error as Error;
+      }
+
+      expect(deliveryError?.message).toBe(
+        'Webhook header "X-Api-Token" contains invalid characters',
+      );
+      expect(deliveryError?.message).not.toContain('secret');
+    }
+  });
+
   it('pins delivery to the validated address to prevent DNS rebinding during send', async () => {
     const requests: { address: string; family: 4 | 6 }[] = [];
     let resolveCount = 0;

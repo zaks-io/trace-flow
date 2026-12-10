@@ -1,5 +1,12 @@
-import { mutation, query, internalQuery, type QueryCtx } from './_generated/server';
-import { v } from 'convex/values';
+import {
+  action,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+  type QueryCtx,
+} from './_generated/server';
+import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
 import { requireAuthenticated } from './auth/auth';
 import {
@@ -12,7 +19,7 @@ import { apiKeyPermissionValidator, type ApiKeyPermission } from './apiKeyPermis
 import { rateLimiter } from './rateLimits';
 import { analyticsKeyId } from '@trace-flow/utils';
 import { deriveApiKeyPrefix, resolveApiKeyAnalyticsId } from './lib/apiKeyHelpers';
-import type { Doc } from './_generated/dataModel';
+import type { Doc, Id } from './_generated/dataModel';
 
 // Removing a key erases its analytics. The Proxy honors a key's grant for 30 seconds and the
 // trace batcher flushes stale spans within an hour, so a second pass erases spans that were
@@ -107,7 +114,39 @@ export const listAnalytics = query({
   },
 });
 
-export const create = mutation({
+export const insertHashedKey = internalMutation({
+  args: {
+    analyticsKeyId: v.string(),
+    keyPrefix: v.string(),
+    permissions: v.optional(v.array(apiKeyPermissionValidator)),
+    expiresAt: v.number(),
+    name: v.optional(v.string()),
+  },
+  returns: v.id('apiKeys'),
+  handler: async (ctx, args) => {
+    await requireAuthenticated(ctx);
+    const { user, orgId } = await requireActiveOrganizationMembership(ctx);
+
+    await rateLimiter.limit(ctx, 'createApiKey', { key: user._id, throws: true });
+
+    const permissions = [...new Set<ApiKeyPermission>(args.permissions ?? ['ingest'])];
+    if (permissions.length === 0) {
+      throw new ConvexError('Choose at least one API key permission');
+    }
+
+    return await ctx.db.insert('apiKeys', {
+      permissions,
+      analyticsKeyId: args.analyticsKeyId,
+      keyPrefix: args.keyPrefix,
+      expiresAt: args.expiresAt,
+      userId: user._id,
+      orgId,
+      name: args.name,
+    });
+  },
+});
+
+export const createKey = action({
   args: {
     permissions: v.optional(v.array(apiKeyPermissionValidator)),
     expiresAt: v.number(),
@@ -118,30 +157,47 @@ export const create = mutation({
     key: v.string(),
     keyPrefix: v.string(),
   }),
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<{ id: Id<'apiKeys'>; key: string; keyPrefix: string }> => {
     await requireAuthenticated(ctx);
-    const { user, orgId } = await requireActiveOrganizationMembership(ctx);
-
-    await rateLimiter.limit(ctx, 'createApiKey', { key: user._id, throws: true });
 
     const permissions = [...new Set<ApiKeyPermission>(args.permissions ?? ['ingest'])];
-    if (permissions.length === 0) throw new Error('Choose at least one API key permission');
+    if (permissions.length === 0) {
+      throw new ConvexError('Choose at least one API key permission');
+    }
 
+    // Mint and hash the secret inside an action so Convex never records the plaintext
+    // bearer key in client mutation retry metadata (`_session_requests`).
     const key = crypto.randomUUID();
     const hashedId = await analyticsKeyId(key);
     const keyPrefix = deriveApiKeyPrefix(key);
 
-    const id = await ctx.db.insert('apiKeys', {
-      permissions,
+    const id = await ctx.runMutation(internal.apiKeys.insertHashedKey, {
       analyticsKeyId: hashedId,
       keyPrefix,
+      permissions,
       expiresAt: args.expiresAt,
-      userId: user._id,
-      orgId,
       name: args.name,
     });
 
     return { id, key, keyPrefix };
+  },
+});
+
+/**
+ * Retired in TRA-516 so pre-deploy browser tabs (which discard the create result
+ * and read plaintext keys from `list`) cannot mint an unrecoverable key during the
+ * Convex-before-Web rollout window.
+ */
+export const create = mutation({
+  args: {
+    permissions: v.optional(v.array(apiKeyPermissionValidator)),
+    expiresAt: v.number(),
+    name: v.optional(v.string()),
+  },
+  returns: v.id('apiKeys'),
+  handler: async (ctx) => {
+    await requireAuthenticated(ctx);
+    throw new ConvexError('This page is out of date. Reload the page to create an API key.');
   },
 });
 

@@ -175,6 +175,7 @@ export function normalizeChannelConfig(
         secret?: string;
         headers?: { key: string; value: string }[];
       },
+  options?: { allowPlaceholderValues?: boolean },
 ) {
   if (config.type === 'email') {
     const recipients = Array.from(
@@ -206,7 +207,11 @@ export function normalizeChannelConfig(
 
   let headers: { key: string; value: string }[];
   try {
-    headers = normalizeWebhookHeaders(config.headers);
+    headers = normalizeWebhookHeaders(config.headers, {
+      allowPlaceholderValue: options?.allowPlaceholderValues
+        ? WEBHOOK_SECRET_PLACEHOLDER
+        : undefined,
+    });
   } catch (error) {
     throw new ConvexError(error instanceof Error ? error.message : 'Invalid webhook header');
   }
@@ -371,9 +376,19 @@ async function prepareWebhookConfigForStorage(
             return { key: header.key, value };
           }
 
-          if (incomingCountByKey.get(lower) !== existingValues.length) {
+          const incomingCount = incomingCountByKey.get(lower) ?? 0;
+          const placeholderCount = placeholderCountByKey.get(lower) ?? 0;
+          // Without per-row IDs, editing, adding, or removing any entry of a duplicated
+          // header name makes surviving placeholders ambiguous (e.g. removing row 0 and
+          // adding a new value keeps count unchanged while shifting row 1 to index 0).
+          // Only preserve duplicate placeholders when every occurrence remains masked
+          // at the exact same count (e.g. editing URL or another header).
+          if (
+            incomingCount !== existingValues.length ||
+            placeholderCount !== existingValues.length
+          ) {
             throw new ConvexError(
-              `Re-enter values for duplicate webhook header "${header.key}" after adding or removing entries`,
+              `Re-enter all values for duplicate webhook header "${header.key}" when editing it`,
             );
           }
 
@@ -617,7 +632,11 @@ export const updateChannel = mutation({
     }
 
     const prepared = args.config
-      ? await prepareWebhookConfigForStorage(org._id, normalizeChannelConfig(args.config), channel)
+      ? await prepareWebhookConfigForStorage(
+          org._id,
+          normalizeChannelConfig(args.config, { allowPlaceholderValues: true }),
+          channel,
+        )
       : { config: channel.config, encryptionVersion: channel.encryptionVersion };
 
     await ctx.db.patch(args.id, {

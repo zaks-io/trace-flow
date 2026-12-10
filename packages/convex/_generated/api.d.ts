@@ -488,6 +488,16 @@ export declare const api: {
         name?: string;
         permissions?: Array<"ingest" | "mcp:read">;
       },
+      Id<"apiKeys">
+    >;
+    createKey: FunctionReference<
+      "action",
+      "public",
+      {
+        expiresAt: number;
+        name?: string;
+        permissions?: Array<"ingest" | "mcp:read">;
+      },
       { id: Id<"apiKeys">; key: string; keyPrefix: string }
     >;
     list: FunctionReference<
@@ -1656,6 +1666,18 @@ export declare const internal: {
     >;
   };
   apiKeys: {
+    insertHashedKey: FunctionReference<
+      "mutation",
+      "internal",
+      {
+        analyticsKeyId: string;
+        expiresAt: number;
+        keyPrefix: string;
+        name?: string;
+        permissions?: Array<"ingest" | "mcp:read">;
+      },
+      Id<"apiKeys">
+    >;
     listByOrgId: FunctionReference<
       "query",
       "internal",

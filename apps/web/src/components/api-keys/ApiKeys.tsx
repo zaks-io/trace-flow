@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { type Preloaded, usePreloadedQuery, useMutation, useQuery } from 'convex/react';
+import { type Preloaded, useAction, usePreloadedQuery, useMutation, useQuery } from 'convex/react';
+import { KeyRound } from 'lucide-react';
 import { api } from '@trace-flow/convex/_generated/api';
 import {
   apiKeyPermissions,
@@ -10,10 +11,12 @@ import {
 } from '@trace-flow/convex/apiKeyPermissions';
 import { useMemo, useState } from 'react';
 import type { Id } from '@trace-flow/convex/_generated/dataModel';
+import { CopyCodeButton } from '@/components/docs/CopyCodeButton';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { ApiKeyQuickStart } from '@/components/onboarding/ApiKeyQuickStart';
 import { SetupCallout } from '@/components/onboarding/SetupCallout';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useDefaultApiKey } from '@/hooks/useDefaultApiKey';
 import { formatApiKeyPrefix } from '@/hooks/useDefaultApiKey.shared';
 import { ApiKeyAccessFields } from './ApiKeyAccessFields';
@@ -46,7 +49,7 @@ export default function ApiKeys({
     apiKeys,
     Boolean(sessionContext?.user),
   );
-  const createApiKey = useMutation(api.apiKeys.create);
+  const createApiKey = useAction(api.apiKeys.createKey);
   const updateApiKey = useMutation(api.apiKeys.update);
   const deleteApiKey = useMutation(api.apiKeys.remove);
 
@@ -64,6 +67,7 @@ export default function ApiKeys({
   const [newlyCreatedKey, setNewlyCreatedKey] = useState<{
     key: string;
     name?: string;
+    permissions: readonly ApiKeyPermission[];
   } | null>(null);
   const [deletingId, setDeletingId] = useState<Id<'apiKeys'> | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: Id<'apiKeys'>; label: string } | null>(
@@ -97,17 +101,22 @@ export default function ApiKeys({
   const handleCreateKey = () =>
     void withGuard(setIsCreating, async () => {
       const trimmedName = newKeyName.trim() || undefined;
+      const selectedPermissions = [...newKeyPermissions];
       const created = await createApiKey({
         expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
         name: trimmedName,
-        permissions: newKeyPermissions,
+        permissions: selectedPermissions,
       });
       if (created && typeof created === 'object' && 'key' in created) {
-        setNewlyCreatedKey({ key: created.key, name: trimmedName });
+        setNewlyCreatedKey({
+          key: created.key,
+          name: trimmedName,
+          permissions: selectedPermissions,
+        });
       }
       setSuccess({
         message: 'API key created successfully',
-        mcpReadAccess: hasApiKeyPermission({ permissions: newKeyPermissions }, 'mcp:read'),
+        mcpReadAccess: hasApiKeyPermission({ permissions: selectedPermissions }, 'mcp:read'),
       });
       resetCreateDialog(false);
     });
@@ -341,11 +350,59 @@ export default function ApiKeys({
 
       {newlyCreatedKey ? (
         <div className="mb-6 space-y-2">
-          <ApiKeyQuickStart
-            apiKey={newlyCreatedKey.key}
-            title={newlyCreatedKey.name ? `New API key: ${newlyCreatedKey.name}` : 'New API key'}
-            description="Copy this key now. For security, the full key is shown only once and cannot be retrieved again."
-          />
+          {hasApiKeyPermission(newlyCreatedKey, 'ingest') ? (
+            <ApiKeyQuickStart
+              apiKey={newlyCreatedKey.key}
+              title={newlyCreatedKey.name ? `New API key: ${newlyCreatedKey.name}` : 'New API key'}
+              description="Copy this key now. For security, the full key is shown only once and cannot be retrieved again."
+              keyLabel={newlyCreatedKey.name ?? 'API key'}
+            />
+          ) : (
+            <Card className="border-primary/20 bg-card/80">
+              <CardHeader>
+                <div className="flex items-center gap-2 text-primary">
+                  <KeyRound className="h-4 w-4" />
+                  <span className="text-xs font-medium uppercase tracking-[0.2em]">
+                    MCP Read Access
+                  </span>
+                </div>
+                <CardTitle>
+                  {newlyCreatedKey.name
+                    ? `New MCP API key: ${newlyCreatedKey.name}`
+                    : 'New MCP API key'}
+                </CardTitle>
+                <CardDescription>
+                  Copy this key now. For security, the full key is shown only once and cannot be
+                  retrieved again.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="rounded-xl border border-border/60 bg-background/80 p-4">
+                  <div className="mb-3 flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">
+                        {newlyCreatedKey.name ?? 'MCP API key'}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Use this bearer key in your MCP client to read organization traces, usage,
+                        and coding-agent analytics. It does not allow sending proxy traffic.
+                      </p>
+                    </div>
+                    <CopyCodeButton code={newlyCreatedKey.key} />
+                  </div>
+                  <div className="rounded-lg bg-muted/50 p-3">
+                    <code className="break-all text-xs text-foreground">{newlyCreatedKey.key}</code>
+                  </div>
+                </div>
+                <Link
+                  className="inline-block text-sm text-primary hover:underline"
+                  href="/docs/mcp"
+                >
+                  Open MCP setup instructions
+                </Link>
+              </CardContent>
+            </Card>
+          )}
           <div className="flex justify-end">
             <button
               type="button"

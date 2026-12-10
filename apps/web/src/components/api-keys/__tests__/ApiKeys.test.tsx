@@ -27,10 +27,14 @@ const mocks = vi.hoisted(() => ({
 vi.mock('convex/react', () => ({
   usePreloadedQuery: () => mocks.keys,
   useQuery: () => ({ user: { enabled: true } }),
+  useAction: (reference: Parameters<typeof getFunctionName>[0]) => {
+    const name = getFunctionName(reference);
+    if (name === 'apiKeys:createKey') return mocks.create;
+    throw new Error(`Unexpected action ${name}`);
+  },
   useMutation: (reference: Parameters<typeof getFunctionName>[0]) => {
     const name = getFunctionName(reference);
     if (name === 'apiKeys:update') return mocks.update;
-    if (name === 'apiKeys:create') return mocks.create;
     if (name === 'apiKeys:remove') return mocks.remove;
     throw new Error(`Unexpected mutation ${name}`);
   },
@@ -136,7 +140,33 @@ describe('API keys controls', () => {
     });
     expect(container.textContent).toContain('API key created successfully');
     expect(container.textContent).toContain('550e8400-e29b-41d4-a716-446655440000');
+    expect(container.textContent).toContain('TRACE_FLOW_API_KEY');
     await act(async () => button('I have saved this key').click());
     expect(container.textContent).not.toContain('550e8400-e29b-41d4-a716-446655440000');
+  });
+
+  it('shows MCP-only setup instructions instead of ingest env snippets when creating an MCP-only key', async () => {
+    await render();
+    await act(async () => button('Create API Key').click());
+
+    const checkboxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(checkboxes).toHaveLength(2);
+    // Uncheck "Send traces" and check "MCP read access"
+    await act(async () => {
+      checkboxes[0]!.click();
+      checkboxes[1]!.click();
+    });
+
+    await act(async () => button('Create').click());
+    expect(mocks.create).toHaveBeenCalledWith({
+      name: undefined,
+      permissions: ['mcp:read'],
+      expiresAt: expect.any(Number),
+    });
+    expect(container.textContent).toContain('550e8400-e29b-41d4-a716-446655440000');
+    expect(container.textContent).toContain('New MCP API key');
+    expect(container.textContent).toContain('Open MCP setup instructions');
+    expect(container.textContent).not.toContain('export TRACE_FLOW_API_KEY=');
+    expect(container.textContent).not.toContain('OPENAI_API_KEY=');
   });
 });

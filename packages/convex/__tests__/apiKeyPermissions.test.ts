@@ -34,16 +34,16 @@ describe('API key permissions', () => {
     const asUser = t.withIdentity({ tokenIdentifier });
     const expiresAt = Date.now() + 60_000;
 
-    const defaultCreated = await asUser.mutation(api.apiKeys.create, { expiresAt });
-    const readCreated = await asUser.mutation(api.apiKeys.create, {
+    const defaultCreated = await asUser.action(api.apiKeys.createKey, { expiresAt });
+    const readCreated = await asUser.action(api.apiKeys.createKey, {
       expiresAt,
       permissions: ['mcp:read'],
     });
-    const deduplicatedCreated = await asUser.mutation(api.apiKeys.create, {
+    const deduplicatedCreated = await asUser.action(api.apiKeys.createKey, {
       expiresAt,
       permissions: ['ingest', 'ingest'],
     });
-    const combinedCreated = await asUser.mutation(api.apiKeys.create, {
+    const combinedCreated = await asUser.action(api.apiKeys.createKey, {
       expiresAt,
       permissions: ['mcp:read', 'ingest'],
     });
@@ -76,10 +76,10 @@ describe('API key permissions', () => {
     });
 
     await expect(
-      asUser.mutation(api.apiKeys.create, { expiresAt, permissions: [] }),
+      asUser.action(api.apiKeys.createKey, { expiresAt, permissions: [] }),
     ).rejects.toThrow('Choose at least one API key permission');
     await expect(
-      asUser.mutation(api.apiKeys.create, {
+      asUser.action(api.apiKeys.createKey, {
         expiresAt,
         permissions: ['write'],
       } as never),
