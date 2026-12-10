@@ -22,7 +22,12 @@ import { requireAdmin, requireEnabledUser } from '../auth/users';
 import { internal } from '../_generated/api';
 import type { Doc } from '../_generated/dataModel';
 import { DEFAULT_PRICING } from './defaultPricing';
-import { modelPricingDoc, pricingKeyValidator, pricingUpsertArgs } from './pricingSchema';
+import {
+  modelPricingDoc,
+  pricingKeyValidator,
+  pricingKvKey,
+  pricingUpsertArgs,
+} from './pricingSchema';
 import { KV_BATCH_SIZE } from '../integrations/cloudflareApi';
 
 async function requireAdminAction(ctx: ActionCtx) {
@@ -64,7 +69,10 @@ async function writeModelPricing(
   const now = Date.now();
   // Ensure every write advances updatedAt so concurrent KV confirmations cannot match a newer edit.
   const nextUpdatedAt = existing ? Math.max(now, existing.updatedAt + 1) : now;
-  const data: Omit<Doc<'modelPricing'>, '_id' | '_creationTime' | 'kvPublishedUpdatedAt'> = {
+  const data: Omit<
+    Doc<'modelPricing'>,
+    '_id' | '_creationTime' | 'kvPublishedUpdatedAt' | 'kvPublicationGeneration'
+  > = {
     provider,
     model,
     ...parseModelPricing({
@@ -75,7 +83,13 @@ async function writeModelPricing(
   };
 
   if (existing) {
-    const { _id, _creationTime, kvPublishedUpdatedAt, ...current } = existing;
+    const {
+      _id,
+      _creationTime,
+      kvPublishedUpdatedAt,
+      kvPublicationGeneration: _generation,
+      ...current
+    } = existing;
     if (
       JSON.stringify(convexToJson(current)) ===
       JSON.stringify(convexToJson({ ...data, updatedAt: current.updatedAt }))
@@ -167,6 +181,7 @@ const kvSyncRecordValidator = v.object({
     v.object({
       id: v.id('modelPricing'),
       updatedAt: v.number(),
+      generation: v.number(),
     }),
     v.null(),
   ),
@@ -202,7 +217,12 @@ export const reconcileKvSyncInternal = internalMutation({
             current.updatedAt === written.updatedAt;
 
       if (matches) {
-        if (succeeded && current && current.kvPublishedUpdatedAt !== current.updatedAt) {
+        if (
+          succeeded &&
+          current &&
+          written?.generation === (current.kvPublicationGeneration ?? 0) &&
+          current.kvPublishedUpdatedAt !== current.updatedAt
+        ) {
           patches.push(ctx.db.patch(current._id, { kvPublishedUpdatedAt: current.updatedAt }));
         }
         continue;
@@ -210,9 +230,13 @@ export const reconcileKvSyncInternal = internalMutation({
 
       if (current) {
         // An out-of-order write or late delete may have overwritten a newer confirmed version in KV.
-        if (current.kvPublishedUpdatedAt !== undefined) {
-          patches.push(ctx.db.patch(current._id, { kvPublishedUpdatedAt: undefined }));
-        }
+        // A matching PUT may already have landed while its confirmation is still in flight.
+        patches.push(
+          ctx.db.patch(current._id, {
+            kvPublishedUpdatedAt: undefined,
+            kvPublicationGeneration: (current.kvPublicationGeneration ?? 0) + 1,
+          }),
+        );
         writesToRepair.push({ provider, model });
       } else {
         deletesToSchedule.push({ provider, model });
@@ -348,6 +372,21 @@ export async function fetchOpenRouterModels() {
   return data.data;
 }
 
+// Keep each import mutation within its database read budget and exclude unpublishable KV keys.
+async function importPricingBatches(ctx: ActionCtx, prices: ModelPricingWrite[]): Promise<number> {
+  const encoder = new TextEncoder();
+  const publishable = prices.filter(
+    ({ provider, model }) => encoder.encode(pricingKvKey(provider, model)).length <= 512,
+  );
+  let imported = 0;
+  for (let i = 0; i < publishable.length; i += KV_BATCH_SIZE) {
+    imported += await ctx.runMutation(internal.billing.modelPricing.upsertBatchInternal, {
+      prices: publishable.slice(i, i + KV_BATCH_SIZE),
+    });
+  }
+  return imported;
+}
+
 export const importFromOpenRouterInternal = internalAction({
   args: {},
   returns: v.object({ imported: v.number() }),
@@ -359,9 +398,7 @@ export const importFromOpenRouterInternal = internalAction({
       ...convertOpenRouterModelRates(resolved),
       source: 'openrouter',
     }));
-    const imported = await ctx.runMutation(internal.billing.modelPricing.upsertBatchInternal, {
-      prices,
-    });
+    const imported = await importPricingBatches(ctx, prices);
     return { imported };
   },
 });
@@ -579,11 +616,7 @@ export const importFromModelsDevInternal = internalAction({
       }
     }
 
-    const imported = prices.length
-      ? await ctx.runMutation(internal.billing.modelPricing.upsertBatchInternal, {
-          prices,
-        })
-      : 0;
+    const imported = await importPricingBatches(ctx, prices);
     return { imported, skipped: skipped + prices.length - imported };
   },
 });

@@ -129,7 +129,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/pricingSync.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Every 5 minutes: checks the OpenRouter fallback catalog and writes KV when changed or nearing TTL expiry', 'Failed credential, subscription and pricing syncs retry at 30 s, 2 m, 6 m and 10 m plus jitter (honoring Retry-After) to outlast the 5-minute API lockout']
+          schedule ['Every 5 minutes: checks the OpenRouter fallback catalog and writes KV when changed or nearing TTL expiry', 'Credential, subscription and pricing syncs retry transient failures at 30 s, 2 m, 6 m and 10 m plus jitter (honoring Retry-After) to outlast the 5-minute API lockout']
         }
       }
 

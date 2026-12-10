@@ -71,7 +71,10 @@ export default {
         ({ key }) => kv.delete(key),
       );
     }
-    if (!match[3]) return apiResponse(405, 'Method not allowed');
+    if (!match[3]) {
+      console.warn('KV bridge rejected bulk request', { route: match[2], method: request.method });
+      return apiResponse(405, 'Method not allowed');
+    }
     const key = decodeURIComponent(match[3]);
 
     switch (request.method) {

@@ -885,6 +885,7 @@ export type DataModel = {
         reasoningCostPerMillion?: number;
         thresholdTokens: number;
       };
+      kvPublicationGeneration?: number;
       kvPublishedUpdatedAt?: number;
       model: string;
       promptCostPerMillion: number;
@@ -966,6 +967,7 @@ export type DataModel = {
       | "contextTier.promptCostPerMillion"
       | "contextTier.reasoningCostPerMillion"
       | "contextTier.thresholdTokens"
+      | "kvPublicationGeneration"
       | "kvPublishedUpdatedAt"
       | "model"
       | "promptCostPerMillion"

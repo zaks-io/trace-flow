@@ -699,6 +699,7 @@ export declare const api: {
             reasoningCostPerMillion?: number;
             thresholdTokens: number;
           };
+          kvPublicationGeneration?: number;
           kvPublishedUpdatedAt?: number;
           model: string;
           promptCostPerMillion: number;
@@ -1810,6 +1811,7 @@ export declare const internal: {
             reasoningCostPerMillion?: number;
             thresholdTokens: number;
           };
+          kvPublicationGeneration?: number;
           kvPublishedUpdatedAt?: number;
           model: string;
           promptCostPerMillion: number;
@@ -1895,6 +1897,7 @@ export declare const internal: {
             reasoningCostPerMillion?: number;
             thresholdTokens: number;
           };
+          kvPublicationGeneration?: number;
           kvPublishedUpdatedAt?: number;
           model: string;
           promptCostPerMillion: number;
@@ -2002,6 +2005,7 @@ export declare const internal: {
             reasoningCostPerMillion?: number;
             thresholdTokens: number;
           };
+          kvPublicationGeneration?: number;
           kvPublishedUpdatedAt?: number;
           model: string;
           promptCostPerMillion: number;
@@ -2074,7 +2078,7 @@ export declare const internal: {
           records: Array<{
             model: string;
             provider: string;
-            written: { id: Id<"modelPricing">; updatedAt: number } | null;
+            written: { generation: number; id: Id<"modelPricing">; updatedAt: number } | null;
           }>;
           succeeded: boolean;
         },

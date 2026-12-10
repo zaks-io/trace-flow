@@ -17,7 +17,7 @@ import {
   type KvConfig,
   type KvEntry,
 } from '../integrations/cloudflareApi';
-import { pricingKeyValidator } from './pricingSchema';
+import { pricingKeyValidator, pricingKvKey } from './pricingSchema';
 
 function getPricingKvConfig(): KvConfig {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
@@ -29,8 +29,16 @@ function getPricingKvConfig(): KvConfig {
   return { accountId, apiToken, namespaceId };
 }
 
-function pricingKvKey(provider: string, model: string): string {
-  return `pricing:${provider}:${model}`;
+function attemptedWrite(row: Doc<'modelPricing'>) {
+  return {
+    provider: row.provider,
+    model: row.model,
+    written: {
+      id: row._id,
+      updatedAt: row.updatedAt,
+      generation: row.kvPublicationGeneration ?? 0,
+    },
+  };
 }
 
 function pricingEntry(pricing: Doc<'modelPricing'>): KvEntry {
@@ -66,13 +74,7 @@ export const syncToKV = internalAction({
           kv.value(getPricingKvConfig(), entry.key, 'PUT', entry.value, entry.expiration_ttl),
           (succeeded) =>
             ctx.runMutation(internal.billing.modelPricing.reconcileKvSyncInternal, {
-              records: [
-                {
-                  provider,
-                  model,
-                  written: { id: pricing._id, updatedAt: pricing.updatedAt },
-                },
-              ],
+              records: [attemptedWrite(pricing)],
               succeeded,
             }),
         );
@@ -106,11 +108,7 @@ export const syncBatchToKV = internalAction({
             kv.bulkWrite(getPricingKvConfig(), rows.map(pricingEntry)),
             (succeeded) =>
               ctx.runMutation(internal.billing.modelPricing.reconcileKvSyncInternal, {
-                records: rows.map(({ provider, model, _id, updatedAt }) => ({
-                  provider,
-                  model,
-                  written: { id: _id, updatedAt },
-                })),
+                records: rows.map(attemptedWrite),
                 succeeded,
               }),
           );

@@ -198,7 +198,7 @@ describe('pricing import KV batches', () => {
   it.each(['OpenRouter', 'models.dev'] as const)(
     'batches changed %s models and makes zero KV writes for unchanged rates',
     async (source) => {
-      const t = initConvexTest();
+      const t = initConvexTest({ databaseQueries: KV_BATCH_SIZE });
       const models = Array.from({ length: KV_BATCH_SIZE + 1 }, (_, i) => `model-${i}`);
       const isOpenRouter = source === 'OpenRouter';
       const importPrices = isOpenRouter
@@ -745,6 +745,7 @@ describe('pricing import KV batches', () => {
                 },
               },
               'gpt-negative-rate': { cost: { input: -1, output: 10 } },
+              ['é'.repeat(249)]: { cost: { input: 1, output: 10 } },
               'gpt-malformed-tiers': {
                 cost: { input: 2, output: 8, tiers: [null, { input: 4, output: 16 }] },
               },
@@ -760,7 +761,7 @@ describe('pricing import KV batches', () => {
 
     await expect(
       t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
-    ).resolves.toEqual({ imported: 4, skipped: 2 });
+    ).resolves.toEqual({ imported: 4, skipped: 3 });
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 
     const rows = await t.query(internal.billing.modelPricing.listAll, {});

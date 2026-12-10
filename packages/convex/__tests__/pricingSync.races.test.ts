@@ -27,6 +27,78 @@ afterEach(() => {
 });
 
 describe('pricing KV reconciliation races', () => {
+  it('keeps a price unconfirmed when its PUT response arrives after a stale overwrite and repair fails', async () => {
+    const t = initConvexTest();
+    const key = { provider: 'openai', model: 'delayed-confirmation' };
+    const price = {
+      ...key,
+      promptCostPerMillion: 1,
+      completionCostPerMillion: 2,
+      source: 'models.dev' as const,
+    };
+    await t.mutation(internal.billing.modelPricing.upsertInternal, price);
+    function signal() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    }
+    const sentA = signal();
+    const applyA = signal();
+    const appliedB = signal();
+    const acknowledgeB = signal();
+    let amountInKV: number | undefined;
+    let attempts = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        const attempt = ++attempts;
+        if (attempt === 1) {
+          sentA.resolve();
+          await applyA.promise;
+          amountInKV = 1;
+        } else if (attempt === 2) {
+          amountInKV = 3;
+          appliedB.resolve();
+          await acknowledgeB.promise;
+        } else {
+          return new Response('', { status: 503 });
+        }
+        return new Response('');
+      }),
+    );
+
+    const first = t.action(internal.billing.pricingSync.syncToKV, key);
+    await sentA.promise;
+    const current = { ...price, promptCostPerMillion: 3 };
+    await t.mutation(internal.billing.modelPricing.upsertInternal, current);
+    const second = t.action(internal.billing.pricingSync.syncToKV, key);
+    await appliedB.promise;
+    applyA.resolve();
+    await first;
+    acknowledgeB.resolve();
+    await second;
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(amountInKV).toBe(1);
+    expect(attempts).toBe(7);
+    const row = await t.query(internal.billing.modelPricing.getInternal, key);
+    expect(row?.kvPublishedUpdatedAt).toBeUndefined();
+
+    const repair = vi.fn(async (_url: string, init: RequestInit) => {
+      const entries = JSON.parse(String(init.body));
+      amountInKV = JSON.parse(entries[0].value).promptCostPerMillion;
+      return bulkOk(entries.length);
+    });
+    vi.stubGlobal('fetch', repair);
+    await t.mutation(internal.billing.modelPricing.upsertBatchInternal, { prices: [current] });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(repair).toHaveBeenCalledOnce();
+    expect(amountInKV).toBe(3);
+    const healed = await t.query(internal.billing.modelPricing.getInternal, key);
+    expect(healed?.kvPublishedUpdatedAt).toBe(row?.updatedAt);
+  });
+
   it.each(['succeeded', 'ambiguous', 'ambiguous-exhausted'] as const)(
     'invalidates confirmation and republishes B when stale write A lands (%s) after B is already confirmed',
     async (mode) => {
