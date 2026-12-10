@@ -418,6 +418,36 @@ describe('credentialed CI checks', () => {
 });
 
 describe('production Worker secret boundary', () => {
+  test.each(['deploy-agent-ingest', 'deploy-agent-consumer'])(
+    '%s binds the Axiom token to the released Worker version',
+    (jobName) => {
+      const job = deploy.jobs[jobName];
+      expect(job.environment).toBe('Production');
+      const prepare = job.steps.find((step) => step.name === 'Prepare agent telemetry binding');
+      const publish = job.steps.find((step) => step.uses?.startsWith('cloudflare/wrangler-action'));
+      expect(job.steps.indexOf(prepare)).toBeLessThan(job.steps.indexOf(publish));
+      expect(prepare.env.AXIOM_TOKEN).toBe('${{ secrets.AXIOM_TOKEN }}');
+      expect(publish.with.command).toContain(
+        '--secrets-file "${{ runner.temp }}/agent-telemetry.json"',
+      );
+
+      const dir = mkdtempSync(join(tmpdir(), 'agent-telemetry-'));
+      try {
+        const env = { PATH: process.env.PATH, RUNNER_TEMP: dir };
+        expect(spawnSync('bash', ['-euc', prepare.run], { env }).status).not.toBe(0);
+        expect(
+          spawnSync('bash', ['-euc', prepare.run], { env: { ...env, AXIOM_TOKEN: 'fixture' } })
+            .status,
+        ).toBe(0);
+        expect(JSON.parse(readFileSync(join(dir, 'agent-telemetry.json'), 'utf8'))).toEqual({
+          AXIOM_TOKEN: 'fixture',
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   test('cloud check uses the same manifest guard as production', () => {
     const cloudCheck = ci.jobs['tinybird-schema-check'].steps.find(
       (step) => step.name === 'Tinybird deploy --check (trace_flow_prod)',

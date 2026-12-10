@@ -50,7 +50,8 @@ which renders each Worker's `--env production` config and refuses to deploy on a
 ### Worker secrets and deploy vars
 
 `CONVEX_SITE_URL` is injected by the production deploy workflow from the Convex deployment output. Do not
-set it as a Worker secret for normal deploys.
+set it as a Worker secret for normal deploys. Both agent Worker releases bind the GitHub
+`Production` environment secret `AXIOM_TOKEN` for ingestion into the `cloudflare` dataset.
 
 Run each `secret put` from **inside the app directory** with no `--config` flag. Running from the repo root
 with `--config apps/<app>/wrangler.jsonc` mis-resolves the `--env production` worker name (it appends
@@ -62,13 +63,11 @@ worker instead of targeting the real `trace-flow-agent-ingest`.
 #   AGENT_INGEST_SHARED_SECRET must match the value set in the prod Convex environment.
 ( cd apps/agent-ingest && \
   wrangler secret put AGENT_INGEST_SHARED_SECRET --env production && \
-  wrangler secret put AXIOM_TOKEN                --env production && \
   wrangler secret put SENTRY_DSN                 --env production )
 
 # consumer — run from apps/agent-consumer/. Tinybird append-only (DATASOURCE:APPEND) token, trace_flow_prod
 ( cd apps/agent-consumer && \
   wrangler secret put TINYBIRD_TOKEN --env production && \
-  wrangler secret put AXIOM_TOKEN    --env production && \
   wrangler secret put SENTRY_DSN     --env production )
 ```
 
