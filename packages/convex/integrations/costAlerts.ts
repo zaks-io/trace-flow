@@ -12,6 +12,7 @@ import type { Id } from '../_generated/dataModel';
 import { RETENTION_DAYS } from '@trace-flow/types';
 import { fetchPipe as fetchPipeShared } from '../tinybirdTracing';
 import { sendCostAlertWebhookNotification } from './costAlertWebhookDelivery';
+import { sanitizeCostAlertDeliveryError } from '../costAlertWebhookSecurity';
 import { isLiveOrganization } from '../auth/userHelpers';
 import { resolveApiKeyAnalyticsId } from '../lib/apiKeyHelpers';
 import { decryptField, FIELD_ENCRYPTION_PURPOSES } from '../lib/fieldEncryption';
@@ -780,7 +781,8 @@ async function deliverEvent(args: {
       deliveredAt: Date.now(),
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown delivery failure';
+    const rawMessage = error instanceof Error ? error.message : 'Unknown delivery failure';
+    const message = sanitizeCostAlertDeliveryError(rawMessage) ?? 'Unknown delivery failure';
     await ctx.runMutation(internal.costAlerts.recordDelivery, {
       orgId,
       costAlertId: alertId,
@@ -886,9 +888,11 @@ export const evaluateOrg = internalAction({
                   details: evaluation.details,
                 });
               } catch (error) {
-                deliveryErrors.push(
-                  `${channel.name}: ${error instanceof Error ? error.message : 'Unknown delivery failure'}`,
-                );
+                const rawMessage =
+                  error instanceof Error ? error.message : 'Unknown delivery failure';
+                const safeMessage =
+                  sanitizeCostAlertDeliveryError(rawMessage) ?? 'Unknown delivery failure';
+                deliveryErrors.push(`${channel.name}: ${safeMessage}`);
               }
             }
           }

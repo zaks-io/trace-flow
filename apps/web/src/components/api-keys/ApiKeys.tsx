@@ -9,7 +9,7 @@ import {
   hasApiKeyPermission,
   type ApiKeyPermission,
 } from '@trace-flow/convex/apiKeyPermissions';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Id } from '@trace-flow/convex/_generated/dataModel';
 import { CopyCodeButton } from '@/components/docs/CopyCodeButton';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
@@ -45,10 +45,8 @@ export default function ApiKeys({
       }),
     [apiKeys],
   );
-  const { createdDefaultKey, isCreatingDefaultKey, defaultKeyError } = useDefaultApiKey(
-    apiKeys,
-    Boolean(sessionContext?.user),
-  );
+  const { createdDefaultKey, clearCreatedDefaultKey, isCreatingDefaultKey, defaultKeyError } =
+    useDefaultApiKey(apiKeys, Boolean(sessionContext?.user));
   const createApiKey = useAction(api.apiKeys.createKey);
   const updateApiKey = useMutation(api.apiKeys.update);
   const deleteApiKey = useMutation(api.apiKeys.remove);
@@ -65,9 +63,11 @@ export default function ApiKeys({
   } | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [newlyCreatedKey, setNewlyCreatedKey] = useState<{
+    id: Id<'apiKeys'>;
     key: string;
     name?: string;
     permissions: readonly ApiKeyPermission[];
+    seenInList: boolean;
   } | null>(null);
   const [deletingId, setDeletingId] = useState<Id<'apiKeys'> | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: Id<'apiKeys'>; label: string } | null>(
@@ -98,6 +98,16 @@ export default function ApiKeys({
     }
   };
 
+  useEffect(() => {
+    if (!newlyCreatedKey) return;
+    const existsInList = apiKeys.some((apiKey) => apiKey._id === newlyCreatedKey.id);
+    if (existsInList && !newlyCreatedKey.seenInList) {
+      setNewlyCreatedKey({ ...newlyCreatedKey, seenInList: true });
+    } else if (!existsInList && newlyCreatedKey.seenInList) {
+      setNewlyCreatedKey(null);
+    }
+  }, [apiKeys, newlyCreatedKey]);
+
   const handleCreateKey = () =>
     void withGuard(setIsCreating, async () => {
       const trimmedName = newKeyName.trim() || undefined;
@@ -109,9 +119,11 @@ export default function ApiKeys({
       });
       if (created && typeof created === 'object' && 'key' in created) {
         setNewlyCreatedKey({
+          id: created.id,
           key: created.key,
           name: trimmedName,
           permissions: selectedPermissions,
+          seenInList: apiKeys.some((apiKey) => apiKey._id === created.id),
         });
       }
       setSuccess({
@@ -128,6 +140,8 @@ export default function ApiKeys({
       async () => {
         try {
           await deleteApiKey({ id });
+          setNewlyCreatedKey((current) => (current?.id === id ? null : current));
+          clearCreatedDefaultKey(id);
           setSuccess({ message: 'API key deleted successfully' });
         } finally {
           setDeletingId(null);

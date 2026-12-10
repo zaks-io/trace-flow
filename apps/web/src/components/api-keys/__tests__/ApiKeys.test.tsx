@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   create: vi.fn(),
   remove: vi.fn(),
+  createdDefaultKey: null as string | null,
+  clearCreatedDefaultKey: vi.fn(),
 }));
 
 vi.mock('convex/react', () => ({
@@ -43,7 +45,9 @@ vi.mock('convex/react', () => ({
 vi.mock('@/hooks/useDefaultApiKey', () => ({
   useDefaultApiKey: () => ({
     primaryApiKey: mocks.keys[0] ?? null,
-    createdDefaultKey: null,
+    createdDefaultKey: mocks.createdDefaultKey,
+    createdDefaultKeyId: mocks.createdDefaultKey ? (mocks.keys[0]?._id ?? null) : null,
+    clearCreatedDefaultKey: mocks.clearCreatedDefaultKey,
     isCreatingDefaultKey: false,
     defaultKeyError: null,
   }),
@@ -65,6 +69,8 @@ beforeEach(() => {
     keyPrefix: '550e8400',
   });
   mocks.remove.mockReset().mockResolvedValue(null);
+  mocks.createdDefaultKey = null;
+  mocks.clearCreatedDefaultKey.mockReset();
   mocks.keys = [
     {
       _id: 'test-key' as Doc<'apiKeys'>['_id'],
@@ -168,5 +174,31 @@ describe('API keys controls', () => {
     expect(container.textContent).toContain('Open MCP setup instructions');
     expect(container.textContent).not.toContain('export TRACE_FLOW_API_KEY=');
     expect(container.textContent).not.toContain('OPENAI_API_KEY=');
+  });
+
+  it('clears the one-time key display when the newly created or default key is deleted', async () => {
+    mocks.create.mockResolvedValue({
+      id: 'test-key',
+      key: '550e8400-e29b-41d4-a716-446655440000',
+      keyPrefix: '550e8400',
+    });
+    mocks.createdDefaultKey = 'default-auto-secret-key';
+
+    await render();
+    await act(async () => button('Create API Key').click());
+    await act(async () => button('Create').click());
+    expect(container.textContent).toContain('550e8400-e29b-41d4-a716-446655440000');
+
+    // Open delete confirmation for `test-key` and confirm deletion in the portal dialog
+    await act(async () => button('Delete').click());
+    const deleteButtons = [...document.body.querySelectorAll('button')].filter(
+      (element) => element.textContent?.trim() === 'Delete',
+    );
+    expect(deleteButtons.length).toBeGreaterThanOrEqual(2);
+    await act(async () => deleteButtons[deleteButtons.length - 1]!.click());
+
+    expect(mocks.remove).toHaveBeenCalledWith({ id: 'test-key' });
+    expect(mocks.clearCreatedDefaultKey).toHaveBeenCalledWith('test-key');
+    expect(container.textContent).not.toContain('550e8400-e29b-41d4-a716-446655440000');
   });
 });

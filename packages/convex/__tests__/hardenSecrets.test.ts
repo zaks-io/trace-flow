@@ -395,6 +395,105 @@ describe('TRA-516 secret hardening runtime behavior', () => {
       ),
     ).resolves.toBe('third-secret');
   });
+
+  it('sanitizes historical webhook delivery and alert state errors before returning them to org members', async () => {
+    const { t, tokenIdentifier, orgId, userId } = await seedOrgAndOwner();
+    const memberToken = 'https://auth.example/|auth0|secrets-member';
+
+    await t.run(async (ctx) => {
+      const memberId = await ctx.db.insert('users', {
+        tokenIdentifier: memberToken,
+        email: 'member@example.com',
+        orgId,
+        enabled: true,
+      });
+      await ctx.db.insert('organizationMembers', {
+        orgId,
+        userId: memberId,
+        role: 'member',
+        status: 'active',
+        joinedAt: 2,
+      });
+
+      const channelId = await ctx.db.insert('costAlertChannels', {
+        orgId,
+        name: 'Ops Webhook',
+        enabled: true,
+        config: {
+          type: 'webhook',
+          url: 'https://hooks.example.com/alerts',
+        },
+        createdByUserId: userId,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      const alertId = await ctx.db.insert('costAlerts', {
+        orgId,
+        name: 'Spend Alert',
+        enabled: true,
+        severity: 'warning',
+        channelIds: [channelId],
+        cooldownMinutes: 60,
+        notifyOnRecovery: false,
+        condition: {
+          type: 'absolute_spend_threshold',
+          window: 'last_24_hours',
+          thresholdUsd: 50,
+        },
+        createdByUserId: userId,
+        updatedByUserId: userId,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+
+      // Seed pre-upgrade failures containing echoed response bodies and Headers.set values
+      await ctx.db.insert('costAlertDeliveries', {
+        orgId,
+        costAlertId: alertId,
+        channelId,
+        eventType: 'triggered',
+        status: 'failed',
+        idempotencyKey: 'legacy-http-echo',
+        payloadSummary: 'Spend exceeded threshold',
+        attemptedAt: 100,
+        error: 'Webhook delivery failed: 401 Rejected X-Api-Token: super-secret-body-token',
+      });
+      await ctx.db.insert('costAlertDeliveries', {
+        orgId,
+        costAlertId: alertId,
+        channelId,
+        eventType: 'triggered',
+        status: 'failed',
+        idempotencyKey: 'legacy-headers-set',
+        payloadSummary: 'Spend exceeded threshold',
+        attemptedAt: 200,
+        error: 'TypeError: Headers.set: "super-secret-nul\\u0000token" is an invalid header value.',
+      });
+      await ctx.db.insert('costAlertStates', {
+        orgId,
+        costAlertId: alertId,
+        active: true,
+        lastEvaluatedAt: 200,
+        lastDeliveryError:
+          'Ops Webhook: Webhook delivery failed: 401 bad; X-Api-Token: super-secret-state-token',
+      });
+    });
+
+    const member = t.withIdentity({ tokenIdentifier: memberToken });
+    const deliveries = await member.query(api.costAlerts.listDeliveries, {
+      paginationOpts: { numItems: 10, cursor: null },
+    });
+    expect(deliveries.page.map((entry: { error?: string }) => entry.error)).toEqual([
+      'Webhook delivery failed: invalid webhook header value',
+      'Webhook delivery failed with HTTP 401',
+    ]);
+    expect(JSON.stringify(deliveries.page)).not.toContain('super-secret');
+
+    const settings = await member.query(api.costAlerts.listForCurrentOrg, {});
+    expect(settings.states[0]?.lastDeliveryError).toBe('Webhook delivery failed with HTTP 401');
+    expect(JSON.stringify(settings.states)).not.toContain('super-secret');
+    expect(tokenIdentifier).toBeTruthy();
+  });
 });
 
 describe('migrations/hardenSecrets:hardenSecretsBatch', () => {

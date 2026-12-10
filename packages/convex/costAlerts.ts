@@ -23,7 +23,11 @@ import {
   costAlertValidator,
   organizationValidator,
 } from './validators';
-import { normalizeWebhookHeaders, parseWebhookDeliveryUrl } from './costAlertWebhookSecurity';
+import {
+  normalizeWebhookHeaders,
+  parseWebhookDeliveryUrl,
+  sanitizeCostAlertDeliveryError,
+} from './costAlertWebhookSecurity';
 import { resolveApiKeyAnalyticsId } from './lib/apiKeyHelpers';
 import {
   encryptField,
@@ -448,7 +452,12 @@ async function getSettingsForOrg(ctx: QueryCtx, orgId: Id<'organizations'>, isOw
   return {
     rules: rules.sort((a, b) => b.updatedAt - a.updatedAt),
     channels: channels.sort((a, b) => b.updatedAt - a.updatedAt).map(redactChannelConfig),
-    states,
+    states: states.map((state) => ({
+      ...state,
+      ...(state.lastDeliveryError !== undefined
+        ? { lastDeliveryError: sanitizeCostAlertDeliveryError(state.lastDeliveryError) }
+        : {}),
+    })),
     apiKeys: (
       await Promise.all(
         apiKeys.map(async (apiKey) => {
@@ -573,11 +582,21 @@ export const listDeliveries = query({
       return { page: [], isDone: true, continueCursor: '' };
     }
 
-    return ctx.db
+    const result = await ctx.db
       .query('costAlertDeliveries')
       .withIndex('by_org_id_attempted_at', (q) => q.eq('orgId', active.orgId))
       .order('desc')
       .paginate(args.paginationOpts);
+
+    return {
+      ...result,
+      page: result.page.map((delivery) => ({
+        ...delivery,
+        ...(delivery.error !== undefined
+          ? { error: sanitizeCostAlertDeliveryError(delivery.error) }
+          : {}),
+      })),
+    };
   },
 });
 

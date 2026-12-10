@@ -35,6 +35,27 @@ const BLOCKED_HOSTNAMES = new Set([
 ]);
 
 const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const LEGACY_WEBHOOK_HTTP_ERROR_PATTERN = /Webhook delivery failed:\s*(\d+)\b/;
+const HEADER_VALUE_ERROR_PATTERN = /invalid header value|Headers\.set|ByteString|ERR_INVALID_CHAR/i;
+
+/**
+ * Redacts legacy or raw delivery errors that could include echoed webhook response
+ * bodies or decrypted custom header values before returning or storing them.
+ */
+export function sanitizeCostAlertDeliveryError(error: string | undefined): string | undefined {
+  if (error === undefined) return undefined;
+
+  const legacyHttpMatch = LEGACY_WEBHOOK_HTTP_ERROR_PATTERN.exec(error);
+  if (legacyHttpMatch?.[1]) {
+    return `Webhook delivery failed with HTTP ${legacyHttpMatch[1]}`;
+  }
+
+  if (HEADER_VALUE_ERROR_PATTERN.test(error)) {
+    return 'Webhook delivery failed: invalid webhook header value';
+  }
+
+  return error;
+}
 
 const BLOCKED_IPV4_RANGES: [string, number][] = [
   ['0.0.0.0', 8],
