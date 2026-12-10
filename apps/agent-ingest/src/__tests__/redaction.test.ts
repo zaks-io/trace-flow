@@ -65,6 +65,7 @@ describe('redactField', () => {
       'PWD=/work/repo ls',
       'MAX_TOKENS=4096 bun test',
       'APP_LABEL="two words" psql',
+      ': "${PGPASSWORD=}"',
     ]) {
       expect(redactField(benign)).toEqual({ value: benign, dropped: 0 });
     }
