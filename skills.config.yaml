@@ -1,0 +1,9 @@
+# Managed by vercel-labs/skills (`npx skills config`).
+# Pin target agents so `npx skills add/update` writes canonical files to `.agents/skills/`
+# and maintains `.claude/skills/` symlinks without creating directories for other agents.
+agents:
+  default:
+    - claude-code
+    - codex
+    - cursor
+    - antigravity

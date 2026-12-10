@@ -24,7 +24,10 @@ required bindings, R2 keys) and the CodeRabbit escalation rubric.
 ## Runtime Locations
 
 - Codex reads repo-local skills from `.agents/skills`.
-- Claude reads `CLAUDE.md`, which imports `@AGENTS.md`. Do not add `.claude/skills` symlinks.
+- Claude reads `CLAUDE.md` (which imports `@AGENTS.md`) and discovers project
+  skills in `.claude/skills/`. Those symlinks into `.agents/skills/` are managed
+  by `vercel-labs/skills` (`skills.config.yaml`); do not add ad-hoc symlinks
+  outside `npx skills`.
 - Cursor Background Agents should read this file, `.cursor/rules/trace-flow.mdc`, and
   `docs/agents/remote-cursor-agent.md`.
 
@@ -33,9 +36,10 @@ repo differences belong in `docs/agents/workflow/config.md`, not in forked skill
 
 ## Maintenance
 
-The `ziw-*` skills are centrally managed and version-pinned in `skills-lock.json`
-(SHA256 per skill, sourced from `zaks-io/skills`). Do not edit them in place — update the
-source and re-sync. Claude should continue to import `@AGENTS.md` through `CLAUDE.md`.
+The `ziw-*` skills are centrally managed via `vercel-labs/skills` (`skills.config.yaml`,
+version-pinned in `skills-lock.json` from `zaks-io/skills`). Refresh them with
+`npx skills update -p -y`; do not edit generated copies in place. Claude continues to
+import `@AGENTS.md` through `CLAUDE.md`.
 
 ## Status Vocabulary
 
