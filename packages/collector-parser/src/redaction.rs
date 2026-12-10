@@ -135,9 +135,29 @@ fn is_env_assignment_word(word: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+fn is_short_flag_cluster(word: &str, allowed: &[u8]) -> bool {
+    word.starts_with('-')
+        && word.len() > 1
+        && word.as_bytes()[1..].iter().all(|b| allowed.contains(b))
+}
+
+fn is_nice_adjustment_flag(word: &str) -> bool {
+    let digits = if let Some(rest) = word.strip_prefix("-n") {
+        rest.strip_prefix('-').unwrap_or(rest)
+    } else if let Some(rest) = word.strip_prefix("--") {
+        rest
+    } else if let Some(rest) = word.strip_prefix('-') {
+        rest
+    } else {
+        return false;
+    };
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Unwraps leading env assignments and standard POSIX/Unix command-launching wrappers
-/// (`command`, `exec`, `env`, `nohup`, `time`, `nice`, `timeout`, `sudo`, `busybox`) to find the
-/// index of the wrapped executable, or `None` if a wrapper has an incomplete/non-executing flag.
+/// (`command`, `exec`, `env`, `nohup`, `time`, `nice`, `timeout`, `sudo`, `busybox`) using strict
+/// flag allowlists so non-executing modes (`sudo -l`, `sudo --list`, `sudo -e`, `command -v`,
+/// `--help`, `--version`) never qualify for the POSIX shell `-c` exemption.
 fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
     let mut idx = 0;
     loop {
@@ -156,14 +176,30 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                     }
                     if matches!(
                         w,
-                        "-u" | "-C" | "-S" | "--unset" | "--chdir" | "--split-string"
+                        "-u" | "-C"
+                            | "-S"
+                            | "-a"
+                            | "--unset"
+                            | "--chdir"
+                            | "--split-string"
+                            | "--argv0"
                     ) {
                         if idx + 1 >= words.len() {
                             return None;
                         }
                         idx += 2;
-                    } else if w.starts_with('-') || is_env_assignment_word(w) {
+                    } else if w == "-"
+                        || matches!(w, "--ignore-environment" | "--null" | "--debug")
+                        || is_short_flag_cluster(w, b"i0v")
+                        || w.starts_with("--unset=")
+                        || w.starts_with("--chdir=")
+                        || w.starts_with("--split-string=")
+                        || w.starts_with("--argv0=")
+                        || is_env_assignment_word(w)
+                    {
                         idx += 1;
+                    } else if w.starts_with('-') {
+                        return None;
                     } else {
                         break;
                     }
@@ -180,7 +216,6 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                     if w == "-p" {
                         idx += 1;
                     } else if w.starts_with('-') {
-                        // `-v` / `-V` query command paths instead of executing a shell.
                         return None;
                     } else {
                         break;
@@ -200,7 +235,7 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                             return None;
                         }
                         idx += 2;
-                    } else if matches!(w, "-c" | "-l" | "-cl" | "-lc") {
+                    } else if is_short_flag_cluster(w, b"cl") {
                         idx += 1;
                     } else if w.starts_with('-') {
                         return None;
@@ -228,6 +263,8 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                     }
                     if w == "-p" {
                         idx += 1;
+                    } else if w.starts_with('-') {
+                        return None;
                     } else {
                         break;
                     }
@@ -246,8 +283,10 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                             return None;
                         }
                         idx += 2;
-                    } else if w.starts_with('-') {
+                    } else if w.starts_with("--adjustment=") || is_nice_adjustment_flag(w) {
                         idx += 1;
+                    } else if w.starts_with('-') {
+                        return None;
                     } else {
                         break;
                     }
@@ -266,14 +305,19 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                             return None;
                         }
                         idx += 2;
-                    } else if w.starts_with('-') {
+                    } else if matches!(w, "-v" | "--verbose" | "--preserve-status" | "--foreground")
+                        || w.starts_with("--kill-after=")
+                        || w.starts_with("--signal=")
+                    {
                         idx += 1;
+                    } else if w.starts_with('-') {
+                        return None;
                     } else {
                         break;
                     }
                 }
                 // `timeout` requires one duration operand before the wrapped command.
-                if idx >= words.len() {
+                if words.get(idx).is_none_or(|w| w.starts_with('-')) {
                     return None;
                 }
                 idx += 1;
@@ -291,7 +335,6 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                         "-u" | "-g"
                             | "-C"
                             | "-D"
-                            | "-h"
                             | "-p"
                             | "-r"
                             | "-R"
@@ -313,8 +356,33 @@ fn unwrap_command_wrappers(words: &[String]) -> Option<usize> {
                             return None;
                         }
                         idx += 2;
-                    } else if w.starts_with('-') || is_env_assignment_word(w) {
+                    } else if matches!(
+                        w,
+                        "--askpass"
+                            | "--background"
+                            | "--preserve-env"
+                            | "--set-home"
+                            | "--reset-timestamp"
+                            | "--non-interactive"
+                            | "--preserve-groups"
+                            | "--stdin"
+                    ) || is_short_flag_cluster(w, b"AbEHknNPS")
+                        || w.starts_with("--user=")
+                        || w.starts_with("--group=")
+                        || w.starts_with("--chdir=")
+                        || w.starts_with("--host=")
+                        || w.starts_with("--prompt=")
+                        || w.starts_with("--role=")
+                        || w.starts_with("--chroot=")
+                        || w.starts_with("--type=")
+                        || w.starts_with("--command-timeout=")
+                        || w.starts_with("--other-user=")
+                        || w.starts_with("--preserve-env=")
+                        || is_env_assignment_word(w)
+                    {
                         idx += 1;
+                    } else if w.starts_with('-') {
+                        return None;
                     } else {
                         break;
                     }
@@ -421,11 +489,28 @@ fn is_shell_c_prefix(prefix: &str) -> bool {
                 return false;
             }
             i += 2;
-        } else if w.starts_with("--") {
+        } else if matches!(
+            w,
+            "--login"
+                | "--noprofile"
+                | "--norc"
+                | "--posix"
+                | "--restricted"
+                | "--noediting"
+                | "--verbose"
+                | "--protected"
+                | "--debugger"
+        ) || w.starts_with("--rcfile=")
+            || w.starts_with("--init-file=")
+        {
             i += 1;
-        } else if (w.starts_with('-') || w.starts_with('+')) && w.len() > 1 {
+        } else if (w.starts_with('-') || w.starts_with('+')) && w.len() > 1 && !w.starts_with("--")
+        {
             let flags = &w[1..];
-            if !flags.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            if !flags
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() && b != b'D')
+            {
                 return false;
             }
             if w.starts_with('-') && flags.contains('c') {
@@ -637,6 +722,11 @@ mod tests {
             "env 'PGPASSWORD= fixture_phrase' psql -c 'select 1'",
             "echo sh -c 'PGPASSWORD= fixture_phrase' >> .env",
             "command -v sh -c 'PGPASSWORD= fixture_phrase'",
+            "sudo -l sh -c 'PGPASSWORD= fixture_phrase'",
+            "sudo --list sh -c 'PGPASSWORD= fixture_phrase'",
+            "sudo -e sh -c 'PGPASSWORD= fixture_phrase'",
+            "bash --version -c 'PGPASSWORD= fixture_phrase'",
+            "bash -D -c 'PGPASSWORD= fixture_phrase'",
             r#"export "PGPASSWORD= fixture_phrase""#,
             r#"sh -c 'env "PGPASSWORD= fixture_phrase" psql'"#,
             r#"PGPASSWORD = "fixture phrase""#,
