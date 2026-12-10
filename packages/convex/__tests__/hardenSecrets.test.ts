@@ -118,8 +118,10 @@ describe('contracted Convex secret runtime behavior', () => {
     const codeChallenge = Buffer.from(digest).toString('base64url');
     const badCode = 'bad-code-plaintext-envelope';
     const badRefreshToken = 'bad-refresh-plaintext-envelope';
+    const malformedCode = 'bad-code-malformed-envelope';
+    const malformedRefreshToken = 'bad-refresh-malformed-envelope';
 
-    await t.run(async (ctx) => {
+    const ids = await t.run(async (ctx) => {
       await ctx.db.insert('mcpAuthCodes', {
         codeHash: await sha256Hex(badCode),
         userId,
@@ -133,6 +135,19 @@ describe('contracted Convex secret runtime behavior', () => {
         expiresAt: Date.now() + 60_000,
         used: false,
       });
+      const malformedCodeId = await ctx.db.insert('mcpAuthCodes', {
+        codeHash: await sha256Hex(malformedCode),
+        userId,
+        clientId: 'client-1',
+        redirectUri: 'https://client.example/callback',
+        resource: 'https://mcp.trace-flow.dev/mcp',
+        codeChallenge,
+        codeChallengeMethod: 'S256',
+        auth0RefreshToken: 'enc:v1:A.B',
+        encryptionVersion: FIELD_ENCRYPTION_VERSION,
+        expiresAt: Date.now() + 60_000,
+        used: false,
+      });
       await ctx.db.insert('mcpRefreshTokens', {
         hashedTokenId: await sha256Hex(badRefreshToken),
         userId,
@@ -142,11 +157,31 @@ describe('contracted Convex secret runtime behavior', () => {
         encryptionVersion: FIELD_ENCRYPTION_VERSION,
         expiresAt: Date.now() + 60_000,
       });
+      const malformedRefreshId = await ctx.db.insert('mcpRefreshTokens', {
+        hashedTokenId: await sha256Hex(malformedRefreshToken),
+        userId,
+        clientId: 'client-1',
+        resource: 'https://mcp.trace-flow.dev/mcp',
+        auth0RefreshToken: 'enc:v1:A.B',
+        encryptionVersion: FIELD_ENCRYPTION_VERSION,
+        expiresAt: Date.now() + 60_000,
+      });
+      return { malformedCodeId, malformedRefreshId };
     });
 
     await expect(
       t.mutation(internal.mcp.tokens.exchangeAuthCode, {
         code: badCode,
+        clientId: 'client-1',
+        redirectUri: 'https://client.example/callback',
+        resource: 'https://mcp.trace-flow.dev/mcp',
+        codeVerifier: verifier,
+      }),
+    ).rejects.toThrow('Encrypted field is missing valid ciphertext envelope');
+
+    await expect(
+      t.mutation(internal.mcp.tokens.exchangeAuthCode, {
+        code: malformedCode,
         clientId: 'client-1',
         redirectUri: 'https://client.example/callback',
         resource: 'https://mcp.trace-flow.dev/mcp',
@@ -161,6 +196,23 @@ describe('contracted Convex secret runtime behavior', () => {
         resource: 'https://mcp.trace-flow.dev/mcp',
       }),
     ).rejects.toThrow('Encrypted field is missing valid ciphertext envelope');
+
+    await expect(
+      t.mutation(internal.mcp.tokens.rotateRefreshToken, {
+        tokenId: malformedRefreshToken,
+        clientId: 'client-1',
+        resource: 'https://mcp.trace-flow.dev/mcp',
+      }),
+    ).rejects.toThrow('Encrypted field is missing valid ciphertext envelope');
+
+    const afterState = await t.run(async (ctx) => ({
+      malformedAuthCode: await ctx.db.get(ids.malformedCodeId),
+      malformedRefresh: await ctx.db.get(ids.malformedRefreshId),
+      refreshCount: (await ctx.db.query('mcpRefreshTokens').collect()).length,
+    }));
+    expect(afterState.malformedAuthCode?.used).toBe(false);
+    expect(afterState.malformedRefresh?.rotatedAt).toBeUndefined();
+    expect(afterState.refreshCount).toBe(2);
   });
 
   it('stores newly created API keys hashed only and rejects presenting analyticsKeyId as a raw key', async () => {
@@ -669,6 +721,119 @@ describe('migrations/contractCleanup:clearSubscriptionStripeCustomerIds', () => 
         batchSize: Number.NaN,
       }),
     ).rejects.toThrow('batchSize must be a finite number');
+  });
+
+  it('flags cross-organization Stripe customer ownership conflicts without backfilling or clearing', async () => {
+    const { t, userId, orgId: ownerOrgId } = await seedOrgAndOwner();
+
+    const seeded = await t.run(async (ctx) => {
+      await ctx.db.patch(ownerOrgId, { stripeCustomerId: 'cus_owned_by_org_a' });
+
+      const otherOrgId = await ctx.db.insert('organizations', {
+        name: 'Other Org Without Customer',
+        ownerId: userId,
+      });
+      const collidingSubId = await ctx.db.insert('subscriptions', {
+        orgId: otherOrgId,
+        tier: 'pro',
+        status: 'active',
+        monthlyUnits: 100_000,
+        addonUnits: 0,
+        currentPeriodStart: 1,
+        currentPeriodEnd: 2,
+        currentPeriodOverageSpentCents: 0,
+        addonPurchaseCount: 0,
+        stripeCustomerId: 'cus_owned_by_org_a',
+      });
+
+      const batchOrg1Id = await ctx.db.insert('organizations', {
+        name: 'Unclaimed Batch Org 1',
+        ownerId: userId,
+      });
+      const batchSub1Id = await ctx.db.insert('subscriptions', {
+        orgId: batchOrg1Id,
+        tier: 'pro',
+        status: 'active',
+        monthlyUnits: 100_000,
+        addonUnits: 0,
+        currentPeriodStart: 1,
+        currentPeriodEnd: 2,
+        currentPeriodOverageSpentCents: 0,
+        addonPurchaseCount: 0,
+        stripeCustomerId: 'cus_shared_in_batch',
+      });
+
+      const batchOrg2Id = await ctx.db.insert('organizations', {
+        name: 'Unclaimed Batch Org 2',
+        ownerId: userId,
+      });
+      const batchSub2Id = await ctx.db.insert('subscriptions', {
+        orgId: batchOrg2Id,
+        tier: 'pro',
+        status: 'active',
+        monthlyUnits: 100_000,
+        addonUnits: 0,
+        currentPeriodStart: 1,
+        currentPeriodEnd: 2,
+        currentPeriodOverageSpentCents: 0,
+        addonPurchaseCount: 0,
+        stripeCustomerId: 'cus_shared_in_batch',
+      });
+
+      return {
+        otherOrgId,
+        collidingSubId,
+        batchOrg1Id,
+        batchSub1Id,
+        batchOrg2Id,
+        batchSub2Id,
+      };
+    });
+
+    const dryRun = await t.mutation(
+      internal.migrations.contractCleanup.clearSubscriptionStripeCustomerIds,
+      {},
+    );
+    expect(dryRun).toMatchObject({
+      dryRun: true,
+      scanned: 3,
+      wouldPatch: 0,
+      wouldBackfillOrgs: 0,
+      patched: 0,
+      backfilledOrgs: 0,
+      conflicts: 3,
+      isDone: true,
+    });
+
+    const applied = await t.mutation(
+      internal.migrations.contractCleanup.clearSubscriptionStripeCustomerIds,
+      { dryRun: false },
+    );
+    expect(applied).toMatchObject({
+      dryRun: false,
+      scanned: 3,
+      wouldPatch: 0,
+      wouldBackfillOrgs: 0,
+      patched: 0,
+      backfilledOrgs: 0,
+      conflicts: 3,
+      isDone: true,
+    });
+
+    const after = await t.run(async (ctx) => ({
+      otherOrg: await ctx.db.get(seeded.otherOrgId),
+      collidingSub: await ctx.db.get(seeded.collidingSubId),
+      batchOrg1: await ctx.db.get(seeded.batchOrg1Id),
+      batchSub1: await ctx.db.get(seeded.batchSub1Id),
+      batchOrg2: await ctx.db.get(seeded.batchOrg2Id),
+      batchSub2: await ctx.db.get(seeded.batchSub2Id),
+    }));
+    expect(after.otherOrg?.stripeCustomerId).toBeUndefined();
+    expect(after.collidingSub?.stripeCustomerId).toBe('cus_owned_by_org_a');
+    expect(after.batchOrg1?.stripeCustomerId).toBeUndefined();
+    expect(after.batchSub1?.stripeCustomerId).toBe('cus_shared_in_batch');
+    expect(after.batchOrg2?.stripeCustomerId).toBeUndefined();
+    expect(after.batchSub2?.stripeCustomerId).toBe('cus_shared_in_batch');
   });
 
   it('keeps legacy alerts queries returning empty arrays for rollout compatibility and rejects all writes', async () => {

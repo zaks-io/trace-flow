@@ -39,7 +39,7 @@ scripts/dev/local-stack.sh login-url [EMAIL]
 # Sign in and finish onboarding before seeding that user's organization.
 scripts/dev/local-stack.sh seed [EMAIL]
 scripts/dev/local-stack.sh status
-scripts/dev/local-stack.sh smoke
+TRACE_FLOW_SMOKE_API_KEY=<one-time-ingest-key> scripts/dev/local-stack.sh smoke
 scripts/dev/local-stack.sh smoke --tinybird-only
 scripts/dev/local-stack.sh verify
 scripts/dev/local-stack.sh verify full
@@ -50,12 +50,14 @@ scripts/dev/local-stack.sh down
 `login-url` defaults to `dev@trace-flow.local`. Logs are available for `oidc`, `workers`,
 `agent-ingest`, `pipes-api`, `raw-api`, `kv-bridge`, and `web`.
 
-`smoke` reads an unexpired ingest API key from the signed-in user's local Convex organization.
-Sign in and finish onboarding first; `TRACE_FLOW_LOCAL_STACK_EMAIL` selects the user and defaults to
-`dev@trace-flow.local`. It posts OTLP through the already-running proxy, waits for the consumer to
-flush, and queries Tinybird by the key's `sha256:` analytics ID. It never prints the key.
-`--tinybird-only` inserts and queries a trace without Workers. Neither mode starts services.
-Smoke rows remain in the disposable database until it is purged.
+`smoke` requires `TRACE_FLOW_SMOKE_API_KEY` set to a one-time ingest API key created in the local
+web app (Convex stores only the hashed `analyticsKeyId` and display prefix, never the raw key).
+Sign in and finish onboarding first; `TRACE_FLOW_LOCAL_STACK_EMAIL` selects the user (default
+`dev@trace-flow.local`) when checking organization key status if `TRACE_FLOW_SMOKE_API_KEY` is
+omitted. It posts OTLP through the already-running proxy, waits for the consumer to flush, and
+queries Tinybird by the key's `sha256:` analytics ID. It never prints the key. `--tinybird-only`
+inserts and queries a trace without Workers or `TRACE_FLOW_SMOKE_API_KEY`. Neither mode starts
+services. Smoke rows remain in the disposable database until it is purged.
 
 `verify` requires the existing local Tinybird instance. It builds in the dedicated
 `Trace_Flow_Local_Verification` workspace. The CLI's test command creates disposable test workspaces.

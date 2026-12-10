@@ -77,7 +77,7 @@ self-contained run with at least 8 GiB available memory:
 
 ```sh
 scripts/dev/local-stack.sh up
-scripts/dev/local-stack.sh smoke
+TRACE_FLOW_SMOKE_API_KEY=<one-time-ingest-key> scripts/dev/local-stack.sh smoke
 scripts/dev/local-stack.sh down
 ```
 

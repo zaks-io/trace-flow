@@ -7,7 +7,6 @@ const GCM_TAG_BYTES = 16;
 
 export const FIELD_ENCRYPTION_VERSION = 1;
 export const ENCRYPTED_FIELD_PREFIX = 'enc:v1:';
-const ENCRYPTED_FIELD_PATTERN = /^enc:v1:[A-Za-z0-9+/]+=*\.[A-Za-z0-9+/]+=*$/;
 
 export const FIELD_ENCRYPTION_PURPOSES = {
   mcpAuth0RefreshToken: 'mcp.auth0RefreshToken',
@@ -106,8 +105,36 @@ function buildFieldAad(purpose: string, binding: string): ArrayBuffer {
   );
 }
 
+function parseEncryptedEnvelope(stored: string): { iv: Uint8Array; ciphertext: Uint8Array } {
+  if (!stored.startsWith(ENCRYPTED_FIELD_PREFIX)) {
+    throw new Error('Encrypted field is missing expected version prefix');
+  }
+
+  const payload = stored.slice(ENCRYPTED_FIELD_PREFIX.length);
+  const parts = payload.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw new Error('Malformed encrypted field payload');
+  }
+
+  const iv = decodeBase64Strict(parts[0], 'Encrypted field IV');
+  if (iv.byteLength !== IV_BYTES) {
+    throw new Error('Malformed encrypted field IV');
+  }
+  const ciphertext = decodeBase64Strict(parts[1], 'Encrypted field ciphertext');
+  if (ciphertext.byteLength < GCM_TAG_BYTES) {
+    throw new Error('Malformed encrypted field ciphertext');
+  }
+
+  return { iv, ciphertext };
+}
+
 export function isEncryptedField(value: string): boolean {
-  return ENCRYPTED_FIELD_PATTERN.test(value);
+  try {
+    parseEncryptedEnvelope(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -152,7 +179,9 @@ export function assertEncryptedFieldVersion(stored: string, encryptionVersion?: 
   if (stored === '') {
     return '';
   }
-  if (!isEncryptedField(stored)) {
+  try {
+    parseEncryptedEnvelope(stored);
+  } catch {
     throw new Error('Encrypted field is missing valid ciphertext envelope');
   }
   return stored;
@@ -169,24 +198,7 @@ export async function decryptEncryptedField(
   if (stored === '') {
     return '';
   }
-  if (!stored.startsWith(ENCRYPTED_FIELD_PREFIX)) {
-    throw new Error('Encrypted field is missing expected version prefix');
-  }
-
-  const payload = stored.slice(ENCRYPTED_FIELD_PREFIX.length);
-  const parts = payload.split('.');
-  if (parts.length !== 2 || !parts[0] || !parts[1]) {
-    throw new Error('Malformed encrypted field payload');
-  }
-
-  const iv = decodeBase64Strict(parts[0], 'Encrypted field IV');
-  if (iv.byteLength !== IV_BYTES) {
-    throw new Error('Malformed encrypted field IV');
-  }
-  const ciphertext = decodeBase64Strict(parts[1], 'Encrypted field ciphertext');
-  if (ciphertext.byteLength < GCM_TAG_BYTES) {
-    throw new Error('Malformed encrypted field ciphertext');
-  }
+  const { iv, ciphertext } = parseEncryptedEnvelope(stored);
 
   const key = await deriveFieldKey(context.purpose, context.keyBase64);
   let plaintext: ArrayBuffer;

@@ -51,7 +51,7 @@ model {
       }
 
       apiKeyTables = tables 'API keys' {
-        summary 'Proxy API Keys stored solely by hashed analytics key ID and display prefix, with required owner, organization and permissions'
+        summary 'Proxy API Keys stored solely by hashed analytics key ID and display prefix, with required owner and organization, and optional permissions (defaulting to ingest)'
         technology 'Convex table'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {

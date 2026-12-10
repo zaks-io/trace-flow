@@ -93,6 +93,21 @@ describe('fieldEncryption', () => {
     expect(() => assertEncryptedFieldVersion('plaintext-value', FIELD_ENCRYPTION_VERSION)).toThrow(
       'Encrypted field is missing valid ciphertext envelope',
     );
+    expect(() => assertEncryptedFieldVersion('enc:v1:A.B', FIELD_ENCRYPTION_VERSION)).toThrow(
+      'Encrypted field is missing valid ciphertext envelope',
+    );
+    expect(isEncryptedField('enc:v1:A.B')).toBe(false);
+
+    const shortIv = Buffer.alloc(8, 1).toString('base64');
+    const validIv = Buffer.alloc(12, 1).toString('base64');
+    const shortCiphertext = Buffer.alloc(8, 2).toString('base64');
+    const validCiphertext = Buffer.alloc(16, 2).toString('base64');
+    expect(() =>
+      assertEncryptedFieldVersion(`enc:v1:${shortIv}.${validCiphertext}`, FIELD_ENCRYPTION_VERSION),
+    ).toThrow('Encrypted field is missing valid ciphertext envelope');
+    expect(() =>
+      assertEncryptedFieldVersion(`enc:v1:${validIv}.${shortCiphertext}`, FIELD_ENCRYPTION_VERSION),
+    ).toThrow('Encrypted field is missing valid ciphertext envelope');
   });
 
   it('fails closed when CONVEX_FIELD_ENCRYPTION_KEY is missing or malformed', async () => {
