@@ -2,7 +2,7 @@ DESCRIPTION >
     Incremental trace filter dimensions for API key scoped dashboard controls.
 
 SCHEMA >
-    `ApiKey` LowCardinality(String),
+    `ApiKey` LowCardinality(String) CODEC(ZSTD(1)),
     `Provider` LowCardinality(String),
     `Model` LowCardinality(String),
     `StatusCode` LowCardinality(String),
@@ -10,7 +10,16 @@ SCHEMA >
     `LastSeenAt` AggregateFunction(max, Int64)
 
 FORWARD_QUERY >
-    SELECT *
+    SELECT * REPLACE (
+        CAST(
+            if(
+                ApiKey = '' OR match(ApiKey, '^sha256:[0-9a-f]{64}$'),
+                ApiKey,
+                concat('sha256:', lower(hex(SHA256(ApiKey))))
+            ),
+            'LowCardinality(String)'
+        ) AS ApiKey
+    )
 
 ENGINE "AggregatingMergeTree"
 ENGINE_SORTING_KEY "ApiKey, Provider, Model, StatusCode, BaggageOperation"

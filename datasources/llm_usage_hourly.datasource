@@ -4,7 +4,7 @@ DESCRIPTION >
 
 SCHEMA >
     `BucketStart` DateTime,
-    `ApiKey` LowCardinality(String),
+    `ApiKey` LowCardinality(String) CODEC(ZSTD(1)),
     `Provider` LowCardinality(String),
     `Model` LowCardinality(String),
     `OperationName` LowCardinality(String),
@@ -44,7 +44,16 @@ SCHEMA >
 # Pin history across upstream llm_request_facts rebuilds; re-running the MV from facts would drop
 # buckets older than the facts retention.
 FORWARD_QUERY >
-    SELECT *
+    SELECT * REPLACE (
+        CAST(
+            if(
+                ApiKey = '' OR match(ApiKey, '^sha256:[0-9a-f]{64}$'),
+                ApiKey,
+                concat('sha256:', lower(hex(SHA256(ApiKey))))
+            ),
+            'LowCardinality(String)'
+        ) AS ApiKey
+    )
 
 ENGINE "AggregatingMergeTree"
 ENGINE_SORTING_KEY "ApiKey, BucketStart, Provider, Model, OperationName, BaggageOperation, StatusCode, BaggageUserId"
