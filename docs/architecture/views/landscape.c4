@@ -47,7 +47,7 @@ views {
       include user, operator
     }
     group 'Callers and data sources' {
-      include clientApp, mcpClient, codingAgents, webAgent
+      include clientApp, otelExporter, mcpClient, codingAgents, webAgent
     }
     group 'Model APIs' {
       include providers

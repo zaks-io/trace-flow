@@ -145,11 +145,12 @@ The per-app map is in [repo navigation](./docs/agents/repo-navigation.md).
 ### Data flow
 
 ```text
-Application -> Proxy -> provider
+Application -> Proxy (/{provider}/*) -> provider
+OpenTelemetry (OTLP/HTTP) -> Proxy (POST /v1/traces)
                  |-> R2 delivery envelope -> request queue reference
-                                               |-> Proxy Consumer -> Tinybird + R2 Body Object
+                                               |-> Proxy Consumer -> Tinybird + R2 Body Object (proxy only)
 
-CLI/Desktop -> Agent Ingest -> R2 delivery object + Agent Consumer registration -> agent queue
+CLI/Desktop -> Agent Ingest (POST /v1/ingest) -> R2 delivery object + Agent Consumer registration -> agent queue
                                                          |-> Agent Consumer -> Tinybird
 
 Web -> Convex-scoped authorization -> Pipes API / Raw API -> Tinybird / R2

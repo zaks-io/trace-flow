@@ -170,6 +170,9 @@ views 'Data' {
     order 8
 
     clientApp -> traceflow.proxy 'LLM Request and the streamed response'
+    otelExporter -> traceflow.proxy 'OpenTelemetry spans via POST /v1/traces' {
+      navigateTo importExecution
+    }
     traceflow.proxy -> traceflow.workersAnalytics 'request datapoint: latency, tokens and bytes'
     traceflow.proxy -> traceflow.storage 'Trace Delivery Envelope with encrypted bodies' {
       navigateTo llmRequestCapture
@@ -203,7 +206,10 @@ views 'Data' {
     title 'Agent session data lineage'
     description '''
       Where coding-agent data goes. Transcripts stay on the user\'s machine; only redacted, typed
-      facts leave it. Select a step to open its sequence. Compare [[view:llmDataLineage]].
+      facts leave it. Coding-agent telemetry exported over OpenTelemetry instead hits the
+      [[traceflow.proxy|Proxy]]\'s generic `POST /v1/traces` OTLP endpoint and follows
+      [[view:llmDataLineage]] into `otel_*` tables. Select a step to open its sequence. Compare
+      [[view:llmDataLineage]].
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/README.md 'Agent Conversation Analytics guide'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'

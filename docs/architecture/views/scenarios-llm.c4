@@ -135,18 +135,24 @@ views 'Scenarios' {
   }
 
   dynamic view importExecution {
-    title 'LLM capture / Import a CLIProxyAPI execution'
-    description 'CLIProxyAPI exports one metadata-only OTLP root span per execution attempt. Exact replays retain the same identity.'
-    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI execution contract'
+    title 'LLM capture / Ingest OpenTelemetry traces (OTLP)'
+    description '''
+      Any OpenTelemetry exporter sends OTLP/HTTP spans (JSON or protobuf) to the Proxy\'s generic
+      POST /v1/traces endpoint. Imported v2 execution exports receive a contract marker once durable
+      and retain the same identity across exact replays.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/public/docs/opentelemetry.md 'OpenTelemetry guide'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'Imported execution contract'
     order 3
     variant sequence
-    clientApp -> traceflow.proxy.router 'POST /v1/traces'
-    traceflow.proxy.router -> traceflow.proxy.otlpIngest 'decodes and validates the v2 export'
+    otelExporter -> traceflow.proxy.router 'POST /v1/traces with X-Trace-Flow-Api-Key'
+    traceflow.proxy.router -> traceflow.proxy.otlpIngest 'decodes and validates the OTLP export'
+    traceflow.proxy.otlpIngest -> traceflow.convex.apiKeys 'POST /worker/authorize-api-key'
     traceflow.proxy.otlpIngest -> traceflow.proxy.recordingPolicy 'checks recording eligibility'
     traceflow.proxy.otlpIngest -> traceflow.proxy.delivery 'stages the validated spans'
     traceflow.proxy.delivery -> traceflow.storage 'persists the envelope'
-    clientApp <- traceflow.proxy.router '200 with contract marker, recording true and no rejected spans' {
-      notes 'Only this acknowledgement permits the exporter to clear its outbox. Missing markers or persistence failures leave the record pending.'
+    otelExporter <- traceflow.proxy.router '200 with recording true and no rejected spans' {
+      notes 'Imported v2 exports also receive X-Trace-Flow-Contract once persisted so exporters only clear their outbox after durable acknowledgement.'
     }
     traceflow.proxy.delivery -> traceflow.requestQueue 'publishes the envelope reference' {
       navigateTo spanHandoff
