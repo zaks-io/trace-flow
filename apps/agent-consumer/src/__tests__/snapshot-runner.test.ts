@@ -138,6 +138,174 @@ describe('durable snapshot runner', () => {
     });
   });
 
+  it('emits bounded agent_snapshot.check attempts for unsuccessful receipt discovery until blocked', async () => {
+    const records = captureAxiomRecords();
+    vi.mocked(startSnapshotCopy).mockRejectedValueOnce(new Error('connection closed'));
+    const f = await makeSnapshotRunner(undefined, axiomBindings);
+
+    expect(await f.finish()).toEqual({ status: 'blocked' });
+    expect(discoverSnapshotCopy).toHaveBeenCalledTimes(3);
+
+    const checks = records.filter(({ event }) => event === 'agent_snapshot.check');
+    expect(checks).toHaveLength(3);
+    expect(checks).toEqual([
+      expect.objectContaining({
+        service: 'agent-consumer',
+        runtime: 'cloudflare-worker',
+        data: expect.objectContaining({
+          orgId: f.orgId,
+          environment: 'prod',
+          generation: 1,
+          copyIndex: 0,
+          recovery: true,
+          status: 'not_found',
+          statusChecks: 0,
+          recoveryChecks: 1,
+        }),
+      }),
+      expect.objectContaining({
+        data: expect.objectContaining({
+          orgId: f.orgId,
+          generation: 1,
+          copyIndex: 0,
+          recovery: true,
+          status: 'not_found',
+          statusChecks: 0,
+          recoveryChecks: 2,
+        }),
+      }),
+      expect.objectContaining({
+        data: expect.objectContaining({
+          orgId: f.orgId,
+          generation: 1,
+          copyIndex: 0,
+          recovery: true,
+          status: 'not_found',
+          statusChecks: 0,
+          recoveryChecks: 3,
+        }),
+      }),
+    ]);
+    expect(checks.some(({ data }) => data?.status === 'error')).toBe(false);
+    expect(Math.max(...checks.map(({ data }) => Number(data?.recoveryChecks ?? 0)))).toBe(3);
+  });
+
+  it('emits agent_snapshot.check for unavailable job status and transient lookup failures', async () => {
+    const records = captureAxiomRecords();
+    const firstJobId = `job-${AGENT_SNAPSHOT_TARGETS[0].replaceAll('_', '-')}`;
+    vi.mocked(snapshotJobStatus).mockResolvedValueOnce(null);
+    vi.mocked(discoverSnapshotCopy)
+      .mockRejectedValueOnce(new Error('provider 503'))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: firstJobId, status: 'done' });
+    const f = await makeSnapshotRunner(undefined, axiomBindings);
+
+    expect(await f.finish()).toMatchObject({ status: 'complete', generation: 1 });
+
+    const firstCopyChecks = records.filter(
+      ({ event, data }) => event === 'agent_snapshot.check' && data?.copyIndex === 0,
+    );
+    expect(firstCopyChecks).toEqual([
+      expect.objectContaining({
+        data: expect.objectContaining({
+          orgId: f.orgId,
+          generation: 1,
+          copyIndex: 0,
+          recovery: false,
+          status: 'unavailable',
+          statusChecks: 1,
+          recoveryChecks: 0,
+        }),
+      }),
+      expect.objectContaining({
+        data: expect.objectContaining({
+          orgId: f.orgId,
+          generation: 1,
+          copyIndex: 0,
+          recovery: true,
+          status: 'lookup_failed',
+          statusChecks: 1,
+          recoveryChecks: 1,
+        }),
+      }),
+      expect.objectContaining({
+        data: expect.objectContaining({
+          orgId: f.orgId,
+          generation: 1,
+          copyIndex: 0,
+          recovery: true,
+          status: 'not_found',
+          statusChecks: 1,
+          recoveryChecks: 2,
+        }),
+      }),
+      expect.objectContaining({
+        data: expect.objectContaining({
+          orgId: f.orgId,
+          generation: 1,
+          copyIndex: 0,
+          recovery: true,
+          status: 'done',
+          statusChecks: 1,
+          recoveryChecks: 3,
+        }),
+      }),
+    ]);
+    expect(firstCopyChecks.some(({ data }) => data?.status === 'error')).toBe(false);
+  });
+
+  it('resets dirtyAgeMs for a new delivery arriving after publication clears all dirty days', async () => {
+    const records = captureAxiomRecords();
+    const f = await makeSnapshotRunner(undefined, axiomBindings);
+    await f.coordinator.scheduleSnapshot({ orgId: f.orgId });
+    const firstDirtySinceMs = Date.now();
+    expect(await f.finish()).toMatchObject({ status: 'complete', generation: 1 });
+    const firstFinishedAtMs = Date.now();
+    expect(await f.coordinator.getSnapshotSchedule({})).toMatchObject({ dirtySinceMs: null });
+
+    vi.setSystemTime(firstFinishedAtMs + 45_000);
+    const secondDirtySinceMs = Date.now();
+    const day = new Date(secondDirtySinceMs).toISOString().slice(0, 10);
+    const payloadSha256 = 'b'.repeat(64);
+    await f.coordinator.reserve({
+      deliveryId: 'delivery-2',
+      payloadSha256,
+      dirtyDays: [day],
+      createdAtMs: secondDirtySinceMs,
+      expiresAtMs: secondDirtySinceMs + 60_000,
+    });
+    await f.coordinator.finishDelivery({
+      deliveryId: 'delivery-2',
+      payloadSha256,
+      orgId: f.orgId,
+      hasReservation: true,
+      plannedDirtyDays: [day],
+    });
+    expect(await f.coordinator.getSnapshotSchedule({})).toMatchObject({
+      dirtySinceMs: secondDirtySinceMs,
+    });
+
+    expect(await f.finish()).toMatchObject({ status: 'complete', generation: 2 });
+    const secondFinishedAtMs = Date.now();
+
+    const published = records.filter(({ event }) => event === 'agent_snapshot.published');
+    expect(published).toHaveLength(2);
+    expect(published[0]).toMatchObject({
+      data: {
+        orgId: f.orgId,
+        generation: 1,
+        dirtyAgeMs: firstFinishedAtMs - firstDirtySinceMs,
+      },
+    });
+    expect(published[1]).toMatchObject({
+      data: {
+        orgId: f.orgId,
+        generation: 2,
+        dirtyAgeMs: secondFinishedAtMs - secondDirtySinceMs,
+      },
+    });
+  });
+
   it('returns without polling and fences duplicate wake-ups for a running job', async () => {
     vi.mocked(snapshotJobStatus).mockResolvedValue('working');
     const f = await makeSnapshotRunner();
