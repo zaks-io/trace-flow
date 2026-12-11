@@ -460,4 +460,50 @@ describe('trace delivery producer', () => {
     // Broken org's envelope is neither enqueued nor deleted.
     expect(deleted.sort()).toEqual([missingOrgKey, rejectedKey].sort());
   });
+
+  it('never starts another provisional page when worst-case page cost would exceed the subrequest ceiling', async () => {
+    const page1Objects = Array.from({ length: 200 }, (_, i) => ({
+      key: `trace-deliveries/provisional-dev-p1-${i}`,
+      uploaded: new Date(1),
+      customMetadata: { provisional: '1', orgId: `org-${i < 198 ? i : 0}` },
+    }));
+    const page2Objects = Array.from({ length: 200 }, (_, i) => ({
+      key: `trace-deliveries/provisional-dev-p2-${i}`,
+      uploaded: new Date(1),
+      customMetadata: { provisional: '1', orgId: `org-p2-${i}` },
+    }));
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ objects: page1Objects, truncated: true })
+      .mockResolvedValueOnce({ objects: page2Objects, truncated: false });
+    const storage = {
+      list,
+      delete: vi.fn().mockResolvedValue(undefined),
+    } as unknown as R2Bucket;
+    const queue = { sendBatch: vi.fn().mockResolvedValue(undefined) };
+    const checker = vi.fn(async () => new Set<string>());
+    const checkpoint = vi.fn().mockResolvedValue(undefined);
+
+    const metrics = await sweepProvisionalTraceDeliveries(
+      storage,
+      queue as never,
+      noopLogger,
+      'dev',
+      { metrics: createProvisionalSweepMetrics(false), checkpoint },
+      checker,
+      { now: 600_001, pageSize: 200, maxSubrequests: 600 },
+    );
+
+    // Page 1 uses 1 list + 198 org checks + 200 deletes = 399 subrequests.
+    // Starting page 2 (worst-case 403 subrequests) would exceed 600, so sweep stops cleanly.
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(metrics).toMatchObject({
+      pages: 1,
+      subrequests: 399,
+      provisionalDiscarded: 200,
+      hasMore: true,
+      stopReason: 'subrequest_budget',
+    });
+    expect(checkpoint).toHaveBeenCalledWith('trace-deliveries/provisional-dev-p1-199');
+  });
 });

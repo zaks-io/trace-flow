@@ -531,6 +531,53 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     ]);
   });
 
+  it('cleans up a timed-out fallback committed write before returning 503 so the committed sweep never enqueues it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const legacyUsageTracker = {
+      idFromName: (name: string) => bindings.USAGE_TRACKER.idFromName(name),
+      get: () => ({
+        fetch: vi.fn(async () => Response.json({ allowed: true })),
+      }),
+    } as unknown as DurableObjectNamespace;
+
+    let putCount = 0;
+    const timeoutSecondPut = vi.fn(
+      async (key: string, value: unknown, opts?: R2PutOptions): Promise<R2Object | null> => {
+        putCount++;
+        const result = await bindings.STORAGE.put(key, value as string, opts);
+        if (putCount === 2) {
+          // Fallback committed put actually persisted in R2 before its response timed out.
+          throw new Error('fallback committed R2 put timed out after writing');
+        }
+        return result;
+      },
+    );
+
+    const scenario = await setupScenario({
+      monthlyUnits: 10,
+      usageTrackerOverride: legacyUsageTracker,
+      storageOverride: { put: timeoutSecondPut as unknown as R2Bucket['put'] },
+    });
+
+    // Do NOT wait on waitUntil: fallback committed cleanup must finish BEFORE 503 returns.
+    const { response, ctx } = await scenario.sendOtlp(false);
+
+    expect(response.status).toBe(503);
+    expect(scenario.queueSend).not.toHaveBeenCalled();
+
+    const committedObjects = await bindings.STORAGE.list({
+      prefix: `trace-deliveries/${scenario.namespace}-`,
+    });
+    expect(committedObjects.objects).toHaveLength(0);
+    await waitOnExecutionContext(ctx);
+
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
+    await scenario.runScheduledSweep();
+
+    expect(scenario.queueSendBatch).not.toHaveBeenCalled();
+  });
+
   it('falls back to a committed envelope when a slow R2 put outlasts the GC alarm grace window', async () => {
     const baseNow = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(baseNow);

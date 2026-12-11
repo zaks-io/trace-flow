@@ -16,16 +16,15 @@ overlap with zero added serial round trips, with post-merge production verificat
 Every percentile below is computed strictly over positive-duration observations (`duration > 0` or
 `pre_ms > 0`). Zero-duration observations are audited and excluded from all percentile calculations.
 
-| Metric (strictly positive observations only)                                   | Pre-PR #604 matched baseline                                                                 | Post-PR #604 immediate (`Oct 9–11`, 48h)                                                  | Post-PR #604 7d (`Oct 9–16`)                                                      | Sustained current (`Dec 4–11`, 7d)                                                        | Change (matched pre → post)                           |
-| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| OTLP `POST /v1/traces` response-facing (Axiom span join, HTTP 200)             | `pre_48h` (`Oct 7–9`), `n=17,814`: p50 **441.7 ms**, p95 **865.9 ms**                        | `n=22,320`: p50 **216.5 ms**, p95 **432.9 ms**                                            | _(Oct 11–15 100% quota-rejected; excluded)_                                       | `n=98,529`: p50 **220.8 ms**, p95 **407.7 ms**                                            | **-51.0% p50**, **-50.0% p95** (`pre_48h → post_48h`) |
-| OTLP `POST /v1/traces` full invocation incl. `waitUntil` (Axiom)               | `pre_48h` (`Oct 7–9`), `n=17,814`: p50 **648.5 ms**, p95 **1,129.4 ms**                      | `n=22,320`: p50 **419.3 ms**, p95 **715.6 ms**                                            | _(Oct 11–15 100% quota-rejected; excluded)_                                       | `n=100,177`: p50 **402.9 ms**, p95 **687.9 ms**                                           | **-35.3% p50**, **-36.6% p95** (`pre_48h → post_48h`) |
-| OTLP `POST /v1/traces` handler transaction (Sentry, `span.duration:>0`)        | Pre-change 7d baseline recorded in PR #604: **555 ms** p50 (Sept 13–Oct 2: **592–1,572 ms**) | _(Sentry gap Oct 3–Nov 8; see Data quality)_                                              | _(Sentry gap Oct 3–Nov 8)_                                                        | `n=98,580`: p50 **221.9 ms**, p95 **419.1 ms**                                            | **-60.0% p50** vs 555 ms baseline                     |
-| LLM Proxy pre-upstream overhead (`/anthropic/v1/messages`, `pre_ms > 0`)       | `pre_48h` `n_pos=70`: p50 **253.7 ms**, p95 **1,055.3 ms** (`pre_7d` `n_pos=276`: 399.7 ms)  | `n_pos=89` (`64` zero-clock auth hits excl. of `153`): p50 **126.8 ms**, p95 **285.6 ms** | `n_pos=447` (`251` zero-clock excl. of `698`): p50 **160.7 ms**, p95 **416.0 ms** | `n_pos=220` (`137` zero-clock excl. of `357`): p50 **145.7 ms**, p95 **341.1 ms**         | **-50.0% p50 / -72.9% p95** (`pre_48h → post_48h`)    |
-| LLM Proxy pre-upstream overhead (`/openrouter/v1/chat/completions`, `pre > 0`) | `pre_48h` `n_pos=250`: p50 **192.0 ms**, p95 **527.7 ms** (`pre_7d` `n_pos=697`: 303.0 ms)   | `n_pos=5` (`13` zero-clock excl. of `18`; small-`n`): p50 **1.0 ms**, p95 **188.0 ms**    | `n_pos=99` (`79` zero-clock excl. of `178`): p50 **160.7 ms**, p95 **424.4 ms**   | `n_pos=22` (`12` zero-clock excl. of `34`; small-`n`): p50 **192.0 ms**, p95 **418.0 ms** | **-47.0% p50 / -50.0% p95** (`pre_7d → post_7d`)      |
-| Queue consumer batch duration — all batches (Axiom, `duration > 0`)            | `pre_7d` (`Oct 2–9`), `n=23,723`: p50 **1,023.6 ms**, p95 **2,047.3 ms**                     | `n=8,933`: p50 **674.5 ms**, p95 **1,043.9 ms**                                           | _(combined in `post_48h` / `recent_7d`)_                                          | `n=35,851`: p50 **611.2 ms**, p95 **1,003.6 ms**                                          | **-34.1% p50**, **-49.0% p95** (`pre_7d → post_48h`)  |
-| Queue consumer batch duration — `2–5` envelopes/batch (controlled)             | `pre_48h` (`Oct 7–9`), `n=4,882`: p50 **1,236.3 ms**, p95 **2,110.7 ms**                     | `n=6,360`: p50 **682.1 ms**, p95 **1,034.5 ms**                                           | _(controlled across `pre_48h`, `post_48h`, `recent_7d`)_                          | `n=24,887`: p50 **606.1 ms**, p95 **975.7 ms**                                            | **-44.8% p50**, **-51.0% p95** (`pre_48h → post_48h`) |
-| Queue consumer batch duration — `6–15` envelopes/batch (controlled)            | `pre_48h` (`Oct 7–9`), `n=272`: p50 **2,330.7 ms**, p95 **3,134.6 ms**                       | `n=311`: p50 **865.9 ms**, p95 **1,212.2 ms**                                             | _(controlled across `pre_48h`, `post_48h`, `recent_7d`)_                          | `n=2,114`: p50 **723.8 ms**, p95 **1,165.3 ms**                                           | **-62.8% p50**, **-61.3% p95** (`pre_48h → post_48h`) |
+| Metric (strictly positive observations only)                                                                       | Pre-PR #604 matched baseline                                                                | Post-PR #604 immediate (`Oct 9–11`, 48h)                                                  | Post-PR #604 7d (`Oct 9–16`)                                                      | Sustained current (`Dec 4–11`, 7d)                                                        | Change (matched pre → post)                           |
+| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| OTLP `POST /v1/traces` response-facing accepted exports (Axiom span join, HTTP 200 + `queue_send`, no `r2_delete`) | `pre_48h` (`Oct 7–9`), `n=17,814`: p50 **441.7 ms**, p95 **865.9 ms**                       | `n=22,319` (`1` `r2_delete` excl.): p50 **216.5 ms**, p95 **432.9 ms**                    | _(Oct 11–15 100% quota-rejected; excluded)_                                       | `n=98,529` (`0` `r2_delete`): p50 **220.8 ms**, p95 **407.7 ms**                          | **-51.0% p50**, **-50.0% p95** (`pre_48h → post_48h`) |
+| OTLP `POST /v1/traces` full invocation incl. `waitUntil` (Axiom)                                                   | `pre_48h` (`Oct 7–9`), `n=17,814`: p50 **648.5 ms**, p95 **1,129.4 ms**                     | `n=22,320`: p50 **419.3 ms**, p95 **715.6 ms**                                            | _(Oct 11–15 100% quota-rejected; excluded)_                                       | `n=100,177`: p50 **402.9 ms**, p95 **687.9 ms**                                           | **-35.3% p50**, **-36.6% p95** (`pre_48h → post_48h`) |
+| LLM Proxy pre-upstream overhead (`/anthropic/v1/messages`, `pre_ms > 0`)                                           | `pre_48h` `n_pos=70`: p50 **253.7 ms**, p95 **1,055.3 ms** (`pre_7d` `n_pos=276`: 399.7 ms) | `n_pos=89` (`64` zero-clock auth hits excl. of `153`): p50 **126.8 ms**, p95 **285.6 ms** | `n_pos=447` (`251` zero-clock excl. of `698`): p50 **160.7 ms**, p95 **416.0 ms** | `n_pos=220` (`137` zero-clock excl. of `357`): p50 **145.7 ms**, p95 **341.1 ms**         | **-50.0% p50 / -72.9% p95** (`pre_48h → post_48h`)    |
+| LLM Proxy pre-upstream overhead (`/openrouter/v1/chat/completions`, `pre > 0`)                                     | `pre_48h` `n_pos=250`: p50 **192.0 ms**, p95 **527.7 ms** (`pre_7d` `n_pos=697`: 303.0 ms)  | `n_pos=5` (`13` zero-clock excl. of `18`; small-`n`): p50 **1.0 ms**, p95 **188.0 ms**    | `n_pos=99` (`79` zero-clock excl. of `178`): p50 **160.7 ms**, p95 **424.4 ms**   | `n_pos=22` (`12` zero-clock excl. of `34`; small-`n`): p50 **192.0 ms**, p95 **418.0 ms** | **-47.0% p50 / -50.0% p95** (`pre_7d → post_7d`)      |
+| Queue consumer batch duration — all batches (Axiom, `duration > 0`)                                                | `pre_7d` (`Oct 2–9`), `n=23,723`: p50 **1,023.6 ms**, p95 **2,047.3 ms**                    | `n=8,933`: p50 **674.5 ms**, p95 **1,043.9 ms**                                           | _(combined in `post_48h` / `recent_7d`)_                                          | `n=35,851`: p50 **611.2 ms**, p95 **1,003.6 ms**                                          | **-34.1% p50**, **-49.0% p95** (`pre_7d → post_48h`)  |
+| Queue consumer batch duration — `2–5` envelopes/batch (controlled)                                                 | `pre_48h` (`Oct 7–9`), `n=4,882`: p50 **1,236.3 ms**, p95 **2,110.7 ms**                    | `n=6,360`: p50 **682.1 ms**, p95 **1,034.5 ms**                                           | _(controlled across `pre_48h`, `post_48h`, `recent_7d`)_                          | `n=24,887`: p50 **606.1 ms**, p95 **975.7 ms**                                            | **-44.8% p50**, **-51.0% p95** (`pre_48h → post_48h`) |
+| Queue consumer batch duration — `6–15` envelopes/batch (controlled)                                                | `pre_48h` (`Oct 7–9`), `n=272`: p50 **2,330.7 ms**, p95 **3,134.6 ms**                      | `n=311`: p50 **865.9 ms**, p95 **1,212.2 ms**                                             | _(controlled across `pre_48h`, `post_48h`, `recent_7d`)_                          | `n=2,114`: p50 **723.8 ms**, p95 **1,165.3 ms**                                           | **-62.8% p50**, **-61.3% p95** (`pre_48h → post_48h`) |
 
 ## Methodology, windows, and data quality controls
 
@@ -99,11 +98,14 @@ Population reconciliation across telemetry tables for OTLP `post_48h` (`Oct 9–
 
 - `22,491` `r2_put` spans: all `POST /v1/traces` invocations that started a provisional write,
   including requests that were subsequently quota-rejected, failed, or retried.
-- `22,320` response-facing span joins: HTTP 200 `POST /v1/traces` traces with both a nonzero
-  `r2_put` span and a nonzero `USAGE_TRACKER` DO span.
-- `22,312` `otlp.payload_received` structured logs: accepted HTTP 200 logs (`8` fewer than the
-  `22,320` native traces, reflecting occasional `waitUntil` structured-log upload drops relative to
-  Cloudflare's native span stream).
+- `22,320` HTTP 200 traces with both a nonzero `r2_put` span and a nonzero `USAGE_TRACKER` DO span:
+  joining explicit acceptance (`queue_send` present) vs discard (`r2_delete` present) identifies
+  **`22,319` accepted exports** and **`1` quota-rejected trace** (excluded from the accepted-export
+  percentiles below; `pre_48h` had `0` `r2_delete` traces and `recent_7d` had `0` `r2_delete`
+  traces across all `98,529` accepted spans).
+- `22,312` `otlp.payload_received` structured logs: `7` fewer than the `22,319` native accepted
+  traces (`0.03%`), reflecting occasional `waitUntil` structured-log upload drops relative to
+  Cloudflare's native span stream.
 
 ## 1. OTLP ingest (`POST /v1/traces`)
 
@@ -115,16 +117,17 @@ Population reconciliation across telemetry tables for OTLP `post_48h` (`Oct 9–
 | `post_48h` (`Oct 9–11`)  |                                     22,312 |       1,419 B / 2,953 B |                     1 / 2 / 1.11 |                   99.3% / 0.7% |
 | `recent_7d` (`Dec 4–11`) |                                     98,571 |       1,448 B / 2,895 B |                     1 / 2 / 2.99 |                   99.7% / 0.3% |
 
-### Response-facing OTLP latency (`max(r2_put_end, usage_do_end) - root_start`, `> 0`)
+### Response-facing OTLP latency (`max(r2_put_end, usage_do_end) - root_start`, `> 0`, accepted exports only)
 
 Measures the exact handler critical path before HTTP 200 is returned (excluding asynchronous
-`waitUntil` queue send and log upload):
+`waitUntil` queue send and log upload), restricted strictly to accepted exports (`queue_send`
+present and `r2_delete` absent):
 
-| Window                   |      n | Zero excluded | Auth L1 hit rate | R2/DO overlap |      avg |      p50 |      p75 |      p90 |      p95 |        p99 |
-| ------------------------ | -----: | ------------: | ---------------: | ------------: | -------: | -------: | -------: | -------: | -------: | ---------: |
-| `pre_48h` (`Oct 7–9`)    | 17,814 |             0 |             0.0% |          0.0% | 493.8 ms | 441.7 ms | 517.2 ms | 668.8 ms | 865.9 ms | 1,120.1 ms |
-| `post_48h` (`Oct 9–11`)  | 22,320 |             0 |           ~89.2% |        100.0% | 257.7 ms | 216.5 ms | 263.8 ms | 361.9 ms | 432.9 ms |   606.1 ms |
-| `recent_7d` (`Dec 4–11`) | 98,529 |             0 |            90.4% |        100.0% | 252.8 ms | 220.8 ms | 263.8 ms | 347.9 ms | 407.7 ms |   594.3 ms |
+| Window                   |      n | `r2_delete` excl. | Zero excluded | Auth L1 hit rate | R2/DO overlap |      avg |      p50 |      p75 |      p90 |      p95 |        p99 |
+| ------------------------ | -----: | ----------------: | ------------: | ---------------: | ------------: | -------: | -------: | -------: | -------: | -------: | ---------: |
+| `pre_48h` (`Oct 7–9`)    | 17,814 |                 0 |             0 |             0.0% |          0.0% | 493.8 ms | 441.7 ms | 517.2 ms | 668.8 ms | 865.9 ms | 1,120.1 ms |
+| `post_48h` (`Oct 9–11`)  | 22,319 |                 1 |             0 |           ~89.2% |        100.0% | 257.7 ms | 216.5 ms | 263.8 ms | 361.9 ms | 432.9 ms |   606.1 ms |
+| `recent_7d` (`Dec 4–11`) | 98,529 |                 0 |             0 |            90.4% |        100.0% | 252.8 ms | 220.8 ms | 263.8 ms | 347.9 ms | 407.7 ms |   594.3 ms |
 
 ### Full Worker invocation latency including `waitUntil` (Axiom `POST /v1/traces`, HTTP 200, `duration > 0`)
 
@@ -144,10 +147,13 @@ Measures the exact handler critical path before HTTP 200 is returned (excluding 
 | `r2_put`                   | 18,141 (`246.0 ms` / `532.2 ms`) | 22,491 (`213.9 ms` / `311.7 ms`) | Dominates the overlapped critical path (`recent_7d` p50 `218.2 ms`)          |
 | `queue_send` (`waitUntil`) | 18,141 (`82.7 ms` / `241.1 ms`)  | 22,491 (`73.4 ms` / `213.9 ms`)  | Asynchronous after HTTP 200; explains the ~180–200 ms delta vs response time |
 
-Cross-check with Sentry (`Dec 4–11`, `environment:prod`, `is_transaction:true`, `span.duration:>0`):
-`POST /v1/traces` (`n=98,580`, `0` zero-duration spans) measures **p50 221.9 ms / p95 419.1 ms**
-(last 24h `n=12,820`: `POST /v1/traces` p50 `223.2 ms`, `r2_put` p50 `216.1 ms`, Convex auth called
-on `1,540 / 12,820` = `12.0%` of requests).
+Same-window Sentry corroboration (`Dec 4–11`, `environment:prod`, `is_transaction:true`,
+`span.duration:>0`): `POST /v1/traces` (`n=98,580`, `0` zero-duration spans) measures **p50 221.9 ms /
+p95 419.1 ms**, closely matching Axiom's `recent_7d` response-facing p50 (`220.8 ms`) and p95
+(`407.7 ms`). Last 24h Sentry (`n=12,820`): `POST /v1/traces` p50 `223.2 ms`, `r2_put` p50
+`216.1 ms`, Convex auth called on `1,540 / 12,820` (`12.0%`). Because Sentry had `0` nonzero
+`POST /v1/traces` spans from `Oct 3–Nov 8`, Sentry is used strictly as a same-window `recent_7d`
+corroboration check rather than a pre/post baseline comparison.
 
 ## 2. LLM Proxy pre-upstream overhead and TTFB
 

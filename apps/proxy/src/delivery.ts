@@ -47,12 +47,21 @@ export function isProvisionalTraceDeliveryKey(key: string, namespace: string): b
   return key.startsWith(provisionalTraceDeliveryPrefix(namespace));
 }
 
+export function createTraceDeliveryKey(namespace: string): string {
+  return buildTraceDeliveryKey(`${validateNamespace(namespace)}-${crypto.randomUUID()}`);
+}
+
 export async function persistTraceDelivery(
   storage: R2Bucket,
   envelope: TraceDeliveryEnvelope,
   namespace: string,
+  preallocatedKey?: string,
 ): Promise<string> {
-  const key = buildTraceDeliveryKey(`${validateNamespace(namespace)}-${crypto.randomUUID()}`);
+  const validatedNamespace = validateNamespace(namespace);
+  const key = preallocatedKey ?? createTraceDeliveryKey(validatedNamespace);
+  if (!key.startsWith(`${TRACE_DELIVERY_PREFIX}${validatedNamespace}-`)) {
+    throw new Error(`Invalid trace delivery key for namespace: ${key}`);
+  }
   const stored = await storage.put(key, JSON.stringify(envelope), {
     onlyIf: { etagDoesNotMatch: '*' },
     httpMetadata: { contentType: 'application/json' },

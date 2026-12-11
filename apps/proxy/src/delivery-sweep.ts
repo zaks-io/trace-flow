@@ -6,9 +6,9 @@ import { OUTBOUND_CONCURRENCY, runWithConcurrency } from './concurrency';
 import { provisionalTraceDeliveryPrefix, validateNamespace } from './delivery';
 
 const LIST_PAGE_SIZE = 1_000;
-const PROVISIONAL_LIST_PAGE_SIZE = 200;
+const PROVISIONAL_LIST_PAGE_SIZE = 100;
 const MAX_SWEEP_PAGES = 10;
-const MAX_PROVISIONAL_SUBREQUESTS = 400;
+const MAX_PROVISIONAL_SUBREQUESTS = 600;
 const QUEUE_BATCH_SIZE = 100;
 const SWEEP_MIN_AGE_MS = 5 * 60_000;
 export const SWEEP_BUDGET_MS = 30_000;
@@ -155,6 +155,8 @@ export async function sweepProvisionalTraceDeliveries(
   const budgetMs = options?.budgetMs ?? SWEEP_BUDGET_MS;
   const pageSize = options?.pageSize ?? PROVISIONAL_LIST_PAGE_SIZE;
   const maxSubrequests = options?.maxSubrequests ?? MAX_PROVISIONAL_SUBREQUESTS;
+  // Worst-case subrequests for one full page: 1 list + 1 DO check per distinct org + queue batches + 1 delete per object.
+  const worstCasePageSubrequests = 1 + pageSize * 2 + Math.ceil(pageSize / QUEUE_BATCH_SIZE);
   let startAfter = progress.startAfter;
   const startedAt = Date.now();
 
@@ -164,7 +166,7 @@ export async function sweepProvisionalTraceDeliveries(
         metrics.stopReason = 'time_budget';
         return metrics;
       }
-      if (metrics.pages > 0 && metrics.subrequests >= maxSubrequests) {
+      if (metrics.pages > 0 && metrics.subrequests + worstCasePageSubrequests > maxSubrequests) {
         metrics.stopReason = 'subrequest_budget';
         return metrics;
       }

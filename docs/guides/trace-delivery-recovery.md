@@ -15,14 +15,31 @@ in parallel with the usage check store it under a separate provisional key prefi
 (`trace-deliveries/provisional-{namespace}-{uuid}`) with `customMetadata`
 (`provisional: '1'`, `orgId`) while `UsageTracker` atomically records that key in its
 `provisional_deliveries` SQLite table and returns `provisionalAccepted: true` if and only if
-quota allows the export. Placing provisional envelopes under `trace-deliveries/provisional-`
-keeps them compatible with the existing consumer (`trace-deliveries/` prefix) and R2 lifecycle
-guard while keeping them invisible to a rolled-back sweep that scans only
-`trace-deliveries/{namespace}-`. During a rolling deploy against a pre-upgrade `UsageTracker`
-(which omits `provisionalAccepted: true`), or if a slow provisional R2 write approaches or exceeds
-the 5-minute safe margin before `UsageTracker`'s 10-minute alarm GC window, the OTLP handler falls
-back to persisting a standard committed envelope (`trace-deliveries/{namespace}-{uuid}`) before
-returning 200 and discards the stale provisional object in the background.
+quota allows the export. Placing provisional envelopes under `trace-deliveries/provisional-` keeps them compatible with the
+existing consumer (`trace-deliveries/` prefix) and R2 lifecycle guard while keeping them invisible
+to a rolled-back sweep that scans only `trace-deliveries/{namespace}-`. During a rolling deploy
+against a pre-upgrade `UsageTracker` (which omits `provisionalAccepted: true`), or if a slow
+provisional R2 write approaches or exceeds the 5-minute safe margin before `UsageTracker`'s
+10-minute alarm GC window, the OTLP handler falls back to persisting a preallocated committed
+envelope (`trace-deliveries/{namespace}-{uuid}`) before returning 200 and discards the stale
+provisional object in the background (if that fallback `put` errors after committing, the handler
+deletes the preallocated committed key with bounded retries before returning 503).
+
+**Cutover and rollback rules:**
+
+- **Forward cutover:** Pre-upgrade proxy isolates wrote provisional OTLP envelopes under plain
+  `trace-deliveries/{namespace}-{uuid}` keys without `customMetadata`, which are indistinguishable
+  from committed envelopes. Before deploying this change, verify
+  `otlp.provisional_delivery_discard_failed == 0` over the previous 10 minutes (or let existing
+  `trace-deliveries/{namespace}-` objects drain). Once upgraded isolates serve traffic, every new
+  provisional OTLP write uses `trace-deliveries/provisional-{namespace}-`.
+- **Proxy rollback:** Because `trace-deliveries/provisional-{namespace}-` is invisible to the
+  previous sweep, rolling back `apps/proxy` keeps rejected provisional exports strictly unrecorded
+  (fail closed). The explicit tradeoff is that any accepted provisional export whose immediate
+  `REQUEST_QUEUE.send` also failed just before rollback remains safely durable in R2 (never
+  deleted or expired; `UsageTracker` retains its acceptance row while it exists in R2) until a
+  forward-compatible sweep runs again. Inspect or drain `trace-deliveries/provisional-{namespace}-`
+  before initiating a proxy rollback if immediate queue publication had errors.
 
 Confirmed billing or quota denials never write a `provisional_deliveries` row; they discard the
 provisional object in `waitUntil`, and even if deletion fails or `waitUntil` is canceled, the
@@ -70,9 +87,10 @@ checkpointed passes:
    pages of up to 1,000 envelopes without calling `UsageTracker`.
 2. **Provisional pass (`trace-deliveries/provisional-{namespace}-`, checkpoint
    `provisional_position`):** runs with the remaining 30-second elapsed-time budget, scans pages
-   of up to 200 envelopes with `include: ['customMetadata']`, and enforces a 400-subrequest budget
-   across pages (`stopReason=subrequest_budget`) so a multi-org backlog never hits Worker
-   subrequest limits.
+   of up to 100 envelopes with `include: ['customMetadata']`, and enforces a hard 600-subrequest
+   ceiling (`stopReason=subrequest_budget`) by checking worst-case page cost
+   (`1 + pageSize * 2 + ceil(pageSize / 100) = 202`) before listing each additional page so a
+   multi-org backlog never exceeds Worker subrequest limits.
 
 Both passes check the 30-second elapsed-time budget between pages; the current page and its
 bounded listing retries finish before stopping. Recovery references use Queue `sendBatch` in

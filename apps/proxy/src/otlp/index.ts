@@ -19,6 +19,7 @@ import { buildImportedExecutionTraces } from './imported/traces';
 import {
   buildTraceDeliveryEnvelope,
   createProvisionalTraceDeliveryKey,
+  createTraceDeliveryKey,
   enqueueTraceDelivery,
   persistProvisionalTraceDelivery,
   persistTraceDelivery,
@@ -440,6 +441,7 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
   const persistDelivery = async (
     tier: SubscriptionTier | undefined,
     provisionalKey?: string,
+    committedKey?: string,
   ): Promise<string> => {
     // The transform stamped a default tier before the org's tier was known; apply the real one now.
     applyTierToTraces(traces, receivedAtNano, tier);
@@ -453,7 +455,12 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
         keyData.orgId,
       );
     }
-    return persistTraceDelivery(c.env.STORAGE, envelope, c.env.TRACE_DELIVERY_NAMESPACE);
+    return persistTraceDelivery(
+      c.env.STORAGE,
+      envelope,
+      c.env.TRACE_DELIVERY_NAMESPACE,
+      committedKey,
+    );
   };
 
   // Writing the envelope while the usage Durable Object answers keeps that round trip off the
@@ -537,6 +544,7 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
   const provisionalAccepted =
     usageCheck.status === 'allowed' && usageCheck.provisionalAccepted === true;
   let deliveryKey: string;
+  let pendingCommittedKey: string | undefined;
   try {
     if (provisionalDelivery && provisionalKey && provisionalAccepted) {
       const candidateKey = await provisionalDelivery;
@@ -544,7 +552,8 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
         // The parallel R2 put approached or exceeded the GC grace margin, so UsageTracker's alarm
         // could have already pruned acceptance. Fall back to a committed envelope before returning
         // 200 and clean up the stale provisional envelope in the background.
-        deliveryKey = await persistDelivery(decision.tier);
+        pendingCommittedKey = createTraceDeliveryKey(c.env.TRACE_DELIVERY_NAMESPACE);
+        deliveryKey = await persistDelivery(decision.tier, undefined, pendingCommittedKey);
         scheduleBackgroundDiscard(true);
       } else {
         deliveryKey = candidateKey;
@@ -556,7 +565,8 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
       if (provisionalDelivery && provisionalKey) {
         scheduleBackgroundDiscard(false);
       }
-      deliveryKey = await persistDelivery(decision.tier);
+      pendingCommittedKey = createTraceDeliveryKey(c.env.TRACE_DELIVERY_NAMESPACE);
+      deliveryKey = await persistDelivery(decision.tier, undefined, pendingCommittedKey);
     }
   } catch (err) {
     orgLogger.error('otlp.delivery_persist_failed', undefined, { traceCount: traces.length });
@@ -564,11 +574,33 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
       message: 'OTLP delivery persistence failed',
       operation: 'otlp.delivery_persist',
     });
-    if (provisionalDelivery && provisionalKey && provisionalAccepted) {
-      await awaitAmbiguousDiscard();
-    } else {
-      c.executionCtx.waitUntil(orgLogger.flush());
+    const cleanupTasks: Promise<unknown>[] = [];
+    if (pendingCommittedKey) {
+      const committedKeyToDelete = pendingCommittedKey;
+      cleanupTasks.push(
+        retryBounded(
+          () => c.env.STORAGE.delete(committedKeyToDelete),
+          AMBIGUOUS_DISCARD_MAX_ATTEMPTS,
+        ).then((result) => {
+          if (!result.ok) {
+            orgLogger.error('otlp.committed_delivery_discard_failed', undefined, {
+              deliveryKey: committedKeyToDelete,
+            });
+            captureSafeException(result.error, {
+              message: 'OTLP failed committed delivery cleanup failed',
+              operation: 'otlp.delivery_discard',
+            });
+          }
+        }),
+      );
     }
+    if (provisionalDelivery && provisionalKey && provisionalAccepted) {
+      cleanupTasks.push(awaitAmbiguousDiscard());
+    }
+    if (cleanupTasks.length > 0) {
+      await Promise.allSettled(cleanupTasks);
+    }
+    c.executionCtx.waitUntil(orgLogger.flush());
     return c.json({ error: { code: 503, message: 'Trace persistence failed' } }, 503, {
       'Retry-After': '1',
     });
