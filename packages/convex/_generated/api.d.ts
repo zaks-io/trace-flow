@@ -1571,6 +1571,12 @@ export declare const internal: {
       { fingerprint: string; orgId: Id<"organizations"> },
       null
     >;
+    pendingDeleteJob: FunctionReference<
+      "query",
+      "internal",
+      Record<string, never>,
+      null | string
+    >;
     recordCompleted: FunctionReference<
       "mutation",
       "internal",
@@ -1581,6 +1587,12 @@ export declare const internal: {
       "mutation",
       "internal",
       { cursor?: string | null },
+      null
+    >;
+    setPendingDeleteJob: FunctionReference<
+      "mutation",
+      "internal",
+      { clearIfMatch?: string; jobId?: string },
       null
     >;
     status: FunctionReference<

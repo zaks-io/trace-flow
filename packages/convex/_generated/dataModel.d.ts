@@ -95,6 +95,7 @@ export type DataModel = {
       cursor?: string;
       key: "singleton";
       nextPageSchedulerId?: Id<"_scheduled_functions">;
+      pendingDeleteJobId?: string;
       updatedAt: number;
       _id: Id<"agentSnapshotCleanupState">;
       _creationTime: number;
@@ -106,6 +107,7 @@ export type DataModel = {
       | "cursor"
       | "key"
       | "nextPageSchedulerId"
+      | "pendingDeleteJobId"
       | "updatedAt";
     indexes: {
       by_id: ["_id"];

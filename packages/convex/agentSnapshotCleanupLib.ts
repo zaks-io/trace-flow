@@ -43,6 +43,9 @@ export interface CleanupBatchOptions {
   maxConditionBytes?: number;
   deadlineMs?: number;
   pointerFetchTimeoutMs?: number;
+  pendingDeleteJobId?: string;
+  onDeleteJobStarted?: (jobId: string) => Promise<void>;
+  onDeleteJobFinished?: (jobId: string) => Promise<void>;
   onChunkCompleted?: (completed: OrgCleanupCompletion[]) => Promise<void>;
 }
 
@@ -76,10 +79,16 @@ export async function cleanupAgentSnapshots(
   orgId: string,
   previousFingerprint: string | undefined,
   previousCleanupAt: number | undefined,
+  options: Pick<
+    CleanupBatchOptions,
+    'pendingDeleteJobId' | 'onDeleteJobStarted' | 'onDeleteJobFinished'
+  > = {},
 ): Promise<string | null> {
-  const result = await cleanupAgentSnapshotsBatch(env, [
-    { orgId, previousFingerprint, previousCleanupAt },
-  ]);
+  const result = await cleanupAgentSnapshotsBatch(
+    env,
+    [{ orgId, previousFingerprint, previousCleanupAt }],
+    options,
+  );
   if (result.failed.length > 0) {
     throw new Error(result.failed[0]!.error);
   }
@@ -114,6 +123,25 @@ export async function cleanupAgentSnapshotsBatch(
   const { oldestDay, today } = agentAnalyticsDayBounds(now);
   const cutoff = now - SNAPSHOT_READER_GRACE_MS;
   const deadlineMs = options.deadlineMs ?? now + CLEANUP_DEADLINE_MS;
+
+  if (options.pendingDeleteJobId) {
+    try {
+      await waitForOutstandingDeleteJob(
+        env,
+        options.pendingDeleteJobId,
+        deadlineMs,
+        options.onDeleteJobFinished,
+      );
+    } catch (err) {
+      const error = formatErrorMessage(err);
+      return {
+        completed: [],
+        failed: uniqueCandidates.map((candidate) => ({ orgId: candidate.orgId, error })),
+        skipped: 0,
+      };
+    }
+  }
+
   const maxDefaultPointerTimeoutMs =
     options.pointerFetchTimeoutMs !== undefined
       ? pointerFetchTimeoutMs
@@ -192,9 +220,15 @@ export async function cleanupAgentSnapshotsBatch(
 
     try {
       for (const datasource of AGENT_SNAPSHOT_TARGETS) {
-        await deleteRowsAndWait(env, datasource, targetCondition, deadlineMs);
+        await deleteRowsAndWait(env, datasource, targetCondition, deadlineMs, options);
       }
-      await deleteRowsAndWait(env, 'agent_snapshot_manifest', manifestCondition, deadlineMs);
+      await deleteRowsAndWait(
+        env,
+        'agent_snapshot_manifest',
+        manifestCondition,
+        deadlineMs,
+        options,
+      );
       const chunkCompleted = chunk.map((plan) => ({
         orgId: plan.orgId,
         fingerprint: plan.fingerprint,
@@ -392,11 +426,39 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+async function waitForOutstandingDeleteJob(
+  env: CleanupEnv,
+  jobId: string,
+  deadlineMs: number,
+  onDeleteJobFinished?: (jobId: string) => Promise<void>,
+): Promise<void> {
+  if (Date.now() >= deadlineMs) {
+    throw new Error('Tinybird deletion has not completed before its deadline');
+  }
+  const options = {
+    baseUrl: env.TINYBIRD_HOST,
+    token: env.TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN,
+  };
+  try {
+    await waitForDeleteRows(options, jobId, deadlineMs);
+    await onDeleteJobFinished?.(jobId);
+  } catch (err) {
+    // Terminal remote failures (failed job or expired 404 receipt) mean no delete is still
+    // running, so clear the persisted job ID and allow subsequent batches to retry cleanly.
+    if (isTerminalDeleteJobError(err)) {
+      await onDeleteJobFinished?.(jobId);
+      return;
+    }
+    throw err;
+  }
+}
+
 async function deleteRowsAndWait(
   env: CleanupEnv,
   datasource: string,
   condition: string,
   deadlineMs: number,
+  hooks?: Pick<CleanupBatchOptions, 'onDeleteJobStarted' | 'onDeleteJobFinished'>,
 ): Promise<void> {
   if (Date.now() >= deadlineMs) {
     throw new Error('Tinybird deletion has not completed before its deadline');
@@ -409,7 +471,25 @@ async function deleteRowsAndWait(
     deadlineMs,
   };
   const jobId = await startDeleteRows(options);
-  await waitForDeleteRows(options, jobId, deadlineMs);
+  await hooks?.onDeleteJobStarted?.(jobId);
+  try {
+    await waitForDeleteRows(options, jobId, deadlineMs);
+    await hooks?.onDeleteJobFinished?.(jobId);
+  } catch (err) {
+    if (isTerminalDeleteJobError(err)) {
+      await hooks?.onDeleteJobFinished?.(jobId);
+    }
+    throw err;
+  }
+}
+
+function isTerminalDeleteJobError(error: unknown): boolean {
+  const message = formatErrorMessage(error);
+  return (
+    message === 'Tinybird deletion job failed' ||
+    message === 'Tinybird deletion status failed: HTTP 404' ||
+    message === 'Invalid Tinybird deletion job'
+  );
 }
 
 function isValidIsoDate(value: string): boolean {

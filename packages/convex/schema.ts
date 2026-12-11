@@ -477,6 +477,7 @@ export default defineSchema({
     cursor: v.optional(v.string()),
     activeBatchSchedulerId: v.optional(v.id('_scheduled_functions')),
     nextPageSchedulerId: v.optional(v.id('_scheduled_functions')),
+    pendingDeleteJobId: v.optional(v.string()),
     updatedAt: v.number(),
   }).index('by_key', ['key']),
 

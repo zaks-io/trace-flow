@@ -4,6 +4,7 @@ import {
   internalAction,
   internalMutation,
   internalQuery,
+  type ActionCtx,
   type MutationCtx,
 } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
@@ -51,6 +52,14 @@ const recordCompletedRef = makeFunctionReference<
   { entries: { orgId: Id<'organizations'>; fingerprint: string }[] },
   null
 >('agentSnapshotCleanup:recordCompleted');
+const pendingDeleteJobRef = makeFunctionReference<'query', Record<string, never>, string | null>(
+  'agentSnapshotCleanup:pendingDeleteJob',
+);
+const setPendingDeleteJobRef = makeFunctionReference<
+  'mutation',
+  { jobId?: string; clearIfMatch?: string },
+  null
+>('agentSnapshotCleanup:setPendingDeleteJob');
 
 export { schedulePageRef as scheduleAgentSnapshotCleanup };
 
@@ -268,17 +277,77 @@ export const recordCompleted = internalMutation({
   },
 });
 
+export const pendingDeleteJob = internalQuery({
+  args: {},
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx) => {
+    const state = await ctx.db
+      .query('agentSnapshotCleanupState')
+      .withIndex('by_key', (q) => q.eq('key', SINGLETON_KEY))
+      .first();
+    return state?.pendingDeleteJobId ?? null;
+  },
+});
+
+export const setPendingDeleteJob = internalMutation({
+  args: {
+    jobId: v.optional(v.string()),
+    clearIfMatch: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const state = await ctx.db
+      .query('agentSnapshotCleanupState')
+      .withIndex('by_key', (q) => q.eq('key', SINGLETON_KEY))
+      .first();
+    const updatedAt = Date.now();
+    if (args.clearIfMatch !== undefined) {
+      if (state?.pendingDeleteJobId === args.clearIfMatch) {
+        await ctx.db.patch(state._id, { pendingDeleteJobId: undefined, updatedAt });
+      }
+      return null;
+    }
+    if (args.jobId !== undefined) {
+      if (state) {
+        await ctx.db.patch(state._id, { pendingDeleteJobId: args.jobId, updatedAt });
+      } else {
+        await ctx.db.insert('agentSnapshotCleanupState', {
+          key: SINGLETON_KEY,
+          pendingDeleteJobId: args.jobId,
+          updatedAt,
+        });
+      }
+    }
+    return null;
+  },
+});
+
+async function createDeleteJobHooks(ctx: ActionCtx) {
+  const outstandingJobId = await ctx.runQuery(pendingDeleteJobRef, {});
+  return {
+    ...(outstandingJobId !== null ? { pendingDeleteJobId: outstandingJobId } : {}),
+    onDeleteJobStarted: async (jobId: string) => {
+      await ctx.runMutation(setPendingDeleteJobRef, { jobId });
+    },
+    onDeleteJobFinished: async (jobId: string) => {
+      await ctx.runMutation(setPendingDeleteJobRef, { clearIfMatch: jobId });
+    },
+  };
+}
+
 export const cleanup = internalAction({
   args: { orgId: v.id('organizations') },
   returns: v.null(),
   handler: async (ctx, args) => {
     const current = await ctx.runQuery(statusRef, args);
     if (!current) return null;
+    const deleteJobHooks = await createDeleteJobHooks(ctx);
     const fingerprint = await cleanupAgentSnapshots(
       resolveCleanupEnv(),
       args.orgId,
       current.fingerprint,
       current.completedAt,
+      deleteJobHooks,
     );
     if (fingerprint !== null) {
       await ctx.runMutation(completedRef, { orgId: args.orgId, fingerprint });
@@ -295,6 +364,7 @@ export const cleanupBatch = internalAction({
     const activeOrgs = await ctx.runQuery(statusesRef, { orgIds: args.orgIds });
     if (activeOrgs.length === 0) return null;
 
+    const deleteJobHooks = await createDeleteJobHooks(ctx);
     const result = await cleanupAgentSnapshotsBatch(
       resolveCleanupEnv(),
       activeOrgs.map((org) => ({
@@ -303,6 +373,7 @@ export const cleanupBatch = internalAction({
         previousCleanupAt: org.completedAt,
       })),
       {
+        ...deleteJobHooks,
         onChunkCompleted: async (completedEntries) => {
           if (completedEntries.length === 0) return;
           await ctx.runMutation(recordCompletedRef, {
