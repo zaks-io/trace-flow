@@ -7,6 +7,7 @@ import { provisionalTraceDeliveryPrefix, validateNamespace } from './delivery';
 
 const LIST_PAGE_SIZE = 1_000;
 const PROVISIONAL_LIST_PAGE_SIZE = 100;
+const MAX_LIST_ATTEMPTS = 4;
 const MAX_SWEEP_PAGES = 10;
 const MAX_PROVISIONAL_SUBREQUESTS = 600;
 const QUEUE_BATCH_SIZE = 100;
@@ -155,8 +156,9 @@ export async function sweepProvisionalTraceDeliveries(
   const budgetMs = options?.budgetMs ?? SWEEP_BUDGET_MS;
   const pageSize = options?.pageSize ?? PROVISIONAL_LIST_PAGE_SIZE;
   const maxSubrequests = options?.maxSubrequests ?? MAX_PROVISIONAL_SUBREQUESTS;
-  // Worst-case subrequests for one full page: 1 list + 1 DO check per distinct org + queue batches + 1 delete per object.
-  const worstCasePageSubrequests = 1 + pageSize * 2 + Math.ceil(pageSize / QUEUE_BATCH_SIZE);
+  // Worst-case subrequests for one full page: up to 4 list attempts + 1 DO check per distinct org + queue batches + 1 delete per object.
+  const worstCasePageSubrequests =
+    MAX_LIST_ATTEMPTS + pageSize * 2 + Math.ceil(pageSize / QUEUE_BATCH_SIZE);
   let startAfter = progress.startAfter;
   const startedAt = Date.now();
 
@@ -311,7 +313,7 @@ async function listTraceDeliveryPage(
     } catch (error) {
       if (!(error instanceof Error) || !error.message.endsWith('(10058)')) throw error;
       metrics.throttles++;
-      if (attempt >= 3) throw error;
+      if (attempt >= MAX_LIST_ATTEMPTS - 1) throw error;
       const delay = 1_000 * 2 ** attempt + Math.floor(Math.random() * 250);
       await new Promise((resolve) => setTimeout(resolve, delay));
     }

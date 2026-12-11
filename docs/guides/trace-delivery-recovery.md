@@ -88,9 +88,9 @@ checkpointed passes:
 2. **Provisional pass (`trace-deliveries/provisional-{namespace}-`, checkpoint
    `provisional_position`):** runs with the remaining 30-second elapsed-time budget, scans pages
    of up to 100 envelopes with `include: ['customMetadata']`, and enforces a hard 600-subrequest
-   ceiling (`stopReason=subrequest_budget`) by checking worst-case page cost
-   (`1 + pageSize * 2 + ceil(pageSize / 100) = 202`) before listing each additional page so a
-   multi-org backlog never exceeds Worker subrequest limits.
+   ceiling (`stopReason=subrequest_budget`) by checking worst-case page cost including listing
+   retries (`4 + pageSize * 2 + ceil(pageSize / 100) = 205`) before listing each additional page so
+   a multi-org backlog never exceeds Worker subrequest limits.
 
 Both passes check the 30-second elapsed-time budget between pages; the current page and its
 bounded listing retries finish before stopping. Recovery references use Queue `sendBatch` in
