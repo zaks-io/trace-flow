@@ -213,6 +213,32 @@ describe('contracted Convex secret runtime behavior', () => {
     expect(afterState.malformedAuthCode?.used).toBe(false);
     expect(afterState.malformedRefresh?.rotatedAt).toBeUndefined();
     expect(afterState.refreshCount).toBe(2);
+
+    // Capped rotated tokens return invalid_grant before ciphertext validation
+    const cappedMalformedRefreshToken = 'capped-malformed-refresh-token';
+    await t.run(async (ctx) => {
+      await ctx.db.insert('mcpRefreshTokens', {
+        hashedTokenId: await sha256Hex(cappedMalformedRefreshToken),
+        userId,
+        clientId: 'client-1',
+        resource: 'https://mcp.trace-flow.dev/mcp',
+        auth0RefreshToken: 'enc:v1:A.B',
+        encryptionVersion: FIELD_ENCRYPTION_VERSION,
+        expiresAt: Date.now() + 60_000,
+        rotatedAt: Date.now() - 1_000,
+        successorCount: 20,
+      });
+    });
+    await expect(
+      t.mutation(internal.mcp.tokens.rotateRefreshToken, {
+        tokenId: cappedMalformedRefreshToken,
+        clientId: 'client-1',
+        resource: 'https://mcp.trace-flow.dev/mcp',
+      }),
+    ).resolves.toEqual({
+      error: 'invalid_grant',
+      error_description: 'Invalid or expired refresh token',
+    });
   });
 
   it('stores newly created API keys hashed only and rejects presenting analyticsKeyId as a raw key', async () => {

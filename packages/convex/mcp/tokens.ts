@@ -220,6 +220,13 @@ export const rotateRefreshToken = internalMutation({
       return { error: 'invalid_grant', error_description: 'Invalid or expired refresh token' };
     }
 
+    if (
+      token.rotatedAt !== undefined &&
+      (token.successorCount ?? 1) >= REFRESH_TOKEN_MAX_SUCCESSORS
+    ) {
+      return { error: 'invalid_grant', error_description: 'Invalid or expired refresh token' };
+    }
+
     const encryptedRefreshToken = assertEncryptedFieldVersion(
       token.auth0RefreshToken,
       token.encryptionVersion,
@@ -234,11 +241,7 @@ export const rotateRefreshToken = internalMutation({
       });
       await scheduleRefreshTokenCleanup(ctx, token.hashedTokenId, graceExpiresAt);
     } else {
-      const successorCount = token.successorCount ?? 1;
-      if (successorCount >= REFRESH_TOKEN_MAX_SUCCESSORS) {
-        return { error: 'invalid_grant', error_description: 'Invalid or expired refresh token' };
-      }
-      await ctx.db.patch(token._id, { successorCount: successorCount + 1 });
+      await ctx.db.patch(token._id, { successorCount: (token.successorCount ?? 1) + 1 });
     }
 
     const tokenId = crypto.randomUUID();
