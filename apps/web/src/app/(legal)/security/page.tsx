@@ -82,7 +82,8 @@ export default function SecurityPage() {
           <p>
             Every proxy, API, and dashboard route is served over HTTPS with TLS terminated at the
             Cloudflare edge. There is no plaintext fallback. Traffic between our workers and
-            downstream providers (OpenAI, Anthropic, Google, Groq, OpenRouter) is also HTTPS.
+            downstream providers (OpenAI, Anthropic, Google, Meta, OpenRouter, Groq, and TypeSafe)
+            is also HTTPS.
           </p>
         </Section>
 

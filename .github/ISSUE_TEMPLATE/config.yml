@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/zaks-io/trace-flow/blob/main/SECURITY.md
+    about: Report vulnerabilities privately to security@trace-flow.dev. Do not open a public issue.
+  - name: Documentation
+    url: https://trace-flow.dev/docs
+    about: Quick start, SDK reference, collector setup, OpenTelemetry, and MCP guides.
+  - name: Interactive architecture map
+    url: https://specs.trace-flow.dev
+    about: Browse services, routes, stores, data flows, ADRs, and specs.
