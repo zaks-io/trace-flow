@@ -54,6 +54,7 @@ describe('bodies helpers', () => {
       canary: 'private-plaintext',
       storedBody: (canary: string) => canary,
       errorName: 'SyntaxError',
+      reason: 'invalid_json',
     },
     {
       source: 'a corrupt encrypted envelope',
@@ -67,6 +68,7 @@ describe('bodies helpers', () => {
         return JSON.stringify({ ...envelope, data: canary });
       },
       errorName: 'DOMException',
+      reason: 'decryption_failed',
     },
     {
       source: 'invalid decrypted JSON',
@@ -80,8 +82,9 @@ describe('bodies helpers', () => {
           }),
         ),
       errorName: 'SyntaxError',
+      reason: 'invalid_json',
     },
-  ])('sanitizes logs and Sentry for $source', async ({ canary, storedBody, errorName }) => {
+  ])('sanitizes logs and Sentry for $source', async ({ canary, storedBody, errorName, reason }) => {
     const body = await storedBody(canary);
     const storage = {
       get: vi.fn().mockResolvedValue(createObjectBody(body, '2026-10-04')),
@@ -99,17 +102,121 @@ describe('bodies helpers', () => {
     expect(logError).toHaveBeenCalledExactlyOnceWith('api.stored_bodies_parse_failed', undefined, {
       requestId,
       errorName,
+      reason,
     });
     expect(consoleError).toHaveBeenCalledOnce();
     expect(consoleError.mock.calls[0]![0]).not.toContain(canary);
 
     expect(captureException).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ name: 'Error', message: 'Stored body payload could not be read' }),
-      { tags: { operation: 'api.stored_bodies_parse' }, extra: { requestId } },
+      { tags: { operation: 'api.stored_bodies_parse', reason }, extra: { requestId } },
     );
     const [error] = vi.mocked(captureException).mock.calls[0]!;
     expect(error).not.toHaveProperty('cause');
     expect((error as Error).stack).not.toContain(canary);
+  });
+
+  it.each([
+    {
+      source: 'missing root key',
+      encryptionConfig: undefined,
+      orgMetadata: 'org_123',
+      reason: 'root_key_missing',
+    },
+    {
+      source: 'invalid root key',
+      encryptionConfig: { rootKeyBase64: 'not-valid-base64!!!', keyId: 'v1' },
+      orgMetadata: 'org_123',
+      reason: 'invalid_root_key',
+    },
+    {
+      source: 'missing org metadata',
+      encryptionConfig: encryption,
+      orgMetadata: undefined,
+      reason: 'missing_org_metadata',
+    },
+    {
+      source: 'org metadata mismatch',
+      encryptionConfig: encryption,
+      orgMetadata: 'org_other',
+      reason: 'org_mismatch',
+    },
+  ])(
+    'logs structured operator reason for $source',
+    async ({ encryptionConfig, orgMetadata, reason }) => {
+      const encryptedBody = await createEncryptedStoredBody(requestId, {
+        requestBody: 'secret-prompt-canary',
+        responseBody: 'secret-response-canary',
+      });
+      const objectBody = {
+        text: vi.fn().mockResolvedValue(encryptedBody),
+        uploaded: new Date('2026-10-04'),
+        customMetadata: orgMetadata ? { orgId: orgMetadata } : {},
+      } as unknown as R2ObjectBody;
+      const storage = { get: vi.fn().mockResolvedValue(objectBody) } as unknown as R2Bucket;
+      const consoleError = vi.fn();
+      const logger = createLogger({
+        service: 'raw-api',
+        runtime: 'node',
+        console: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: consoleError },
+      });
+      const logError = vi.spyOn(logger, 'error');
+
+      expect(await getStoredBodies(storage, requestId, logger, encryptionConfig)).toBeNull();
+
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        'api.stored_bodies_parse_failed',
+        undefined,
+        {
+          requestId,
+          errorName: 'StoredBodyReadError',
+          reason,
+        },
+      );
+      expect(consoleError).toHaveBeenCalledOnce();
+      expect(consoleError.mock.calls[0]![0]).not.toContain('secret-prompt-canary');
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          name: 'Error',
+          message: 'Stored body payload could not be read',
+        }),
+        { tags: { operation: 'api.stored_bodies_parse', reason }, extra: { requestId } },
+      );
+    },
+  );
+
+  it('sanitizes unexpected Error instances thrown while reading R2 body text', async () => {
+    const canary = 'private-r2-read-error-canary';
+    const objectBody = {
+      text: vi.fn().mockRejectedValue(new Error(`failed reading ${canary}`)),
+      uploaded: new Date('2026-10-04'),
+      customMetadata: { orgId: 'org_123' },
+    } as unknown as R2ObjectBody;
+    const storage = { get: vi.fn().mockResolvedValue(objectBody) } as unknown as R2Bucket;
+    const consoleError = vi.fn();
+    const logger = createLogger({
+      service: 'raw-api',
+      runtime: 'node',
+      console: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: consoleError },
+    });
+    const logError = vi.spyOn(logger, 'error');
+
+    expect(await getStoredBodies(storage, requestId, logger, encryption)).toBeNull();
+
+    expect(logError).toHaveBeenCalledExactlyOnceWith('api.stored_bodies_parse_failed', undefined, {
+      requestId,
+      errorName: 'Error',
+      reason: 'read_failed',
+    });
+    expect(consoleError).toHaveBeenCalledOnce();
+    expect(consoleError.mock.calls[0]![0]).not.toContain(canary);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'Error', message: 'Stored body payload could not be read' }),
+      {
+        tags: { operation: 'api.stored_bodies_parse', reason: 'read_failed' },
+        extra: { requestId },
+      },
+    );
   });
 
   it('returns null without capturing an exception when the combined body object is missing', async () => {
