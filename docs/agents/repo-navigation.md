@@ -72,6 +72,9 @@ sync with `packages/otel-conventions`.
 
 - `specs/README.md` is the index for architecture, components, features,
   integrations, security, and cost docs.
+- `specs/security/threat-model.md` is the canonical security threat profile (assets,
+  adversaries, trust boundaries, non-goals, and CI security guardrails), tied directly
+  to the `Security` views in `docs/architecture/views/security.c4`.
 - `docs/architecture/` is the LikeC4 architecture map: containers, components,
   cross-service calls, scenarios and environments. CI checks that every app and package has an
   element and that source links resolve; calls and bindings are maintained by hand. Run

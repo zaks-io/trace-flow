@@ -81,9 +81,17 @@ What each part of the system does.
 - [Web](components/web.md) - Dashboard frontend
 - [Convex](components/convex.md) - Backend services
 
-Pipes API, MCP, and Analyst Sandbox are implemented services but do not yet have standalone files in
-`specs/components/`. Their current boundaries are defined in [CONTEXT.md](../CONTEXT.md),
-[AGENTS.md](../AGENTS.md), and the source entrypoints under `apps/`.
+Pipes API and MCP are implemented services without standalone files in `specs/components/`. Their
+current boundaries are defined in [threat-model.md](security/threat-model.md),
+[CONTEXT.md](../CONTEXT.md), [AGENTS.md](../AGENTS.md), and the source entrypoints under `apps/`.
+
+### Security
+
+Canonical threat model and encryption/credential boundaries.
+
+- [Security Threat Profile](security/threat-model.md) - Protected assets, adversaries, trust boundaries tied to LikeC4 views, non-goals, and automated guardrails
+- [Encryption at Rest](security/encryption-at-rest.md) - AES-256-GCM / HKDF-SHA-256 body, agent-delivery, and Convex field encryption
+- [API Key Sanitization (historical)](security/api-key-sanitization.md) - Pre-SHA-256 cutover design; superseded by [analytics-credentials.md](../docs/guides/analytics-credentials.md) and the threat profile
 
 ### Features
 
