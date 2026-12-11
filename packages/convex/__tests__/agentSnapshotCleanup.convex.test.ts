@@ -444,7 +444,7 @@ describe('agentSnapshotCleanup Convex integration', () => {
     expect(uncertainState?.pendingDeleteStatus).toBe('uncertain');
     expect(uncertainState?.pendingDeleteJobId).toBeUndefined();
 
-    // Batch 2 reconciles via GET /v0/jobs?kind=delete, finds job-1 still working, adopts it, and submits 0 new deletes
+    // Batch 2 reconciles via GET /v0/jobs?kind=delete_data, finds job-1 still working, keeps uncertain state, and submits 0 new deletes
     await expect(
       t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[1]!] }),
     ).rejects.toThrow('Tinybird deletion has not completed before its deadline');
@@ -452,21 +452,161 @@ describe('agentSnapshotCleanup Convex integration', () => {
     expect(activeJobCount()).toBe(1);
     expect(maxActiveJobs()).toBe(1);
 
-    const adoptedState = await t.run((ctx) =>
+    const stillUncertainState = await t.run((ctx) =>
       ctx.db
         .query('agentSnapshotCleanupState')
         .withIndex('by_key', (q) => q.eq('key', 'singleton'))
         .first(),
     );
-    expect(adoptedState?.pendingDeleteJobId).toBe('job-1');
-    expect(adoptedState?.pendingDeleteStatus).toBe('running');
+    expect(stillUncertainState?.pendingDeleteStatus).toBe('uncertain');
+    expect(stillUncertainState?.pendingDeleteJobId).toBeUndefined();
 
-    // Once job-1 finishes remotely, Batch 2 clears the slot and completes all 10 deletes cleanly
+    // Once job-1 finishes remotely, Batch 2 confirms zero active delete_data jobs, clears the slot, and completes all 10 deletes cleanly
     remoteJob1Done = true;
     await t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[1]!] });
     expect(deletes).toHaveLength(11);
     expect(activeJobCount()).toBe(0);
     expect(maxActiveJobs()).toBe(1);
+  });
+
+  it('retains uncertain reconciliation across retries when multiple active delete_data jobs exist', async () => {
+    vi.stubEnv('TINYBIRD_ADMIN_TOKEN', 'admin');
+    vi.stubEnv('TINYBIRD_API_URL', 'https://tinybird.test');
+
+    const { t, orgIds } = await seedOrgs(2);
+    let nowMs = Date.parse('2026-09-13T01:00:00Z');
+    let job1Done = false;
+    let jobExtraDone = false;
+
+    const { deletes, maxActiveJobs, finishRemoteJob } = transport({
+      now: () => nowMs,
+      rowsByOrg: {
+        [String(orgIds[0])]: [old],
+        [String(orgIds[1])]: [old],
+      },
+      onDeleteRequest: (callIndex, _datasource, _condition, { startRemoteJob }) => {
+        if (callIndex === 0) {
+          startRemoteJob();
+          return Promise.reject(new Error('POST timed out waiting for Tinybird response'));
+        }
+        return undefined;
+      },
+      onJobsList: () =>
+        Response.json({
+          jobs: [
+            {
+              id: 'job-1',
+              kind: 'delete_data',
+              status: job1Done ? 'done' : 'working',
+              created_at: '2026-09-13 01:00:00.000000',
+              datasource: null,
+            },
+            {
+              id: 'job-extra',
+              kind: 'delete_data',
+              status: jobExtraDone ? 'done' : 'working',
+              created_at: '2026-09-13 01:00:01.000000',
+              datasource: null,
+            },
+          ],
+        }),
+      onJobStatus: (jobId) => {
+        if (jobId === 'job-1' && !job1Done) {
+          nowMs += CLEANUP_DEADLINE_MS;
+          return 'working';
+        }
+        if (jobId === 'job-extra' && !jobExtraDone) {
+          nowMs += CLEANUP_DEADLINE_MS;
+          return 'working';
+        }
+        return 'done';
+      },
+    });
+
+    await expect(
+      t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[0]!] }),
+    ).rejects.toThrow('POST timed out waiting for Tinybird response');
+    expect(deletes).toHaveLength(1);
+
+    // Retry 1 times out waiting on job-1; slot stays 'uncertain' instead of collapsing to job-1 alone
+    await expect(
+      t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[1]!] }),
+    ).rejects.toThrow('Tinybird deletion has not completed before its deadline');
+    expect(deletes).toHaveLength(1);
+
+    // Even after job-1 finishes, retry 2 re-lists and MUST still block on job-extra with 0 new deletes
+    job1Done = true;
+    finishRemoteJob('job-1');
+    await expect(
+      t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[1]!] }),
+    ).rejects.toThrow('Tinybird deletion has not completed before its deadline');
+    expect(deletes).toHaveLength(1);
+    expect(maxActiveJobs()).toBe(1);
+
+    // Once both job-1 and job-extra are terminal, retry 3 releases the uncertain slot and completes cleanly
+    jobExtraDone = true;
+    await t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[1]!] });
+    expect(deletes).toHaveLength(11);
+    expect(maxActiveJobs()).toBe(1);
+  });
+
+  it('retains the uncertain delete slot when a full 100-job page does not cover the submission window', async () => {
+    vi.stubEnv('TINYBIRD_ADMIN_TOKEN', 'admin');
+    vi.stubEnv('TINYBIRD_API_URL', 'https://tinybird.test');
+
+    const { t, orgIds } = await seedOrgs(2);
+    let submittedAtMs = Date.now();
+
+    const { deletes, maxActiveJobs } = transport({
+      rowsByOrg: {
+        [String(orgIds[0])]: [old],
+        [String(orgIds[1])]: [old],
+      },
+      onDeleteRequest: (callIndex, _datasource, _condition, { startRemoteJob }) => {
+        if (callIndex === 0) {
+          startRemoteJob();
+          return Promise.reject(new Error('POST timed out waiting for Tinybird response'));
+        }
+        return undefined;
+      },
+      onJobsList: () =>
+        Response.json({
+          jobs: Array.from({ length: 100 }, (_, index) => ({
+            id: `newer-done-${index}`,
+            kind: 'delete_data',
+            status: 'done',
+            created_at: new Date(submittedAtMs + (600 - index) * 1_000)
+              .toISOString()
+              .replace('T', ' ')
+              .replace('Z', ''),
+            datasource: { name: 'otel_trace_spans' },
+          })),
+        }),
+    });
+
+    await expect(
+      t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[0]!] }),
+    ).rejects.toThrow('POST timed out waiting for Tinybird response');
+
+    const stateAfterPost = await t.run((ctx) =>
+      ctx.db
+        .query('agentSnapshotCleanupState')
+        .withIndex('by_key', (q) => q.eq('key', 'singleton'))
+        .first(),
+    );
+    expect(stateAfterPost?.pendingDeleteStatus).toBe('uncertain');
+    expect(stateAfterPost?.pendingDeleteStartedAt).toBeTypeOf('number');
+    submittedAtMs = stateAfterPost!.pendingDeleteStartedAt!;
+
+    // Full 100-job page of newer done jobs cannot prove the uncertain delete isn't displaced -> must keep locked
+    await expect(
+      t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[1]!] }),
+    ).rejects.toThrow('did not cover the uncertain submission window');
+    expect(deletes).toHaveLength(1);
+    expect(maxActiveJobs()).toBe(1);
+    expect(await t.query(internal.agentSnapshotCleanup.inspectDeleteSlot, {})).toMatchObject({
+      kind: 'reconcile',
+    });
   });
 
   it('keeps the delete slot locked on indeterminate job status until a recognized terminal status arrives', async () => {

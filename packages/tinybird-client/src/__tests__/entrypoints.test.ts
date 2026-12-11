@@ -8,6 +8,7 @@ import * as agentDatasources from '../agentDatasources';
 import type {
   DeleteRowsOptions,
   FetchPipeOptions,
+  ListActiveDeleteJobsOptions,
   PipeParam,
   ReconcileRecoveryInput,
   RecoveryClassification,
@@ -43,6 +44,7 @@ import type {
 } from '../recovery';
 import type {
   DeleteRowsOptions as AdminDeleteRowsOptions,
+  ListActiveDeleteJobsOptions as AdminListActiveDeleteJobsOptions,
   RunAdminSqlOptions as AdminRunAdminSqlOptions,
 } from '../admin';
 
@@ -64,6 +66,8 @@ type _TypeCompatChecks = [
   AssertAssignable<RecoveryState, RecoveryEntryState>,
   AssertAssignable<ReplayDlqInput, RecoveryReplayDlqInput>,
   AssertAssignable<DeleteRowsOptions, AdminDeleteRowsOptions>,
+  AssertAssignable<ListActiveDeleteJobsOptions, AdminListActiveDeleteJobsOptions>,
+  AssertAssignable<AdminListActiveDeleteJobsOptions, ListActiveDeleteJobsOptions>,
   AssertAssignable<RunAdminSqlOptions, AdminRunAdminSqlOptions>,
 ];
 const typeCompatVerified: _TypeCompatChecks[number] = true;

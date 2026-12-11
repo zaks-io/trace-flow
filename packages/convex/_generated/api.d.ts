@@ -1560,7 +1560,12 @@ export declare const internal: {
       | { kind: "claimed" }
       | { kind: "busy" }
       | { jobId: string; kind: "wait_job" }
-      | { datasource: null | string; expectedOwner: string; kind: "reconcile" }
+      | {
+          datasource: null | string;
+          expectedOwner: string;
+          kind: "reconcile";
+          startedAt: null | number;
+        }
     >;
     cleanup: FunctionReference<
       "action",
@@ -1587,7 +1592,12 @@ export declare const internal: {
       | { kind: "idle" }
       | { kind: "busy" }
       | { jobId: string; kind: "wait_job" }
-      | { datasource: null | string; expectedOwner: string; kind: "reconcile" }
+      | {
+          datasource: null | string;
+          expectedOwner: string;
+          kind: "reconcile";
+          startedAt: null | number;
+        }
     >;
     markDeleteSlotUncertain: FunctionReference<
       "mutation",
@@ -1604,7 +1614,7 @@ export declare const internal: {
     recordDeleteJob: FunctionReference<
       "mutation",
       "internal",
-      { expectedOwner?: string; jobId: string; owner?: string },
+      { jobId: string; owner: string },
       boolean
     >;
     releaseDeleteSlot: FunctionReference<

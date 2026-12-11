@@ -68,7 +68,7 @@ const claimDeleteSlotRef = makeFunctionReference<
 >('agentSnapshotCleanup:claimDeleteSlot');
 const recordDeleteJobRef = makeFunctionReference<
   'mutation',
-  { owner?: string; expectedOwner?: string; jobId: string },
+  { owner: string; jobId: string },
   boolean
 >('agentSnapshotCleanup:recordDeleteJob');
 const markDeleteSlotUncertainRef = makeFunctionReference<'mutation', { owner: string }, null>(
@@ -87,6 +87,7 @@ const deleteSlotResultValidator = v.union(
     kind: v.literal('reconcile'),
     expectedOwner: v.string(),
     datasource: v.union(v.string(), v.null()),
+    startedAt: v.union(v.number(), v.null()),
   }),
 );
 const inspectDeleteSlotValidator = v.union(
@@ -337,6 +338,7 @@ function evaluateDeleteSlot(
         kind: 'reconcile',
         expectedOwner: state.pendingDeleteOwner,
         datasource: state.pendingDeleteDatasource ?? null,
+        startedAt: state.pendingDeleteStartedAt ?? null,
       };
     }
     return { kind: 'busy' };
@@ -350,6 +352,7 @@ function clearDeleteSlotPatch(updatedAt: number) {
     pendingDeleteOwner: undefined,
     pendingDeleteDatasource: undefined,
     pendingDeleteStatus: undefined,
+    pendingDeleteStartedAt: undefined,
     pendingDeleteLeaseExpiresAt: undefined,
     updatedAt,
   };
@@ -383,6 +386,7 @@ export const claimDeleteSlot = internalMutation({
       pendingDeleteOwner: args.owner,
       pendingDeleteDatasource: args.datasource,
       pendingDeleteStatus: 'submitting' as const,
+      pendingDeleteStartedAt: now,
       pendingDeleteLeaseExpiresAt: now + leaseDurationMs,
       updatedAt: now,
     };
@@ -403,42 +407,21 @@ export const claimDeleteSlot = internalMutation({
 
 export const recordDeleteJob = internalMutation({
   args: {
-    owner: v.optional(v.string()),
-    expectedOwner: v.optional(v.string()),
+    owner: v.string(),
     jobId: v.string(),
   },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const state = await loadCleanupState(ctx);
-    if (!state) return false;
-    const now = Date.now();
-    if (args.owner !== undefined) {
-      if (state.pendingDeleteOwner !== args.owner || state.pendingDeleteJobId !== undefined) {
-        return false;
-      }
-      await ctx.db.patch(state._id, {
-        pendingDeleteJobId: args.jobId,
-        pendingDeleteStatus: 'running',
-        updatedAt: now,
-      });
-      return true;
+    if (state?.pendingDeleteOwner !== args.owner || state.pendingDeleteJobId !== undefined) {
+      return false;
     }
-    if (args.expectedOwner !== undefined) {
-      const canAdopt =
-        state.pendingDeleteStatus === 'uncertain' ||
-        state.pendingDeleteStatus === 'running' ||
-        (state.pendingDeleteLeaseExpiresAt ?? 0) <= now;
-      if (state.pendingDeleteOwner !== args.expectedOwner || !canAdopt) {
-        return false;
-      }
-      await ctx.db.patch(state._id, {
-        pendingDeleteJobId: args.jobId,
-        pendingDeleteStatus: 'running',
-        updatedAt: now,
-      });
-      return true;
-    }
-    return false;
+    await ctx.db.patch(state._id, {
+      pendingDeleteJobId: args.jobId,
+      pendingDeleteStatus: 'running',
+      updatedAt: Date.now(),
+    });
+    return true;
   },
 });
 

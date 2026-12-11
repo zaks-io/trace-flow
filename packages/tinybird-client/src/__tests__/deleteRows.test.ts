@@ -143,53 +143,66 @@ describe('waitForDeleteRows', () => {
 });
 
 describe('listActiveDeleteJobs', () => {
-  it('returns active delete job IDs for the target datasource and fails closed on unattributed active deletes', async () => {
+  it('queries kind=delete_data, returns active job IDs for the target datasource, and fails closed on unattributed active deletes', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       Response.json({
         jobs: [
           {
             id: 'job-active',
-            kind: 'delete',
+            kind: 'delete_data',
             status: 'working',
+            created_at: '2026-09-16 00:00:01.000000',
             datasource: { name: 'snapshot_rows' },
           },
           {
             id: 'job-unattributed',
-            kind: 'delete',
+            kind: 'delete_data',
             status: 'waiting',
+            created_at: '2026-09-16 00:00:00.500000',
             datasource: null,
           },
           {
             id: 'job-other-ds',
-            kind: 'delete',
+            kind: 'delete_data',
             status: 'working',
+            created_at: '2026-09-16 00:00:00.250000',
             datasource: { name: 'otel_trace_spans' },
           },
           {
             id: 'job-done',
-            kind: 'delete',
+            kind: 'delete_data',
             status: 'done',
+            created_at: '2026-09-16 00:00:00.100000',
             datasource: { name: 'snapshot_rows' },
           },
           {
             id: 'job-error',
-            kind: 'delete',
+            kind: 'delete_data',
             status: 'error',
+            created_at: '2026-09-16 00:00:00.050000',
             datasource: { name: 'snapshot_rows' },
           },
           {
             id: 'job-copy',
             kind: 'copy',
             status: 'working',
+            created_at: '2026-09-16 00:00:00.010000',
             datasource: { name: 'snapshot_rows' },
           },
         ],
       }),
     );
 
-    const active = await listActiveDeleteJobs(options, 'snapshot_rows', Date.now() + 10_000);
+    const active = await listActiveDeleteJobs({
+      ...options,
+      datasource: 'snapshot_rows',
+      submittedAtMs: Date.parse('2026-09-16T00:00:00Z'),
+      deadlineMs: Date.now() + 10_000,
+    });
     expect(active).toEqual(['job-active', 'job-unattributed']);
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('https://tinybird.test/v0/jobs?kind=delete');
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      'https://tinybird.test/v0/jobs?kind=delete_data',
+    );
   });
 
   it('throws on unexpected job status instead of treating the list as clear', async () => {
@@ -198,8 +211,9 @@ describe('listActiveDeleteJobs', () => {
         jobs: [
           {
             id: 'job-mystery',
-            kind: 'delete',
+            kind: 'delete_data',
             status: 'paused',
+            created_at: '2026-09-16 00:00:01.000000',
             datasource: { name: 'snapshot_rows' },
           },
         ],
@@ -207,7 +221,69 @@ describe('listActiveDeleteJobs', () => {
     );
 
     await expect(
-      listActiveDeleteJobs(options, 'snapshot_rows', Date.now() + 10_000),
+      listActiveDeleteJobs({
+        ...options,
+        datasource: 'snapshot_rows',
+        submittedAtMs: Date.parse('2026-09-16T00:00:00Z'),
+        deadlineMs: Date.now() + 10_000,
+      }),
     ).rejects.toThrow('Tinybird deletion status returned an unexpected status');
+  });
+
+  it('paginates backwards across full 100-job pages to find displaced active deletes and fails closed when truncated', async () => {
+    const submittedAtMs = Date.parse('2026-09-16T00:00:00Z');
+    const makeDonePage = (offsetMinutes: number) =>
+      Array.from({ length: 100 }, (_, index) => ({
+        id: `done-${offsetMinutes}-${index}`,
+        kind: 'delete_data',
+        status: 'done',
+        created_at: new Date(submittedAtMs + (offsetMinutes * 60 - index) * 1_000)
+          .toISOString()
+          .replace('T', ' ')
+          .replace('Z', ''),
+        datasource: { name: 'otel_trace_spans' },
+      }));
+
+    // Case 1: Page 1 is full and newer than submittedAtMs; page 2 reaches back and finds the hidden active delete
+    const fetchPaginated = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ jobs: makeDonePage(20) }))
+      .mockResolvedValueOnce(
+        Response.json({
+          jobs: [
+            {
+              id: 'job-hidden-active',
+              kind: 'delete_data',
+              status: 'working',
+              created_at: '2026-09-16 00:00:01.000000',
+              datasource: { name: 'snapshot_rows' },
+            },
+          ],
+        }),
+      );
+
+    const found = await listActiveDeleteJobs({
+      ...options,
+      datasource: 'snapshot_rows',
+      submittedAtMs,
+      deadlineMs: Date.now() + 10_000,
+    });
+    expect(found).toEqual(['job-hidden-active']);
+    expect(fetchPaginated).toHaveBeenCalledTimes(2);
+    expect(String(fetchPaginated.mock.calls[1]?.[0])).toContain('created_before=');
+
+    // Case 2: All 5 pages remain full and strictly newer than submittedAtMs -> must fail closed instead of returning []
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ jobs: makeDonePage(30) }),
+    );
+    await expect(
+      listActiveDeleteJobs({
+        ...options,
+        datasource: 'snapshot_rows',
+        submittedAtMs,
+        deadlineMs: Date.now() + 10_000,
+      }),
+    ).rejects.toThrow('did not cover the uncertain submission window');
   });
 });

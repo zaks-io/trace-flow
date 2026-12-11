@@ -115,8 +115,9 @@ export function mockCleanupTransport(
         return Response.json({
           jobs: Array.from(activeJobIds).map((jobId) => ({
             id: jobId,
-            kind: 'delete',
+            kind: 'delete_data',
             status: 'working',
+            created_at: new Date(Date.now()).toISOString().replace('T', ' ').replace('Z', ''),
             datasource: { name: jobDatasourceById.get(jobId) ?? 'agent_snapshot_manifest' },
           })),
         });
@@ -147,6 +148,9 @@ export function mockCleanupTransport(
     requests,
     maxActiveJobs: () => maxActiveJobs,
     activeJobCount: () => activeJobIds.size,
+    finishRemoteJob: (jobId: string) => {
+      activeJobIds.delete(jobId);
+    },
   };
 }
 
@@ -155,6 +159,7 @@ export function createMemoryDeleteSlot(initial?: {
   owner?: string;
   datasource?: string;
   status?: 'submitting' | 'running' | 'uncertain';
+  startedAt?: number;
   leaseExpiresAt?: number;
 }) {
   const state: {
@@ -162,6 +167,7 @@ export function createMemoryDeleteSlot(initial?: {
     owner?: string;
     datasource?: string;
     status?: 'submitting' | 'running' | 'uncertain';
+    startedAt?: number;
     leaseExpiresAt?: number;
   } = { ...initial };
   const events: string[] = [];
@@ -174,6 +180,7 @@ export function createMemoryDeleteSlot(initial?: {
           kind: 'reconcile' as const,
           expectedOwner: state.owner,
           datasource: state.datasource ?? null,
+          startedAt: state.startedAt ?? null,
         };
       }
       return { kind: 'busy' as const };
@@ -186,6 +193,7 @@ export function createMemoryDeleteSlot(initial?: {
     state.owner = undefined;
     state.datasource = undefined;
     state.status = undefined;
+    state.startedAt = undefined;
     state.leaseExpiresAt = undefined;
   };
 
@@ -194,29 +202,22 @@ export function createMemoryDeleteSlot(initial?: {
     claim: async ({ owner, datasource, leaseDurationMs }) => {
       const current = evaluate();
       if (current.kind !== 'idle') return current;
+      const now = Date.now();
       state.owner = owner;
       state.datasource = datasource;
       state.status = 'submitting';
-      state.leaseExpiresAt = Date.now() + leaseDurationMs;
+      state.startedAt = now;
+      state.leaseExpiresAt = now + leaseDurationMs;
       state.jobId = undefined;
       events.push(`claim:${datasource}`);
       return { kind: 'claimed' };
     },
-    recordJob: async ({ owner, expectedOwner, jobId }) => {
-      if (owner !== undefined) {
-        if (state.owner !== owner || state.jobId !== undefined) return false;
-        state.jobId = jobId;
-        state.status = 'running';
-        events.push(`record:${jobId}`);
-        return true;
-      }
-      if (expectedOwner !== undefined && state.owner === expectedOwner) {
-        state.jobId = jobId;
-        state.status = 'running';
-        events.push(`adopt:${jobId}`);
-        return true;
-      }
-      return false;
+    recordJob: async ({ owner, jobId }) => {
+      if (state.owner !== owner || state.jobId !== undefined) return false;
+      state.jobId = jobId;
+      state.status = 'running';
+      events.push(`record:${jobId}`);
+      return true;
     },
     markUncertain: async ({ owner }) => {
       if (state.owner === owner && state.jobId === undefined) {

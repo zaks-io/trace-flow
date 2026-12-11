@@ -99,6 +99,7 @@ export type DataModel = {
       pendingDeleteJobId?: string;
       pendingDeleteLeaseExpiresAt?: number;
       pendingDeleteOwner?: string;
+      pendingDeleteStartedAt?: number;
       pendingDeleteStatus?: "submitting" | "running" | "uncertain";
       updatedAt: number;
       _id: Id<"agentSnapshotCleanupState">;
@@ -115,6 +116,7 @@ export type DataModel = {
       | "pendingDeleteJobId"
       | "pendingDeleteLeaseExpiresAt"
       | "pendingDeleteOwner"
+      | "pendingDeleteStartedAt"
       | "pendingDeleteStatus"
       | "updatedAt";
     indexes: {

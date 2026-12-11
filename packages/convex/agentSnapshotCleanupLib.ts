@@ -44,13 +44,23 @@ export type DeleteSlotInspection =
   | { kind: 'idle' }
   | { kind: 'busy' }
   | { kind: 'wait_job'; jobId: string }
-  | { kind: 'reconcile'; expectedOwner: string; datasource: string | null };
+  | {
+      kind: 'reconcile';
+      expectedOwner: string;
+      datasource: string | null;
+      startedAt: number | null;
+    };
 
 export type DeleteSlotClaimResult =
   | { kind: 'claimed' }
   | { kind: 'busy' }
   | { kind: 'wait_job'; jobId: string }
-  | { kind: 'reconcile'; expectedOwner: string; datasource: string | null };
+  | {
+      kind: 'reconcile';
+      expectedOwner: string;
+      datasource: string | null;
+      startedAt: number | null;
+    };
 
 export interface DeleteSlotController {
   inspect: () => Promise<DeleteSlotInspection>;
@@ -59,7 +69,7 @@ export interface DeleteSlotController {
     datasource: string;
     leaseDurationMs: number;
   }) => Promise<DeleteSlotClaimResult>;
-  recordJob: (args: { owner?: string; expectedOwner?: string; jobId: string }) => Promise<boolean>;
+  recordJob: (args: { owner: string; jobId: string }) => Promise<boolean>;
   markUncertain: (args: { owner: string }) => Promise<void>;
   release: (args: {
     owner?: string;
@@ -446,6 +456,7 @@ async function mapWithConcurrency<T, R>(
 }
 
 const MAX_DELETE_SLOT_ATTEMPTS = 5;
+const MAX_RECONCILE_ROUNDS = 5;
 
 async function ensureDeleteSlotReady(
   env: CleanupEnv,
@@ -461,7 +472,14 @@ async function ensureDeleteSlotReady(
     await waitForAndReleasePendingJob(env, slot, state.jobId, deadlineMs);
     return;
   }
-  await reconcileUncertainDeleteSlot(env, slot, state.expectedOwner, state.datasource, deadlineMs);
+  await reconcileUncertainDeleteSlot(
+    env,
+    slot,
+    state.expectedOwner,
+    state.datasource,
+    state.startedAt,
+    deadlineMs,
+  );
 }
 
 async function acquireDeleteSlot(
@@ -494,6 +512,7 @@ async function acquireDeleteSlot(
       slot,
       result.expectedOwner,
       result.datasource,
+      result.startedAt,
       deadlineMs,
     );
   }
@@ -539,33 +558,31 @@ async function reconcileUncertainDeleteSlot(
   slot: DeleteSlotController,
   expectedOwner: string,
   datasource: string | null,
+  startedAt: number | null,
   deadlineMs: number,
 ): Promise<void> {
-  if (Date.now() >= deadlineMs) {
-    throw new Error('Tinybird deletion has not completed before its deadline');
-  }
-  const activeJobIds = await listActiveDeleteJobs(
-    { baseUrl: env.TINYBIRD_HOST, token: env.TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN },
-    datasource,
-    deadlineMs,
-  );
-  if (activeJobIds.length === 0) {
-    await slot.release({ expectedUncertainOwner: expectedOwner });
-    return;
-  }
-  let lastAdoptedJobId: string | null = null;
-  for (const jobId of activeJobIds) {
-    const adopted = await slot.recordJob({ expectedOwner, jobId });
-    if (adopted) {
-      lastAdoptedJobId = jobId;
+  for (let round = 0; round < MAX_RECONCILE_ROUNDS; round++) {
+    if (Date.now() >= deadlineMs) {
+      throw new Error('Tinybird deletion has not completed before its deadline');
     }
-    await waitForTerminalDeleteJob(env, jobId, deadlineMs);
+    const activeJobIds = await listActiveDeleteJobs({
+      baseUrl: env.TINYBIRD_HOST,
+      token: env.TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN,
+      datasource,
+      submittedAtMs: startedAt,
+      deadlineMs,
+    });
+    if (activeJobIds.length === 0) {
+      await slot.release({ expectedUncertainOwner: expectedOwner });
+      return;
+    }
+    // Keep the slot in 'uncertain' reconciliation state (without collapsing it to a single
+    // pendingDeleteJobId) so retries after any timeout still re-list and wait for all active jobs.
+    for (const jobId of activeJobIds) {
+      await waitForTerminalDeleteJob(env, jobId, deadlineMs);
+    }
   }
-  if (lastAdoptedJobId !== null) {
-    await slot.release({ clearJobId: lastAdoptedJobId });
-  } else {
-    await slot.release({ expectedUncertainOwner: expectedOwner });
-  }
+  throw new Error('Tinybird deletion has not completed before its deadline');
 }
 
 async function deleteRowsAndWait(

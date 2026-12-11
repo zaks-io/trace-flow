@@ -36,5 +36,5 @@ export type {
 } from './recovery';
 
 export { listActiveDeleteJobs, startDeleteRows, waitForDeleteRows } from './deleteRows';
-export type { DeleteRowsOptions } from './deleteRows';
+export type { DeleteRowsOptions, ListActiveDeleteJobsOptions } from './deleteRows';
 export { AGENT_SNAPSHOT_TARGETS } from './agentDatasources';

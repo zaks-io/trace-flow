@@ -483,6 +483,7 @@ export default defineSchema({
     pendingDeleteStatus: v.optional(
       v.union(v.literal('submitting'), v.literal('running'), v.literal('uncertain')),
     ),
+    pendingDeleteStartedAt: v.optional(v.number()),
     pendingDeleteLeaseExpiresAt: v.optional(v.number()),
     updatedAt: v.number(),
   }).index('by_key', ['key']),
