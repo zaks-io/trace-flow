@@ -230,13 +230,16 @@ The same Cargo checks are required by `.github/workflows/ci.yml` and the product
 `trace-flow-cli-v*` tag and publishes them to GitHub Releases (`trace-flow-cli-v0.2.0` is the
 current published release; the old `/install.sh` web route is not used).
 
-When publishing a new release, push the version tag first and dispatch the workflow from that tag:
+When publishing a new release, tag a commit reachable from `main`, push the tag, then dispatch the workflow from `main`:
 
 ```sh
 git tag trace-flow-cli-v0.3.0
 git push origin trace-flow-cli-v0.3.0
-gh workflow run cli-release.yml --ref trace-flow-cli-v0.3.0 -f tag=trace-flow-cli-v0.3.0
+gh workflow run cli-release.yml --ref main -f tag=trace-flow-cli-v0.3.0
 ```
 
-Use `tag=dry-run` to build without creating a GitHub Release. Required macOS signing secrets are
-`CODESIGN_CERTIFICATE`, `CODESIGN_CERTIFICATE_PASSWORD`, and `CODESIGN_IDENTITY`.
+The `build-local-artifacts` and `host` jobs run in the [GitHub `Production` environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#deployment-branches-and-tags),
+which permits dispatches from `main` only. Release jobs check out the resolved tag commit SHA.
+Use `tag=dry-run` to build the dispatched `main` commit without creating a GitHub Release.
+macOS signing requires `CODESIGN_CERTIFICATE`, `CODESIGN_CERTIFICATE_PASSWORD`, and
+`CODESIGN_IDENTITY`, currently inherited from repository secrets until migration into `Production`.
