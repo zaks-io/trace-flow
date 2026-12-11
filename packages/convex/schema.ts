@@ -469,6 +469,17 @@ export default defineSchema({
     .index('by_org_session', ['orgId', 'sessionPk'])
     .index('by_last_seen_at', ['lastSeenAt']),
 
+  // Singleton coordination state for hourly Agent snapshot cleanup sweeps so
+  // multi-page sweeps past 300+ organizations never overlap ClickHouse DELETE
+  // mutations across hourly cron ticks and can resume after interrupted pages.
+  agentSnapshotCleanupState: defineTable({
+    key: v.literal('singleton'),
+    cursor: v.optional(v.string()),
+    activeBatchSchedulerId: v.optional(v.id('_scheduled_functions')),
+    nextPageSchedulerId: v.optional(v.id('_scheduled_functions')),
+    updatedAt: v.number(),
+  }).index('by_key', ['key']),
+
   // Worker-side compatibility policy, owned in Convex (not env vars) so minimum
   // versions and the emergency denylist change without a Worker deploy. The
   // ingest Worker edge-caches the active row; an empty table makes it fail closed

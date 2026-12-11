@@ -61,11 +61,11 @@ model {
 
       collectorTables = tables 'Collector control' {
         #agent-analytics
-        summary 'Collector Credentials by hashed secret, hashed browser sign-in codes, Agent Session owners and the compatibility policy'
+        summary 'Collector Credentials by hashed secret, hashed browser sign-in codes, Agent Session owners, snapshot cleanup sweep state and the compatibility policy'
         technology 'Convex tables'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
-          tables ['collectorCredentials', 'collectorLoginCodes', 'agentSessionOwners', 'collectorCompatibilityPolicy']
+          tables ['collectorCredentials', 'collectorLoginCodes', 'agentSessionOwners', 'agentSnapshotCleanupState', 'collectorCompatibilityPolicy']
         }
       }
 

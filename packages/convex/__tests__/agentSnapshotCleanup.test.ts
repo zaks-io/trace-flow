@@ -29,6 +29,7 @@ interface MockTransportOptions {
   rowsByOrg?: Record<string, unknown[] | Error>;
   defaultRows?: unknown[];
   failOnDeleteCall?: (callIndex: number, datasource: string, condition: string) => boolean;
+  onPipeRequest?: (orgId: string, init?: RequestInit) => Promise<Response> | Response | undefined;
 }
 
 function transport(rowsOrOptions: unknown[] | MockTransportOptions, failJob = false) {
@@ -54,6 +55,10 @@ function transport(rowsOrOptions: unknown[] | MockTransportOptions, failJob = fa
       if (url.pathname.includes('/pipes/')) {
         pipeParams.push(url.searchParams);
         const orgId = url.searchParams.get('org_id') ?? '';
+        const custom = options.onPipeRequest?.(orgId, init);
+        if (custom !== undefined) {
+          return await custom;
+        }
         const configured =
           options.rowsByOrg && orgId in options.rowsByOrg
             ? options.rowsByOrg[orgId]
@@ -317,6 +322,86 @@ describe('superseded snapshot cleanup', () => {
     ]);
     expect(deletes).toHaveLength(0);
   });
+
+  it('aborts a stalled pointer read via signal so healthy sibling orgs still complete deletes', async () => {
+    let aborted = false;
+    const { deletes } = transport({
+      rowsByOrg: {
+        'org-healthy': [old],
+      },
+      onPipeRequest: (orgId, init) => {
+        if (orgId !== 'org-stalled') return undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            aborted = true;
+            const reason: unknown = init.signal?.reason;
+            reject(reason instanceof Error ? reason : new Error('aborted'));
+          });
+        });
+      },
+    });
+
+    const result = await cleanupAgentSnapshotsBatch(
+      env,
+      [{ orgId: 'org-healthy' }, { orgId: 'org-stalled' }],
+      {
+        deadlineMs: Date.now() + 10_000,
+        pointerFetchTimeoutMs: 50,
+      },
+    );
+
+    expect(aborted).toBe(true);
+    expect(result.failed).toEqual([
+      { orgId: 'org-stalled', error: 'Snapshot cleanup pointer read timed out after 50ms' },
+    ]);
+    expect(result.completed.map((entry) => entry.orgId)).toEqual(['org-healthy']);
+    expect(deletes).toHaveLength(10);
+    expect(deletes[0]!.condition).toContain("OrgId = 'org-healthy'");
+  });
+
+  it('rejects an individual org whose predicate exceeds maxConditionBytes without blocking siblings', async () => {
+    const { deletes } = transport({
+      rowsByOrg: {
+        'org-fits': [old],
+        'org-oversized': [
+          { ...old, SnapshotDay: '2026-09-01', SnapshotGeneration: 2 },
+          { ...old, SnapshotDay: '2026-09-02', SnapshotGeneration: 3 },
+          { ...old, SnapshotDay: '2026-09-03', SnapshotGeneration: 4 },
+        ],
+      },
+    });
+
+    // 100-byte cap rejects even the 1-day singleton (~142-byte manifest predicate)
+    const tooSmall = await cleanupAgentSnapshotsBatch(env, [{ orgId: 'org-fits' }], {
+      maxConditionBytes: 100,
+    });
+    expect(tooSmall.completed).toEqual([]);
+    expect(tooSmall.failed).toEqual([
+      {
+        orgId: 'org-fits',
+        error: 'Snapshot cleanup delete condition exceeds maxConditionBytes (100)',
+      },
+    ]);
+    expect(deletes).toHaveLength(0);
+
+    // 200-byte cap accepts the 1-day org while rejecting the 3-day oversized org individually
+    const mixed = await cleanupAgentSnapshotsBatch(
+      env,
+      [{ orgId: 'org-fits' }, { orgId: 'org-oversized' }],
+      { maxConditionBytes: 200 },
+    );
+    expect(mixed.completed.map((entry) => entry.orgId)).toEqual(['org-fits']);
+    expect(mixed.failed).toEqual([
+      {
+        orgId: 'org-oversized',
+        error: 'Snapshot cleanup delete condition exceeds maxConditionBytes (200)',
+      },
+    ]);
+    expect(deletes).toHaveLength(10);
+    for (const del of deletes) {
+      expect(new TextEncoder().encode(del.condition).byteLength).toBeLessThanOrEqual(200);
+    }
+  });
 });
 
 describe('agentSnapshotCleanup Convex integration', () => {
@@ -484,5 +569,60 @@ describe('agentSnapshotCleanup Convex integration', () => {
     const batchCalls = scheduledAll.filter((fn) => fn.name === 'agentSnapshotCleanup:cleanupBatch');
     expect(batchCalls).toHaveLength(1);
     expect(batchCalls[0]?.args).toEqual([{ orgIds: [orgIds[20], orgIds[21]] }]);
+  });
+
+  it('prevents overlapping hourly sweeps, defers continuation while batch is active, and resumes interrupted cursors', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse('2026-09-13T01:00:00Z'));
+
+    const { t, orgIds } = await seedOrgs(25);
+
+    // Tick 1 starts page 1 (20 active orgs -> cleanupBatch + next schedulePage)
+    await t.mutation(internal.agentSnapshotCleanup.schedulePage, {});
+    const afterTick1 = await t.run((ctx) => ctx.db.system.query('_scheduled_functions').collect());
+    expect(afterTick1).toHaveLength(2);
+    const batch1 = afterTick1.find((fn) => fn.name === 'agentSnapshotCleanup:cleanupBatch')!;
+    const page2 = afterTick1.find((fn) => fn.name === 'agentSnapshotCleanup:schedulePage')!;
+    const page2Cursor = (page2.args[0] as { cursor?: string }).cursor!;
+    expect(typeof page2Cursor).toBe('string');
+
+    // A second root hourly tick while page 1's sweep is active is a no-op (no overlap)
+    await t.mutation(internal.agentSnapshotCleanup.schedulePage, {});
+    const afterOverlapTick = await t.run((ctx) =>
+      ctx.db.system.query('_scheduled_functions').collect(),
+    );
+    expect(afterOverlapTick).toHaveLength(2);
+
+    // If page 2 fires while batch 1 is still pending/in-progress, it defers instead of launching batch 2
+    await t.mutation(internal.agentSnapshotCleanup.schedulePage, { cursor: page2Cursor });
+    const afterDeferredPage2 = await t.run((ctx) =>
+      ctx.db.system.query('_scheduled_functions').collect(),
+    );
+    expect(
+      afterDeferredPage2.filter((fn) => fn.name === 'agentSnapshotCleanup:cleanupBatch'),
+    ).toHaveLength(1);
+    expect(
+      afterDeferredPage2.filter((fn) => fn.name === 'agentSnapshotCleanup:schedulePage'),
+    ).toHaveLength(2);
+
+    // Simulate batch 1 finishing and scheduled continuation being canceled/lost -> next hourly tick resumes from saved cursor
+    await t.run(async (ctx) => {
+      await ctx.scheduler.cancel(batch1._id);
+      for (const fn of afterDeferredPage2) {
+        if (fn.name === 'agentSnapshotCleanup:schedulePage') {
+          await ctx.scheduler.cancel(fn._id);
+        }
+      }
+    });
+
+    await t.mutation(internal.agentSnapshotCleanup.schedulePage, {});
+    const afterResumeTick = await t.run((ctx) =>
+      ctx.db.system.query('_scheduled_functions').collect(),
+    );
+    const activeBatches = afterResumeTick.filter(
+      (fn) => fn.name === 'agentSnapshotCleanup:cleanupBatch' && fn.state.kind === 'pending',
+    );
+    expect(activeBatches).toHaveLength(1);
+    expect(activeBatches[0]?.args).toEqual([{ orgIds: orgIds.slice(20) }]);
   });
 });

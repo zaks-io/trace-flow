@@ -336,7 +336,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentSnapshotCleanup.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Hourly at :20: pages organizations 20 at a time and batches superseded snapshot deletes per datasource']
+          schedule ['Hourly at :20: pages organizations 20 at a time, serializing sweeps across ticks and batching superseded snapshot deletes per datasource']
         }
       }
 

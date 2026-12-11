@@ -6,7 +6,7 @@ import {
   internalQuery,
   type MutationCtx,
 } from './_generated/server';
-import type { Id } from './_generated/dataModel';
+import type { Doc, Id } from './_generated/dataModel';
 import {
   CLEANUP_DEADLINE_MS,
   cleanupAgentSnapshots,
@@ -16,6 +16,8 @@ import {
 
 const PAGE_SIZE = 20;
 const EMPTY_PAGE_DELAY_MS = 1_000;
+const BATCH_WAIT_RETRY_MS = 30_000;
+const SINGLETON_KEY = 'singleton' as const;
 
 interface ActiveOrgStatus {
   orgId: Id<'organizations'>;
@@ -63,6 +65,47 @@ function resolveCleanupEnv(): CleanupEnv {
   };
 }
 
+async function isScheduledJobActive(
+  ctx: MutationCtx,
+  schedulerId: Id<'_scheduled_functions'> | undefined,
+): Promise<boolean> {
+  if (!schedulerId) return false;
+  const job = await ctx.db.system.get(schedulerId);
+  return job !== null && (job.state.kind === 'pending' || job.state.kind === 'inProgress');
+}
+
+async function upsertCleanupState(
+  ctx: MutationCtx,
+  existing: Doc<'agentSnapshotCleanupState'> | null,
+  next: {
+    cursor?: string;
+    activeBatchSchedulerId?: Id<'_scheduled_functions'>;
+    nextPageSchedulerId?: Id<'_scheduled_functions'>;
+  },
+): Promise<void> {
+  const updatedAt = Date.now();
+  if (existing) {
+    await ctx.db.patch(existing._id, {
+      cursor: next.cursor,
+      activeBatchSchedulerId: next.activeBatchSchedulerId,
+      nextPageSchedulerId: next.nextPageSchedulerId,
+      updatedAt,
+    });
+    return;
+  }
+  await ctx.db.insert('agentSnapshotCleanupState', {
+    key: SINGLETON_KEY,
+    ...(next.cursor !== undefined ? { cursor: next.cursor } : {}),
+    ...(next.activeBatchSchedulerId !== undefined
+      ? { activeBatchSchedulerId: next.activeBatchSchedulerId }
+      : {}),
+    ...(next.nextPageSchedulerId !== undefined
+      ? { nextPageSchedulerId: next.nextPageSchedulerId }
+      : {}),
+    updatedAt,
+  });
+}
+
 async function markOrgCleanupCompleted(
   ctx: MutationCtx,
   orgId: Id<'organizations'>,
@@ -82,24 +125,72 @@ export const schedulePage = internalMutation({
   args: { cursor: v.optional(v.union(v.string(), v.null())) },
   returns: v.null(),
   handler: async (ctx, args) => {
+    const continuationCursor = typeof args.cursor === 'string' ? args.cursor : null;
+    const state = await ctx.db
+      .query('agentSnapshotCleanupState')
+      .withIndex('by_key', (q) => q.eq('key', SINGLETON_KEY))
+      .first();
+
+    const batchActive = await isScheduledJobActive(ctx, state?.activeBatchSchedulerId);
+
+    if (continuationCursor === null) {
+      // Hourly root tick: never start a second sweep while an earlier sweep still has an active
+      // batch or pending continuation page.
+      const nextPageActive = await isScheduledJobActive(ctx, state?.nextPageSchedulerId);
+      if (batchActive || nextPageActive) {
+        return null;
+      }
+    } else {
+      if (state && state.cursor !== continuationCursor) {
+        return null;
+      }
+      if (batchActive) {
+        const nextPageSchedulerId = await ctx.scheduler.runAfter(
+          BATCH_WAIT_RETRY_MS,
+          schedulePageRef,
+          { cursor: continuationCursor },
+        );
+        await upsertCleanupState(ctx, state, {
+          cursor: continuationCursor,
+          activeBatchSchedulerId: state?.activeBatchSchedulerId,
+          nextPageSchedulerId,
+        });
+        return null;
+      }
+    }
+
+    const startCursor = continuationCursor ?? state?.cursor ?? null;
     const page = await ctx.db
       .query('organizations')
-      .paginate({ cursor: args.cursor ?? null, numItems: PAGE_SIZE });
+      .paginate({ cursor: startCursor, numItems: PAGE_SIZE });
     const activeOrgIds = page.page
       .filter((org) => org.deletedAt === undefined && org.deletionStartedAt === undefined)
       .map((org) => org._id);
 
+    let activeBatchSchedulerId: Id<'_scheduled_functions'> | undefined;
     if (activeOrgIds.length > 0) {
-      await ctx.scheduler.runAfter(0, cleanupBatchRef, { orgIds: activeOrgIds });
+      activeBatchSchedulerId = await ctx.scheduler.runAfter(0, cleanupBatchRef, {
+        orgIds: activeOrgIds,
+      });
     }
+
+    let nextPageSchedulerId: Id<'_scheduled_functions'> | undefined;
+    let nextCursor: string | undefined;
     if (!page.isDone) {
       // Space non-empty pages by the batch deadline so consecutive pages do not overlap ClickHouse
       // mutations; advance quickly past pages containing only deleted/deleting organizations.
       const nextPageDelayMs = activeOrgIds.length > 0 ? CLEANUP_DEADLINE_MS : EMPTY_PAGE_DELAY_MS;
-      await ctx.scheduler.runAfter(nextPageDelayMs, schedulePageRef, {
-        cursor: page.continueCursor,
+      nextCursor = page.continueCursor;
+      nextPageSchedulerId = await ctx.scheduler.runAfter(nextPageDelayMs, schedulePageRef, {
+        cursor: nextCursor,
       });
     }
+
+    await upsertCleanupState(ctx, state, {
+      cursor: nextCursor,
+      activeBatchSchedulerId,
+      nextPageSchedulerId,
+    });
     return null;
   },
 });

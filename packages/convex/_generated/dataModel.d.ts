@@ -89,6 +89,32 @@ export type DataModel = {
     searchIndexes: {};
     vectorIndexes: {};
   };
+  agentSnapshotCleanupState: {
+    document: {
+      activeBatchSchedulerId?: Id<"_scheduled_functions">;
+      cursor?: string;
+      key: "singleton";
+      nextPageSchedulerId?: Id<"_scheduled_functions">;
+      updatedAt: number;
+      _id: Id<"agentSnapshotCleanupState">;
+      _creationTime: number;
+    };
+    fieldPaths:
+      | "_creationTime"
+      | "_id"
+      | "activeBatchSchedulerId"
+      | "cursor"
+      | "key"
+      | "nextPageSchedulerId"
+      | "updatedAt";
+    indexes: {
+      by_id: ["_id"];
+      by_creation_time: ["_creationTime"];
+      by_key: ["key", "_creationTime"];
+    };
+    searchIndexes: {};
+    vectorIndexes: {};
+  };
   alerts: {
     document: {
       createdAt: number;
