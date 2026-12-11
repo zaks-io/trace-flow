@@ -41,8 +41,9 @@ when reviewing Trace Flow diffs or PRs.
 - Public read-side Workers are split by secret boundary: `apps/pipes-api` may forward Pipe
   Tokens to Tinybird but must not bind R2/KV body credentials or `TINYBIRD_ADMIN_TOKEN`;
   `apps/api` may read/decrypt Body Objects but must not contain Tinybird Pipe forwarding.
-  `bun run imports:check` enforces the import side of this split, and that no Worker loads
-  Convex code (`.dependency-cruiser.runtime.js`); bindings still need review.
+  `bun run imports:check` enforces the import side of this split, that no Worker loads
+  Convex code, and that Web imports Convex only through `_generated/*` and `apiKeyPermissions.ts`
+  (`.dependency-cruiser.runtime.js`); bindings still need review.
 - Dev only: `bunx convex dev --once`. Never `convex deploy` or mutate Convex env vars
   (`convex deploy` is hook-blocked).
 

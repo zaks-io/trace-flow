@@ -27,7 +27,7 @@ views 'Security' {
 
       | Surface | Tinybird admin | Tinybird data | Encryption root | R2 bucket (handler prefixes) | Collector KV | Shared / IdP secrets |
       | --- | --- | --- | --- | --- | --- | --- |
-      | [[traceflow.convex]] | Sole holder | Mints scoped JWTs | `CONVEX_FIELD_ENCRYPTION_KEY` (DB fields) | Writes via API | — | `STRIPE_*`, `MCP_JWT_PRIVATE_KEY` (RS256), `MCP_JWT_SECRET` (HS256 state and consent), Worker shared secrets |
+      | [[traceflow.convex]] | Sole holder | Mints scoped JWTs | `CONVEX_FIELD_ENCRYPTION_KEY` (DB fields) | — | Writes via API | `STRIPE_*`, `MCP_JWT_PRIVATE_KEY` (RS256), `MCP_JWT_SECRET` (HS256 state and consent), Worker shared secrets |
       | [[traceflow.web]] | Forbidden | — | — | — | — | `AUTH0_SECRET`, `AUTH0_CLIENT_SECRET` (server-side) |
       | [[traceflow.pipesApi]] | Forbidden | 60s scoped JWT | Forbidden | Forbidden | — | `PIPES_API_SHARED_SECRET` |
       | [[traceflow.rawApi]] | Forbidden | Forbidden | Proxy body root (decrypt) | `STORAGE` (`bodies/*`) | — | `BODY_ACCESS_JWT_SECRET` |
@@ -151,7 +151,7 @@ views 'Security' {
         }
       include
         traceflow.collectorCreds with {
-          summary 'collector:{sha256} hashes with orgId, status and expiry; never plaintext secrets'
+          summary 'collector:{sha256} hashes with orgId, status and optional expiry; never plaintext secrets'
         }
       include
         traceflow.apiKeysKv with {
@@ -493,21 +493,26 @@ views 'Security' {
       authorization so floods of bad keys are shed at the edge. Valid keys are authorized against
       Convex (30-second isolate cache for grants only; denials are never cached), converted to
       `sha256:` analytics identifiers, and stripped along with W3C/Sentry trace headers, hop-by-hop
-      headers and caller network headers before forwarding provider credentials upstream. Captured
-      bodies are pattern-redacted, encrypted per organization with AES-256-GCM from
-      `BODY_ENCRYPTION_ROOT_KEY` and persisted to R2 before releasing terminal EOF.
+      headers and caller network headers before forwarding header-based provider credentials
+      upstream (query strings on proxied URLs are preserved in `targetUrl`, so provider keys must
+      use headers). Captured proxy bodies are pattern-redacted, encrypted per organization with
+      AES-256-GCM from `BODY_ENCRYPTION_ROOT_KEY` inside the JSON delivery envelope and persisted to
+      R2 before releasing terminal EOF (ordinary OTLP exports bypass pattern redaction).
       [[traceflow.proxyConsumer]] copies opaque ciphertext to `bodies/{requestId}` without holding
       the body root key.
 
       **Coding-agent Collector and Agent Ingest (`collector.trace-flow.dev`):** Source transcripts
       stay on the user\'s machine (ADR 0025). Desktop starts paused behind a first-egress gate;
       Collector Credentials live in the OS credential store (keychain on macOS/Windows, `0600` file
-      on Linux) and sign in via PKCE with loopback or out-of-band redirects and a dedicated
-      `__Host-` consent cookie. [[traceflow.agentIngest]] verifies uncached `collector:{sha256}`
-      hashes in KV, caps raw and inflated gzip payloads at 10 MiB, re-redacts free text (`mask` +
-      `drop`), enforces first-writer session ownership with Convex and hands off over Workers RPC to
-      [[traceflow.agentConsumer]], which encrypts staged fact deliveries under the separate
-      `AGENT_DELIVERY_ENCRYPTION_ROOT_KEY`. Back to [[view:securityBoundaries]].
+      on Linux) and current clients sign in via PKCE with loopback or out-of-band redirects and a
+      dedicated `__Host-` consent cookie (a legacy non-PKCE loopback fallback remains for older
+      clients). [[traceflow.agentIngest]] verifies uncached `collector:{sha256}` hashes in KV
+      (newly minted credentials carry no automatic expiry; KV deletion on revoke is async, backed
+      synchronously by Convex session-claim checks), caps raw and inflated gzip payloads at 10 MiB,
+      re-redacts free text (`mask` + `drop`), enforces first-writer session ownership with Convex
+      and hands off over Workers RPC to [[traceflow.agentConsumer]], which encrypts staged fact
+      deliveries under the separate `AGENT_DELIVERY_ENCRYPTION_ROOT_KEY`. Back to
+      [[view:securityBoundaries]].
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md 'Security threat profile'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
@@ -578,11 +583,11 @@ views 'Security' {
     group 'Encrypted stores, KV and upstreams' {
       include
         providers with {
-          summary 'Receive forwarded provider keys only; Trace Flow keys, trace headers and client IPs are stripped'
+          summary 'Receive header-based provider keys only; Trace Flow keys, trace headers and client IPs are stripped'
         }
       include
         traceflow.storage with {
-          summary 'trace-deliveries/* envelopes and AES-256-GCM bodies/{requestId} bound to (orgId, kid, key)'
+          summary 'trace-deliveries/* envelopes (JSON message, encrypted body) and AES-256-GCM bodies/{requestId}'
         }
       include
         traceflow.agentDeliveries with {
@@ -590,7 +595,7 @@ views 'Security' {
         }
       include
         traceflow.collectorCreds with {
-          summary 'collector:{sha256} hashes with orgId, status and expiry; never plaintext secrets'
+          summary 'collector:{sha256} hashes with orgId, status and optional expiry; never plaintext secrets'
         }
       include
         traceflow.tinybird with {
@@ -618,7 +623,7 @@ views 'Security' {
       }
     include
       traceflow.proxy -> traceflow.storage with {
-        title 'AES-256-GCM envelope persisted before EOF'
+        title 'delivery envelope (body AES-256-GCM encrypted) before EOF'
       }
     include
       traceflow.proxyConsumer -> traceflow.storage with {
@@ -702,10 +707,11 @@ views 'Security' {
       (`mcp.auth0RefreshToken`, `costAlertChannels.webhook.secret` and custom webhook headers) are
       encrypted at rest under `CONVEX_FIELD_ENCRYPTION_KEY` (AES-256-GCM with purpose-bound AAD).
       Outbound cost-alert webhooks pin connections to validated public IPs, refuse redirects, block
-      routing/auth headers and sign JSON payloads with `X-Trace-Flow-Signature`. Trace Flow Analyst
-      runs inside Convex with no external code-execution sandbox (ADR 0022), enforcing Pro
-      entitlement and read-only `@trace-flow/mcp-core` tools under the caller\'s live permissions.
-      See [[view:organizationDeletion]] for resumable erasure steps and [[view:deployPipeline]] for
+      routing/auth headers, allow HTTPS or public HTTP, and sign payloads with
+      `X-Trace-Flow-Signature` when a signing secret is configured. Trace Flow Analyst runs inside
+      Convex with no external code-execution sandbox (ADR 0022), enforcing Pro entitlement and
+      read-only `@trace-flow/mcp-core` tools under the caller\'s live permissions. See
+      [[view:organizationDeletion]] for resumable erasure steps and [[view:deployPipeline]] for
       CI, owner-dispatched Preview and protected `main` deploy ordering. Back to
       [[view:securityBoundaries]].
     '''
@@ -722,7 +728,7 @@ views 'Security' {
         }
       include
         operator with {
-          summary 'Platform admin (`isAdmin`) for org erasure and health; merges to main and dispatches reviewed Previews'
+          summary 'Platform admin (`isAdmin`) for org erasure and health; merges to main and dispatches Previews'
         }
       include
         traceflow.web with {
@@ -748,7 +754,7 @@ views 'Security' {
       }
     include
       traceflow.convex.costAlerts with {
-        summary 'Encrypts secrets/headers at rest; DNS-pins public IPs, blocks redirects and signs payloads'
+        summary 'Encrypts secrets/headers at rest; DNS-pins public IPs, blocks redirects, optional HMAC signing'
       }
     include
       traceflow.convex.analyst with {
@@ -779,7 +785,7 @@ views 'Security' {
         }
       include
         alertReceiver with {
-          summary 'Untrusted customer URL; public-IP pinned, no redirects, HMAC X-Trace-Flow-Signature'
+          summary 'Untrusted customer URL; public-IP pinned HTTP/HTTPS, no redirects, optional HMAC signature'
         }
       include
         providers.openrouter with {
@@ -791,7 +797,7 @@ views 'Security' {
         }
       include
         github with {
-          summary 'PR CI runs offline without deploy secrets; owner-only Preview (PREVIEW_*); prod on protected main'
+          summary 'Fork/Dependabot CI has no deploy secrets; same-repo PRs run Tinybird --check; owner-only Preview; prod on main'
           navigateTo deployPipeline
         }
       include
@@ -823,7 +829,7 @@ views 'Security' {
       }
     include
       operator -> github with {
-        title 'merges to main; dispatches reviewed Preview SHA'
+        title 'merges to main; dispatches Preview (optional SHA pin)'
         navigateTo deployPipeline
       }
     include
@@ -871,7 +877,7 @@ views 'Security' {
       }
     include
       traceflow.convex.costAlerts -> alertReceiver with {
-        title 'public-IP pinned HTTPS, no redirects, HMAC signed'
+        title 'public-IP pinned HTTP/HTTPS, no redirects, optional HMAC'
       }
     include
       traceflow.convex.costAlerts -> resend with {

@@ -123,10 +123,11 @@ export default function SecurityPage() {
         <Section number={5} title="Opting out of body storage">
           <p>
             For requests that you know contain sensitive content, set the header{' '}
-            <Code>X-Trace-Flow-Omit-Body: true</Code>. The proxy will skip R2 storage entirely for
-            that request. Usage metadata (model, token counts, latency, cost, provider) is still
-            recorded so dashboards and billing continue to work, but no request or response content
-            is persisted.
+            <Code>X-Trace-Flow-Omit-Body: true</Code>. The proxy will omit the encrypted request and
+            response body payload so no <Code>bodies/&#123;requestId&#125;</Code> object is written
+            to R2. Recorded requests still write a transient delivery envelope carrying usage
+            metadata (model, token counts, latency, cost, provider) and, on upstream errors,
+            pattern-redacted error details so dashboards and billing continue to work.
           </p>
         </Section>
 
@@ -183,20 +184,21 @@ export default function SecurityPage() {
           </p>
           <p>
             The <Code>X-Trace-Flow-Api-Key</Code> header is stripped from the request before it is
-            forwarded upstream. Your provider API keys (<Code>Authorization</Code>,{' '}
+            forwarded upstream. Header-based provider API keys (<Code>Authorization</Code>,{' '}
             <Code>x-api-key</Code>) pass through to authenticate with the upstream LLM provider and
             are not written to Trace Flow&apos;s application database, analytics tables, or stored
-            request and response bodies.
+            request and response bodies. Do not pass provider keys in URL query parameters, because
+            query strings on proxied URLs can be recorded in trace URL metadata.
           </p>
         </Section>
 
         <Section number={9} title="Data retention">
           <p>
             Body retention is tier-based: Hobby and Pro plans have different access windows. When
-            Raw API is asked for a body that falls outside the caller&apos;s current retention
-            window, it returns HTTP 410 with{' '}
-            <Code>Bodies expired under current retention policy</Code>, regardless of whether the
-            underlying R2 object is still present.
+            Raw API is asked for a body that is still present in R2 past the caller&apos;s current
+            retention window, it returns HTTP 410 with{' '}
+            <Code>Bodies expired under current retention policy</Code>; once the underlying R2
+            object is absent (such as after bucket lifecycle expiry), it returns HTTP 404.
           </p>
           <p>
             Account deletion windows and your rights to export or delete data are documented in the{' '}
