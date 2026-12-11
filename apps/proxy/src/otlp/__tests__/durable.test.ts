@@ -78,12 +78,16 @@ describe('OTLP durable acceptance', () => {
     const { env, storagePut, queueSend, getStoredValue } = makeEnv({
       usageResponse: () =>
         new Promise((resolve) => {
-          allowUsage = () => resolve(Response.json({ allowed: true }));
+          allowUsage = () => resolve(Response.json({ allowed: true, provisionalAccepted: true }));
         }),
     });
     const pending = postOTLP(env, otlpBody());
 
     await vi.waitFor(() => expect(storagePut).toHaveBeenCalledTimes(1));
+    expect(storagePut.mock.calls[0]![0]).toMatch(/^trace-deliveries\/provisional-dev-/);
+    expect(storagePut.mock.calls[0]![2]).toMatchObject({
+      customMetadata: { provisional: '1', orgId: 'org-otlp' },
+    });
     expect(queueSend).not.toHaveBeenCalled();
     allowUsage();
     const { response, ctx } = await pending;

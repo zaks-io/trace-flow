@@ -5,10 +5,20 @@ import { isEncryptedStoredBodiesPayload } from '@trace-flow/types';
 import { decryptStoredBodyPayload } from '@trace-flow/utils';
 import {
   buildTraceDeliveryEnvelope,
+  createProvisionalTraceDeliveryKey,
   enqueueTraceDelivery,
+  isProvisionalTraceDeliveryKey,
+  persistProvisionalTraceDelivery,
   persistTraceDelivery,
+  provisionalTraceDeliveryPrefix,
+  validateNamespace,
 } from '../delivery';
-import { createSweepMetrics, sweepTraceDeliveries } from '../delivery-sweep';
+import {
+  createProvisionalSweepMetrics,
+  createSweepMetrics,
+  sweepProvisionalTraceDeliveries,
+  sweepTraceDeliveries,
+} from '../delivery-sweep';
 
 const ROOT_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 const noopLogger: Logger = {
@@ -159,5 +169,169 @@ describe('trace delivery producer', () => {
     await expect(
       persistTraceDelivery(collision, envelope, undefined as unknown as string),
     ).rejects.toThrow('namespace must be a non-empty path-safe identifier');
+  });
+  it('persists provisional envelopes under a separate rollback-safe prefix with customMetadata', async () => {
+    const storage = {
+      put: vi.fn().mockResolvedValue({ key: 'stored' }),
+    } as unknown as R2Bucket;
+    const envelope = await buildTraceDeliveryEnvelope(otlpMessage);
+    const key = createProvisionalTraceDeliveryKey('dev');
+
+    expect(key.startsWith('trace-deliveries/provisional-dev-')).toBe(true);
+    expect(key.startsWith('trace-deliveries/dev-')).toBe(false);
+    expect(provisionalTraceDeliveryPrefix('dev')).toBe('trace-deliveries/provisional-dev-');
+    expect(isProvisionalTraceDeliveryKey(key, 'dev')).toBe(true);
+    expect(isProvisionalTraceDeliveryKey(key, 'prod')).toBe(false);
+    expect(() => validateNamespace('provisional')).toThrow('path-safe identifier');
+    expect(() => validateNamespace('provisional-dev')).toThrow('path-safe identifier');
+
+    await expect(
+      persistProvisionalTraceDelivery(storage, envelope, 'dev', key, 'org-1'),
+    ).resolves.toBe(key);
+    expect(storage.put).toHaveBeenCalledWith(key, JSON.stringify(envelope), {
+      onlyIf: { etagDoesNotMatch: '*' },
+      httpMetadata: { contentType: 'application/json' },
+      customMetadata: { provisional: '1', orgId: 'org-1' },
+    });
+
+    await expect(
+      persistProvisionalTraceDelivery(storage, envelope, 'prod', key, 'org-1'),
+    ).rejects.toThrow('Invalid provisional trace delivery key');
+    await expect(
+      persistProvisionalTraceDelivery(storage, envelope, 'dev', key, ''),
+    ).rejects.toThrow('non-empty organization ID');
+  });
+
+  it('sweeps accepted provisional envelopes, discards unaccepted ones, isolates per-org DO errors, and respects subrequest budget', async () => {
+    const acceptedKey = 'trace-deliveries/provisional-dev-accepted';
+    const rejectedKey = 'trace-deliveries/provisional-dev-rejected';
+    const brokenOrgKey = 'trace-deliveries/provisional-dev-broken';
+    const missingOrgKey = 'trace-deliveries/provisional-dev-no-org';
+    const page2Key = 'trace-deliveries/provisional-dev-page2';
+    const deleted: string[] = [];
+    const storage = {
+      list: vi
+        .fn()
+        .mockResolvedValueOnce({
+          objects: [
+            {
+              key: acceptedKey,
+              uploaded: new Date(1),
+              customMetadata: { provisional: '1', orgId: 'org-healthy' },
+            },
+            {
+              key: rejectedKey,
+              uploaded: new Date(1),
+              customMetadata: { provisional: '1', orgId: 'org-healthy' },
+            },
+            {
+              key: brokenOrgKey,
+              uploaded: new Date(1),
+              customMetadata: { provisional: '1', orgId: 'org-broken' },
+            },
+            {
+              key: missingOrgKey,
+              uploaded: new Date(1),
+              customMetadata: { provisional: '1' },
+            },
+          ],
+          truncated: true,
+        })
+        .mockResolvedValueOnce({
+          objects: [
+            {
+              key: page2Key,
+              uploaded: new Date(1),
+              customMetadata: { provisional: '1', orgId: 'org-healthy' },
+            },
+          ],
+          truncated: false,
+        }),
+      delete: vi.fn(async (key: string) => {
+        deleted.push(key);
+      }),
+    } as unknown as R2Bucket;
+    const queue = { sendBatch: vi.fn().mockResolvedValue(undefined) };
+    const checker = vi.fn(async (orgId: string, keys: string[]) => {
+      if (orgId === 'org-broken') throw new Error('DO unavailable');
+      return new Set(keys.filter((key) => key === acceptedKey || key === page2Key));
+    });
+    const checkpoint = vi.fn().mockResolvedValue(undefined);
+
+    const metrics = await sweepProvisionalTraceDeliveries(
+      storage,
+      queue as never,
+      noopLogger,
+      'dev',
+      { metrics: createProvisionalSweepMetrics(false), checkpoint },
+      checker,
+      { now: 600_001, maxSubrequests: 6 },
+    );
+
+    expect(checker).toHaveBeenCalledWith('org-healthy', [acceptedKey, rejectedKey]);
+    expect(checker).toHaveBeenCalledWith('org-broken', [brokenOrgKey]);
+    // Page 1 uses 1 list + 2 org checks + 1 queue batch + 2 deletes = 6 subrequests, so page 2 waits for next run.
+    expect(metrics).toMatchObject({
+      pages: 1,
+      enqueued: 1,
+      provisionalDiscarded: 2,
+      provisionalDiscardFailures: 0,
+      provisionalCheckFailures: 1,
+      subrequests: 6,
+      hasMore: true,
+      stopReason: 'subrequest_budget',
+    });
+    expect(checkpoint).toHaveBeenCalledWith(missingOrgKey);
+    expect(queue.sendBatch).toHaveBeenCalledWith([
+      { body: { type: 'delivery', key: acceptedKey } },
+    ]);
+    // Broken org's envelope is neither enqueued nor deleted.
+    expect(deleted.sort()).toEqual([missingOrgKey, rejectedKey].sort());
+  });
+
+  it('never starts another provisional page when worst-case page cost would exceed the subrequest ceiling', async () => {
+    const page1Objects = Array.from({ length: 200 }, (_, i) => ({
+      key: `trace-deliveries/provisional-dev-p1-${i}`,
+      uploaded: new Date(1),
+      customMetadata: { provisional: '1', orgId: `org-${i < 198 ? i : 0}` },
+    }));
+    const page2Objects = Array.from({ length: 200 }, (_, i) => ({
+      key: `trace-deliveries/provisional-dev-p2-${i}`,
+      uploaded: new Date(1),
+      customMetadata: { provisional: '1', orgId: `org-p2-${i}` },
+    }));
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ objects: page1Objects, truncated: true })
+      .mockResolvedValueOnce({ objects: page2Objects, truncated: false });
+    const storage = {
+      list,
+      delete: vi.fn().mockResolvedValue(undefined),
+    } as unknown as R2Bucket;
+    const queue = { sendBatch: vi.fn().mockResolvedValue(undefined) };
+    const checker = vi.fn(async () => new Set<string>());
+    const checkpoint = vi.fn().mockResolvedValue(undefined);
+
+    const metrics = await sweepProvisionalTraceDeliveries(
+      storage,
+      queue as never,
+      noopLogger,
+      'dev',
+      { metrics: createProvisionalSweepMetrics(false), checkpoint },
+      checker,
+      { now: 600_001, pageSize: 200, maxSubrequests: 600 },
+    );
+
+    // Page 1 uses 1 list + 198 org checks + 200 deletes = 399 subrequests.
+    // Starting page 2 (worst-case 403 subrequests) would exceed 600, so sweep stops cleanly.
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(metrics).toMatchObject({
+      pages: 1,
+      subrequests: 399,
+      provisionalDiscarded: 200,
+      hasMore: true,
+      stopReason: 'subrequest_budget',
+    });
+    expect(checkpoint).toHaveBeenCalledWith('trace-deliveries/provisional-dev-p1-199');
   });
 });

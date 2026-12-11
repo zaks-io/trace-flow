@@ -64,7 +64,8 @@ it('returns the sweep RPC before upload, skips overlapping calls through upload,
     expect(upload.fetch).toHaveBeenCalledOnce();
     expect(upload.delivered).toEqual([]);
     expect(await beforeUpload(stub.run('*/5 * * * *'))).toBeUndefined();
-    expect(list).toHaveBeenCalledOnce();
+    // One committed + one provisional listing for the first run; overlapping call was skipped.
+    expect(list).toHaveBeenCalledTimes(2);
     expect(upload.fetch).toHaveBeenCalledTimes(2);
   } finally {
     upload.response.resolve(200);
@@ -81,7 +82,7 @@ it('returns the sweep RPC before upload, skips overlapping calls through upload,
     ]),
   );
   expect(await beforeUpload(stub.run('*/5 * * * *'))).toBeUndefined();
-  expect(list).toHaveBeenCalledTimes(2);
+  expect(list).toHaveBeenCalledTimes(4);
 });
 
 it('rejects the failed sweep before upload, retains its checkpoint, and recovers after a failed upload', async () => {
@@ -118,7 +119,8 @@ it('rejects the failed sweep before upload, retains its checkpoint, and recovers
     ).toBe(true),
   );
   expect(await beforeUpload(stub.run('*/5 * * * *'))).toBeUndefined();
-  expect(list).toHaveBeenCalledTimes(2);
+  // 1 failed committed listing + 1 committed + 1 provisional listing on recovery.
+  expect(list).toHaveBeenCalledTimes(3);
   expect(
     await runInDurableObject(stub, (_instance, state) => state.storage.get('position')),
   ).toBeUndefined();

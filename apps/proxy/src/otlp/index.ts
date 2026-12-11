@@ -18,9 +18,15 @@ import { validateImportedExecutionRequest } from './imported/validate';
 import { buildImportedExecutionTraces } from './imported/traces';
 import {
   buildTraceDeliveryEnvelope,
+  createProvisionalTraceDeliveryKey,
+  createTraceDeliveryKey,
   enqueueTraceDelivery,
+  persistProvisionalTraceDelivery,
   persistTraceDelivery,
 } from '../delivery';
+import { revokeProvisionalDelivery } from '../provisional-acceptance';
+import { PROVISIONAL_GC_SAFE_WINDOW_MS } from '../usage-period';
+import type { UsageCheckResult } from '../usage';
 
 interface Env {
   REQUEST_QUEUE: Queue<QueueMessageUnion>;
@@ -143,32 +149,99 @@ function logPayloadSummary(
   });
 }
 
-/**
- * A provisional envelope that outlives a rejection is replayed by the delivery sweep, recording an
- * export the policy declined, so a failed discard is reported rather than ignored.
- */
-async function discardProvisionalDelivery(
-  storage: R2Bucket,
-  delivery: Promise<string>,
-  logger: Logger,
-): Promise<void> {
-  let deliveryKey: string;
-  try {
-    deliveryKey = await delivery;
-  } catch {
-    return;
+const AMBIGUOUS_DISCARD_MAX_ATTEMPTS = 3;
+const AMBIGUOUS_DISCARD_BASE_DELAY_MS = 50;
+const AMBIGUOUS_CLEANUP_WAIT_MS = 3_000;
+
+async function retryBounded(
+  operation: () => Promise<void>,
+  maxAttempts: number,
+): Promise<{ ok: true } | { ok: false; error: unknown }> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await operation();
+      return { ok: true };
+    } catch (error) {
+      lastError = error;
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, AMBIGUOUS_DISCARD_BASE_DELAY_MS * 3 ** (attempt - 1)),
+        );
+      }
+    }
   }
-  try {
-    await storage.delete(deliveryKey);
-  } catch (err) {
-    logger.error('otlp.provisional_delivery_discard_failed', undefined, { deliveryKey });
-    captureSafeException(err, {
-      message: 'OTLP provisional delivery discard failed',
-      operation: 'otlp.delivery_discard',
+  return { ok: false, error: lastError };
+}
+
+function waitWithTimeout(task: Promise<void>, timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, timeoutMs);
+    void task.finally(() => {
+      clearTimeout(timer);
+      resolve();
     });
-  } finally {
+  });
+}
+
+interface ProvisionalDiscardTasks {
+  revokeTask: Promise<void>;
+  deleteTask: Promise<void>;
+  settled: Promise<void>;
+}
+
+/**
+ * Starts cleanup of a provisional envelope after a non-recording, fallback, or unacknowledged
+ * outcome. Even if R2 deletion fails, confirmed billing/quota denials never write a UsageTracker
+ * acceptance row, so the sweep discards them without enqueueing. On ambiguous 503/throw outcomes,
+ * callers await bounded-retry revocation (and bounded delete wait) before returning 503 so
+ * `waitUntil` cancellation or a transient single-shot error cannot leave an accepted export behind.
+ */
+function startProvisionalDiscard(
+  storage: R2Bucket,
+  usageTracker: DurableObjectNamespace,
+  orgId: string,
+  deliveryKey: string,
+  delivery: Promise<string>,
+  options: { revoke: boolean; maxAttempts: number },
+  logger: Logger,
+): ProvisionalDiscardTasks {
+  const deleteTask = (async () => {
+    // Wait for the in-flight put to settle, then ALWAYS attempt delete even if the put promise
+    // rejected (e.g., timed out after R2 committed). R2 delete is idempotent for missing keys.
+    await delivery.catch(() => undefined);
+    const result = await retryBounded(() => storage.delete(deliveryKey), options.maxAttempts);
+    if (!result.ok) {
+      logger.error('otlp.provisional_delivery_discard_failed', undefined, { deliveryKey });
+      captureSafeException(result.error, {
+        message: 'OTLP provisional delivery discard failed',
+        operation: 'otlp.delivery_discard',
+      });
+    }
+  })();
+
+  // Run revocation immediately without waiting for a potentially hanging R2 put.
+  const revokeTask = options.revoke
+    ? (async () => {
+        const result = await retryBounded(
+          () => revokeProvisionalDelivery(usageTracker, orgId, deliveryKey),
+          options.maxAttempts,
+        );
+        if (!result.ok) {
+          logger.error('otlp.provisional_delivery_revoke_failed', undefined, { deliveryKey });
+          captureSafeException(result.error, {
+            message: 'OTLP provisional delivery revoke failed',
+            operation: 'otlp.delivery_revoke',
+          });
+        }
+      })()
+    : Promise.resolve();
+
+  const settled = Promise.allSettled([deleteTask, revokeTask]).then(async () => {
     await logger.flush();
-  }
+  });
+
+  return { revokeTask, deleteTask, settled };
 }
 
 /**
@@ -351,7 +424,10 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
     );
   }
 
-  const recording = await startRecordingPolicy(c.env, keyData.orgId, traces.length, orgLogger);
+  const provisionalStartedAt = Date.now();
+  const recording = await startRecordingPolicy(c.env, keyData.orgId, traces.length, orgLogger, {
+    createProvisionalKey: () => createProvisionalTraceDeliveryKey(c.env.TRACE_DELIVERY_NAMESPACE),
+  });
   const message: OTLPQueueMessage = {
     type: 'otlp',
     apiKey,
@@ -362,71 +438,174 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
       : {}),
     sentry_trace_context: currentSentryTraceContext(),
   };
-  const persistDelivery = async (tier: SubscriptionTier | undefined): Promise<string> => {
+  const persistDelivery = async (
+    tier: SubscriptionTier | undefined,
+    provisionalKey?: string,
+    committedKey?: string,
+  ): Promise<string> => {
     // The transform stamped a default tier before the org's tier was known; apply the real one now.
     applyTierToTraces(traces, receivedAtNano, tier);
     const envelope = await buildTraceDeliveryEnvelope(message);
-    return persistTraceDelivery(c.env.STORAGE, envelope, c.env.TRACE_DELIVERY_NAMESPACE);
+    if (provisionalKey !== undefined) {
+      return persistProvisionalTraceDelivery(
+        c.env.STORAGE,
+        envelope,
+        c.env.TRACE_DELIVERY_NAMESPACE,
+        provisionalKey,
+        keyData.orgId,
+      );
+    }
+    return persistTraceDelivery(
+      c.env.STORAGE,
+      envelope,
+      c.env.TRACE_DELIVERY_NAMESPACE,
+      committedKey,
+    );
   };
 
   // Writing the envelope while the usage Durable Object answers keeps that round trip off the
-  // response path. Every outcome that does not record must discard it.
+  // response path. Provisional objects carry metadata and require UsageTracker acceptance before
+  // sweep recovery; non-recording outcomes also delete them immediately.
+  const provisionalKey =
+    recording.provisionalTier !== undefined ? recording.provisionalDeliveryKey : undefined;
   const provisionalDelivery =
-    recording.provisionalTier === undefined
+    provisionalKey === undefined
       ? undefined
-      : persistDelivery(recording.provisionalTier);
+      : persistDelivery(recording.provisionalTier, provisionalKey);
   // A failed write only matters if the export is recorded, which is decided below.
   provisionalDelivery?.catch(() => undefined);
-  const discardProvisional = () => {
-    if (provisionalDelivery) {
-      c.executionCtx.waitUntil(
-        discardProvisionalDelivery(c.env.STORAGE, provisionalDelivery, orgLogger),
-      );
+  const scheduleBackgroundDiscard = (revoke: boolean) => {
+    if (!provisionalDelivery || !provisionalKey) return;
+    const { settled } = startProvisionalDiscard(
+      c.env.STORAGE,
+      c.env.USAGE_TRACKER,
+      keyData.orgId,
+      provisionalKey,
+      provisionalDelivery,
+      { revoke, maxAttempts: revoke ? AMBIGUOUS_DISCARD_MAX_ATTEMPTS : 1 },
+      orgLogger,
+    );
+    c.executionCtx.waitUntil(settled);
+  };
+  const awaitAmbiguousDiscard = async () => {
+    if (!provisionalDelivery || !provisionalKey) {
+      c.executionCtx.waitUntil(orgLogger.flush());
+      return;
     }
+    const { revokeTask, deleteTask, settled } = startProvisionalDiscard(
+      c.env.STORAGE,
+      c.env.USAGE_TRACKER,
+      keyData.orgId,
+      provisionalKey,
+      provisionalDelivery,
+      { revoke: true, maxAttempts: AMBIGUOUS_DISCARD_MAX_ATTEMPTS },
+      orgLogger,
+    );
+    // Keep any still-running cleanup + final log flush alive past the 503 response, while
+    // bounding how long a stalled delete or revoke RPC can hold the 503 response open.
+    c.executionCtx.waitUntil(settled);
+    await waitWithTimeout(
+      Promise.allSettled([revokeTask, deleteTask]).then(() => undefined),
+      AMBIGUOUS_CLEANUP_WAIT_MS,
+    );
   };
 
   let decision: TracingDecision;
+  let usageCheck: UsageCheckResult;
   try {
-    ({ decision } = await recording.evaluation);
+    ({ decision, usageCheck } = await recording.evaluation);
   } catch (err) {
-    discardProvisional();
+    await awaitAmbiguousDiscard();
     throw err;
   }
 
   if (!decision.record) {
-    discardProvisional();
     const rejection = otlpRejectionFor(decision.reason);
     orgLogger.warn('otlp.reject', {
       reason: rejection.logReason,
       rejectedSpans: traces.length,
     });
     if (decision.reason === 'internal_error') {
-      c.executionCtx.waitUntil(orgLogger.flush());
+      await awaitAmbiguousDiscard();
       return c.json({ error: { code: 503, message: rejection.errorMessage } }, 503, {
         'Retry-After': '1',
       });
     }
+    scheduleBackgroundDiscard(false);
     const response: OTLPExportTraceServiceResponse = {
       partialSuccess: { rejectedSpans: traces.length, errorMessage: rejection.errorMessage },
     };
     c.header('X-Trace-Flow-Recording', 'false');
-    c.executionCtx.waitUntil(orgLogger.flush());
+    if (!provisionalDelivery || !provisionalKey) {
+      c.executionCtx.waitUntil(orgLogger.flush());
+    }
     return c.json(response, 200);
   }
 
   // Sample only on the success path — rejected tenants don't cost us log volume.
   logPayloadSummary(orgLogger, body, contentType, decodedBytes);
 
+  const provisionalAccepted =
+    usageCheck.status === 'allowed' && usageCheck.provisionalAccepted === true;
   let deliveryKey: string;
+  let pendingCommittedKey: string | undefined;
   try {
-    deliveryKey = await (provisionalDelivery ?? persistDelivery(decision.tier));
+    if (provisionalDelivery && provisionalKey && provisionalAccepted) {
+      const candidateKey = await provisionalDelivery;
+      if (Date.now() - provisionalStartedAt >= PROVISIONAL_GC_SAFE_WINDOW_MS) {
+        // The parallel R2 put approached or exceeded the GC grace margin, so UsageTracker's alarm
+        // could have already pruned acceptance. Fall back to a committed envelope before returning
+        // 200 and clean up the stale provisional envelope in the background.
+        pendingCommittedKey = createTraceDeliveryKey(c.env.TRACE_DELIVERY_NAMESPACE);
+        deliveryKey = await persistDelivery(decision.tier, undefined, pendingCommittedKey);
+        scheduleBackgroundDiscard(true);
+      } else {
+        deliveryKey = candidateKey;
+      }
+    } else {
+      // Either no provisional write was started, or UsageTracker is running a pre-upgrade version
+      // during a rolling deploy that did not confirm provisional acceptance. Persist a committed
+      // envelope before acknowledging 200 and discard any unused provisional envelope.
+      if (provisionalDelivery && provisionalKey) {
+        scheduleBackgroundDiscard(false);
+      }
+      pendingCommittedKey = createTraceDeliveryKey(c.env.TRACE_DELIVERY_NAMESPACE);
+      deliveryKey = await persistDelivery(decision.tier, undefined, pendingCommittedKey);
+    }
   } catch (err) {
     orgLogger.error('otlp.delivery_persist_failed', undefined, { traceCount: traces.length });
     captureSafeException(err, {
       message: 'OTLP delivery persistence failed',
       operation: 'otlp.delivery_persist',
     });
-    c.executionCtx.waitUntil(orgLogger.flush());
+    const cleanupTasks: Promise<void>[] = [];
+    if (pendingCommittedKey) {
+      const committedKeyToDelete = pendingCommittedKey;
+      const deleteCommitted = retryBounded(
+        () => c.env.STORAGE.delete(committedKeyToDelete),
+        AMBIGUOUS_DISCARD_MAX_ATTEMPTS,
+      ).then((result) => {
+        if (!result.ok) {
+          orgLogger.error('otlp.committed_delivery_discard_failed', undefined, {
+            deliveryKey: committedKeyToDelete,
+          });
+          captureSafeException(result.error, {
+            message: 'OTLP failed committed delivery cleanup failed',
+            operation: 'otlp.delivery_discard',
+          });
+        }
+      });
+      c.executionCtx.waitUntil(deleteCommitted.finally(() => orgLogger.flush()));
+      cleanupTasks.push(waitWithTimeout(deleteCommitted, AMBIGUOUS_CLEANUP_WAIT_MS));
+    }
+    if (provisionalDelivery && provisionalKey && provisionalAccepted) {
+      cleanupTasks.push(awaitAmbiguousDiscard());
+    }
+    if (cleanupTasks.length > 0) {
+      await Promise.allSettled(cleanupTasks);
+    } else {
+      c.executionCtx.waitUntil(orgLogger.flush());
+    }
     return c.json({ error: { code: 503, message: 'Trace persistence failed' } }, 503, {
       'Retry-After': '1',
     });

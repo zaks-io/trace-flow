@@ -8,7 +8,7 @@ interface UsageEnv {
 }
 
 export type UsageCheckResult =
-  | { status: 'allowed'; tier: SubscriptionTier }
+  | { status: 'allowed'; tier: SubscriptionTier; provisionalAccepted?: boolean }
   | { status: 'exceeded'; tier: SubscriptionTier; periodEnd: number }
   | { status: 'error'; reason: string };
 
@@ -17,6 +17,7 @@ export async function checkUsage(
   orgId: string,
   count: number,
   prefetchedSubscription?: SubscriptionKVData,
+  provisionalDeliveryKey?: string,
 ): Promise<UsageCheckResult> {
   const cached = cachedUsageCheck(orgId);
   if (cached) return cached;
@@ -38,7 +39,7 @@ export async function checkUsage(
     }
   }
 
-  let result: { allowed: boolean; periodEnd?: number };
+  let result: { allowed: boolean; periodEnd?: number; provisionalAccepted?: boolean };
   try {
     const doId = env.USAGE_TRACKER.idFromName(orgId);
     const stub = env.USAGE_TRACKER.get(doId);
@@ -46,16 +47,30 @@ export async function checkUsage(
       new Request('http://do/check', {
         method: 'POST',
         headers: internalTraceHeaders(),
-        body: JSON.stringify({ count, subscriptionConfig, orgId }),
+        body: JSON.stringify({
+          count,
+          subscriptionConfig,
+          orgId,
+          ...(provisionalDeliveryKey !== undefined ? { provisionalDeliveryKey } : {}),
+        }),
       }),
     );
+    if (!doResponse.ok) {
+      return { status: 'error', reason: 'do_unreachable' };
+    }
     result = await doResponse.json();
   } catch {
     return { status: 'error', reason: 'do_unreachable' };
   }
 
   if (result.allowed) {
-    return { status: 'allowed', tier: subscriptionConfig.tier };
+    return {
+      status: 'allowed',
+      tier: subscriptionConfig.tier,
+      ...(provisionalDeliveryKey !== undefined
+        ? { provisionalAccepted: result.provisionalAccepted === true }
+        : {}),
+    };
   }
 
   if (result.periodEnd === undefined) {
