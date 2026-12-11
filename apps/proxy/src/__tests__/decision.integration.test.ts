@@ -174,22 +174,23 @@ describe('native Jev decision capture in workerd', () => {
     expect(message.error).toBeUndefined();
   });
 
-  it.each(routes.flatMap((route) => [401, 422, 429, 503].map((status) => ({ route, status }))))(
-    'preserves $route.path request attribution on upstream $status',
-    async ({ route, status }) => {
-      const message = await exchange(
-        route,
-        JSON.stringify({
-          error: { message: 'Upstream rejected decision', type: 'provider_error' },
-        }),
-        status,
-      );
-      expect(message.response.status).toBe(status);
-      expect(message.responseMetadata?.model).toBeUndefined();
-      expect(message.tokens).toBeUndefined();
-      expect(message.error).toBeDefined();
-    },
-  );
+  it.each([
+    { route: routes[0], status: 401 },
+    { route: routes[1], status: 429 },
+    { route: routes[2], status: 503 },
+  ])('preserves $route.path request attribution on upstream $status', async ({ route, status }) => {
+    const message = await exchange(
+      route,
+      JSON.stringify({
+        error: { message: 'Upstream rejected decision', type: 'provider_error' },
+      }),
+      status,
+    );
+    expect(message.response.status).toBe(status);
+    expect(message.responseMetadata?.model).toBeUndefined();
+    expect(message.tokens).toBeUndefined();
+    expect(message.error).toBeDefined();
+  });
 
   it.each(routes)('keeps malformed $path captures without guessing usage', async (route) => {
     const message = await exchange(

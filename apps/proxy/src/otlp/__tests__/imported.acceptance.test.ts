@@ -241,6 +241,7 @@ describe('imported v2 durable acknowledgement', () => {
           key: 'private.payload',
           value: { stringValue: 'secret-canary' },
         });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const { response, ctx } = await postRawOTLP(
         env,
         JSON.stringify(body),
@@ -253,6 +254,7 @@ describe('imported v2 durable acknowledgement', () => {
       expect(JSON.stringify(await response.json())).not.toContain('secret-canary');
       expect(storagePut).not.toHaveBeenCalled();
       await waitOnExecutionContext(ctx);
+      expect(warn.mock.calls.flat().join('\n')).not.toContain('secret-canary');
     },
   );
 

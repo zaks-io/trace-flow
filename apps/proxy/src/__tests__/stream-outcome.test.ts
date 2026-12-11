@@ -134,4 +134,25 @@ describe('stream outcome recording', () => {
     expect(transaction.error).toBeUndefined();
     expect(transaction.tokens).toBeUndefined();
   });
+
+  it('reports client cancellation as an interrupted capture', async () => {
+    const forwarded = forwardedStream('openai', []);
+    const response = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"partial":true}'));
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+    const attached = attachCapture({ ...forwarded, response });
+    const reader = attached.readable.getReader();
+    await reader.read();
+    await reader.cancel(new Error('client disconnected'));
+
+    await expect(attached.capture.waitForDrain()).resolves.toMatchObject({ complete: false });
+    attached.capture.release();
+    await attached.pipePromise;
+  });
 });

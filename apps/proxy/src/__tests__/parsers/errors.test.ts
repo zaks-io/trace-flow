@@ -71,20 +71,6 @@ describe('parseError', () => {
     });
   });
 
-  it('should fallback to HTTP status when no message', () => {
-    const response = JSON.stringify({
-      error: {},
-    });
-
-    const result = parseError(response, 429);
-
-    expect(result).toEqual({
-      type: 'http_error',
-      message: 'HTTP 429',
-      code: undefined,
-    });
-  });
-
   it('should handle invalid JSON', () => {
     const response = 'not valid json';
 
@@ -107,51 +93,27 @@ describe('parseError', () => {
     });
   });
 
-  it('should handle empty object response', () => {
-    const response = JSON.stringify({});
-
-    const result = parseError(response, 503);
-
-    expect(result).toEqual({
-      type: 'http_error',
-      message: 'HTTP 503',
-      code: undefined,
-    });
-  });
-
-  it('should handle error object with non-string values', () => {
-    const response = JSON.stringify({
-      error: {
-        type: 123,
-        message: null,
-        code: true,
-      },
-    });
-
-    const result = parseError(response, 500);
-
-    expect(result).toEqual({
-      type: 'http_error',
-      message: 'HTTP 500',
-      code: undefined,
-    });
-  });
-
-  it('should handle mixed valid and invalid error fields', () => {
-    const response = JSON.stringify({
-      error: {
-        type: 'rate_limit_error',
-        message: 'Rate limit exceeded',
-        code: 12345,
-      },
-    });
-
-    const result = parseError(response, 429);
-
-    expect(result).toEqual({
-      type: 'rate_limit_error',
-      message: 'Rate limit exceeded',
-      code: undefined,
-    });
+  it.each([
+    [
+      'empty nested error',
+      { error: {} },
+      429,
+      { type: 'http_error', message: 'HTTP 429', code: undefined },
+    ],
+    ['empty object', {}, 503, { type: 'http_error', message: 'HTTP 503', code: undefined }],
+    [
+      'non-string fields',
+      { error: { type: 123, message: null, code: true } },
+      500,
+      { type: 'http_error', message: 'HTTP 500', code: undefined },
+    ],
+    [
+      'mixed valid and non-string fields',
+      { error: { type: 'rate_limit_error', message: 'Rate limit exceeded', code: 12345 } },
+      429,
+      { type: 'rate_limit_error', message: 'Rate limit exceeded', code: undefined },
+    ],
+  ])('handles %s', (_label, payload, status, expected) => {
+    expect(parseError(JSON.stringify(payload), status)).toEqual(expected);
   });
 });

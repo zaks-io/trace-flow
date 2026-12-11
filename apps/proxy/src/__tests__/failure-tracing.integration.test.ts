@@ -141,6 +141,10 @@ describe('Proxy failure trace correlation in workerd', () => {
         newObjects[0]!.key,
       ))!.json<TraceDeliveryEnvelope>();
       if (envelope.message.type === 'otlp') throw new Error('Expected an LLM delivery');
+      expect(envelope.message).toMatchObject({
+        response: { status: 502 },
+        error: { type: 'upstream_fetch_error' },
+      });
       const internalHeader = envelope.message.sentry_trace_context?.['sentry-trace'];
       const continuedTraceId = internalHeader?.split('-')[0];
       expect(continuedTraceId).toMatch(/^[a-f0-9]{32}$/);

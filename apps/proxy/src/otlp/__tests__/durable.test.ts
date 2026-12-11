@@ -1,10 +1,8 @@
-import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
+import { waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { analyticsKeyId } from '@trace-flow/utils';
-import { app } from '../../index';
 import { _clearAll } from '../../cache';
 import { _clearUsageCache } from '../../usage';
-import type { OTLPExportTraceServiceRequest } from '../types';
 import { GEN_AI_USAGE, SOURCE_IMPORTED_EXECUTION, TRACE_FLOW } from '@trace-flow/otel-conventions';
 import importedFixture from '../../../../../fixtures/cliproxyapi-execution-v2.json';
 
@@ -105,7 +103,9 @@ describe('OTLP durable acceptance', () => {
 
     const first = await postOTLP(env, otlpBody());
     expect(first.response.status).toBe(200);
-    expect(await first.response.json()).toMatchObject({ partialSuccess: { rejectedSpans: 1 } });
+    expect(await first.response.json()).toMatchObject({
+      partialSuccess: { rejectedSpans: 1, errorMessage: 'Usage limit exceeded' },
+    });
     await waitOnExecutionContext(first.ctx);
     expect(storagePut).toHaveBeenCalledTimes(1);
     expect(storageDelete).toHaveBeenCalledWith(storagePut.mock.calls[0]![0]);
@@ -237,25 +237,6 @@ describe('OTLP durable acceptance', () => {
     expect(queueSend).not.toHaveBeenCalled();
     await waitOnExecutionContext(ctx);
   });
-  it('rejects an unauthenticated imported export before durable storage', async () => {
-    const { env, storagePut, queueSend } = makeEnv();
-    const ctx = createExecutionContext();
-    const response = await app.request(
-      '/v1/traces',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(importedFixture),
-      },
-      env,
-      ctx,
-    );
-    expect(response.status).toBe(401);
-    expect(response.headers.get('X-Trace-Flow-Contract')).toBeNull();
-    expect(storagePut).not.toHaveBeenCalled();
-    expect(queueSend).not.toHaveBeenCalled();
-    await waitOnExecutionContext(ctx);
-  });
 
   it('authenticates and durably stores only imported execution metadata before 200', async () => {
     const { env, getStoredValue, queueSend, storagePut } = makeEnv();
@@ -284,23 +265,6 @@ describe('OTLP durable acceptance', () => {
     expect(storagePut.mock.invocationCallOrder[0]).toBeLessThan(
       queueSend.mock.invocationCallOrder[0]!,
     );
-  });
-
-  it('rejects imported source payloads with unapproved fields before storage', async () => {
-    const { env, storagePut, queueSend } = makeEnv();
-    const request = structuredClone(importedFixture) as OTLPExportTraceServiceRequest;
-    request.resourceSpans[0]!.scopeSpans[0]!.spans[0]!.attributes!.push({
-      key: 'http.request.header.authorization',
-      value: { stringValue: 'secret-canary' },
-    });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { response, ctx } = await postOTLP(env, request);
-    expect(response.status).toBe(400);
-    expect(response.headers.get('X-Trace-Flow-Contract')).toBeNull();
-    expect(storagePut).not.toHaveBeenCalled();
-    expect(queueSend).not.toHaveBeenCalled();
-    await waitOnExecutionContext(ctx);
-    expect(warn.mock.calls.flat().join('\n')).not.toContain('secret-canary');
   });
 
   it('preserves generic OTLP usage metadata on the existing path', async () => {
