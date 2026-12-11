@@ -1,19 +1,72 @@
 import { agentAnalyticsDayBounds, sha256Hex } from '@trace-flow/utils';
-import { fetchPipe, startDeleteRows, waitForDeleteRows } from '@trace-flow/tinybird-client';
-import { AGENT_SNAPSHOT_TARGETS } from '@trace-flow/tinybird-client';
+import {
+  AGENT_SNAPSHOT_TARGETS,
+  fetchPipe,
+  startDeleteRows,
+  waitForDeleteRows,
+} from '@trace-flow/tinybird-client';
 
 export const SNAPSHOT_READER_GRACE_MS = 10 * 60 * 1000;
+export const CLEANUP_RETRY_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const CLEANUP_DEADLINE_MS = 4 * 60 * 1000;
+// Safely below ClickHouse's 256 KiB max_query_size (even after form-urlencoded expansion) while
+// still accommodating a single organization with all 367 retained days in one manifest predicate.
+export const MAX_DELETE_CONDITION_BYTES = 32 * 1024;
+const POINTER_FETCH_CONCURRENCY = 5;
 
-interface CleanupEnv {
+const textEncoder = new TextEncoder();
+
+export interface CleanupEnv {
   TINYBIRD_HOST: string;
   TINYBIRD_AGENT_SNAPSHOT_TOKEN: string;
   TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN: string;
 }
+
+export interface OrgCleanupCandidate {
+  orgId: string;
+  previousFingerprint?: string;
+  previousCleanupAt?: number;
+}
+
+export interface OrgCleanupCompletion {
+  orgId: string;
+  fingerprint: string;
+}
+
+export interface OrgCleanupFailure {
+  orgId: string;
+  error: string;
+}
+
+export interface CleanupBatchOptions {
+  maxConditionBytes?: number;
+  deadlineMs?: number;
+  onChunkCompleted?: (completed: OrgCleanupCompletion[]) => Promise<void>;
+}
+
+export interface CleanupBatchResult {
+  completed: OrgCleanupCompletion[];
+  failed: OrgCleanupFailure[];
+  skipped: number;
+}
+
 interface PublishedDay {
   SnapshotDay: string;
   SnapshotGeneration: number;
   PublishedAt: string;
 }
+
+interface OrgCleanupPlan {
+  orgId: string;
+  fingerprint: string;
+  targetCondition: string;
+  manifestCondition: string;
+}
+
+type PlanOutcome =
+  | { kind: 'plan'; plan: OrgCleanupPlan }
+  | { kind: 'skip' }
+  | { kind: 'failure'; failure: OrgCleanupFailure };
 
 /** Only remove generations superseded by a committed pointer visible for the full reader grace. */
 export async function cleanupAgentSnapshots(
@@ -22,20 +75,156 @@ export async function cleanupAgentSnapshots(
   previousFingerprint: string | undefined,
   previousCleanupAt: number | undefined,
 ): Promise<string | null> {
+  const result = await cleanupAgentSnapshotsBatch(env, [
+    { orgId, previousFingerprint, previousCleanupAt },
+  ]);
+  if (result.failed.length > 0) {
+    throw new Error(result.failed[0]!.error);
+  }
+  return result.completed[0]?.fingerprint ?? null;
+}
+
+/**
+ * Collects eligible superseded snapshot pointers across organizations and combines them into
+ * bounded per-datasource ClickHouse DELETE mutations so mutation count scales O(10) per batch
+ * instead of 10 * N_orgs.
+ */
+export async function cleanupAgentSnapshotsBatch(
+  env: CleanupEnv,
+  candidates: readonly OrgCleanupCandidate[],
+  options: CleanupBatchOptions = {},
+): Promise<CleanupBatchResult> {
+  const uniqueCandidates = deduplicateCandidates(candidates);
+  if (uniqueCandidates.length === 0) {
+    return { completed: [], failed: [], skipped: 0 };
+  }
+
+  const maxConditionBytes = options.maxConditionBytes ?? MAX_DELETE_CONDITION_BYTES;
+  if (!Number.isFinite(maxConditionBytes) || maxConditionBytes < 1) {
+    throw new Error('maxConditionBytes must be a positive finite number');
+  }
+
   const now = Date.now();
   const { oldestDay, today } = agentAnalyticsDayBounds(now);
+  const cutoff = now - SNAPSHOT_READER_GRACE_MS;
+  const deadlineMs = options.deadlineMs ?? now + CLEANUP_DEADLINE_MS;
+
+  const outcomes = await mapWithConcurrency(
+    uniqueCandidates,
+    POINTER_FETCH_CONCURRENCY,
+    async (candidate): Promise<PlanOutcome> => {
+      if (Date.now() >= deadlineMs) {
+        return {
+          kind: 'failure',
+          failure: {
+            orgId: candidate.orgId,
+            error: 'Tinybird deletion has not completed before its deadline',
+          },
+        };
+      }
+      try {
+        return await planOrgCleanup(env, candidate, oldestDay, today, cutoff, now);
+      } catch (err) {
+        return {
+          kind: 'failure',
+          failure: { orgId: candidate.orgId, error: formatErrorMessage(err) },
+        };
+      }
+    },
+  );
+
+  const plans: OrgCleanupPlan[] = [];
+  const failed: OrgCleanupFailure[] = [];
+  let skipped = 0;
+  for (const outcome of outcomes) {
+    if (outcome.kind === 'plan') {
+      plans.push(outcome.plan);
+    } else if (outcome.kind === 'skip') {
+      skipped++;
+    } else {
+      failed.push(outcome.failure);
+    }
+  }
+
+  if (plans.length === 0) {
+    return { completed: [], failed, skipped };
+  }
+
+  const chunks = packOrgCleanupChunks(plans, maxConditionBytes);
+  const completed: OrgCleanupCompletion[] = [];
+
+  for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+    const chunk = chunks[chunkIndex]!;
+    if (Date.now() >= deadlineMs) {
+      failRemainingChunks(
+        chunks,
+        chunkIndex,
+        'Tinybird deletion has not completed before its deadline',
+        failed,
+      );
+      break;
+    }
+
+    const targetCondition = combineConditions(chunk.map((plan) => plan.targetCondition));
+    const manifestCondition = combineConditions(chunk.map((plan) => plan.manifestCondition));
+
+    try {
+      for (const datasource of AGENT_SNAPSHOT_TARGETS) {
+        await deleteRowsAndWait(env, datasource, targetCondition, deadlineMs);
+      }
+      await deleteRowsAndWait(env, 'agent_snapshot_manifest', manifestCondition, deadlineMs);
+      const chunkCompleted = chunk.map((plan) => ({
+        orgId: plan.orgId,
+        fingerprint: plan.fingerprint,
+      }));
+      if (options.onChunkCompleted) {
+        await options.onChunkCompleted(chunkCompleted);
+      }
+      completed.push(...chunkCompleted);
+    } catch (err) {
+      failRemainingChunks(chunks, chunkIndex, formatErrorMessage(err), failed);
+      break;
+    }
+  }
+
+  return { completed, failed, skipped };
+}
+
+function deduplicateCandidates(candidates: readonly OrgCleanupCandidate[]): OrgCleanupCandidate[] {
+  const seen = new Set<string>();
+  const unique: OrgCleanupCandidate[] = [];
+  for (const candidate of candidates) {
+    if (seen.has(candidate.orgId)) continue;
+    seen.add(candidate.orgId);
+    unique.push(candidate);
+  }
+  return unique;
+}
+
+async function planOrgCleanup(
+  env: CleanupEnv,
+  candidate: OrgCleanupCandidate,
+  oldestDay: string,
+  today: string,
+  cutoff: number,
+  now: number,
+): Promise<PlanOutcome> {
+  if (!candidate.orgId) {
+    throw new Error('Invalid snapshot cleanup orgId');
+  }
   const pointers = await fetchPipe<PublishedDay>({
     baseUrl: env.TINYBIRD_HOST,
     token: env.TINYBIRD_AGENT_SNAPSHOT_TOKEN,
     pipe: 'agent_snapshot_manifest_latest',
-    params: { org_id: orgId, oldest_day: oldestDay, today_day: today },
+    params: { org_id: candidate.orgId, oldest_day: oldestDay, today_day: today },
+    requireData: true,
     schema: {
       parse(value: unknown): PublishedDay {
         const row = value as PublishedDay;
         if (
           !row ||
           typeof row.SnapshotDay !== 'string' ||
-          !/^\d{4}-\d{2}-\d{2}$/.test(row.SnapshotDay) ||
+          !isValidIsoDate(row.SnapshotDay) ||
           typeof row.SnapshotGeneration !== 'number' ||
           !Number.isSafeInteger(row.SnapshotGeneration) ||
           row.SnapshotGeneration < 1 ||
@@ -53,46 +242,128 @@ export async function cleanupAgentSnapshots(
   ) {
     throw new Error('Snapshot cleanup pointers exceed their bounded unique day set');
   }
-  const cutoff = now - SNAPSHOT_READER_GRACE_MS;
   const eligible = pointers.filter((row) => {
     const published = Date.parse(`${row.PublishedAt.replace(' ', 'T').replace(/Z$/, '')}Z`);
     if (!Number.isFinite(published)) throw new Error('Invalid snapshot publication time');
     return published <= cutoff;
   });
-  if (eligible.length === 0) return null;
+  if (eligible.length === 0) return { kind: 'skip' };
   const fingerprint = await sha256Hex(
     JSON.stringify(eligible.map((row) => [row.SnapshotDay, row.SnapshotGeneration]).sort()),
   );
   if (
-    fingerprint === previousFingerprint &&
-    previousCleanupAt !== undefined &&
-    Date.now() - previousCleanupAt < 24 * 60 * 60 * 1000
-  )
-    return null;
-  const deadline = Date.now() + 4 * 60 * 1000;
-  const org = sqlLiteral(orgId);
+    fingerprint === candidate.previousFingerprint &&
+    candidate.previousCleanupAt !== undefined &&
+    now - candidate.previousCleanupAt < CLEANUP_RETRY_INTERVAL_MS
+  ) {
+    return { kind: 'skip' };
+  }
+
+  const org = sqlLiteral(candidate.orgId);
   const versions = eligible
     .map(
       (row) =>
         `(SnapshotDay = '${row.SnapshotDay}' AND SnapshotGeneration < ${row.SnapshotGeneration})`,
     )
     .join(' OR ');
-  for (const datasource of AGENT_SNAPSHOT_TARGETS) {
-    await deleteRowsAndWait(env, datasource, `OrgId = ${org} AND (${versions})`, deadline);
-  }
   const supersededDays = eligible
     .map(
       (row) =>
         `(day = toDate('${row.SnapshotDay}') AND SnapshotGeneration < ${row.SnapshotGeneration})`,
     )
     .join(' OR ');
-  await deleteRowsAndWait(
-    env,
-    'agent_snapshot_manifest',
-    `OrgId = ${org} AND notEmpty(SnapshotDays) AND arrayAll(day -> (${supersededDays}), SnapshotDays)`,
-    deadline,
-  );
-  return fingerprint;
+
+  return {
+    kind: 'plan',
+    plan: {
+      orgId: candidate.orgId,
+      fingerprint,
+      targetCondition: `OrgId = ${org} AND (${versions})`,
+      manifestCondition: `OrgId = ${org} AND notEmpty(SnapshotDays) AND arrayAll(day -> (${supersededDays}), SnapshotDays)`,
+    },
+  };
+}
+
+/**
+ * Packs org cleanup plans into chunks whose combined target and manifest SQL predicates each stay
+ * within `maxConditionBytes`. Chunking stays at organization boundaries so cross-day manifest
+ * `arrayAll` predicates for a single organization are never split across separate DELETE jobs.
+ */
+function packOrgCleanupChunks(
+  plans: readonly OrgCleanupPlan[],
+  maxConditionBytes: number,
+): OrgCleanupPlan[][] {
+  const chunks: OrgCleanupPlan[][] = [];
+  let current: OrgCleanupPlan[] = [];
+
+  for (const plan of plans) {
+    if (current.length === 0) {
+      current.push(plan);
+      continue;
+    }
+
+    const next = [...current, plan];
+    const nextTarget = combineConditions(next.map((item) => item.targetCondition));
+    const nextManifest = combineConditions(next.map((item) => item.manifestCondition));
+    if (
+      utf8ByteLength(nextTarget) <= maxConditionBytes &&
+      utf8ByteLength(nextManifest) <= maxConditionBytes
+    ) {
+      current = next;
+    } else {
+      chunks.push(current);
+      current = [plan];
+    }
+  }
+
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
+function combineConditions(conditions: readonly string[]): string {
+  if (conditions.length === 1) {
+    return conditions[0]!;
+  }
+  return conditions.map((condition) => `(${condition})`).join(' OR ');
+}
+
+function utf8ByteLength(value: string): number {
+  return textEncoder.encode(value).byteLength;
+}
+
+function failRemainingChunks(
+  chunks: readonly OrgCleanupPlan[][],
+  startIndex: number,
+  error: string,
+  failed: OrgCleanupFailure[],
+): void {
+  for (let index = startIndex; index < chunks.length; index++) {
+    for (const plan of chunks[index]!) {
+      failed.push({ orgId: plan.orgId, error });
+    }
+  }
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function runWorker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const currentIndex = nextIndex++;
+      results[currentIndex] = await worker(items[currentIndex]!);
+    }
+  }
+
+  const workerCount = Math.min(concurrency, items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
 }
 
 async function deleteRowsAndWait(
@@ -101,6 +372,9 @@ async function deleteRowsAndWait(
   condition: string,
   deadlineMs: number,
 ): Promise<void> {
+  if (Date.now() >= deadlineMs) {
+    throw new Error('Tinybird deletion has not completed before its deadline');
+  }
   const options = {
     baseUrl: env.TINYBIRD_HOST,
     token: env.TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN,
@@ -112,6 +386,22 @@ async function deleteRowsAndWait(
   await waitForDeleteRows(options, jobId, deadlineMs);
 }
 
+function isValidIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = Date.parse(`${value}T00:00:00Z`);
+  if (!Number.isFinite(parsed)) return false;
+  return new Date(parsed).toISOString().slice(0, 10) === value;
+}
+
 function sqlLiteral(value: string): string {
-  return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+  return `'${value
+    .replaceAll('\\', '\\\\')
+    .replaceAll("'", "\\'")
+    .replaceAll('\0', '\\0')
+    .replaceAll('\n', '\\n')
+    .replaceAll('\r', '\\r')}'`;
+}
+
+function formatErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

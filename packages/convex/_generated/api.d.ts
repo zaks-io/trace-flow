@@ -1559,10 +1559,22 @@ export declare const internal: {
       { orgId: Id<"organizations"> },
       null
     >;
+    cleanupBatch: FunctionReference<
+      "action",
+      "internal",
+      { orgIds: Array<Id<"organizations">> },
+      null
+    >;
     completed: FunctionReference<
       "mutation",
       "internal",
       { fingerprint: string; orgId: Id<"organizations"> },
+      null
+    >;
+    recordCompleted: FunctionReference<
+      "mutation",
+      "internal",
+      { entries: Array<{ fingerprint: string; orgId: Id<"organizations"> }> },
       null
     >;
     schedulePage: FunctionReference<
@@ -1576,6 +1588,16 @@ export declare const internal: {
       "internal",
       { orgId: Id<"organizations"> },
       null | { completedAt?: number; fingerprint?: string }
+    >;
+    statuses: FunctionReference<
+      "query",
+      "internal",
+      { orgIds: Array<Id<"organizations">> },
+      Array<{
+        completedAt?: number;
+        fingerprint?: string;
+        orgId: Id<"organizations">;
+      }>
     >;
   };
   analyst: {
