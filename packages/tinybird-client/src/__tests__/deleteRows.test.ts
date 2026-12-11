@@ -272,11 +272,14 @@ describe('listActiveDeleteJobs', () => {
     expect(fetchPaginated).toHaveBeenCalledTimes(2);
     expect(String(fetchPaginated.mock.calls[1]?.[0])).toContain('created_before=');
 
-    // Case 2: All 5 pages remain full and strictly newer than submittedAtMs -> must fail closed instead of returning []
+    // Case 2: All 5 progressively older full pages remain strictly newer than submittedAtMs ->
+    // hits the 5-page cap and fails closed instead of returning []
     vi.restoreAllMocks();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      Response.json({ jobs: makeDonePage(30) }),
-    );
+    let pageCalls = 0;
+    const fetchTruncated = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      const pageIndex = pageCalls++;
+      return Response.json({ jobs: makeDonePage(30 - pageIndex * 4) });
+    });
     await expect(
       listActiveDeleteJobs({
         ...options,
@@ -285,6 +288,22 @@ describe('listActiveDeleteJobs', () => {
         deadlineMs: Date.now() + 10_000,
       }),
     ).rejects.toThrow('did not cover the uncertain submission window');
+    expect(fetchTruncated).toHaveBeenCalledTimes(5);
+
+    // Case 3: Non-advancing oldest timestamp across pages also fails closed early
+    vi.restoreAllMocks();
+    const fetchStalled = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => Response.json({ jobs: makeDonePage(30) }));
+    await expect(
+      listActiveDeleteJobs({
+        ...options,
+        datasource: 'snapshot_rows',
+        submittedAtMs,
+        deadlineMs: Date.now() + 10_000,
+      }),
+    ).rejects.toThrow('did not cover the uncertain submission window');
+    expect(fetchStalled).toHaveBeenCalledTimes(2);
   });
 
   it('requires a strictly older millisecond on a full page so microsecond timestamps at the cutoff are not skipped', async () => {
@@ -299,20 +318,26 @@ describe('listActiveDeleteJobs', () => {
       created_at: index === 99 ? '2026-09-16 00:00:00.000900' : '2026-09-16 00:01:01.000000',
       datasource: { name: 'otel_trace_spans' },
     }));
-    const page2 = [
-      {
-        id: 'job-microsecond-active',
-        kind: 'delete_data',
-        status: 'working',
-        created_at: '2026-09-16 00:00:00.000800',
-        datasource: { name: 'snapshot_rows' },
-      },
-    ];
+    const microsecondJob = {
+      id: 'job-microsecond-active',
+      kind: 'delete_data',
+      status: 'working',
+      created_at: '2026-09-16 00:00:00.000800',
+      datasource: { name: 'snapshot_rows' },
+    };
 
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(Response.json({ jobs: page1 }))
-      .mockResolvedValueOnce(Response.json({ jobs: page2 }));
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      const createdBefore = url.searchParams.get('created_before');
+      if (createdBefore === null) {
+        return Response.json({ jobs: page1 });
+      }
+      // Honor created_before strictly against microsecond timestamp (00:00:00.000800 < 00:00:00.001Z,
+      // but NOT < 00:00:00.000Z), proving the +1ms cursor adjustment is required
+      const cursorMs = Date.parse(createdBefore);
+      const jobExactMs = Date.parse('2026-09-16T00:00:00.000Z') + 0.8;
+      return Response.json({ jobs: jobExactMs < cursorMs ? [microsecondJob] : [] });
+    });
 
     const active = await listActiveDeleteJobs({
       ...options,
@@ -322,6 +347,9 @@ describe('listActiveDeleteJobs', () => {
     });
     expect(active).toEqual(['job-microsecond-active']);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(new URL(String(fetchMock.mock.calls[1]?.[0])).searchParams.get('created_before')).toBe(
+      '2026-09-16T00:00:00.001Z',
+    );
   });
 
   it('fails closed on a short page when the submission predates Tinybird 48-hour jobs history', async () => {

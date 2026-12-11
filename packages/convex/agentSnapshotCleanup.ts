@@ -440,6 +440,40 @@ export const markDeleteSlotUncertain = internalMutation({
   },
 });
 
+function isReconcilableDeleteSlot(
+  state: Doc<'agentSnapshotCleanupState'>,
+  expectedOwner: string,
+  now: number,
+): boolean {
+  const reconcilable =
+    state.pendingDeleteStatus === 'uncertain' || (state.pendingDeleteLeaseExpiresAt ?? 0) <= now;
+  return (
+    state.pendingDeleteOwner === expectedOwner &&
+    state.pendingDeleteJobId === undefined &&
+    reconcilable
+  );
+}
+
+/**
+ * Operator recovery escape hatch for an uncertain delete slot whose submission predates Tinybird's
+ * 48-hour Jobs API history (or cannot be verified via `/v0/jobs?kind=delete_data`). Call only
+ * after confirming via Tinybird `jobs_log` / workspace state that no delete job is still running.
+ */
+export const forceReleaseDeleteSlot = internalMutation({
+  args: { expectedOwner: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const state = await loadCleanupState(ctx);
+    if (!state) return false;
+    const now = Date.now();
+    if (!isReconcilableDeleteSlot(state, args.expectedOwner, now)) {
+      return false;
+    }
+    await ctx.db.patch(state._id, clearDeleteSlotPatch(now));
+    return true;
+  },
+});
+
 export const releaseDeleteSlot = internalMutation({
   args: {
     owner: v.optional(v.string()),
@@ -463,17 +497,11 @@ export const releaseDeleteSlot = internalMutation({
       }
       return null;
     }
-    if (args.expectedUncertainOwner !== undefined) {
-      const isReconcilable =
-        state.pendingDeleteStatus === 'uncertain' ||
-        (state.pendingDeleteLeaseExpiresAt ?? 0) <= now;
-      if (
-        state.pendingDeleteOwner === args.expectedUncertainOwner &&
-        state.pendingDeleteJobId === undefined &&
-        isReconcilable
-      ) {
-        await ctx.db.patch(state._id, clearDeleteSlotPatch(now));
-      }
+    if (
+      args.expectedUncertainOwner !== undefined &&
+      isReconcilableDeleteSlot(state, args.expectedUncertainOwner, now)
+    ) {
+      await ctx.db.patch(state._id, clearDeleteSlotPatch(now));
     }
     return null;
   },

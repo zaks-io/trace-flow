@@ -565,13 +565,24 @@ async function reconcileUncertainDeleteSlot(
     if (Date.now() >= deadlineMs) {
       throw new Error('Tinybird deletion has not completed before its deadline');
     }
-    const activeJobIds = await listActiveDeleteJobs({
-      baseUrl: env.TINYBIRD_HOST,
-      token: env.TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN,
-      datasource,
-      submittedAtMs: startedAt,
-      deadlineMs,
-    });
+    let activeJobIds: string[];
+    try {
+      activeJobIds = await listActiveDeleteJobs({
+        baseUrl: env.TINYBIRD_HOST,
+        token: env.TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN,
+        datasource,
+        submittedAtMs: startedAt,
+        deadlineMs,
+      });
+    } catch (err) {
+      const message = formatErrorMessage(err);
+      if (message.includes('did not cover the uncertain submission window')) {
+        throw new Error(
+          `${message} (owner=${expectedOwner}, datasource=${datasource ?? 'unknown'}); after verifying no Tinybird delete_data job is active, clear via agentSnapshotCleanup:forceReleaseDeleteSlot`,
+        );
+      }
+      throw err;
+    }
     if (activeJobIds.length === 0) {
       await slot.release({ expectedUncertainOwner: expectedOwner });
       return;

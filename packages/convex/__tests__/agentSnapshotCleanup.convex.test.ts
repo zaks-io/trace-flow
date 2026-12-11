@@ -601,11 +601,25 @@ describe('agentSnapshotCleanup Convex integration', () => {
     // Full 100-job page of newer done jobs cannot prove the uncertain delete isn't displaced -> must keep locked
     await expect(
       t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[1]!] }),
-    ).rejects.toThrow('did not cover the uncertain submission window');
+    ).rejects.toThrow('agentSnapshotCleanup:forceReleaseDeleteSlot');
     expect(deletes).toHaveLength(1);
     expect(maxActiveJobs()).toBe(1);
-    expect(await t.query(internal.agentSnapshotCleanup.inspectDeleteSlot, {})).toMatchObject({
-      kind: 'reconcile',
+    const inspected = await t.query(internal.agentSnapshotCleanup.inspectDeleteSlot, {});
+    expect(inspected).toMatchObject({ kind: 'reconcile' });
+
+    // Operator recovery mutation requires matching expectedOwner and clears the wedged uncertain slot
+    expect(
+      await t.mutation(internal.agentSnapshotCleanup.forceReleaseDeleteSlot, {
+        expectedOwner: 'wrong-owner',
+      }),
+    ).toBe(false);
+    expect(
+      await t.mutation(internal.agentSnapshotCleanup.forceReleaseDeleteSlot, {
+        expectedOwner: stateAfterPost!.pendingDeleteOwner!,
+      }),
+    ).toBe(true);
+    expect(await t.query(internal.agentSnapshotCleanup.inspectDeleteSlot, {})).toEqual({
+      kind: 'idle',
     });
   });
 

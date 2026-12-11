@@ -1585,6 +1585,12 @@ export declare const internal: {
       { fingerprint: string; orgId: Id<"organizations"> },
       null
     >;
+    forceReleaseDeleteSlot: FunctionReference<
+      "mutation",
+      "internal",
+      { expectedOwner: string },
+      boolean
+    >;
     inspectDeleteSlot: FunctionReference<
       "query",
       "internal",
