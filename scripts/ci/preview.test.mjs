@@ -75,6 +75,24 @@ test('resolves all eight workers to isolated runtime bindings at the reviewed SH
   expect(resolved.proxy.vars.CONVEX_SITE_URL).toBe(resolved.mcp.vars.CONNECT_BASE_URL);
 });
 
+test('enforces observability.redact_query_string even when previewing older PR configs', async () => {
+  const legacyProxy = structuredClone(await readConfig(root, 'proxy'));
+  delete legacyProxy.observability.redact_query_string;
+
+  const resolvedProxy = resolveWorker('proxy', legacyProxy, environment);
+  expect(resolvedProxy.observability.redact_query_string).toBe(true);
+  expect(legacyProxy.observability.redact_query_string).toBeUndefined();
+
+  const legacyIngest = structuredClone(await readConfig(root, 'agent-ingest'));
+  legacyIngest.observability.redact_query_string = false;
+  delete legacyIngest.env.preview.observability.redact_query_string;
+
+  const resolvedIngest = resolveWorker('agent-ingest', legacyIngest, environment);
+  expect(resolvedIngest.observability.redact_query_string).toBe(true);
+  expect(resolvedIngest.env.preview.observability.redact_query_string).toBe(true);
+  expect(legacyIngest.observability.redact_query_string).toBe(false);
+});
+
 test('rejects accidental bindings and arbitrary deployment targets before Wrangler runs', async () => {
   const config = await readConfig(root, 'proxy');
   for (const [override, message] of [

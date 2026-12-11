@@ -189,9 +189,10 @@ export default function SecurityPage() {
             are not written to Trace Flow&apos;s application database, analytics tables, or stored
             request and response bodies. The proxy forwards query strings to the provider, removes
             query strings, fragments, and URL credentials from recorded trace URLs, and configures
-            Cloudflare Worker observability to redact query strings from native request traces and
-            logs. We still recommend passing provider keys in request headers rather than URL query
-            strings as defense in depth against client logs and network intermediaries.
+            Cloudflare Workers Observability to redact query strings from Workers traces and Workers
+            Logs exported to Axiom. Do not pass provider keys in URL query strings, because other
+            edge logging (such as Workers Trace Events Logpush where configured), client logs, and
+            network intermediaries can still capture request URLs.
           </p>
         </Section>
 
