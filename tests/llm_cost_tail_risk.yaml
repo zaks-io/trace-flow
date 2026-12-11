@@ -16,12 +16,11 @@
   parameters: api_keys=sha256:676832a08de9db804b63024a071d06fac72d8fdd655e6249b9d985eddba8b953&api_key_filter=sha256:8a876aaf86d3ee01b61c028863136830d26de5634c3831c905a8f0995bd98333&start_time_ns=1779840000000000000&end_time_ns=1779840110000000000&retention_days=3650
   expected_result: ''
 
-- name: cost_tail_risk_accepts_legacy_parameters_without_returning_them
-  description: an existing raw parameter reads legacy rows but the grouped API-key field is canonical
+- name: cost_tail_risk_no_keys_cannot_be_overridden_by_filter
+  description: the empty JWT key scope stays empty even when api_key_filter selects a known key
   expected_http_status: 200
-  parameters: api_keys=key_proj&api_key_filter=key_proj&provider=anthropic&model=claude-opus-4-8&operation_name=chat&baggage_operation=chat&baggage_user_id=u1&start_time_ns=1779840000000000000&end_time_ns=1779840110000000000&retention_days=3650
-  expected_result: |
-    {"api_key":"sha256:676832a08de9db804b63024a071d06fac72d8fdd655e6249b9d985eddba8b953","provider":"anthropic","model":"claude-opus-4-8","operation_name":"chat","baggage_operation":"chat","baggage_user_id":"u1","request_count":4,"input_tokens":900,"output_tokens":450,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"uncached_input_tokens":900,"total_cost_usd":0.09,"avg_cost_usd":0.0225,"cost_p50_usd":0.02,"cost_p95_usd":0.05,"cost_p99_usd":0.05,"cost_max_usd":0.05,"max_cost_trace_id":"t4","max_cost_span_id":"s4","p99_p50_ratio":2.5}
+  parameters: api_keys=__NO_KEYS__&api_key_filter=sha256:676832a08de9db804b63024a071d06fac72d8fdd655e6249b9d985eddba8b953&start_time_ns=1779840000000000000&end_time_ns=1779840110000000000&retention_days=3650
+  expected_result: ''
 
 - name: cost_tail_risk_excludes_imported_executions
   description: a same-hour imported execution does not join the proxy cost distribution

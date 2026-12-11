@@ -32,19 +32,6 @@ SCHEMA >
     `RetentionExpiresAt` Int64,
     `BaggageOperation` LowCardinality(String)
 
-FORWARD_QUERY >
-    SELECT * REPLACE (
-        CAST(
-            if(
-                ApiKey = '' OR match(ApiKey, '^sha256:[0-9a-f]{64}$'),
-                ApiKey,
-                concat('sha256:', lower(hex(SHA256(ApiKey))))
-            ),
-            'LowCardinality(String)'
-        ) AS ApiKey,
-        if(RetentionExpiresAt = 0, ReceivedAt + 2592000000000000, RetentionExpiresAt) AS RetentionExpiresAt
-    )
-
 ENGINE "MergeTree"
 ENGINE_SORTING_KEY "ApiKey, ReceivedAt, OperationName, Provider, Model, TraceId, SpanId"
 ENGINE_PARTITION_KEY "toYYYYMMDD(toDateTime(ReceivedAt / 1000000000))"

@@ -2,10 +2,13 @@
 
 Trace Flow's dashboard queries Tinybird directly from the browser using short-lived JWT tokens. This document explains why we chose this architecture over a backend proxy and how we implement row-level security.
 
-Credential isolation update (2026-09-04): `ApiKey` and `api_keys` now carry
-`sha256:<lowercase digest>` analytics identifiers. They must not contain raw API
-credentials. Production read pipes also normalize historical raw-key rows and
-previously issued token parameters. See the
+Credential isolation update (2026-09-04, updated 2026-12-10): `ApiKey` and
+`api_keys` carry `sha256:<lowercase digest>` analytics identifiers and must not
+contain raw API credentials. Once historical rows are normalized (TRA-511),
+production read pipes match stored `ApiKey` identifiers directly against
+`api_keys` (without per-row `SHA256()` normalization) so ClickHouse prunes on the
+`(ApiKey, ...)` primary key; any unmigrated raw-key rows are not returned until
+migrated or expired. See the
 [credential isolation release and remediation guide](../guides/analytics-credentials.md).
 
 ## The Problem
