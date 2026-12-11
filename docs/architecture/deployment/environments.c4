@@ -183,7 +183,7 @@ deployment {
     convexCloud = cloud 'Convex' {
       convex = instanceOf traceflow.convex {
         title 'Preview deployment'
-        summary 'A dedicated deployment serves Convex HTTP actions and MCP Connect on its own .convex.site origin.'
+        summary 'A dedicated deployment serves Convex HTTP actions and MCP Connect on its own .convex.site origin. Preview deploys check that its persistent field encryption key is configured.'
       }
       convexDb = instanceOf traceflow.convexDb {
         title 'Preview database'
