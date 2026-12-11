@@ -140,13 +140,16 @@ views 'Scenarios' {
       Any OpenTelemetry exporter sends OTLP/HTTP spans (JSON or protobuf) to the Proxy\'s generic
       POST /v1/traces endpoint. The handler rate-limits and authorizes the API Key before reading
       or decoding the body. Recorded exports persist an R2 envelope before returning 200; when a
-      usage check is needed, the envelope is written provisionally alongside the UsageTracker check,
-      which atomically records the key as accepted only if quota allows it. Empty exports return 200
-      without writing; billing or quota denials return 200 with X-Trace-Flow-Recording: false and
-      usage-check failures return retryable 503 with Retry-After: 1, both scheduling deletion of any
-      provisional envelope (and revoking acceptance on ambiguous failures) so a failed delete can
-      never be recorded by the sweep. Imported v2 execution exports receive a contract marker once
-      durable and retain the same identity across exact replays.
+      usage check is needed, the envelope is written provisionally under a rollback-safe prefix
+      alongside the UsageTracker check, which atomically records the key as accepted and confirms
+      provisionalAccepted only if quota allows it (falling back to a committed envelope during
+      rolling deploys or if the provisional write approaches the GC alarm grace margin). Empty
+      exports return 200 without writing; confirmed billing or quota denials never record
+      acceptance and return 200 with X-Trace-Flow-Recording: false while scheduling deletion in
+      waitUntil, so a failed delete can never be recorded by the sweep. Ambiguous 503 failures
+      attempt R2 deletion and await bounded-retry revocation before returning 503 with
+      Retry-After: 1. Imported v2 execution exports receive a contract marker once durable and
+      retain the same identity across exact replays.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/apps/web/public/docs/opentelemetry.md 'OpenTelemetry guide'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI v2 execution contract'
@@ -169,7 +172,7 @@ views 'Scenarios' {
         navigateTo spanHandoff
       }
       otelExporter <- traceflow.proxy.router '200 with X-Trace-Flow-Recording: true and no rejected spans' {
-        notes 'Valid CLIProxyAPI v2 exports also receive X-Trace-Flow-Contract once persisted so exporters only clear their outbox after durable acknowledgement. Empty exports return 200 without writing; billing or quota denials return 200 with X-Trace-Flow-Recording: false and usage-check failures return 503 with Retry-After: 1, scheduling deletion of any provisional envelope and leaving unaccepted keys ineligible for sweep recovery.'
+        notes 'Valid CLIProxyAPI v2 exports also receive X-Trace-Flow-Contract once persisted so exporters only clear their outbox after durable acknowledgement. Empty exports return 200 without writing; billing or quota denials never record acceptance and return 200 with X-Trace-Flow-Recording: false while scheduling background deletion; ambiguous 503 failures attempt deletion and await bounded-retry revocation before returning 503 with Retry-After: 1.'
       }
     }
   }
@@ -221,9 +224,13 @@ views 'Scenarios' {
     title 'LLM capture / Recover a stale Trace Delivery'
     description '''
       If a delivery reference is lost after the envelope is durable, the sweep republishes it.
-      Provisional OTLP envelopes are verified against UsageTracker first: accepted keys are
-      republished while unaccepted keys (for example, after a failed discard) are deleted and never
-      enqueued. TraceBatcher deduplication makes the second delivery safe.
+      Committed envelopes (`trace-deliveries/{namespace}-`) and provisional OTLP envelopes
+      (`trace-deliveries/provisional-{namespace}-`) run in separate checkpointed passes. The
+      provisional pass verifies aged envelopes against UsageTracker per organization with bounded
+      subrequests: accepted keys are republished, unaccepted keys are deleted and never enqueued,
+      and per-organization UsageTracker errors leave only that organization\'s envelopes untouched
+      without stalling healthy organizations. TraceBatcher deduplication makes the second delivery
+      safe.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
@@ -231,10 +238,10 @@ views 'Scenarios' {
     variant sequence
 
     traceflow.proxy.router -> traceflow.proxy.deliverySweep 'run(cron), every five minutes in production'
-    loop 'for each page of trace-deliveries/' {
-      traceflow.proxy.deliverySweep -> traceflow.storage 'lists envelopes with customMetadata after the stored cursor'
-      opt 'when aged envelopes are marked provisional' {
-        traceflow.proxy.deliverySweep -> traceflow.proxy.usageTracker 'checks which provisional keys were accepted'
+    loop 'for each page of committed and provisional prefixes' {
+      traceflow.proxy.deliverySweep -> traceflow.storage 'lists committed envelopes then provisional envelopes with customMetadata after each stored cursor'
+      opt 'provisional pass: aged envelopes with orgId' {
+        traceflow.proxy.deliverySweep -> traceflow.proxy.usageTracker 'checks per-org acceptance (isolating failing orgs)'
       }
       traceflow.proxy.deliverySweep -> traceflow.requestQueue 'republishes committed and accepted provisional references older than five minutes, up to 100 per batch'
       opt 'unaccepted provisional envelopes' {

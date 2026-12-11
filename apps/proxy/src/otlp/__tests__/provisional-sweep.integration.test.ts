@@ -13,6 +13,7 @@ import { _clearAll } from '../../cache';
 import { _clearUsageCache } from '../../usage';
 import { checkProvisionalDeliveriesAccepted } from '../../provisional-acceptance';
 import { PROVISIONAL_GC_MIN_AGE_MS, PROVISIONAL_GC_RECHECK_MS } from '../../usage-period';
+import { provisionalTraceDeliveryPrefix } from '../../delivery';
 import { API_KEY, otlpBody } from './durableFixtures';
 
 const bindings = env as unknown as ProxyEnv;
@@ -28,14 +29,16 @@ function loggedEvents(spy: { mock: { calls: unknown[][] } }) {
 }
 
 async function setupScenario(options?: {
+  namespace?: string;
+  orgId?: string;
   monthlyUnits?: number;
   addonUnits?: number;
   storageOverride?: Partial<R2Bucket>;
   queueOverride?: Partial<ProxyEnv['REQUEST_QUEUE']>;
   usageTrackerOverride?: DurableObjectNamespace;
 }) {
-  const namespace = `otlp-prov-${crypto.randomUUID()}`;
-  const orgId = `org-prov-${crypto.randomUUID()}`;
+  const namespace = options?.namespace ?? `otlp-prov-${crypto.randomUUID()}`;
+  const orgId = options?.orgId ?? `org-prov-${crypto.randomUUID()}`;
 
   vi.stubGlobal(
     'fetch',
@@ -124,7 +127,7 @@ async function setupScenario(options?: {
   };
   await configureSweep();
 
-  const postOtlp = async () => {
+  const sendOtlp = async (waitForBackground = true) => {
     const ctx = createExecutionContext();
     const response = await app.request(
       '/v1/traces',
@@ -139,9 +142,13 @@ async function setupScenario(options?: {
       requestEnv,
       ctx,
     );
-    await waitOnExecutionContext(ctx);
-    return response;
+    if (waitForBackground) {
+      await waitOnExecutionContext(ctx);
+    }
+    return { response, ctx };
   };
+
+  const postOtlp = async () => (await sendOtlp(true)).response;
 
   const runScheduledSweep = async () => {
     const ctx = createExecutionContext();
@@ -161,17 +168,18 @@ async function setupScenario(options?: {
     configureSweep,
     queueSend,
     queueSendBatch,
+    sendOtlp,
     postOtlp,
     runScheduledSweep,
   };
 }
 
-async function requireSingleProvisionalKey(namespace: string): Promise<string> {
-  const { objects } = await bindings.STORAGE.list({ prefix: `trace-deliveries/${namespace}-` });
+async function requireSingleKey(prefix: string): Promise<string> {
+  const { objects } = await bindings.STORAGE.list({ prefix });
   expect(objects).toHaveLength(1);
   const first = objects[0];
   if (!first) {
-    throw new Error(`Expected one provisional object for namespace ${namespace}`);
+    throw new Error(`Expected one R2 object for prefix ${prefix}`);
   }
   return first.key;
 }
@@ -187,7 +195,7 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     vi.unstubAllGlobals();
   });
 
-  it('never enqueues a policy-rejected OTLP export after provisional delete failure and discards it on sweep', async () => {
+  it('never enqueues a policy-rejected OTLP export after provisional delete failure, keeps it invisible to the committed prefix, and discards it on sweep', async () => {
     const deleteFn = vi
       .fn<(keys: string | string[]) => Promise<void>>()
       .mockRejectedValueOnce(new Error('R2 delete unavailable'))
@@ -212,13 +220,19 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
       expect.objectContaining({ event: 'otlp.provisional_delivery_discard_failed' }),
     );
 
-    const listedBeforeSweep = await bindings.STORAGE.list({
+    // Rollback safety: committed prefix used by the previous sweep never sees provisional objects.
+    const committedBeforeSweep = await bindings.STORAGE.list({
       prefix: `trace-deliveries/${scenario.namespace}-`,
+    });
+    expect(committedBeforeSweep.objects).toHaveLength(0);
+
+    const listedBeforeSweep = await bindings.STORAGE.list({
+      prefix: provisionalTraceDeliveryPrefix(scenario.namespace),
       include: ['customMetadata'],
     });
     expect(listedBeforeSweep.objects).toHaveLength(1);
     const provisionalKey = listedBeforeSweep.objects[0]!.key;
-    expect(provisionalKey).toContain(`trace-deliveries/${scenario.namespace}-provisional-`);
+    expect(provisionalKey).toContain(`trace-deliveries/provisional-${scenario.namespace}-`);
     expect(listedBeforeSweep.objects[0]!.customMetadata).toEqual({
       provisional: '1',
       orgId: scenario.orgId,
@@ -232,7 +246,7 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     expect(await bindings.STORAGE.get(provisionalKey)).toBeNull();
     expect(loggedEvents(infoSpy)).toContainEqual(
       expect.objectContaining({
-        event: 'proxy.delivery_sweep_completed',
+        event: 'proxy.provisional_delivery_sweep_completed',
         data: expect.objectContaining({
           scanned: 1,
           enqueued: 0,
@@ -259,7 +273,9 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     });
 
     await scenario.postOtlp();
-    const provisionalKey = await requireSingleProvisionalKey(scenario.namespace);
+    const provisionalKey = await requireSingleKey(
+      provisionalTraceDeliveryPrefix(scenario.namespace),
+    );
 
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
     await scenario.runScheduledSweep();
@@ -274,7 +290,7 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     );
     expect(loggedEvents(infoSpy)).toContainEqual(
       expect.objectContaining({
-        event: 'proxy.delivery_sweep_completed',
+        event: 'proxy.provisional_delivery_sweep_completed',
         data: expect.objectContaining({
           enqueued: 0,
           provisionalDiscarded: 0,
@@ -289,7 +305,7 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     expect(await bindings.STORAGE.get(provisionalKey)).toBeNull();
     expect(loggedEvents(infoSpy)).toContainEqual(
       expect.objectContaining({
-        event: 'proxy.delivery_sweep_completed',
+        event: 'proxy.provisional_delivery_sweep_completed',
         data: expect.objectContaining({
           enqueued: 0,
           provisionalDiscarded: 1,
@@ -318,11 +334,9 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
       expect.objectContaining({ event: 'otlp.enqueue_failed' }),
     );
 
-    const listed = await bindings.STORAGE.list({
-      prefix: `trace-deliveries/${scenario.namespace}-`,
-    });
-    expect(listed.objects).toHaveLength(1);
-    const provisionalKey = listed.objects[0]!.key;
+    const provisionalKey = await requireSingleKey(
+      provisionalTraceDeliveryPrefix(scenario.namespace),
+    );
 
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
     await scenario.runScheduledSweep();
@@ -333,7 +347,7 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     expect(await bindings.STORAGE.get(provisionalKey)).not.toBeNull();
     expect(loggedEvents(infoSpy)).toContainEqual(
       expect.objectContaining({
-        event: 'proxy.delivery_sweep_completed',
+        event: 'proxy.provisional_delivery_sweep_completed',
         data: expect.objectContaining({
           scanned: 1,
           enqueued: 1,
@@ -343,14 +357,17 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     );
   });
 
-  it('revokes acceptance and prevents sweep when a DO response drops after commit and R2 delete fails', async () => {
+  it('awaits bounded-retry revocation before returning 503 when a DO response drops after commit and R2 delete fails', async () => {
     const deleteFn = vi
       .fn<(keys: string | string[]) => Promise<void>>()
-      .mockRejectedValueOnce(new Error('R2 delete unavailable'))
+      .mockRejectedValueOnce(new Error('R2 delete attempt 1'))
+      .mockRejectedValueOnce(new Error('R2 delete attempt 2'))
+      .mockRejectedValueOnce(new Error('R2 delete attempt 3'))
       .mockImplementation((keys) => bindings.STORAGE.delete(keys));
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
     let dropFirstCheckResponse = true;
+    let failFirstRevoke = true;
     const flakyUsageTracker = {
       idFromName: (name: string) => bindings.USAGE_TRACKER.idFromName(name),
       get: (id: DurableObjectId) => {
@@ -358,8 +375,13 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
         return {
           fetch: async (request: RequestInfo | URL, init?: RequestInit) => {
             const req = new Request(request, init);
+            const pathname = new URL(req.url).pathname;
+            if (pathname === '/provisional-revoke' && failFirstRevoke) {
+              failFirstRevoke = false;
+              return new Response('transient DO error', { status: 503 });
+            }
             const response = await realStub.fetch(req);
-            if (new URL(req.url).pathname === '/check' && dropFirstCheckResponse) {
+            if (pathname === '/check' && dropFirstCheckResponse) {
               dropFirstCheckResponse = false;
               await response.arrayBuffer();
               throw new Error('simulated RPC response drop after commit');
@@ -376,16 +398,22 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
       usageTrackerOverride: flakyUsageTracker,
     });
 
-    const response = await scenario.postOtlp();
+    // Do NOT wait on waitUntil: bounded-retry revocation must finish BEFORE 503 returns.
+    const { response, ctx } = await scenario.sendOtlp(false);
 
     expect(response.status).toBe(503);
     expect(scenario.queueSend).not.toHaveBeenCalled();
 
-    const listed = await bindings.STORAGE.list({
-      prefix: `trace-deliveries/${scenario.namespace}-`,
-    });
-    expect(listed.objects).toHaveLength(1);
-    const provisionalKey = listed.objects[0]!.key;
+    const provisionalKey = await requireSingleKey(
+      provisionalTraceDeliveryPrefix(scenario.namespace),
+    );
+    const acceptedBeforeWaitUntil = await checkProvisionalDeliveriesAccepted(
+      bindings.USAGE_TRACKER,
+      scenario.orgId,
+      [provisionalKey],
+    );
+    expect(acceptedBeforeWaitUntil.size).toBe(0);
+    await waitOnExecutionContext(ctx);
 
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
     await scenario.runScheduledSweep();
@@ -394,7 +422,7 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     expect(await bindings.STORAGE.get(provisionalKey)).toBeNull();
   });
 
-  it('revokes acceptance and prevents sweep when R2 put times out after writing the envelope', async () => {
+  it('attempts R2 delete and awaits bounded-retry revocation before returning 503 when R2 put times out after writing', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const timeoutAfterPut = vi.fn(
@@ -403,28 +431,173 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
         throw new Error('R2 put timed out after writing');
       },
     );
+    // Force all 3 request-side delete attempts to fail too, proving retryable revocation still
+    // protects the sweep even when BOTH put timed out AND delete failed.
+    const failingDelete = vi
+      .fn<(keys: string | string[]) => Promise<void>>()
+      .mockRejectedValueOnce(new Error('delete 1'))
+      .mockRejectedValueOnce(new Error('delete 2'))
+      .mockRejectedValueOnce(new Error('delete 3'))
+      .mockImplementation((keys) => bindings.STORAGE.delete(keys));
+
+    let failFirstRevoke = true;
+    const flakyUsageTracker = {
+      idFromName: (name: string) => bindings.USAGE_TRACKER.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const realStub = bindings.USAGE_TRACKER.get(id);
+        return {
+          fetch: async (request: RequestInfo | URL, init?: RequestInit) => {
+            const req = new Request(request, init);
+            if (new URL(req.url).pathname === '/provisional-revoke' && failFirstRevoke) {
+              failFirstRevoke = false;
+              throw new Error('transient revoke failure');
+            }
+            return realStub.fetch(req);
+          },
+        };
+      },
+    } as unknown as DurableObjectNamespace;
 
     const scenario = await setupScenario({
       monthlyUnits: 10,
-      storageOverride: { put: timeoutAfterPut as unknown as R2Bucket['put'] },
+      storageOverride: {
+        put: timeoutAfterPut as unknown as R2Bucket['put'],
+        delete: failingDelete,
+      },
+      usageTrackerOverride: flakyUsageTracker,
     });
 
-    const response = await scenario.postOtlp();
+    // Do NOT wait on waitUntil: both delete attempts and bounded-retry revoke run before 503.
+    const { response, ctx } = await scenario.sendOtlp(false);
 
     expect(response.status).toBe(503);
     expect(scenario.queueSend).not.toHaveBeenCalled();
+    expect(failingDelete).toHaveBeenCalledTimes(3);
 
-    const listed = await bindings.STORAGE.list({
-      prefix: `trace-deliveries/${scenario.namespace}-`,
-    });
-    expect(listed.objects).toHaveLength(1);
-    const provisionalKey = listed.objects[0]!.key;
+    const provisionalKey = await requireSingleKey(
+      provisionalTraceDeliveryPrefix(scenario.namespace),
+    );
+    const accepted = await checkProvisionalDeliveriesAccepted(
+      bindings.USAGE_TRACKER,
+      scenario.orgId,
+      [provisionalKey],
+    );
+    expect(accepted.size).toBe(0);
+    await waitOnExecutionContext(ctx);
 
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
     await scenario.runScheduledSweep();
 
     expect(scenario.queueSendBatch).not.toHaveBeenCalled();
     expect(await bindings.STORAGE.get(provisionalKey)).toBeNull();
+  });
+
+  it('falls back to a committed envelope during a rolling deploy when a pre-upgrade UsageTracker omits provisionalAccepted', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    // Simulate a previous-version UsageTracker that accepts quota without recording
+    // provisional_deliveries or returning `provisionalAccepted: true`.
+    const legacyUsageTracker = {
+      idFromName: (name: string) => bindings.USAGE_TRACKER.idFromName(name),
+      get: () => ({
+        fetch: vi.fn(async () => Response.json({ allowed: true })),
+      }),
+    } as unknown as DurableObjectNamespace;
+
+    const scenario = await setupScenario({
+      monthlyUnits: 10,
+      usageTrackerOverride: legacyUsageTracker,
+      queueOverride: { send: vi.fn().mockRejectedValue(new Error('queue outage')) },
+    });
+
+    const response = await scenario.postOtlp();
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('X-Trace-Flow-Recording')).toBe('true');
+
+    // Committed envelope must exist and the unused provisional envelope must be cleaned up.
+    const committedKey = await requireSingleKey(`trace-deliveries/${scenario.namespace}-`);
+    const remainingProvisional = await bindings.STORAGE.list({
+      prefix: provisionalTraceDeliveryPrefix(scenario.namespace),
+    });
+    expect(remainingProvisional.objects).toHaveLength(0);
+
+    // Real upgraded sweep recovers the committed envelope cleanly (never deleting it).
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
+    await scenario.runScheduledSweep();
+
+    expect(scenario.queueSendBatch).toHaveBeenCalledWith([
+      { body: { type: 'delivery', key: committedKey } },
+    ]);
+  });
+
+  it('falls back to a committed envelope when a slow R2 put outlasts the GC alarm grace window', async () => {
+    const baseNow = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(baseNow);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    let resolveSlowPut!: () => void;
+    let firstPut = true;
+    const slowFirstPut = vi.fn(
+      async (key: string, value: unknown, opts?: R2PutOptions): Promise<R2Object | null> => {
+        if (firstPut) {
+          firstPut = false;
+          await new Promise<void>((resolve) => {
+            resolveSlowPut = resolve;
+          });
+        }
+        return bindings.STORAGE.put(key, value as string, opts);
+      },
+    );
+
+    const scenario = await setupScenario({
+      monthlyUnits: 10,
+      storageOverride: { put: slowFirstPut as unknown as R2Bucket['put'] },
+      queueOverride: { send: vi.fn().mockRejectedValue(new Error('queue outage')) },
+    });
+
+    const pendingRequest = scenario.sendOtlp(true);
+    await vi.waitFor(() => expect(slowFirstPut).toHaveBeenCalledTimes(1));
+
+    // Wait for UsageTracker to record acceptance, then jump clock past GC min age and run alarm
+    // BEFORE the first R2 put finishes (so STORAGE.head returns null and GC prunes the row).
+    const usageStub = bindings.USAGE_TRACKER.get(bindings.USAGE_TRACKER.idFromName(scenario.orgId));
+    const provisionalKey = slowFirstPut.mock.calls[0]![0];
+    await vi.waitFor(async () => {
+      const accepted = await checkProvisionalDeliveriesAccepted(
+        bindings.USAGE_TRACKER,
+        scenario.orgId,
+        [provisionalKey],
+      );
+      expect(accepted.has(provisionalKey)).toBe(true);
+    });
+
+    clock.mockReturnValue(baseNow + PROVISIONAL_GC_MIN_AGE_MS + 60_000);
+    expect(await runDurableObjectAlarm(usageStub)).toBe(true);
+    const afterAlarm = await checkProvisionalDeliveriesAccepted(
+      bindings.USAGE_TRACKER,
+      scenario.orgId,
+      [provisionalKey],
+    );
+    expect(afterAlarm.size).toBe(0);
+
+    // Now the slow R2 put finishes. The handler must detect the elapsed window, persist a
+    // committed envelope before returning 200, and delete the stale provisional envelope.
+    resolveSlowPut();
+    const { response } = await pendingRequest;
+    expect(response.status).toBe(200);
+    expect(response.headers.get('X-Trace-Flow-Recording')).toBe('true');
+
+    const committedKey = await requireSingleKey(`trace-deliveries/${scenario.namespace}-`);
+    expect(await bindings.STORAGE.get(provisionalKey)).toBeNull();
+
+    // Advance past the 5-minute sweep threshold relative to the committed write and recover it.
+    clock.mockReturnValue(baseNow + PROVISIONAL_GC_MIN_AGE_MS + 660_000);
+    await scenario.runScheduledSweep();
+
+    expect(scenario.queueSendBatch).toHaveBeenCalledWith([
+      { body: { type: 'delivery', key: committedKey } },
+    ]);
   });
 
   it('retains accepted provisional records while the R2 envelope exists and cleans them up once consumed', async () => {
@@ -440,7 +613,9 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     const response = await scenario.postOtlp();
     expect(response.status).toBe(200);
 
-    const provisionalKey = await requireSingleProvisionalKey(scenario.namespace);
+    const provisionalKey = await requireSingleKey(
+      provisionalTraceDeliveryPrefix(scenario.namespace),
+    );
     const usageStub = bindings.USAGE_TRACKER.get(bindings.USAGE_TRACKER.idFromName(scenario.orgId));
 
     // Advance past the initial GC grace period while the envelope STILL sits in R2 awaiting recovery.
@@ -473,43 +648,98 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     expect(await runDurableObjectAlarm(usageStub)).toBe(false);
   });
 
-  it('fails closed without deleting or enqueueing when UsageTracker is unreachable during sweep', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const scenario = await setupScenario({
+  it('isolates an unavailable org UsageTracker during sweep so unrelated orgs and committed envelopes still recover', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const namespace = `otlp-prov-${crypto.randomUUID()}`;
+    const brokenOrgId = `org-broken-${crypto.randomUUID()}`;
+    const healthyOrgId = `org-healthy-${crypto.randomUUID()}`;
+
+    const brokenScenario = await setupScenario({
+      namespace,
+      orgId: brokenOrgId,
       monthlyUnits: 10,
       queueOverride: { send: vi.fn().mockRejectedValue(new Error('queue outage')) },
     });
+    expect((await brokenScenario.postOtlp()).status).toBe(200);
+    const brokenKey = await requireSingleKey(provisionalTraceDeliveryPrefix(namespace));
 
-    await scenario.postOtlp();
-    const provisionalKey = await requireSingleProvisionalKey(scenario.namespace);
+    // Clear auth cache so the second org authorizes under healthyOrgId in the same namespace.
+    await _clearAll();
+    _clearUsageCache();
+    const healthyScenario = await setupScenario({
+      namespace,
+      orgId: healthyOrgId,
+      monthlyUnits: 10,
+      queueOverride: { send: vi.fn().mockRejectedValue(new Error('queue outage')) },
+    });
+    expect((await healthyScenario.postOtlp()).status).toBe(200);
+    const allProvisional = (
+      await bindings.STORAGE.list({ prefix: provisionalTraceDeliveryPrefix(namespace) })
+    ).objects.map((o) => o.key);
+    const healthyKey = allProvisional.find((key) => key !== brokenKey)!;
 
-    const brokenUsageTracker = {
-      idFromName: () => 'broken-id',
-      get: () => ({
-        fetch: vi.fn().mockRejectedValue(new Error('UsageTracker unavailable')),
-      }),
+    const committedKey = `trace-deliveries/${namespace}-committed-1`;
+    await bindings.STORAGE.put(committedKey, JSON.stringify({ version: 1 }));
+
+    const brokenOrgIdObj = bindings.USAGE_TRACKER.idFromName(brokenOrgId);
+    const partiallyBrokenUsageTracker = {
+      idFromName: (name: string) => bindings.USAGE_TRACKER.idFromName(name),
+      get: (id: DurableObjectId) => {
+        if (id.toString() === brokenOrgIdObj.toString()) {
+          return {
+            fetch: vi.fn().mockRejectedValue(new Error('Org A UsageTracker unavailable')),
+          };
+        }
+        return bindings.USAGE_TRACKER.get(id);
+      },
     } as unknown as DurableObjectNamespace;
-    await scenario.configureSweep({ USAGE_TRACKER: brokenUsageTracker });
+    await healthyScenario.configureSweep({ USAGE_TRACKER: partiallyBrokenUsageTracker });
 
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
-    await expect(scenario.runScheduledSweep()).rejects.toThrow('UsageTracker unavailable');
+    await healthyScenario.runScheduledSweep();
 
-    expect(scenario.queueSendBatch).not.toHaveBeenCalled();
-    expect(await bindings.STORAGE.get(provisionalKey)).not.toBeNull();
+    const enqueuedKeys = healthyScenario.queueSendBatch.mock.calls.flatMap(([batch]) =>
+      batch.map((item) => item.body.key),
+    );
+    // Committed envelope AND healthy org's accepted provisional envelope both recover immediately.
+    expect(enqueuedKeys).toContain(committedKey);
+    expect(enqueuedKeys).toContain(healthyKey);
+    // Failing org's provisional envelope is neither enqueued nor deleted.
+    expect(enqueuedKeys).not.toContain(brokenKey);
+    expect(await bindings.STORAGE.get(brokenKey)).not.toBeNull();
+    expect(loggedEvents(errorSpy)).toContainEqual(
+      expect.objectContaining({
+        event: 'proxy.delivery_sweep_provisional_check_failed',
+        data: expect.objectContaining({ orgId: brokenOrgId, keyCount: 1 }),
+      }),
+    );
+    expect(loggedEvents(infoSpy)).toContainEqual(
+      expect.objectContaining({
+        event: 'proxy.provisional_delivery_sweep_completed',
+        data: expect.objectContaining({
+          enqueued: 1,
+          provisionalCheckFailures: 1,
+          stopReason: 'complete',
+        }),
+      }),
+    );
 
-    // Once UsageTracker recovers, the next sweep enqueues the accepted provisional export cleanly.
-    await scenario.configureSweep({ USAGE_TRACKER: bindings.USAGE_TRACKER });
-    await scenario.runScheduledSweep();
+    // Once brokenOrgId's UsageTracker heals, the next sweep recovers brokenKey cleanly.
+    healthyScenario.queueSendBatch.mockClear();
+    await healthyScenario.configureSweep({ USAGE_TRACKER: bindings.USAGE_TRACKER });
+    await healthyScenario.runScheduledSweep();
 
-    expect(scenario.queueSendBatch).toHaveBeenCalledWith([
-      { body: { type: 'delivery', key: provisionalKey } },
-    ]);
+    const retryKeys = healthyScenario.queueSendBatch.mock.calls.flatMap(([batch]) =>
+      batch.map((item) => item.body.key),
+    );
+    expect(retryKeys).toContain(brokenKey);
   });
 
   it('discards provisional envelopes that lack an owning orgId without enqueueing', async () => {
     const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
     const scenario = await setupScenario();
-    const orphanKey = `trace-deliveries/${scenario.namespace}-provisional-missing-org`;
+    const orphanKey = `${provisionalTraceDeliveryPrefix(scenario.namespace)}missing-org`;
     await bindings.STORAGE.put(orphanKey, JSON.stringify({ version: 1 }), {
       customMetadata: { provisional: '1' },
     });
@@ -521,7 +751,7 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
     expect(await bindings.STORAGE.get(orphanKey)).toBeNull();
     expect(loggedEvents(infoSpy)).toContainEqual(
       expect.objectContaining({
-        event: 'proxy.delivery_sweep_completed',
+        event: 'proxy.provisional_delivery_sweep_completed',
         data: expect.objectContaining({
           enqueued: 0,
           provisionalDiscarded: 1,

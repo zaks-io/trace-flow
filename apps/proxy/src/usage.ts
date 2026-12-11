@@ -8,7 +8,7 @@ interface UsageEnv {
 }
 
 export type UsageCheckResult =
-  | { status: 'allowed'; tier: SubscriptionTier }
+  | { status: 'allowed'; tier: SubscriptionTier; provisionalAccepted?: boolean }
   | { status: 'exceeded'; tier: SubscriptionTier; periodEnd: number }
   | { status: 'error'; reason: string };
 
@@ -39,7 +39,7 @@ export async function checkUsage(
     }
   }
 
-  let result: { allowed: boolean; periodEnd?: number };
+  let result: { allowed: boolean; periodEnd?: number; provisionalAccepted?: boolean };
   try {
     const doId = env.USAGE_TRACKER.idFromName(orgId);
     const stub = env.USAGE_TRACKER.get(doId);
@@ -64,7 +64,13 @@ export async function checkUsage(
   }
 
   if (result.allowed) {
-    return { status: 'allowed', tier: subscriptionConfig.tier };
+    return {
+      status: 'allowed',
+      tier: subscriptionConfig.tier,
+      ...(provisionalDeliveryKey !== undefined
+        ? { provisionalAccepted: result.provisionalAccepted === true }
+        : {}),
+    };
   }
 
   if (result.periodEnd === undefined) {

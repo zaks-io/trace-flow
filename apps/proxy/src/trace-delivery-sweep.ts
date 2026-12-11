@@ -7,9 +7,15 @@ import {
   TRACE_FLOW_PROPAGATION_TARGETS,
 } from '@trace-flow/utils/sentry-tracing';
 import type { QueueMessageUnion } from '@trace-flow/types';
-import { validateNamespace } from './delivery';
+import { provisionalTraceDeliveryPrefix, validateNamespace } from './delivery';
 import { TRACE_DELIVERY_PREFIX, sentryTracesSampleRate } from '@trace-flow/utils';
-import { createSweepMetrics, sweepTraceDeliveries } from './delivery-sweep';
+import {
+  createProvisionalSweepMetrics,
+  createSweepMetrics,
+  SWEEP_BUDGET_MS,
+  sweepProvisionalTraceDeliveries,
+  sweepTraceDeliveries,
+} from './delivery-sweep';
 import { checkProvisionalDeliveriesAccepted } from './provisional-acceptance';
 
 export interface TraceDeliverySweepEnv {
@@ -34,6 +40,22 @@ interface SweepPosition {
 class TraceDeliverySweepBase extends DurableObject<TraceDeliverySweepEnv> {
   private running = false;
 
+  private async loadPosition(storageKey: string, namespace: string, expectedPrefix: string) {
+    const position = (await this.ctx.storage.get<SweepPosition>(storageKey)) ?? {
+      namespace,
+      passStartedAt: Date.now(),
+    };
+    if (
+      position.namespace !== namespace ||
+      !Number.isFinite(position.passStartedAt) ||
+      (position.startAfter !== undefined && !position.startAfter.startsWith(expectedPrefix))
+    ) {
+      throw new Error(`Invalid trace delivery sweep position (${storageKey})`);
+    }
+    await this.ctx.storage.put(storageKey, position);
+    return position;
+  }
+
   async run(cron: string): Promise<void> {
     const logger = createLogger({
       service: 'proxy',
@@ -48,46 +70,80 @@ class TraceDeliverySweepBase extends DurableObject<TraceDeliverySweepEnv> {
       return;
     }
     this.running = true;
-    const metrics = createSweepMetrics(false);
+    const runStartedAt = Date.now();
+    const committedMetrics = createSweepMetrics(false);
     try {
       const namespace = validateNamespace(this.env.TRACE_DELIVERY_NAMESPACE);
-      const position = (await this.ctx.storage.get<SweepPosition>('position')) ?? {
-        namespace,
-        passStartedAt: Date.now(),
-      };
-      if (
-        position.namespace !== namespace ||
-        !Number.isFinite(position.passStartedAt) ||
-        (position.startAfter !== undefined &&
-          !position.startAfter.startsWith(`${TRACE_DELIVERY_PREFIX}${namespace}-`))
-      ) {
-        throw new Error('Invalid trace delivery sweep position');
-      }
-      metrics.resumed = position.startAfter !== undefined;
-      await this.ctx.storage.put('position', position);
+      const committedPrefix = `${TRACE_DELIVERY_PREFIX}${namespace}-`;
+      const position = await this.loadPosition('position', namespace, committedPrefix);
+      committedMetrics.resumed = position.startAfter !== undefined;
       try {
-        await sweepTraceDeliveries(
-          this.env.STORAGE,
-          this.env.REQUEST_QUEUE,
-          logger,
-          namespace,
-          {
-            startAfter: position.startAfter,
-            metrics,
-            checkpoint: async (startAfter) => {
-              if (startAfter === undefined) await this.ctx.storage.delete('position');
-              else await this.ctx.storage.put('position', { ...position, startAfter });
-            },
+        await sweepTraceDeliveries(this.env.STORAGE, this.env.REQUEST_QUEUE, logger, namespace, {
+          startAfter: position.startAfter,
+          metrics: committedMetrics,
+          checkpoint: async (startAfter) => {
+            if (startAfter === undefined) await this.ctx.storage.delete('position');
+            else await this.ctx.storage.put('position', { ...position, startAfter });
           },
-          (orgId, keys) => checkProvisionalDeliveriesAccepted(this.env.USAGE_TRACKER, orgId, keys),
-        );
+        });
       } finally {
-        metrics.passAgeMs = Date.now() - position.passStartedAt;
+        committedMetrics.passAgeMs = Date.now() - position.passStartedAt;
       }
       // The oldest envelope age covers pages scanned in this run, including a resumed run.
-      logger.info('proxy.delivery_sweep_completed', { ...context, ...metrics });
+      logger.info('proxy.delivery_sweep_completed', { ...context, ...committedMetrics });
+
+      const remainingBudgetMs = SWEEP_BUDGET_MS - (Date.now() - runStartedAt);
+      if (remainingBudgetMs <= 0) return;
+
+      const provisionalMetrics = createProvisionalSweepMetrics(false);
+      try {
+        const provisionalPrefix = provisionalTraceDeliveryPrefix(namespace);
+        const provisionalPosition = await this.loadPosition(
+          'provisional_position',
+          namespace,
+          provisionalPrefix,
+        );
+        provisionalMetrics.resumed = provisionalPosition.startAfter !== undefined;
+        try {
+          await sweepProvisionalTraceDeliveries(
+            this.env.STORAGE,
+            this.env.REQUEST_QUEUE,
+            logger,
+            namespace,
+            {
+              startAfter: provisionalPosition.startAfter,
+              metrics: provisionalMetrics,
+              checkpoint: async (startAfter) => {
+                if (startAfter === undefined) await this.ctx.storage.delete('provisional_position');
+                else
+                  await this.ctx.storage.put('provisional_position', {
+                    ...provisionalPosition,
+                    startAfter,
+                  });
+              },
+            },
+            (orgId, keys) =>
+              checkProvisionalDeliveriesAccepted(this.env.USAGE_TRACKER, orgId, keys),
+            { budgetMs: remainingBudgetMs },
+          );
+        } finally {
+          provisionalMetrics.passAgeMs = Date.now() - provisionalPosition.passStartedAt;
+        }
+        logger.info('proxy.provisional_delivery_sweep_completed', {
+          ...context,
+          ...provisionalMetrics,
+        });
+      } catch (error) {
+        logger.error('proxy.provisional_delivery_sweep_failed', error, {
+          ...context,
+          ...provisionalMetrics,
+        });
+        throw error;
+      }
     } catch (error) {
-      logger.error('proxy.delivery_sweep_failed', error, { ...context, ...metrics });
+      if (committedMetrics.stopReason === 'error') {
+        logger.error('proxy.delivery_sweep_failed', error, { ...context, ...committedMetrics });
+      }
       throw error;
     } finally {
       // Keep overlapping RPCs excluded until this run's log upload settles.

@@ -280,8 +280,8 @@ describe('Queue Handler Integration', () => {
     env.NUM_SHARDS = 97;
     const apiKey = `otlp-provisional-handoff-${crypto.randomUUID()}`;
     const acceptedKeys = [
-      buildTraceDeliveryKey('dev-provisional-handoff-1'),
-      buildTraceDeliveryKey('dev-provisional-handoff-2'),
+      buildTraceDeliveryKey('provisional-dev-handoff-1'),
+      buildTraceDeliveryKey('provisional-dev-handoff-2'),
     ];
     for (const [index, key] of acceptedKeys.entries()) {
       const trace = createMockTrace(`provisional-trace-${index}`);
@@ -298,7 +298,7 @@ describe('Queue Handler Integration', () => {
         customMetadata: { provisional: '1', orgId: 'org-provisional' },
       });
     }
-    const discardedKey = buildTraceDeliveryKey('dev-provisional-discarded');
+    const discardedKey = buildTraceDeliveryKey('provisional-dev-discarded');
 
     const deleteSpy = vi.spyOn(env.STORAGE, 'delete');
     deleteSpy.mockRejectedValueOnce(new Error('provisional delete failed'));

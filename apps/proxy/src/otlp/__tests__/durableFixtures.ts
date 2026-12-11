@@ -28,7 +28,10 @@ export function makeEnv(options?: {
     : vi.fn().mockResolvedValue(undefined);
   const usageFetch = options?.usageError
     ? vi.fn().mockRejectedValue(options.usageError)
-    : vi.fn(options?.usageResponse ?? (async () => Response.json({ allowed: true })));
+    : vi.fn(
+        options?.usageResponse ??
+          (async () => Response.json({ allowed: true, provisionalAccepted: true })),
+      );
   const usageGet = vi.fn(() => ({ fetch: usageFetch }));
   const env = {
     REQUEST_QUEUE: { send: queueSend },

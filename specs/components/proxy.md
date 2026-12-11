@@ -79,7 +79,7 @@ encrypted Body Object with the response body.
 Request and response bodies are encrypted together inside the pending delivery envelope. Proxy
 Consumer later copies that encrypted payload to the canonical Body Object key:
 
-- Pending delivery: `trace-deliveries/{environment-namespace}-{uuid}` (or `trace-deliveries/{environment-namespace}-provisional-{uuid}` with `customMetadata` for OTLP exports written alongside `UsageTracker` evaluation, which the sweep only republishes when `UsageTracker` recorded the key as accepted)
+- Pending delivery: `trace-deliveries/{environment-namespace}-{uuid}` (or `trace-deliveries/provisional-{environment-namespace}-{uuid}` with `customMetadata` for OTLP exports written alongside `UsageTracker` evaluation, which is invisible to the committed sweep prefix and only republished by the provisional sweep pass when `UsageTracker` recorded the key as accepted)
 - Combined body payload: `bodies/{requestId}`
 
 When body storage is omitted, the envelope contains metadata only. A failed envelope write is a

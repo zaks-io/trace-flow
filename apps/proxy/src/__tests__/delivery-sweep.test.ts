@@ -7,7 +7,6 @@ const throttle = new Error(
   'list: Reduce your concurrent request rate for the same object. (10058)',
 );
 const oldObject = (key: string) => ({ key, uploaded: new Date(1) });
-const noProvisionalAccepted = vi.fn(async () => new Set<string>());
 const progress = (startAfter?: string) => ({
   startAfter,
   metrics: createSweepMetrics(startAfter !== undefined),
@@ -42,7 +41,6 @@ describe('trace delivery sweep throttling', () => {
       logger,
       'prod',
       state,
-      noProvisionalAccepted,
       600_001,
     );
 
@@ -69,7 +67,6 @@ describe('trace delivery sweep throttling', () => {
         prefix: 'trace-deliveries/prod-',
         limit: 1_000,
         startAfter: 'first',
-        include: ['customMetadata'],
       });
     }
     expect(state.metrics.latencyMs).toBeGreaterThanOrEqual(3_000);
@@ -81,14 +78,7 @@ describe('trace delivery sweep throttling', () => {
     const queue = { sendBatch: vi.fn() };
     const state = progress('previous');
     const result = expect(
-      sweepTraceDeliveries(
-        { list } as unknown as R2Bucket,
-        queue as never,
-        logger,
-        'prod',
-        state,
-        noProvisionalAccepted,
-      ),
+      sweepTraceDeliveries({ list } as unknown as R2Bucket, queue as never, logger, 'prod', state),
     ).rejects.toBe(throttle);
     await vi.runAllTimersAsync();
     await result;
@@ -107,14 +97,7 @@ describe('trace delivery sweep throttling', () => {
     const list = vi.fn().mockRejectedValue(error);
     const state = progress();
     await expect(
-      sweepTraceDeliveries(
-        { list } as unknown as R2Bucket,
-        {} as never,
-        logger,
-        'prod',
-        state,
-        noProvisionalAccepted,
-      ),
+      sweepTraceDeliveries({ list } as unknown as R2Bucket, {} as never, logger, 'prod', state),
     ).rejects.toBe(error);
     expect(state.metrics).toMatchObject({ listAttempts: 1, throttles: 0 });
   });
@@ -138,7 +121,6 @@ describe('bounded recovery progress', () => {
         logger,
         'prod',
         first,
-        noProvisionalAccepted,
         600_001,
       ),
     ).resolves.toMatchObject({ pages: 10, enqueued: 10, hasMore: true, stopReason: 'page_limit' });
@@ -151,7 +133,6 @@ describe('bounded recovery progress', () => {
         logger,
         'prod',
         second,
-        noProvisionalAccepted,
         600_001,
       ),
     ).resolves.toMatchObject({ pages: 1, enqueued: 1, hasMore: false, stopReason: 'complete' });
@@ -169,14 +150,7 @@ describe('bounded recovery progress', () => {
     };
     const state = progress();
     await expect(
-      sweepTraceDeliveries(
-        { list } as unknown as R2Bucket,
-        queue as never,
-        logger,
-        'prod',
-        state,
-        noProvisionalAccepted,
-      ),
+      sweepTraceDeliveries({ list } as unknown as R2Bucket, queue as never, logger, 'prod', state),
     ).resolves.toMatchObject({
       pages: 1,
       enqueued: 1,
@@ -204,7 +178,6 @@ describe('bounded recovery progress', () => {
         logger,
         'prod',
         state,
-        noProvisionalAccepted,
         600_001,
       ),
     ).rejects.toBe(error);
@@ -229,7 +202,6 @@ describe('bounded recovery progress', () => {
         logger,
         'prod',
         state,
-        noProvisionalAccepted,
       ),
     ).rejects.toThrow('position did not advance');
     expect(state.checkpoint).not.toHaveBeenCalled();

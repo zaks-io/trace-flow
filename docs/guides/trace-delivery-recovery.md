@@ -11,19 +11,33 @@ usage-check failures.
 
 The proxy's scheduled sweep republishes pending references. Queue failure after the
 R2 write cannot discard an accepted envelope. OTLP requests that write an envelope
-in parallel with the usage check store it under a provisional key
-(`trace-deliveries/{namespace}-provisional-{uuid}`) with `customMetadata`
+in parallel with the usage check store it under a separate provisional key prefix
+(`trace-deliveries/provisional-{namespace}-{uuid}`) with `customMetadata`
 (`provisional: '1'`, `orgId`) while `UsageTracker` atomically records that key in its
-`provisional_deliveries` SQLite table if and only if quota allows the export. Any
-non-recording outcome discards the provisional object in `waitUntil` (and revokes
-acceptance on ambiguous DO or R2 failures), and if deletion fails the sweep verifies
-provisional keys against `UsageTracker` before enqueueing: accepted keys are
-republished for normal recovery, while unaccepted keys are deleted by the sweep and
-never enqueued. `UsageTracker`'s alarm prunes accepted keys only after `STORAGE.head`
-confirms the envelope is gone from R2, so accepted exports retain recovery eligibility
-across prolonged outages. Each environment sweeps its own prefix, including
-dev and preview when they share a bucket. The consumer copies the encrypted Body Object
-to its canonical `bodies/{requestId}` key, stages metadata in its Durable Object, and
+`provisional_deliveries` SQLite table and returns `provisionalAccepted: true` if and only if
+quota allows the export. Placing provisional envelopes under `trace-deliveries/provisional-`
+keeps them compatible with the existing consumer (`trace-deliveries/` prefix) and R2 lifecycle
+guard while keeping them invisible to a rolled-back sweep that scans only
+`trace-deliveries/{namespace}-`. During a rolling deploy against a pre-upgrade `UsageTracker`
+(which omits `provisionalAccepted: true`), or if a slow provisional R2 write approaches or exceeds
+the 5-minute safe margin before `UsageTracker`'s 10-minute alarm GC window, the OTLP handler falls
+back to persisting a standard committed envelope (`trace-deliveries/{namespace}-{uuid}`) before
+returning 200 and discards the stale provisional object in the background.
+
+Confirmed billing or quota denials never write a `provisional_deliveries` row; they discard the
+provisional object in `waitUntil`, and even if deletion fails or `waitUntil` is canceled, the
+sweep verifies aged provisional objects against `UsageTracker` and deletes unaccepted objects
+without ever enqueueing them. On rare ambiguous 503 failures (for example, an R2 `put` timeout
+after writing or a `UsageTracker` RPC response drop after commit), the handler attempts R2 deletion
+(even when the `put` promise rejected) and awaits bounded-retry revocation (up to 3 attempts)
+before returning 503. Only a simultaneous failure of both R2 delete and `UsageTracker` revocation
+across all retries — or hard isolate termination after both `R2.put` and `UsageTracker` already
+committed an authorized export — can leave both behind for sweep replay, in which case
+`TraceBatcher` deduplicates exact retries. `UsageTracker`'s alarm prunes accepted keys only after
+`STORAGE.head` confirms the envelope is gone from R2, so accepted exports retain recovery
+eligibility across prolonged outages. Each environment sweeps its own committed and provisional
+prefixes, including dev and preview when they share a bucket. The consumer copies the encrypted
+Body Object to its canonical `bodies/{requestId}` key, stages metadata in its Durable Object, and
 only then removes the envelope. Repeated references are safe after that handoff.
 Bodies stay encrypted while awaiting recovery; `omitBody` deliveries contain no Body
 Object. The consumer does not need the body decryption key.
@@ -49,11 +63,20 @@ references, but the compatible consumer must finish existing deliveries.
 ## Proxy recovery sweep limits
 
 The five-minute cron invokes one `TraceDeliverySweep` Durable Object per producer
-namespace. An in-flight guard skips overlapping calls. Each run scans at most ten
-pages of up to 1,000 envelopes. It checks a 30-second elapsed-time budget between
-pages; the current page and its bounded listing retries finish before stopping.
-Recovery references use Queue `sendBatch` in groups of up to 100 messages, keeping
-publication at most 100 batch calls per run. See the
+namespace. An in-flight guard skips overlapping calls. Each run executes two independent
+checkpointed passes:
+
+1. **Committed pass (`trace-deliveries/{namespace}-`, checkpoint `position`):** scans at most ten
+   pages of up to 1,000 envelopes without calling `UsageTracker`.
+2. **Provisional pass (`trace-deliveries/provisional-{namespace}-`, checkpoint
+   `provisional_position`):** runs with the remaining 30-second elapsed-time budget, scans pages
+   of up to 200 envelopes with `include: ['customMetadata']`, and enforces a 400-subrequest budget
+   across pages (`stopReason=subrequest_budget`) so a multi-org backlog never hits Worker
+   subrequest limits.
+
+Both passes check the 30-second elapsed-time budget between pages; the current page and its
+bounded listing retries finish before stopping. Recovery references use Queue `sendBatch` in
+groups of up to 100 messages, keeping publication at most 100 batch calls per run. See the
 [Queues batch limits](https://developers.cloudflare.com/queues/configuration/javascript-apis/#queue).
 
 After every fully published page, the coordinator durably saves the last scanned
@@ -64,29 +87,33 @@ were too young when scanned, are considered on the next pass. Large backlogs
 therefore increase recovery latency; `passAgeMs` exposes that delay. The retained
 envelopes remain the source of truth, with no recovery expiration.
 
-A failed queue batch stops the sweep without advancing that page's position. The
+A failed queue batch stops the pass without advancing that page's position. The
 next cron retries the page; successful earlier batches may be published again.
 Consumers already deduplicate those references. The sweep never deletes a committed
-or accepted envelope or changes the consumer acknowledgement boundary; it deletes
-only unaccepted provisional OTLP envelopes after `UsageTracker` confirms they were
-not accepted (or when required provisional metadata is missing), failing closed if
-`UsageTracker` is unreachable.
+or accepted envelope or changes the consumer acknowledgement boundary; the provisional
+pass deletes only unaccepted provisional OTLP envelopes after `UsageTracker` confirms they were
+not accepted (or when required provisional metadata is missing). `UsageTracker` failures are
+isolated per organization: a failing organization's provisional envelopes stay untouched in R2
+(neither enqueued nor deleted, counted in `provisionalCheckFailures`) while healthy organizations
+on the same page, later pages, and the committed pass continue recovering without stalling.
 
-`proxy.delivery_sweep_completed` and `proxy.delivery_sweep_failed` report the producer
-`environment`, `pages`, `listAttempts`, `throttles`, `scanned`, `enqueued`,
-`queueBatchAttempts`, `enqueueFailures`, `provisionalDiscarded`,
-`provisionalDiscardFailures`, `latencyMs`, `passAgeMs`, `resumed`, `hasMore`,
-and `stopReason`. `enqueueFailures` counts rejected batch calls; an uncertain failed
-publication is not counted as confirmed `enqueued`. A bounded run has
-`stopReason=page_limit` or `time_budget` and `hasMore=true`; it is a successful partial
-scan. `proxy.delivery_sweep_skipped` records `reason=already_running`.
+`proxy.delivery_sweep_completed` and `proxy.delivery_sweep_failed` report the committed pass
+(`environment`, `pages`, `listAttempts`, `throttles`, `scanned`, `enqueued`, `queueBatchAttempts`,
+`enqueueFailures`, `latencyMs`, `passAgeMs`, `resumed`, `hasMore`, and `stopReason`).
+`proxy.provisional_delivery_sweep_completed` and `proxy.provisional_delivery_sweep_failed` report
+the provisional pass with the same core fields plus `provisionalDiscarded`,
+`provisionalDiscardFailures`, `provisionalCheckFailures`, and `subrequests`. `enqueueFailures`
+counts rejected batch calls; an uncertain failed publication is not counted as confirmed
+`enqueued`. A bounded run has `stopReason=page_limit`, `time_budget`, or `subrequest_budget` and
+`hasMore=true`; it is a successful partial scan. `proxy.delivery_sweep_skipped` records
+`reason=already_running`.
 
 For a recurring R2 throttle, compare `listAttempts` and `throttles` against `pages`
 in the same environment. Rising `passAgeMs`, repeated partial scans, queue failures,
-or overlap skips need investigation even when ordinary request processing succeeds.
-The baseline empty scan remains one R2 listing every five minutes. This change
-bounds outage recovery work; it does not establish why R2 throttled a low-volume
-listing or replace the outbox with a delivery index.
+`provisionalCheckFailures`, or overlap skips need investigation even when ordinary request
+processing succeeds. The baseline empty scan is two R2 listings (one committed, one provisional)
+every five minutes. This change bounds outage recovery work; it does not establish why R2
+throttled a low-volume listing or replace the outbox with a delivery index.
 
 ## Tinybird delivery
 

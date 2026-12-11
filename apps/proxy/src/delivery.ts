@@ -31,28 +31,20 @@ export async function buildTraceDeliveryEnvelope(
   return { version: 1, message, ...(body ? { body } : {}) };
 }
 
-const PROVISIONAL_KEY_SEGMENT = '-provisional-';
+const PROVISIONAL_KEY_PREFIX = 'provisional-';
+
+export function provisionalTraceDeliveryPrefix(namespace: string): string {
+  return `${TRACE_DELIVERY_PREFIX}${PROVISIONAL_KEY_PREFIX}${validateNamespace(namespace)}-`;
+}
 
 export function createProvisionalTraceDeliveryKey(namespace: string): string {
   return buildTraceDeliveryKey(
-    `${validateNamespace(namespace)}${PROVISIONAL_KEY_SEGMENT}${crypto.randomUUID()}`,
+    `${PROVISIONAL_KEY_PREFIX}${validateNamespace(namespace)}-${crypto.randomUUID()}`,
   );
 }
 
 export function isProvisionalTraceDeliveryKey(key: string, namespace: string): boolean {
-  return key.startsWith(
-    `${TRACE_DELIVERY_PREFIX}${validateNamespace(namespace)}${PROVISIONAL_KEY_SEGMENT}`,
-  );
-}
-
-export function isProvisionalTraceDeliveryObject(
-  object: Pick<R2Object, 'key' | 'customMetadata'>,
-  namespace: string,
-): boolean {
-  return (
-    object.customMetadata?.provisional === '1' ||
-    isProvisionalTraceDeliveryKey(object.key, namespace)
-  );
+  return key.startsWith(provisionalTraceDeliveryPrefix(namespace));
 }
 
 export async function persistTraceDelivery(
@@ -104,7 +96,12 @@ export async function enqueueTraceDelivery(
 }
 
 export function validateNamespace(namespace: string): string {
-  if (typeof namespace !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(namespace)) {
+  if (
+    typeof namespace !== 'string' ||
+    !/^[a-z0-9][a-z0-9_-]*$/i.test(namespace) ||
+    namespace.toLowerCase() === 'provisional' ||
+    namespace.toLowerCase().startsWith(PROVISIONAL_KEY_PREFIX)
+  ) {
     throw new Error('Trace delivery namespace must be a non-empty path-safe identifier');
   }
   return namespace;

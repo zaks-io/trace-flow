@@ -144,7 +144,7 @@ model {
 
       deliverySweep = durableObject 'TraceDeliverySweep' {
         #scheduled #bottleneck
-        summary 'Singleton that pages through envelopes with a stored cursor, republishes committed and accepted provisional envelopes older than five minutes, and discards unaccepted provisional envelopes'
+        summary 'Singleton that runs separate committed and provisional checkpointed passes, republishes committed and accepted provisional envelopes older than five minutes, isolates per-org UsageTracker errors, and discards unaccepted provisional envelopes'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/trace-delivery-sweep.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Schedule'
@@ -324,7 +324,7 @@ model {
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/storage.ts 'Body Object schema'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/queue.ts 'Trace Delivery Envelope schema'
       metadata {
-        keyPrefixes ['trace-deliveries/{namespace}-{uuid}', 'trace-deliveries/{namespace}-provisional-{uuid}', 'bodies/{requestId}']
+        keyPrefixes ['trace-deliveries/{namespace}-{uuid}', 'trace-deliveries/provisional-{namespace}-{uuid}', 'bodies/{requestId}']
       }
     }
 

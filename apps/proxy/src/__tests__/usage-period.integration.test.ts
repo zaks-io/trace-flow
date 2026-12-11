@@ -455,7 +455,7 @@ describe('UsageTracker accounting in workerd', () => {
     const t = tracker({ monthlyUnits: 120, addonUnits: 0 });
     const acceptedKeys: string[] = [];
     for (let i = 0; i < 65; i++) {
-      const key = `trace-deliveries/dev-provisional-chunk-${i}`;
+      const key = `trace-deliveries/provisional-dev-chunk-${i}`;
       const res = await t.stub.fetch('https://usage.internal/check', {
         method: 'POST',
         body: JSON.stringify({
@@ -465,11 +465,11 @@ describe('UsageTracker accounting in workerd', () => {
           provisionalDeliveryKey: key,
         }),
       });
-      expect(await res.json()).toEqual({ allowed: true });
+      expect(await res.json()).toEqual({ allowed: true, provisionalAccepted: true });
       acceptedKeys.push(key);
     }
 
-    const deniedKey = 'trace-deliveries/dev-provisional-denied';
+    const deniedKey = 'trace-deliveries/provisional-dev-denied';
     const deniedRes = await t.stub.fetch('https://usage.internal/check', {
       method: 'POST',
       body: JSON.stringify({

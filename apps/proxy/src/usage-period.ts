@@ -31,6 +31,12 @@ const MAX_PENDING_PERIODS = 128;
 const LEGACY_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
 /** Keep accepted provisional keys long enough for in-flight R2 writes and normal consumer handoff. */
 export const PROVISIONAL_GC_MIN_AGE_MS = 10 * 60_000;
+/**
+ * Maximum elapsed wall-clock time from request start for a provisional OTLP write to rely on its
+ * UsageTracker acceptance row without falling back to a committed envelope (leaves a 5-minute
+ * margin before `PROVISIONAL_GC_MIN_AGE_MS` so alarm GC can never prune an in-flight write).
+ */
+export const PROVISIONAL_GC_SAFE_WINDOW_MS = 5 * 60_000;
 /** Recheck interval when an accepted provisional envelope is still waiting in R2 for recovery. */
 export const PROVISIONAL_GC_RECHECK_MS = 10 * 60_000;
 /** Stay well below Cloudflare Durable Object SQLite's 100 bound-parameter limit per statement. */
@@ -241,6 +247,7 @@ export class UsagePeriod {
           now,
           now + PROVISIONAL_GC_MIN_AGE_MS,
         );
+        return { allowed: true, provisionalAccepted: true };
       }
       return { allowed: true };
     });

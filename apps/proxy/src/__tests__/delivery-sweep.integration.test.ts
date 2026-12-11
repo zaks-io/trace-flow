@@ -63,7 +63,7 @@ it('runs the scheduled handler through its coordinator, a transient throttle, re
     ctx,
   );
   await waitOnExecutionContext(ctx);
-  expect(list).toHaveBeenCalledTimes(2);
+  expect(list).toHaveBeenCalledTimes(3); // 2 committed (1 throttle + 1 success) + 1 provisional
   expect(sendBatch).toHaveBeenCalledWith([{ body: { type: 'delivery', key } }]);
   expect(await (await bindings.STORAGE.get(key))?.text()).toBe('retained envelope');
   expect(loggedEvents(info)).toContainEqual(
@@ -135,7 +135,7 @@ it('skips an overlapping RPC without starting another listing', async () => {
   await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
   await t.stub.run('*/5 * * * *');
   await first;
-  expect(list).toHaveBeenCalledOnce();
+  expect(list).toHaveBeenCalledTimes(2); // 1 committed + 1 provisional for the single non-overlapping run
   expect(loggedEvents(info)).toContainEqual(
     expect.objectContaining({
       event: 'proxy.delivery_sweep_skipped',
