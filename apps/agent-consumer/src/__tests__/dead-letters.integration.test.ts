@@ -118,6 +118,37 @@ describe('AgentDeadLetters', () => {
       payload,
     });
   });
+
+  it('omits stored customer payloads from Axiom dead-letter telemetry', async () => {
+    await runInDurableObject(store, (instance) => {
+      const target = instance as unknown as { env: Record<string, unknown> };
+      target.env = {
+        ...target.env,
+        AXIOM_TOKEN: 'test-token',
+        AXIOM_DATASET: 'cloudflare',
+        AXIOM_DOMAIN: 'axiom.test',
+        SENTRY_ENVIRONMENT: 'prod',
+      };
+    });
+    const uploaded: unknown[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (input !== 'https://axiom.test/v1/datasets/cloudflare/ingest') {
+        throw new Error(`Unexpected outgoing fetch: ${String(input)}`);
+      }
+      uploaded.push(...(JSON.parse(String(init?.body)) as unknown[]));
+      return new Response(null, { status: 200 });
+    });
+
+    await store.preserveDlq(
+      '{"body":"customer payload canary"}',
+      '{"reason":"dead_letter"}',
+      'canary-1',
+    );
+
+    await vi.waitFor(() => expect(uploaded).toHaveLength(1));
+    expect(uploaded[0]).toMatchObject({ event: 'agent_dead_letters.preserved' });
+    expect(JSON.stringify(uploaded)).not.toContain('customer payload canary');
+  });
 });
 
 describe('TraceRecovery dead-letter shard guard', () => {

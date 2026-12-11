@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { YAML } from 'bun';
+import { Glob, YAML } from 'bun';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -428,6 +428,67 @@ describe('production Worker secret boundary', () => {
 });
 
 describe('CI security and runner guardrails', () => {
+  test('affected package CI uses read-only contents permission', () => {
+    expect(ci.jobs.affected.permissions).toEqual({ contents: 'read' });
+  });
+
+  test('shared identity fixture changes run the Rust contract and both Worker test tasks', () => {
+    const filters = YAML.parse(
+      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
+    );
+    const matchesFilter = (name, path) =>
+      filters[name].some((pattern) => new Glob(pattern).match(path));
+    const fixture = 'fixtures/agent-fact-identity-vectors.json';
+    expect(ci.jobs.changes.outputs.agent_identity_vectors).toBe(
+      '${{ steps.filter.outputs.agent_identity_vectors }}',
+    );
+    expect(ci.jobs.changes.outputs.rust).toBe('${{ steps.filter.outputs.rust }}');
+    expect(ci.jobs.rust.needs).toContain('changes');
+    expect(ci.jobs.rust.if).toBe("needs.changes.outputs.rust == 'true'");
+    expect(filters.agent_identity_vectors).toEqual([fixture]);
+    expect(matchesFilter('rust', fixture)).toBe(true);
+    expect(matchesFilter('root', fixture)).toBe(false);
+    expect(matchesFilter('tinybird', fixture)).toBe(true);
+
+    for (const [worker, name, output] of [
+      ['agent-ingest', 'Agent Ingest', 'agent_ingest'],
+      ['agent-consumer', 'Agent Consumer', 'agent_consumer'],
+    ]) {
+      const step = ci.jobs.affected.steps.find(
+        (candidate) => candidate.name === `Check ${name} identity fixture`,
+      );
+      expect(step.if).toBe(
+        `needs.changes.outputs.agent_identity_vectors == 'true' && steps.graph.outputs.${output} == 'false'`,
+      );
+      expect(step.run.trim()).toBe(
+        `bun turbo run test --filter=@trace-flow/${worker} --concurrency=2`,
+      );
+    }
+  });
+
+  test.each([
+    ['success', 'success', 0],
+    ['success', 'failure', 1],
+    ['success', 'cancelled', 1],
+    ['failure', 'skipped', 1],
+    ['cancelled', 'skipped', 1],
+  ])('CI Status handles changes=%s and affected=%s', (changes, affected, exitCode) => {
+    expect(ci.jobs.status.name).toBe('CI Status');
+    expect(ci.jobs.status.if).toBe('always()');
+    expect(ci.jobs.status.needs).toContain('changes');
+    expect(ci.jobs.status.needs).toContain('affected');
+    const results = ci.jobs.status.needs.map((name) => {
+      if (name === 'changes') return changes;
+      if (name === 'affected') return affected;
+      return 'skipped';
+    });
+    const script = ci.jobs.status.steps[0].run.replace(
+      /\$\{\{ contains\(needs\.\*\.result, '(failure|cancelled)'\) \}\}/g,
+      (_, state) => String(results.includes(state)),
+    );
+    expect(spawnSync('bash', ['-euo', 'pipefail', '-c', script]).status).toBe(exitCode);
+  });
+
   test('only the existing guarded Tinybird cloud check receives an explicit secret', () => {
     for (const [name, job] of Object.entries(ci.jobs)) {
       const secretSteps = (job.steps ?? []).filter((step) =>
