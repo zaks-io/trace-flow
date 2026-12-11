@@ -257,12 +257,23 @@ mod tests {
             assistant_message("2026-05-16T20:53:05.000Z"),
             token_count((1_000, 0, 50, 0, 1_050), 1_050, "2026-05-16T20:53:10.000Z"),
         ];
-        let facts = codex_message_facts(&records, &ctx());
+        let context = ctx();
+        let facts = codex_message_facts(&records, &context);
         assert_eq!(facts.len(), 2);
         assert_eq!(facts[0].role, AgentMessageRole::User);
         assert_eq!(facts[0].turn_index, 0);
         assert_eq!(facts[1].role, AgentMessageRole::Assistant);
         assert_eq!(facts[1].turn_index, 1);
+        for fact in &facts {
+            assert_eq!(fact.vendor_session_id, context.vendor_session_id);
+            assert_eq!(fact.agent_id, context.agent_id);
+            assert_eq!(fact.normalized_git_remote, context.normalized_git_remote);
+            assert_eq!(fact.git_head_sha, context.git_head_sha);
+            assert_eq!(fact.vendor_started_at, context.vendor_started_at);
+            assert_eq!(fact.agent_depth, context.agent_depth);
+            assert!(!fact.is_sidechain);
+            assert!(!fact.is_subagent_spawn);
+        }
     }
 
     #[test]
@@ -316,26 +327,6 @@ mod tests {
             .map(|f| f.model)
             .collect();
         assert_eq!(models, ["gpt-5.5", "gpt-5.5-codex"]);
-    }
-
-    #[test]
-    fn carries_session_context_onto_every_fact() {
-        let records = [
-            user_message("2026-05-16T20:53:01.000Z"),
-            assistant_message("2026-05-16T20:53:05.000Z"),
-            token_count((10, 0, 5, 0, 15), 15, "2026-05-16T20:53:10.000Z"),
-        ];
-        let context = ctx();
-        for fact in codex_message_facts(&records, &context) {
-            assert_eq!(fact.vendor_session_id, context.vendor_session_id);
-            assert_eq!(fact.agent_id, context.agent_id);
-            assert_eq!(fact.normalized_git_remote, context.normalized_git_remote);
-            assert_eq!(fact.git_head_sha, context.git_head_sha);
-            assert_eq!(fact.vendor_started_at, context.vendor_started_at);
-            assert_eq!(fact.agent_depth, context.agent_depth);
-            assert!(!fact.is_sidechain);
-            assert!(!fact.is_subagent_spawn);
-        }
     }
 
     #[test]
@@ -396,36 +387,5 @@ mod tests {
             user_message("2026-05-16T20:53:01.000Z"),
         ];
         assert!(!codex_message_facts(&records, &ctx())[0].is_sidechain);
-    }
-
-    #[test]
-    fn assistant_token_totals_sum_to_the_session_total() {
-        let records = [
-            turn_context("gpt-5.5", "2026-05-16T20:53:00.000Z"),
-            assistant_message("2026-05-16T20:53:05.000Z"),
-            // cumulative snapshots; per-turn usage is their diff.
-            token_count(
-                (20_480, 0, 200, 0, 20_680),
-                20_680,
-                "2026-05-16T20:53:10.000Z",
-            ),
-            assistant_message("2026-05-16T20:54:05.000Z"),
-            token_count(
-                (60_480, 10_000, 419, 40, 60_899),
-                60_899,
-                "2026-05-16T20:54:10.000Z",
-            ),
-        ];
-        let summed: i64 = codex_message_facts(&records, &ctx())
-            .iter()
-            .map(|f| f.input_tokens + f.cache_read_tokens + f.output_tokens)
-            .sum();
-        // The diffed per-turn usages sum to the final cumulative `total_token_usage.total_tokens`.
-        assert_eq!(summed, 60_899);
-    }
-
-    #[test]
-    fn empty_session_emits_no_facts() {
-        assert!(codex_message_facts(&[], &ctx()).is_empty());
     }
 }

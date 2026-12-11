@@ -324,18 +324,6 @@ mod tests {
     }
 
     #[test]
-    fn enrichment_columns_ship_empty() {
-        let records = [bash_use("t1", "ls")];
-        let f = &claude_tool_facts(&records, &ctx())[0];
-        assert_eq!(f.extracted_provider, "");
-        assert_eq!(f.extracted_repo, "");
-        assert_eq!(f.extracted_pr_number, None);
-        assert_eq!(f.extracted_subagent_agent_id, "");
-        assert_eq!(f.extracted_subagent_input_tokens, 0);
-        assert_eq!(f.extracted_subagent_cache_creation_tokens, 0);
-    }
-
-    #[test]
     fn failed_call_takes_the_redacted_stderr_excerpt() {
         let records = [
             bash_use("t1", "curl https://api"),

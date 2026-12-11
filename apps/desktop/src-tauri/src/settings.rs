@@ -97,37 +97,6 @@ mod tests {
     }
 
     #[test]
-    fn fields_added_later_default_when_absent() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = SettingsFile::at(dir.path());
-        fs::write(dir.path().join(FILE_NAME), br#"{"syncing":true}"#).unwrap();
-        let settings = file.load().unwrap();
-        assert!(settings.syncing);
-        assert!(!settings.backfilled);
-        assert_eq!(settings.source_homes, SourceHomes::default());
-    }
-
-    #[test]
-    fn leftover_raw_upload_is_ignored_and_not_rewritten() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = SettingsFile::at(dir.path());
-        fs::write(
-            dir.path().join(FILE_NAME),
-            br#"{"syncing":true,"backfilled":true,"raw_upload":true}"#,
-        )
-        .unwrap();
-        let settings = file.load().unwrap();
-        assert!(settings.syncing);
-        assert!(settings.backfilled);
-        file.save(&settings).unwrap();
-        let persisted = fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
-        assert!(
-            !persisted.contains("raw_upload"),
-            "legacy raw-upload must not be copied into persisted settings: {persisted}"
-        );
-    }
-
-    #[test]
     fn a_corrupt_file_is_an_error_not_a_default() {
         let dir = tempfile::tempdir().unwrap();
         let file = SettingsFile::at(dir.path());

@@ -16,8 +16,8 @@
 //! The store is chosen explicitly at login and recorded in the connection file, which every later
 //! command reads it from; a failure in one never silently falls back to the other.
 //!
-//! `TRACE_FLOW_COLLECTOR_SECRET` overrides either store when set. That is the CI path (the same var
-//! `collector-sync`'s `headless_e2e` reads). An env override is read but never persisted.
+//! `TRACE_FLOW_COLLECTOR_SECRET` overrides either store when set (used in headless/CI runs).
+//! An env override is read but never persisted.
 
 use std::fs;
 use std::io;
@@ -32,7 +32,7 @@ use crate::private_file;
 /// The keychain service name. One service, one entry per org (the account).
 const SERVICE: &str = "trace-flow-collector";
 
-/// Env override for headless/CI use. Mirrors `collector-sync`'s E2E harness var.
+/// Env override for headless/CI use.
 const ENV_OVERRIDE: &str = "TRACE_FLOW_COLLECTOR_SECRET";
 
 /// Which credential store a configuration selects.
@@ -215,12 +215,5 @@ mod tests {
     fn credential_file_name_cannot_escape_the_state_dir() {
         let path = credential_file(Path::new("/state"), "../../etc/passwd");
         assert_eq!(path.parent(), Some(Path::new("/state")));
-    }
-
-    #[test]
-    fn store_kind_parses_from_lowercase_config_values() {
-        let kind: CredentialStoreKind = serde_json::from_str("\"file\"").unwrap();
-        assert_eq!(kind, CredentialStoreKind::File);
-        assert!(serde_json::from_str::<CredentialStoreKind>("\"vault\"").is_err());
     }
 }

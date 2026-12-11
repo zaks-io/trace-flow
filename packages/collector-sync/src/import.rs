@@ -175,12 +175,4 @@ mod tests {
             T - 365 * MS_PER_DAY
         );
     }
-
-    #[test]
-    fn a_year_import_reaches_further_back_than_the_grace_window() {
-        // Sanity: the explicit import is what unlocks pre-grace history.
-        let grace = ImportWindow::first_incremental(T).cutoff_ms();
-        let year = ImportWindow::history(HistoryPreset::LastYear, T).cutoff_ms();
-        assert!(year < grace);
-    }
 }

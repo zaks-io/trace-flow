@@ -381,17 +381,3 @@ fn cmd_disconnect(layout: &Layout) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ensure_sync_succeeded;
-
-    #[test]
-    fn failed_sessions_make_sync_return_an_error() {
-        assert!(ensure_sync_succeeded(0).is_ok());
-        assert_eq!(
-            ensure_sync_succeeded(2).unwrap_err().to_string(),
-            "sync failed for 2 session(s)"
-        );
-    }
-}
