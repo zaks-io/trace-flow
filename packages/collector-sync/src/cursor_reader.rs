@@ -284,12 +284,21 @@ fn max_bubble_created_at(bubbles: &[Value]) -> Option<i64> {
 /// The change watermark for an assembled composer. Hash the ordered normalized bubbles after header
 /// metadata injection so content edits and header changes are visible even when count and timestamps stay
 /// fixed. Count and newest timestamp remain useful diagnostics and legacy change signals.
-fn watermark(composer_id: &str, bubbles: &[Value]) -> Result<ComposerCursor, CursorStoreError> {
+fn watermark(
+    composer_id: &str,
+    bubbles: &[Value],
+    parser_version: Option<&str>,
+) -> Result<ComposerCursor, CursorStoreError> {
+    // A parser upgrade can change facts even when every bubble is byte-for-byte identical.
+    let hash = match parser_version {
+        Some(version) => content_hash(&(version, bubbles))?,
+        None => content_hash(&bubbles)?,
+    };
     Ok(ComposerCursor {
         composer_id: composer_id.to_string(),
         bubble_count: bubbles.len() as i64,
         max_created_at: max_bubble_created_at(bubbles).unwrap_or(0),
-        content_hash: Some(content_hash(&bubbles)?),
+        content_hash: Some(hash),
     })
 }
 
@@ -380,9 +389,13 @@ pub fn assemble_cursor_units(
             max_bubble_created_at(&records),
         );
         let stored = store.get_composer(AgentSource::Cursor, &composer.composer_id)?;
-        let next = watermark(&composer.composer_id, &records)?;
+        let next = watermark(
+            &composer.composer_id,
+            &records,
+            store.active_parser_version.as_deref(),
+        )?;
         let selected = match stored.as_ref() {
-            None => in_window,
+            None => in_window || store.has_stale_composer_quarantine(&composer.composer_id)?,
             Some(_) => is_changed(stored.as_ref(), &next) || (replay && in_window),
         };
         if !selected {
@@ -747,7 +760,7 @@ mod tests {
             json!({ "bubbleId": "b1", "createdAt": "2026-05-25T22:00:00.000Z" }),
             json!({ "bubbleId": "b2", "createdAt": 1_900_000_000_000i64 }),
         ];
-        let w = watermark("c1", &bubbles).unwrap();
+        let w = watermark("c1", &bubbles, None).unwrap();
         assert_eq!(w.bubble_count, 2);
         assert_eq!(w.max_created_at, 1_900_000_000_000);
         assert!(w.content_hash.as_deref().unwrap().starts_with("sha256:"));
@@ -812,8 +825,8 @@ mod tests {
             "__started_at": 1_000
         })];
         assert_ne!(
-            watermark("c1", &first).unwrap().content_hash,
-            watermark("c1", &changed_header).unwrap().content_hash
+            watermark("c1", &first, None).unwrap().content_hash,
+            watermark("c1", &changed_header, None).unwrap().content_hash
         );
     }
 
@@ -899,6 +912,61 @@ mod tests {
         assert_eq!(next.bubble_count, initial_cursor.bubble_count);
         assert_eq!(next.max_created_at, initial_cursor.max_created_at);
         assert_ne!(next.content_hash, initial_cursor.content_hash);
+    }
+
+    #[test]
+    fn parser_upgrade_retries_only_previously_seen_old_composers() {
+        let rows: Vec<_> = ["accepted", "quarantined", "unknown"]
+            .into_iter()
+            .flat_map(|id| {
+                [
+                    composer_row(id, "gpt-5.2", 1_700_000_000_000),
+                    bubble_row(id, "b1", 2, "2026-05-25T22:00:00.000Z"),
+                ]
+            })
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("state.vscdb");
+        write_db(&db_path, &rows);
+
+        let mut store = CursorStore::open_in_memory("org").unwrap();
+        // 0.3.0 fingerprints contained only the bubbles, even though quarantine stored a version.
+        let legacy = assemble_cursor_units(&db_path, &store, open_window(), false).unwrap();
+        store.set_active_parser_version("0.3.0");
+        for unit in legacy {
+            let UnitCursor::Composer(cursor) = &unit.next_cursor else {
+                panic!("expected composer")
+            };
+            match cursor.composer_id.as_str() {
+                "accepted" => store.advance_composer(AgentSource::Cursor, cursor).unwrap(),
+                "quarantined" => store
+                    .quarantine_unit(AgentSource::Cursor, &unit.next_cursor)
+                    .unwrap(),
+                _ => {}
+            }
+        }
+
+        store.set_active_parser_version("0.4.0");
+        let recent = ImportWindow::first_incremental(9_000_000_000_000);
+        let migrated = assemble_cursor_units(&db_path, &store, recent, false).unwrap();
+        let mut ids: Vec<_> = migrated
+            .iter()
+            .map(|unit| unit.ctx.vendor_session_id.as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["accepted", "quarantined"]);
+        for unit in migrated {
+            let UnitCursor::Composer(cursor) = &unit.next_cursor else {
+                panic!("expected composer")
+            };
+            store.advance_composer(AgentSource::Cursor, cursor).unwrap();
+            store
+                .clear_quarantine(AgentSource::Cursor, &unit.next_cursor)
+                .unwrap();
+        }
+        assert!(assemble_cursor_units(&db_path, &store, recent, false)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

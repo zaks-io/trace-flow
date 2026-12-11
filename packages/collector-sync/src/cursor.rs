@@ -145,8 +145,8 @@ pub struct ComposerCursor {
     /// Newest bubble `createdAt` (epoch ms) ingested so far. Catches appended bubbles that leave
     /// the count unchanged (a re-send that replaced one bubble with another).
     pub max_created_at: i64,
-    /// SHA-256 of the ordered bubble content after reader-injected composer metadata. `None` is a
-    /// legacy cursor and deliberately forces one reparse so same-count edits cannot remain hidden.
+    /// SHA-256 of the parser version and ordered bubbles after reader-injected composer metadata.
+    /// Older content-only hashes and hashless cursors trigger one reparse.
     pub content_hash: Option<String>,
 }
 
