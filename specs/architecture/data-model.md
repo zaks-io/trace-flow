@@ -141,8 +141,11 @@ distinct users. Per-user breakdowns and baggage-user filters read scoped `llm_re
 The TRA-519 cardinality migration projected each live rollup row's existing aggregate states and
 derived its distinct-user state from the old user ID via Tinybird's
 [forward-query backfill](https://www.tinybird.co/docs/forward/guides/evolve-data-source#materialized-data-sources),
-preserving buckets older than the request facts. After promotion, all three rollups were restored
-to `FORWARD_QUERY SELECT *` so future upstream rewrites copy directly from the compacted schema.
+preserving buckets older than the request facts. After promotion on production and Dev, all three
+rollups were restored to `FORWARD_QUERY SELECT *` so future upstream rewrites copy directly from
+the compacted schema. Any retained pre-TRA-519 workspace (such as a preserved `local-stack.sh`
+volume or `trace_flow_preview`) must either deploy `d10163f1` once before deploying the restored
+`SELECT *` or be reset (`scripts/dev/local-stack.sh reset`).
 
 ### Span Attributes
 
