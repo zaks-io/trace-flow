@@ -43,7 +43,7 @@ export const activeDeleteCountKeys = [
 
 export type ActiveDeleteCountKey = (typeof activeDeleteCountKeys)[number];
 
-export function emptyDeleteCounts(): Record<ActiveDeleteCountKey, number> {
+export function emptyDeleteCounts(): Infer<typeof deleteCounts> {
   return {
     apiKeys: 0,
     collectorCredentials: 0,
@@ -51,6 +51,9 @@ export function emptyDeleteCounts(): Record<ActiveDeleteCountKey, number> {
     addonPurchases: 0,
     membersRemoved: 0,
     invites: 0,
+    // Initialize to 0 on writes so new orgDeletions documents stay valid on rollback to the
+    // pre-cleanup schema and older admin bundles, while reads treat `alerts` as optional.
+    alerts: 0,
     mcpSessions: 0,
     mcpRefreshTokens: 0,
     analystUsage: 0,

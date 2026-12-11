@@ -301,7 +301,8 @@ Pricing is synced to a KV namespace for fast lookup during queue processing.
 
 Organization-scoped cost alerts live in `costAlerts`, `costAlertChannels`, `costAlertMonitors`,
 `costAlertStates`, and `costAlertDeliveries` in `packages/convex/schema.ts`. The legacy user-scoped
-`alerts` table was retired and dropped in `TRA-518`.
+`alerts` table was emptied in production and removed from `packages/convex/schema.ts` in `TRA-518`
+(deleting the empty physical table in the Convex dashboard is a separate step).
 
 ### MCP Tables
 

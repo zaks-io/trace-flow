@@ -265,6 +265,12 @@ Enabled on both subscription and addon checkout sessions:
 
 ## Data Model
 
+### `organizations` (billing fields)
+
+- `stripeCustomerId` (optional string)
+
+Index: `by_stripe_customer_id`
+
 ### `subscriptions` (org-owned)
 
 - `orgId` (ref: organizations)
@@ -276,7 +282,6 @@ Enabled on both subscription and addon checkout sessions:
 - `currentPeriodEnd` (number, epoch ms)
 - `currentPeriodOverageSpentCents` (number)
 - `addonPurchaseCount` (number)
-- `stripeCustomerId` (optional string)
 - `stripeSubscriptionId` (optional string)
 - `stripePlanItemId` (optional string)
 - `cancelAtPeriodEnd` (optional boolean)
@@ -285,7 +290,7 @@ Enabled on both subscription and addon checkout sessions:
 - `gracePeriodSchedulerId` (optional, ref: \_scheduled_functions)
 - `autoTopupPendingSince` (optional number, epoch ms)
 
-Indexes: `by_org_id`, `by_stripe_subscription_id`, `by_stripe_customer_id`
+Indexes: `by_org_id`, `by_stripe_subscription_id`
 
 ### `addonPurchases`
 

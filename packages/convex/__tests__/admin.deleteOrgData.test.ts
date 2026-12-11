@@ -824,6 +824,8 @@ describe('admin.deleteOrgData', () => {
     expect(batch.hasMore).toBe(false);
     expect(state.tokens).toHaveLength(1);
     expect(state.membership).toMatchObject({ status: 'removed' });
+    const status = await t.query(internal.admin.orgDeletion.getOrgDeletionStatus, { orgId });
+    expect(status?.convexDeleted.alerts).toBe(0);
   });
 
   it('preserves historical convexDeleted.alerts counts on pre-existing orgDeletions records', async () => {

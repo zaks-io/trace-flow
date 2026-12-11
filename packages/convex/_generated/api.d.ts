@@ -377,6 +377,10 @@ export declare const api: {
       >;
     };
   };
+  alerts: {
+    list: FunctionReference<"query", "public", {}, Array<any>>;
+    listEnabled: FunctionReference<"query", "public", {}, Array<any>>;
+  };
   analyst: {
     conversationUsageSummary: FunctionReference<
       "query",
