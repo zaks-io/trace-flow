@@ -131,8 +131,9 @@ views 'Scenarios' {
       }
       else 'remove' {
         traceflow.web.settingsViews -> traceflow.convex.apiKeys 'removes the selected key'
-        traceflow.convex.apiKeys -> traceflow.convexDb.apiKeyTables 'deletes the authorized key'
+        traceflow.convex.apiKeys -> traceflow.convexDb.apiKeyTables 'deletes the key and records its organization and analytics key ID for erasure'
         traceflow.convex.apiKeys -> traceflow.convex.readGrants 'schedules trace erasure immediately and again an hour later'
+        traceflow.convex.readGrants -> traceflow.convex.apiKeys 'clears the pending record after the final pass succeeds'
       }
     }
   }

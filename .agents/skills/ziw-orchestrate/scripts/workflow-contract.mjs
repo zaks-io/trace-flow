@@ -16,14 +16,8 @@ const NON_IMPLEMENTATION_READY_LABELS = new Set([
   "ready-for-human",
   "wontfix",
 ]);
-const REVISION_REVIEW_VERDICTS = new Set(["needs revision", "do not merge"]);
-const CLEAN_REVIEW_VERDICTS = [
-  "approve",
-  "approved",
-  "ready for pr",
-  "ready to merge",
-  "ready_to_merge",
-];
+const REVISION_REVIEW_VERDICTS = new Set(["needs revision"]);
+const CLEAN_REVIEW_VERDICTS = ["approve"];
 
 const TRUSTED_POLICY_SOURCES = new Set([
   "agent_adapter",
@@ -59,15 +53,8 @@ const shaEquals = (left, right) => Boolean(left && right && normalize(left) === 
 const fingerprintEquals = (left, right) =>
   Boolean(left && right && normalize(left) === normalize(right));
 
-const currentReviewDiffFingerprint = (state = {}) =>
-  firstDefined(
-    state.currentReviewDiffFingerprint,
-    state.reviewDiffFingerprint,
-    state.reviewRelevantDiffFingerprint,
-  );
-
-const reviewedDiffFingerprint = (state = {}) =>
-  firstDefined(state.reviewedDiffFingerprint, state.reviewedReviewDiffFingerprint);
+const currentReviewDiffFingerprint = (state = {}) => state.reviewDiffFingerprint;
+const reviewedDiffFingerprint = (state = {}) => state.reviewedDiffFingerprint;
 
 const reviewCoversCurrentDiff = (state = {}) =>
   fingerprintEquals(reviewedDiffFingerprint(state), currentReviewDiffFingerprint(state));
@@ -90,7 +77,7 @@ export function diffCoverage(reviewedFingerprint, reviewedHead, currentFingerpri
 
 const hostedReviewCoversCurrentDiff = (state = {}) =>
   diffCoverage(
-    state.hostedReviewDiffFingerprint ?? state.hostedReviewedDiffFingerprint,
+    state.hostedReviewDiffFingerprint,
     state.hostedReviewHeadSha,
     currentReviewDiffFingerprint(state),
     state.currentPrHeadSha ?? state.headSha,
@@ -112,7 +99,6 @@ export const workflowDecisionActions = Object.freeze({
   clearReviewEvidence: "CLEAR_REVIEW_EVIDENCE",
   deferForFileContention: "DEFER_FOR_FILE_CONTENTION",
   dispatchStartableWork: "DISPATCH_STARTABLE_WORK",
-  deferUntilPrReady: "DEFER_UNTIL_PR_READY",
   holdMerge: "HOLD_MERGE",
   hostedReviewComplete: "RECORD_HOSTED_REVIEW_COMPLETE",
   hostedReviewPending: "RECORD_HOSTED_REVIEW_PENDING",
@@ -148,7 +134,7 @@ export function hasReadinessLabel(ticket, config = {}) {
   return toArray(ticket?.labels).some((label) => readinessLabels.has(labelName(label)));
 }
 
-function implementationReadyLabels(config = {}) {
+export function implementationReadyLabels(config = {}) {
   const explicitLabels = [
     config.implementationReadyLabel,
     ...toArray(config.implementationReadyLabels),
@@ -273,7 +259,7 @@ function hasBlockingReview(state) {
 }
 
 export function reviewEvidenceDecision(evidence = {}) {
-  const hasEvidence = Boolean(evidence.hasReviewEvidence ?? evidence.evidenceLabel);
+  const hasEvidence = Boolean(evidence.hasReviewEvidence);
   const cleanVerdict = valueSet(CLEAN_REVIEW_VERDICTS).has(normalize(evidence.reviewVerdict));
 
   if (!hasEvidence) {
@@ -336,17 +322,8 @@ function currentReviewEvidence(state = {}) {
   ) {
     return false;
   }
-  const cleanVerdict = valueSet(CLEAN_REVIEW_VERDICTS).has(
-    normalize(state.reviewVerdict ?? state.codeReviewVerdict),
-  );
-  const hasEvidence = Boolean(
-    firstDefined(
-      state.reviewEvidenceCurrent,
-      state.hasReviewEvidence,
-      state.reviewEvidenceLabel,
-      state.evidenceLabel,
-    ),
-  );
+  const cleanVerdict = valueSet(CLEAN_REVIEW_VERDICTS).has(normalize(state.reviewVerdict));
+  const hasEvidence = Boolean(firstDefined(state.reviewEvidenceCurrent, state.hasReviewEvidence));
 
   return (
     state.reviewEvidenceCurrent === true ||
@@ -362,10 +339,8 @@ function countEvidence(value) {
 
 export function hasCompletedIndependentReview(evidence = {}) {
   return (
-    valueSet(CLEAN_REVIEW_VERDICTS).has(
-      normalize(evidence.reviewVerdict ?? evidence.codeReviewVerdict),
-    ) &&
-    countEvidence(evidence.independentReviewCount ?? evidence.independentReviews) > 0 &&
+    valueSet(CLEAN_REVIEW_VERDICTS).has(normalize(evidence.reviewVerdict)) &&
+    countEvidence(evidence.independentReviewCount) > 0 &&
     evidence.hasReviewEvidence !== false &&
     evidence.reviewEvidenceCurrent !== false &&
     !evidence.evidenceMissing &&
@@ -375,15 +350,7 @@ export function hasCompletedIndependentReview(evidence = {}) {
 }
 
 function requiredChecksPassed(state = {}) {
-  return Boolean(
-    firstDefined(
-      state.requiredChecksPassed,
-      state.requiredChecksGreen,
-      state.checksPassing,
-      state.checksGreen,
-      state.ciGreen,
-    ),
-  );
+  return Boolean(firstDefined(state.requiredChecksPassed));
 }
 
 const AGENT_MERGE_AUTHORITIES = ["agent", "auto", "automated", "orchestrator"];
@@ -392,23 +359,21 @@ function resolvedDeliveryMode(config = {}) {
   return normalize(config.deliveryMode) === "velocity" ? "velocity" : "production";
 }
 
+// Config can narrow a mode's tiers but never widen them: production keeps high
+// risk for human merge.
 function grantedAutoMergeTiers(config = {}) {
-  return valueSet(
-    config.autoMergeRiskTiers != null
-      ? config.autoMergeRiskTiers
-      : resolvedDeliveryMode(config) === "velocity"
-        ? RISK_TIERS
-        : ["low", "medium"],
-  );
+  const modeTiers = resolvedDeliveryMode(config) === "velocity" ? RISK_TIERS : ["low", "medium"];
+  const configured = valueSet(config.autoMergeRiskTiers ?? modeTiers);
+  return new Set(modeTiers.filter((tier) => configured.has(tier)));
 }
 
 export function mergeReadinessFacts(state = {}) {
   const prState = normalize(state.prState ?? state.state ?? state.status);
   const terminal =
     state.merged === true || state.closed === true || TERMINAL_PR_STATES.includes(prState);
-  const hostedReviewRequired = state.hostedReviewRequired || state.codeRabbitRequired;
-  const hostedReviewComplete = state.hostedReviewComplete || state.codeRabbitComplete;
-  const hostedReviewSkipped = state.hostedReviewSkipped || state.codeRabbitSkipped;
+  const hostedReviewRequired = state.hostedReviewRequired;
+  const hostedReviewComplete = state.hostedReviewComplete;
+  const hostedReviewSkipped = state.hostedReviewSkipped;
   return {
     blockingFindings: hasBlockingReview(state),
     checksPassed: requiredChecksPassed(state),
@@ -417,24 +382,22 @@ export function mergeReadinessFacts(state = {}) {
       state.isDraft === true ||
       prState === "draft" ||
       normalize(state.draftState) === "draft",
+    // Hosted review runs once per PR; the cross-family review covers later diffs.
     hostedReviewBlocked: Boolean(
-      hostedReviewRequired &&
-      !hostedReviewSkipped &&
-      !(hostedReviewComplete && hostedReviewCoversCurrentDiff(state)),
+      hostedReviewRequired && !hostedReviewSkipped && !hostedReviewComplete,
     ),
     open: Boolean((state.open ?? !terminal) && !terminal),
     reviewEvidenceCurrent: currentReviewEvidence(state),
-    scopeMismatch: state.scopeMatches === false || state.diffMatchesScope === false,
+    scopeMismatch: state.scopeMatches === false,
     unresolvedReviewThreads: countEvidence(
       state.unresolvedReviewThreads ?? state.unresolvedThreads,
     ),
   };
 }
 
-export function humanMergePrLabelDecision(state = {}, config = {}) {
-  const label =
+export function humanMergePrLabel(state = {}, config = {}) {
+  return (
     state.humanMergePrLabel ??
-    state.humanReviewPrLabel ??
     config.humanMergePrLabel ??
     config.humanReviewPrLabel ??
     config.codeHostHumanMergePrLabel ??
@@ -442,20 +405,15 @@ export function humanMergePrLabelDecision(state = {}, config = {}) {
     config.codeHostHumanReviewPrLabel ??
     config.codeHostHumanReviewLabel ??
     config.codeHostPrAttentionLabel ??
-    DEFAULT_HUMAN_MERGE_PR_LABEL;
-  const prLabels = [
-    ...toArray(state.prLabels),
-    ...toArray(state.pullRequestLabels),
-    ...toArray(state.labels),
-  ];
+    DEFAULT_HUMAN_MERGE_PR_LABEL
+  );
+}
+
+export function humanMergePrLabelDecision(state = {}, config = {}) {
+  const label = humanMergePrLabel(state, config);
+  const prLabels = [...toArray(state.prLabels), ...toArray(state.labels)];
   const labelApplied = Boolean(
-    firstDefined(
-      state.humanMergePrLabelApplied,
-      state.humanReviewPrLabelApplied,
-      state.hasHumanMergePrLabel,
-      state.hasHumanReviewPrLabel,
-      hasNamedLabel(prLabels, label),
-    ),
+    firstDefined(state.humanMergePrLabelApplied, hasNamedLabel(prLabels, label)),
   );
   const facts = mergeReadinessFacts(state);
   const mergeDecision = mergeEligibilityDecision(state, config);
@@ -497,32 +455,47 @@ export function humanMergePrLabelDecision(state = {}, config = {}) {
   };
 }
 
-const DEFAULT_HIGH_RISK_LABELS = ["risk-security-sensitive", "risk-schema", "risk-cross-cutting"];
+const DEFAULT_RISK_LABELS = {
+  high: ["risk-security-sensitive", "risk-schema", "risk-cross-cutting"],
+  medium: ["risk-normal"],
+  low: ["risk-low"],
+};
 const RISK_TIERS = ["low", "medium", "high"];
-const CONFORMANCE_PASS = "pass";
-const CONFORMANCE_FAIL = new Set(["fail", "failed"]);
+export const UNASSESSED_RISK = "unassessed";
+
+// Triage assesses risk with a risk label; the highest recognized label wins.
+export function riskLabelTier(labels, config = {}) {
+  const names = new Set(toArray(labels).map(labelName));
+  const configured = {
+    high: config.highRiskLabels,
+    medium: config.normalRiskLabels,
+    low: config.lowRiskLabels,
+  };
+  return (
+    [...RISK_TIERS]
+      .reverse()
+      .find((tier) =>
+        [...valueSet([...DEFAULT_RISK_LABELS[tier], ...toArray(configured[tier])])].some((label) =>
+          names.has(label),
+        ),
+      ) ?? null
+  );
+}
 
 export function riskTier(state = {}, config = {}) {
-  const labels = [
-    ...toArray(state.labels),
-    ...toArray(state.issueLabels),
-    ...toArray(state.prLabels),
-    ...toArray(state.riskLabels),
-  ];
-  const highRiskLabels = valueSet([...DEFAULT_HIGH_RISK_LABELS, ...toArray(config.highRiskLabels)]);
-  const lowRiskLabels = valueSet(toArray(config.lowRiskLabels));
-  const hasHighLabel = labels.some((label) => highRiskLabels.has(labelName(label)));
-  const labelTier = hasHighLabel
-    ? "high"
-    : labels.some((label) => lowRiskLabels.has(labelName(label)))
-      ? "low"
-      : "medium";
-
-  const explicit = normalize(state.riskTier ?? state.tier);
-  if (!RISK_TIERS.includes(explicit)) return labelTier;
-  // High-risk labels are a floor: state-sourced tier fields cannot downgrade them.
-  if (hasHighLabel) return "high";
-  return explicit;
+  const labelTier = riskLabelTier(
+    [
+      ...toArray(state.labels),
+      ...toArray(state.issueLabels),
+      ...toArray(state.prLabels),
+      ...toArray(state.riskLabels),
+    ],
+    config,
+  );
+  if (!labelTier) return UNASSESSED_RISK;
+  // Saved tier fields only raise a triaged label's tier; they never assess risk.
+  const explicit = normalize(state.riskTier);
+  return RISK_TIERS.indexOf(explicit) > RISK_TIERS.indexOf(labelTier) ? explicit : labelTier;
 }
 
 export function reviewDepthRequirement(tier, config = {}) {
@@ -543,27 +516,27 @@ export function reviewDepthRequirement(tier, config = {}) {
 }
 
 export function reviewVerdictKind(evidence = {}) {
-  const verdict = normalize(evidence.reviewVerdict ?? evidence.codeReviewVerdict);
+  const verdict = normalize(evidence.reviewVerdict);
   if (valueSet(CLEAN_REVIEW_VERDICTS).has(verdict)) return "clean";
   if (REVISION_REVIEW_VERDICTS.has(verdict)) return "revision";
   return null;
 }
 
-// The configured hosted reviewer is independent: a completed hosted review of
-// the current diff is review evidence without a second local pass.
 function hostedReviewCountsAsEvidence(state = {}) {
   return Boolean(
-    (state.hostedReviewComplete || state.codeRabbitComplete) &&
-    !(state.hostedReviewSkipped || state.codeRabbitSkipped) &&
+    state.hostedReviewComplete &&
+    !state.hostedReviewSkipped &&
     hostedReviewCoversCurrentDiff(state),
   );
 }
 
-function independentReviewCount(state = {}) {
-  const local = currentReviewEvidence(state)
-    ? countEvidence(state.independentReviewCount ?? state.independentReviews)
-    : 0;
-  return local + (hostedReviewCountsAsEvidence(state) ? 1 : 0);
+// Independent review comes from a model family other than the author's, or a
+// human approval. A hosted reviewer never counts as one.
+export function crossFamilyReview(evidence = {}) {
+  if (evidence.humanApproval === true) return true;
+  const author = normalize(evidence.authorFamily);
+  const reviewer = normalize(evidence.reviewerFamily);
+  return Boolean(author && reviewer && author !== reviewer);
 }
 
 export function currentReviewStatus(state = {}, config = {}) {
@@ -585,25 +558,15 @@ export function currentReviewStatus(state = {}, config = {}) {
   if (!localCovers && hostedCurrent && normalize(state.reviewDecision) === "changes_requested") {
     return { status: "blocking", reason: "blocking findings or changes requested remain" };
   }
-  const currentHead = state.currentPrHeadSha ?? state.headSha;
-  if (
-    (localCovers || hostedCurrent) &&
-    CONFORMANCE_FAIL.has(normalize(state.conformance ?? state.conformanceVerdict)) &&
-    (state.conformanceHeadSha == null || shaEquals(state.conformanceHeadSha, currentHead))
-  ) {
-    return {
-      status: "blocking",
-      reason: "conformance table has FAIL rows; route findings back to the worker",
-    };
-  }
-  if (!localCurrent && !hostedCurrent) {
+  // A clean cross-family review must cover the current diff.
+  if (!crossFamilyReview(state) || !localCurrent) {
     return {
       status: "missing",
-      reason: "current review-relevant diff lacks clean code review evidence",
+      reason: "current review-relevant diff lacks clean cross-family review evidence",
     };
   }
   if (
-    independentReviewCount(state) <
+    countEvidence(state.independentReviewCount) <
     reviewDepthRequirement(riskTier(state, config), config).independentReviews
   ) {
     return {
@@ -629,10 +592,6 @@ export function mergeEligibilityDecision(state = {}, config = {}) {
   });
 
   const facts = mergeReadinessFacts(state);
-  const conformance = normalize(state.conformance ?? state.conformanceVerdict);
-  const currentHead = state.currentPrHeadSha ?? state.headSha;
-  const conformanceCoversHead =
-    state.conformanceHeadSha == null || shaEquals(state.conformanceHeadSha, currentHead);
   if (!facts.open) return hold("PR is not open");
   if (facts.draft) return hold("draft PRs cannot merge");
   if (state.reviewThreadsTruncated === true) {
@@ -644,29 +603,14 @@ export function mergeEligibilityDecision(state = {}, config = {}) {
   if (facts.unresolvedReviewThreads > 0) return hold("unresolved review threads remain");
   if (facts.hostedReviewBlocked) return hold("required hosted review is pending or incomplete");
   if (facts.scopeMismatch) return hold("diff does not match the linked issue scope");
-
-  // Trust boundary: state is orchestrator-assembled from freshly refreshed
-  // systems of record, so first-party boolean evidence (reviewEvidenceCurrent,
-  // a conformance verdict without conformanceHeadSha) is trusted as-is.
-  // Third-party reviews require a matching review-diff fingerprint.
-  const requireConformance = config.requireConformanceEvidence === true;
-  if (conformance && !conformanceCoversHead) {
-    return hold("conformance evidence does not cover the current PR head");
-  }
-  if (requireConformance) {
-    if (!conformance) {
-      return hold("conformance table is not exhibited for the current PR head");
-    }
-    if (conformance !== CONFORMANCE_PASS && tier === "high") {
-      return hold(
-        "high-risk work requires exhibited PASS conformance; unverifiable rows are an intake gap",
-      );
-    }
-  }
+  if (tier === UNASSESSED_RISK) return hold("risk is unassessed; Triage sets one risk label");
 
   // The PR is merge-ready; from here only authority decides the route.
   if (state.productionAction === true || state.humanDecisionPending === true) {
     return routeHuman("production actions and unresolved human decisions never auto-merge");
+  }
+  if (state.hostedReviewRequired && state.hostedReviewSkipped) {
+    return routeHuman("the required hosted review was skipped");
   }
   const configuredAuthority = normalize(config.mergeAuthority);
   if (!configuredAuthority) {
@@ -680,14 +624,10 @@ export function mergeEligibilityDecision(state = {}, config = {}) {
     return routeHuman(`${mode} mode routes ${tier}-risk merges to human authority`);
   }
 
-  const conformanceNote =
-    conformance && conformance !== CONFORMANCE_PASS
-      ? "; conformance not fully verifiable, recorded as intake gap"
-      : "";
   return {
     ...base,
     action: workflowDecisionActions.armAutoMerge,
-    reason: `merge-ready at ${tier} risk in ${mode} mode${conformanceNote}`,
+    reason: `merge-ready at ${tier} risk in ${mode} mode`,
   };
 }
 
@@ -794,10 +734,6 @@ function normalizeFootprintPath(value) {
 function footprintEntries(item = {}) {
   return [
     ...toArray(item.footprint),
-    ...toArray(item.fileFootprint),
-    ...toArray(item.files),
-    ...toArray(item.paths),
-    ...toArray(item.packages),
     ...toArray(item.changedFiles).filter((entry) => typeof entry === "string"),
   ]
     .filter((entry) => typeof entry === "string")
@@ -862,13 +798,13 @@ function eligibleWorkerKinds(ticket = {}, config = {}) {
 }
 
 function ticketLeverage(ticket = {}) {
-  const explicit = Number(ticket.unlockCount ?? ticket.downstreamCount);
+  const explicit = Number(ticket.unlockCount);
   if (Number.isFinite(explicit)) return explicit;
   return toArray(ticket.blocks ?? ticket.dependents).length;
 }
 
 function ticketPriority(ticket = {}) {
-  const priority = Number(ticket.priority ?? ticket.objectiveRank);
+  const priority = Number(ticket.priority);
   return Number.isFinite(priority) && priority > 0 ? priority : Number.POSITIVE_INFINITY;
 }
 
@@ -1053,13 +989,7 @@ export function dispatchSelectionDecision(state = {}, config = {}) {
 }
 
 function hostedReviewProviderName(state = {}, config = {}) {
-  return String(
-    state.hostedReviewProvider ??
-      state.reviewProvider ??
-      state.provider ??
-      config.hostedReviewProvider ??
-      "CodeRabbit",
-  );
+  return String(state.hostedReviewProvider ?? config.hostedReviewProvider ?? "CodeRabbit");
 }
 
 export function hostedReviewEscalationDecision(state = {}, config = {}) {
@@ -1068,7 +998,7 @@ export function hostedReviewEscalationDecision(state = {}, config = {}) {
   const recommended = Boolean(state.recommended || state.required || state.highRisk);
   const hasPr = Boolean(state.prExists || state.prUrl);
   const hostedCoversDiff = hostedReviewCoversCurrentDiff(state);
-  const autoReviewMode = normalize(state.autoReviewMode ?? state.autoReview);
+  const autoReviewMode = normalize(state.autoReviewMode);
   const requiresAutoReviewResolution =
     state.requiresAutoReviewResolution ??
     config.requiresAutoReviewResolution ??
@@ -1086,10 +1016,10 @@ export function hostedReviewEscalationDecision(state = {}, config = {}) {
     };
   }
 
-  if (state.hostedReviewComplete && hostedCoversDiff) {
+  if (state.hostedReviewComplete) {
     return {
       action: workflowDecisionActions.hostedReviewComplete,
-      reason: "hosted review already covers the current review-relevant diff",
+      reason: "hosted review already ran on this PR",
     };
   }
 
@@ -1107,21 +1037,17 @@ export function hostedReviewEscalationDecision(state = {}, config = {}) {
     };
   }
 
-  if (hasPr && autoReviewMode === "enabled") {
+  const draft = state.draft === true || normalize(state.prState) === "draft";
+  // Automatic review commonly skips drafts, so drafts request it explicitly.
+  if (hasPr && autoReviewMode === "enabled" && !draft) {
     return {
       action: workflowDecisionActions.hostedReviewPending,
       reason: "auto-review is enabled; wait for hosted review state",
     };
   }
 
+  // Drafts get hosted review too: it must finish before the PR leaves draft.
   if (hasPr) {
-    if (state.draft === true || normalize(state.prState) === "draft") {
-      return {
-        action: workflowDecisionActions.deferUntilPrReady,
-        reason: "request hosted review only after the PR is ready for review",
-      };
-    }
-
     return {
       action: workflowDecisionActions.requestPrReview,
       reason: `request ${provider} hosted PR review with the configured PR command`,

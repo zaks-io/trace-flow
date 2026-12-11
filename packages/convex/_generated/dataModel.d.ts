@@ -359,6 +359,30 @@ export type DataModel = {
     searchIndexes: {};
     vectorIndexes: {};
   };
+  apiKeyErasures: {
+    document: {
+      analyticsKeyId: string;
+      createdAt: number;
+      orgId: Id<"organizations">;
+      secondPassAt: number;
+      _id: Id<"apiKeyErasures">;
+      _creationTime: number;
+    };
+    fieldPaths:
+      | "_creationTime"
+      | "_id"
+      | "analyticsKeyId"
+      | "createdAt"
+      | "orgId"
+      | "secondPassAt";
+    indexes: {
+      by_id: ["_id"];
+      by_creation_time: ["_creationTime"];
+      by_org_id: ["orgId", "_creationTime"];
+    };
+    searchIndexes: {};
+    vectorIndexes: {};
+  };
   apiKeys: {
     document: {
       analyticsKeyId: string;

@@ -12,6 +12,7 @@ import {
   requireOrganizationOwner,
 } from './userHelpers';
 import { userValidator } from '../validators';
+import { scheduleApiKeyErasure } from '../apiKeys';
 import { rateLimiter } from '../rateLimits';
 
 type AuthContext = QueryCtx | MutationCtx;
@@ -73,6 +74,7 @@ async function revokeApiKeysForUser(
   for (const key of keys) {
     if (key.orgId !== orgId) continue;
     await ctx.db.delete(key._id);
+    await scheduleApiKeyErasure(ctx, key);
   }
 }
 

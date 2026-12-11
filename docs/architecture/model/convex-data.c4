@@ -50,12 +50,12 @@ model {
         }
       }
 
-      apiKeyTables = tables 'API keys' {
-        summary 'Proxy API Keys stored solely by hashed analytics key ID and display prefix, with required owner and organization, and optional permissions (defaulting to ingest)'
-        technology 'Convex table'
+      apiKeyTables = tables 'API keys and pending erasures' {
+        summary 'Proxy API Keys stored solely by hashed analytics key ID and display prefix, with required owner and organization, and optional permissions (defaulting to ingest). Pending erasures store the organization and analytics key ID separately until Tinybird confirms the final pass or organization sweep'
+        technology 'Convex tables'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
-          tables ['apiKeys']
+          tables ['apiKeys', 'apiKeyErasures']
         }
       }
 
@@ -127,7 +127,7 @@ model {
 
       deletionTables -[references]-> identityTables 'orgDeletions.orgId'
       billingTables -[references]-> identityTables 'orgId on subscriptions, usage and purchases, plus triggeredByUserId on purchases'
-      apiKeyTables -[references]-> identityTables 'apiKeys.userId and orgId'
+      apiKeyTables -[references]-> identityTables 'apiKeys.userId and orgId on both tables'
       collectorTables -[references]-> identityTables 'credentials and session owners reference the user and organization'
       mcpTables -[references]-> identityTables 'codes and refresh tokens reference the user'
       analystTables -[references]-> identityTables 'threads and usage reference the creator and organization'
@@ -146,7 +146,7 @@ model {
   traceflow.convex.identity -> traceflow.convexDb.apiKeyTables 'deletes a removed member\'s API Keys'
   traceflow.convex.identity -> traceflow.convexDb.collectorTables 'revokes a removed member\'s Collector Credentials'
 
-  traceflow.convex.apiKeys -> traceflow.convexDb.apiKeyTables 'creates, revokes and authorizes API Keys' {
+  traceflow.convex.apiKeys -> traceflow.convexDb.apiKeyTables 'creates, revokes and authorizes API Keys and tracks pending trace erasures' {
     navigateTo manageKeys
   }
   traceflow.convex.apiKeys -> traceflow.convexDb.identityTables 'checks the owner is an active member of the key\'s organization'
@@ -200,7 +200,7 @@ model {
   traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'claims work and records completed steps so subsequent attempts resume safely' {
     navigateTo organizationDeletion
   }
-  traceflow.convex.erasure -> traceflow.convexDb 'deletes keys, credentials, billing, alert, Analyst usage, session owner and retired rows in batches and removes members. Deletes Analyst pointers after their conversations. The final sweep removes the subscription and marks the organization deleted in the same transaction' {
+  traceflow.convex.erasure -> traceflow.convexDb 'deletes keys, pending key erasures, credentials, billing, alert, Analyst usage, session owner and retired rows in batches and removes members. Deletes Analyst pointers after their conversations. The final sweep removes the subscription and marks the organization deleted in the same transaction' {
     navigateTo organizationDeletion
   }
   traceflow.convex.erasure -> traceflow.convexDb.componentTables 'erases each Analyst conversation 31 minutes after deletion starts, when no running answer can still write to it' {
