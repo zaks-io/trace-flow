@@ -68,8 +68,8 @@ Use a manual run for a rebuild or a platform-only test:
 gh workflow run desktop-release.yml --ref main -f platform=both -f release_notes='Release notes'
 ```
 
-Only a `both` run from `main` publishes. Single-platform runs build signed CI artifacts without
-changing the public update channel.
+Both `build` and `publish` use the `Production` GitHub Actions environment, which allows only
+`main`. A `both` run publishes. Single-platform runs build signed CI artifacts.
 
 Published paths:
 
@@ -82,7 +82,8 @@ Builds installed before the updater plugin shipped need one manual install from 
 link. After that, **Update to latest** in the window or tray installs signed updates and restarts the
 app.
 
-Required repository secrets:
+Store these ten Apple and Tauri secrets in the `Production` GitHub Actions environment.
+See [GitHub's environment secret setup](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments#creating-an-environment).
 
 | Secret                               | Purpose                                     |
 | ------------------------------------ | ------------------------------------------- |
