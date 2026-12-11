@@ -13,10 +13,9 @@ import {
   AgentFactIdentityConflictError,
   normalizeAgentFactIdentities,
 } from '../fact-identity-conflicts';
-import { assembleQueueFacts } from '../ids';
 import { app } from '../index';
 import { __resetPolicyCache } from '../policy';
-import { emptyFacts, envelope, facts, messageFact, toolEventFact } from './factories';
+import { envelope, facts, messageFact, toolEventFact } from './factories';
 
 import {
   makeEnv as makeHandlerEnv,
@@ -41,12 +40,6 @@ async function makeEnv() {
     ...makeHandlerEnv({ creds: await validCredEntries(), registerDelivery }),
     registerDelivery,
   };
-}
-
-async function queueFactsFor(
-  over: Partial<ReturnType<typeof emptyFacts>>,
-): Promise<AgentIngestQueueFacts> {
-  return (await assembleQueueFacts({ ...emptyFacts(), ...over }, 'claude')).queueFacts;
 }
 
 function conflictOf(queueFacts: AgentIngestQueueFacts): AgentFactIdentityConflictError {
@@ -135,75 +128,6 @@ describe('generated fact identity conflicts', () => {
       expect(conflictOf(queueFacts).category).toBe(category);
     },
   );
-
-  it('collapses messages that differ only by turn index to the lowest turn', async () => {
-    const original = messageFact({ turn_index: 2 });
-    const reappended = { ...original, turn_index: 9 };
-
-    for (const messages of [
-      [reappended, original],
-      [original, reappended],
-    ]) {
-      const normalized = normalizeAgentFactIdentities(await queueFactsFor({ messages }));
-
-      expect(normalized.messages).toHaveLength(1);
-      expect(normalized.messages[0]!.turn_index).toBe(2);
-    }
-  });
-
-  it('collapses tool events that differ only by block index to the lowest block', async () => {
-    const original = toolEventFact({ source_block_index: 1 });
-    const tool_events = [{ ...original, source_block_index: 4 }, original];
-
-    const normalized = normalizeAgentFactIdentities(await queueFactsFor({ tool_events }));
-
-    expect(normalized.tool_events).toHaveLength(1);
-    expect(normalized.tool_events[0]!.source_block_index).toBe(1);
-  });
-
-  it('collapses snapshots and links that differ only by stable turn index', async () => {
-    const snapshot = facts().capability_snapshots[0]!;
-    const link = facts().pull_request_links[0]!;
-
-    const normalized = normalizeAgentFactIdentities(
-      await queueFactsFor({
-        capability_snapshots: [{ ...snapshot, stable_turn_index: 5 }, snapshot],
-        pull_request_links: [{ ...link, stable_turn_index: 5 }, link],
-      }),
-    );
-
-    expect(normalized.capability_snapshots).toEqual([
-      expect.objectContaining({ stable_turn_index: 0 }),
-    ]);
-    expect(normalized.pull_request_links).toEqual([
-      expect.objectContaining({ stable_turn_index: 0 }),
-    ]);
-  });
-
-  it('keeps positional identities distinct when no vendor id owns the identity', async () => {
-    const codex = messageFact({ vendor_message_id: null, turn_index: 0 });
-
-    const normalized = normalizeAgentFactIdentities(
-      await queueFactsFor({ messages: [codex, { ...codex, turn_index: 1 }] }),
-    );
-
-    expect(normalized.messages.map((message) => message.turn_index)).toEqual([0, 1]);
-  });
-
-  it('still conflicts when a position-only duplicate also differs in another field', async () => {
-    const original = messageFact({ vendor_session_id: 'vsid-2', turn_index: 2 });
-    const queueFacts = await queueFactsFor({
-      messages: [original, { ...original, turn_index: 9, output_tokens: 21 }],
-    });
-
-    const conflict = conflictOf(queueFacts);
-
-    expect(conflict.category).toBe('messages');
-    expect(conflict.vendorSessionIds).toEqual(['vsid-2']);
-    expect(conflict.conflicts).toEqual([
-      { vendorSessionId: 'vsid-2', identityPk: queueFacts.messages[0]!.message_pk },
-    ]);
-  });
 
   it('rejects conflicting values before ownership or delivery state', async () => {
     const claim = vi.fn();

@@ -189,7 +189,7 @@ export function buildChannelConfigInput(form: ChannelFormData) {
   };
 }
 
-export function buildAlertScopeInput(form: AlertFormData): CostAlertScope {
+function buildAlertScopeInput(form: AlertFormData): CostAlertScope {
   const scope: CostAlertScope = {};
   if (form.provider.trim()) scope.provider = form.provider.trim();
   if (form.model.trim()) scope.model = form.model.trim();

@@ -222,6 +222,8 @@ pub fn list_composers(snap: &CursorSnapshot) -> Result<Vec<ComposerRow>, CursorR
     Ok(composers.into_values().collect())
 }
 
+const BUBBLE_QUERY: &str = "SELECT value FROM cursorDiskKV WHERE key GLOB ?1";
+
 /// Read every bubble for one composer, ordered by `(createdAt, bubbleId)`, normalized into the records
 /// the Cursor emitters consume: the raw bubble Value with the session's `__composer_id` and `__model`
 /// stamped on (the bubble body carries neither — the key holds the id, the composer holds the model).
@@ -230,9 +232,7 @@ fn read_bubbles(
     composer: &ComposerRow,
 ) -> Result<Vec<Value>, CursorReadError> {
     let pattern = format!("bubbleId:{}:*", glob_escape(&composer.composer_id));
-    let mut stmt = snap
-        .conn
-        .prepare("SELECT value FROM cursorDiskKV WHERE key GLOB ?1")?;
+    let mut stmt = snap.conn.prepare(BUBBLE_QUERY)?;
     let rows = stmt.query_map([&pattern], |row| value_bytes(row, 0))?;
 
     let mut bubbles: Vec<Value> = Vec::new();
@@ -458,11 +458,9 @@ mod tests {
         ]);
         let plan: Vec<String> = snap
             .conn
-            .prepare(
-                "EXPLAIN QUERY PLAN SELECT value FROM cursorDiskKV WHERE key GLOB 'bubbleId:c1:*'",
-            )
+            .prepare(&format!("EXPLAIN QUERY PLAN {BUBBLE_QUERY}"))
             .unwrap()
-            .query_map([], |row| row.get::<_, String>(3))
+            .query_map(["bubbleId:c1:*"], |row| row.get::<_, String>(3))
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();

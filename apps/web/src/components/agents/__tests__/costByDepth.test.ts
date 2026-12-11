@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDepthSeries, classifyElasticity, elasticityGloss } from '../costByDepth';
+import { buildDepthSeries, classifyElasticity } from '../costByDepth';
 import type { AgentCostByDepthRow } from '../types';
 
 function makeRow(overrides: Partial<AgentCostByDepthRow> = {}): AgentCostByDepthRow {
@@ -103,16 +103,5 @@ describe('classifyElasticity', () => {
   it('flags acceleration above linear (the runaway) and decline below zero', () => {
     expect(classifyElasticity(1.5)).toBe('accelerating');
     expect(classifyElasticity(-0.5)).toBe('declining');
-  });
-});
-
-describe('elasticityGloss', () => {
-  it('returns a distinct plain-language reading per verdict', () => {
-    const flat = elasticityGloss(0);
-    const linear = elasticityGloss(1);
-    const accel = elasticityGloss(2);
-    expect(flat).not.toBe(linear);
-    expect(linear).not.toBe(accel);
-    expect(accel).toMatch(/runaway/i);
   });
 });

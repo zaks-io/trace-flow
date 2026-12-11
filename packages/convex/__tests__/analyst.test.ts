@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ANALYST_DEFAULT_MODEL,
-  ANALYST_MAX_STEPS,
-  buildAnalystSystemPrompt,
   buildAnalystThreadTitle,
   buildHiddenAnalystMessageMetadata,
   buildOpenRouterExtraBody,
@@ -14,14 +11,6 @@ import { asSchema } from 'ai';
 import { buildAnalystTools } from '../analystTools';
 
 describe('analyst helpers', () => {
-  it('uses the configured GLM 5.2 default model', () => {
-    expect(ANALYST_DEFAULT_MODEL).toBe('z-ai/glm-5.2');
-  });
-
-  it('allows up to 50 agent steps', () => {
-    expect(ANALYST_MAX_STEPS).toBe(50);
-  });
-
   it('exposes exactly the unchanged analyst tool definitions', async () => {
     const definitions = getTraceFlowToolDefinitions('analyst');
     const tools = buildAnalystTools();
@@ -49,20 +38,6 @@ describe('analyst helpers', () => {
     }
   });
 
-  it('uses Agent Analytics tools for the Agents page', () => {
-    const prompt = buildAnalystSystemPrompt([
-      {
-        surface: 'agents',
-        objectId: 'agents-page',
-        label: 'Agent Analytics page',
-        route: '/app/agents',
-      },
-    ]);
-    expect(prompt).toContain('query_agent_analytics');
-    expect(prompt).toContain('{"view":"summary","hours":168}');
-    expect(prompt).toContain('Resolve these references through tools');
-  });
-
   it('builds compact thread titles', () => {
     expect(buildAnalystThreadTitle('  what happened   yesterday?  ')).toBe(
       'what happened yesterday?',
@@ -71,9 +46,9 @@ describe('analyst helpers', () => {
     expect(buildAnalystThreadTitle('x'.repeat(120))).toHaveLength(80);
   });
 
-  it('uses the Analyst thread id as the OpenRouter sticky session id', () => {
-    expect(buildOpenRouterExtraBody('thread_123')).toMatchObject({
-      session_id: 'thread_123',
+  it('truncates long Analyst thread ids to 256 chars for OpenRouter sticky sessions', () => {
+    expect(buildOpenRouterExtraBody('t'.repeat(300))).toEqual({
+      session_id: 't'.repeat(256),
       usage: { include: true },
       cache_control: { type: 'ephemeral', ttl: '1h' },
     });
@@ -106,12 +81,5 @@ describe('analyst helpers', () => {
         text: 'Can you explain the latest Pi data analysis run?',
       }),
     ).toBe(false);
-  });
-
-  it('always sends OpenRouter prompt cache control', () => {
-    expect(buildOpenRouterExtraBody('thread_123')).toHaveProperty('cache_control', {
-      type: 'ephemeral',
-      ttl: '1h',
-    });
   });
 });

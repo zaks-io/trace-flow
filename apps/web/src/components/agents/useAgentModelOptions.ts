@@ -6,7 +6,7 @@ import type { AgentUsageBreakdownRow } from './types';
 
 const MODEL_OPTION_LIMIT = 100;
 
-export function modelOptionsFromRows(rows: AgentUsageBreakdownRow[]): string[] {
+function modelOptionsFromRows(rows: AgentUsageBreakdownRow[]): string[] {
   return [...new Set(rows.map((row) => row.group_value).filter(Boolean))];
 }
 

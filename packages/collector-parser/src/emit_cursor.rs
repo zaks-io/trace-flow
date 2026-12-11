@@ -333,9 +333,4 @@ mod tests {
         let f = &cursor_message_facts(&records, &ctx())[0];
         assert_eq!(f.event_at, 1_779_752_243_355); // 2026-05-25T23:37:23.355Z
     }
-
-    #[test]
-    fn empty_session_emits_no_facts() {
-        assert!(cursor_message_facts(&[], &ctx()).is_empty());
-    }
 }

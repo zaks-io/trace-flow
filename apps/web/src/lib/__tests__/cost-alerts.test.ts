@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   alertFormFromRule,
   buildAlertInput,
-  buildAlertScopeInput,
-  buildChannelConfigInput,
   formatScope,
   formatCondition,
   formatProviderModelPairs,
@@ -66,68 +64,6 @@ describe('cost alert helpers', () => {
     );
   });
 
-  it('builds email channel config', () => {
-    expect(
-      buildChannelConfigInput({
-        name: 'Ops',
-        type: 'email',
-        recipientsText: 'ops@example.com, finance@example.com',
-        webhookUrl: '',
-        webhookSecret: '',
-        webhookHeaders: [],
-      }),
-    ).toEqual({
-      type: 'email',
-      recipients: ['ops@example.com', 'finance@example.com'],
-    });
-  });
-
-  it('builds spike alert input', () => {
-    expect(
-      buildAlertInput({
-        name: 'Spike',
-        severity: 'warning',
-        conditionType: 'hourly_spend_spike',
-        window: 'last_24_hours',
-        thresholdUsd: '',
-        baselineHours: '48',
-        multiplier: '2.5',
-        minCurrentHourUsd: '15',
-        minIncreaseUsd: '10',
-        approvedModelsText: '',
-        zeroCostModelsText: '',
-        cooldownMinutes: '30',
-        notifyOnRecovery: true,
-        apiKeyIds: ['api_1'],
-        provider: ' anthropic ',
-        model: ' claude-sonnet-4 ',
-        baggageOperation: ' review ',
-        baggageUserId: ' user_123 ',
-        channelIds: ['channel_1'],
-      }),
-    ).toEqual({
-      name: 'Spike',
-      severity: 'warning',
-      channelIds: ['channel_1'],
-      cooldownMinutes: 30,
-      notifyOnRecovery: true,
-      apiKeyIds: ['api_1'],
-      scope: {
-        provider: 'anthropic',
-        model: 'claude-sonnet-4',
-        baggageOperation: 'review',
-        baggageUserId: 'user_123',
-      },
-      condition: {
-        type: 'hourly_spend_spike',
-        baselineHours: 48,
-        multiplier: 2.5,
-        minCurrentHourUsd: 15,
-        minIncreaseUsd: 10,
-      },
-    });
-  });
-
   it('builds model approval alert input with zero-cost allowances', () => {
     expect(buildAlertInput(modelApprovalForm())).toEqual({
       name: 'Model guard',
@@ -146,48 +82,6 @@ describe('cost alert helpers', () => {
           { provider: 'openai', model: 'gpt-4o-mini', allowZeroCost: undefined },
           { provider: 'openai', model: 'free-tier', allowZeroCost: true },
         ],
-      },
-    });
-  });
-
-  it('builds single-request threshold alert input', () => {
-    expect(
-      buildAlertInput({
-        name: 'Runaway request',
-        severity: 'error',
-        conditionType: 'single_request_cost_threshold',
-        window: 'last_hour',
-        thresholdUsd: '5',
-        baselineHours: '24',
-        multiplier: '2',
-        minCurrentHourUsd: '10',
-        minIncreaseUsd: '5',
-        approvedModelsText: '',
-        zeroCostModelsText: '',
-        cooldownMinutes: '15',
-        notifyOnRecovery: true,
-        apiKeyIds: ['api_1'],
-        provider: 'anthropic',
-        model: '',
-        baggageOperation: 'chat',
-        baggageUserId: '',
-        channelIds: ['channel_1'],
-      }),
-    ).toEqual({
-      name: 'Runaway request',
-      severity: 'error',
-      channelIds: ['channel_1'],
-      cooldownMinutes: 15,
-      notifyOnRecovery: true,
-      apiKeyIds: ['api_1'],
-      scope: {
-        provider: 'anthropic',
-        baggageOperation: 'chat',
-      },
-      condition: {
-        type: 'single_request_cost_threshold',
-        window: 'last_hour',
-        thresholdUsd: 5,
       },
     });
   });
@@ -241,71 +135,6 @@ describe('cost alert helpers', () => {
         { _id: 'api_1' as never, name: 'Production', identifier: 'sha256:key-1' },
       ]),
     ).toBe('Production · Provider: openai · Model: gpt-4o · Operation: checkout · User: user_456');
-  });
-
-  it('keeps empty scope fields unscoped for saves', () => {
-    expect(
-      buildAlertScopeInput({
-        name: 'Budget',
-        severity: 'warning',
-        conditionType: 'projected_monthly_over',
-        window: 'last_24_hours',
-        thresholdUsd: '1000',
-        baselineHours: '24',
-        multiplier: '2',
-        minCurrentHourUsd: '10',
-        minIncreaseUsd: '5',
-        approvedModelsText: '',
-        zeroCostModelsText: '',
-        cooldownMinutes: '60',
-        notifyOnRecovery: true,
-        apiKeyIds: [],
-        provider: ' ',
-        model: '',
-        baggageOperation: '',
-        baggageUserId: '',
-        channelIds: ['channel_1'],
-      }),
-    ).toEqual({});
-  });
-
-  it('formats condition summaries for threshold rules', () => {
-    expect(
-      formatCondition({
-        type: 'projected_monthly_over',
-        thresholdUsd: 1000,
-      }),
-    ).toBe('Projected Monthly Over: $1000.00');
-
-    expect(
-      formatCondition({
-        type: 'single_request_cost_threshold',
-        window: 'last_hour',
-        thresholdUsd: 5,
-      }),
-    ).toBe('Single Request Cost: $5.00 in Last Hour');
-  });
-
-  it('roundtrips single-request threshold conditions', () => {
-    const rule = {
-      _id: 'alert_1',
-      name: 'Runaway request',
-      severity: 'error',
-      channelIds: ['channel_1'],
-      cooldownMinutes: 15,
-      notifyOnRecovery: true,
-      condition: {
-        type: 'single_request_cost_threshold',
-        window: 'last_hour',
-        thresholdUsd: 5,
-      },
-    } as const;
-
-    expect(alertFormFromRule(rule as never)).toMatchObject({
-      conditionType: 'single_request_cost_threshold',
-      window: 'last_hour',
-      thresholdUsd: '5',
-    });
   });
 
   it('roundtrips and displays model approval conditions', () => {

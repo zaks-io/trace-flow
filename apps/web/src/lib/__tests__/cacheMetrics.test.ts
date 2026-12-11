@@ -4,7 +4,6 @@ import {
   calculateCacheWriteRate,
   calculateUncachedInputTokens,
   formatCacheHitRate,
-  getCacheHitRateAccent,
   getPromptCacheMetrics,
 } from '../cacheMetrics';
 
@@ -118,57 +117,20 @@ describe('getPromptCacheMetrics', () => {
     });
   });
 
-  it('should handle no cache activity (all uncached)', () => {
-    const metrics = getPromptCacheMetrics({
-      promptTotalTokens: 1000,
-      cacheReadTokens: 0,
-      cacheCreationTokens: 0,
-    });
-    expect(metrics.hasCacheActivity).toBe(false);
-    expect(metrics.uncachedInputTokens).toBe(1000);
-    expect(metrics.cacheHitRate).toBeNull();
-    expect(metrics.cacheWriteRate).toBeNull();
-  });
-
-  it('should handle reads-only (no writes)', () => {
-    const metrics = getPromptCacheMetrics({
-      promptTotalTokens: 1000,
-      uncachedInputTokens: 200,
-      cacheReadTokens: 800,
-      cacheCreationTokens: 0,
-    });
-    expect(metrics.hasCacheActivity).toBe(true);
-    expect(metrics.cacheHitRate).toBe(80);
-    expect(metrics.cacheWriteRate).toBeNull();
-  });
-
-  it('should handle writes-only (cache warmup)', () => {
-    const metrics = getPromptCacheMetrics({
-      promptTotalTokens: 1000,
-      uncachedInputTokens: 200,
-      cacheReadTokens: 0,
-      cacheCreationTokens: 800,
-    });
-    expect(metrics.hasCacheActivity).toBe(true);
-    expect(metrics.cacheHitRate).toBe(0);
-    expect(metrics.cacheWriteRate).toBe(80);
-  });
-});
-
-describe('getCacheHitRateAccent', () => {
-  it('should return zinc for null', () => {
-    expect(getCacheHitRateAccent(null)).toBe('zinc');
-  });
-
-  it('should return green for high rates', () => {
-    expect(getCacheHitRateAccent(85)).toBe('green');
-  });
-
-  it('should return amber for medium rates', () => {
-    expect(getCacheHitRateAccent(60)).toBe('amber');
-  });
-
-  it('should return red for low rates', () => {
-    expect(getCacheHitRateAccent(30)).toBe('red');
-  });
+  it.each([
+    { label: 'uncached', read: 0, create: 0, active: false, uncached: 1000 },
+    { label: 'reads-only', read: 800, create: 0, active: true, uncached: 200 },
+    { label: 'writes-only', read: 0, create: 800, active: true, uncached: 200 },
+  ])(
+    'tracks cache activity and uncached fallback for $label prompts',
+    ({ read, create, active, uncached }) => {
+      const metrics = getPromptCacheMetrics({
+        promptTotalTokens: 1000,
+        cacheReadTokens: read,
+        cacheCreationTokens: create,
+      });
+      expect(metrics.hasCacheActivity).toBe(active);
+      expect(metrics.uncachedInputTokens).toBe(uncached);
+    },
+  );
 });

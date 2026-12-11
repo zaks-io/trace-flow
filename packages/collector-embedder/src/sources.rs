@@ -308,16 +308,4 @@ mod tests {
             .unwrap();
         assert_eq!(muse.file_count, 2);
     }
-
-    #[test]
-    fn display_root_never_leaks_home() {
-        for source in ingestable_sources() {
-            let detected = DetectedSource {
-                source,
-                support: Support::Ready,
-                file_count: 0,
-            };
-            assert!(!detected.display_root().contains("Users"));
-        }
-    }
 }

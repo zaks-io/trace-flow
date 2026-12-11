@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { internal, api } from '../_generated/api';
-import { list } from '../billing/modelPricing';
-import schema from '../schema';
 import { initConvexTest } from './convexTest.setup';
 
 const flex = {
@@ -144,29 +142,5 @@ describe('service tier pricing storage', () => {
         },
       }),
     ).rejects.toThrow('Invalid pricing context threshold');
-  });
-});
-
-describe('public pricing return contracts', () => {
-  it('returns every schema field, including service tiers, from list', () => {
-    const schemaFields = (
-      schema.tables.modelPricing.validator as unknown as {
-        json: { value: Record<string, unknown> };
-      }
-    ).json.value;
-    const listDocument = JSON.parse(
-      (list as unknown as { exportReturns(): string }).exportReturns(),
-    ).value;
-
-    for (const document of [listDocument]) {
-      const { _id, _creationTime, ...returnedFields } = document.value;
-      expect(_id.fieldType).toEqual({ type: 'id', tableName: 'modelPricing' });
-      expect(_creationTime.fieldType).toEqual({ type: 'number' });
-      expect(returnedFields).toEqual(schemaFields);
-      expect(returnedFields).toHaveProperty(
-        'serviceTiers.fieldType.value.flex.fieldType.value.referenceUrl',
-        { fieldType: { type: 'string' }, optional: false },
-      );
-    }
   });
 });

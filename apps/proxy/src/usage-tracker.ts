@@ -51,7 +51,7 @@ interface UsageSyncPayload extends UsageSnapshot {
   traceContext?: TraceContext;
 }
 
-export function buildUsageSyncRequestInit(secret: string, payload: UsageSyncPayload): RequestInit {
+function buildUsageSyncRequestInit(secret: string, payload: UsageSyncPayload): RequestInit {
   return {
     method: 'POST',
     headers: internalTraceHeaders({
@@ -62,7 +62,7 @@ export function buildUsageSyncRequestInit(secret: string, payload: UsageSyncPayl
   };
 }
 
-export function isPermanentUsageSyncFailure(status: number): boolean {
+function isPermanentUsageSyncFailure(status: number): boolean {
   return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
 }
 

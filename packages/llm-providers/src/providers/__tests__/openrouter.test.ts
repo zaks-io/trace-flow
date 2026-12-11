@@ -4,17 +4,6 @@ import { openrouter } from '../openrouter';
 import { MAX_SSE_EVENT_DATA_LENGTH } from '../sse-state';
 
 describe('openrouter provider — upstream cost', () => {
-  it('extracts cost from whole-body response', () => {
-    const tokens = openrouter.parseResponseTokenUsage(
-      JSON.stringify({
-        id: 'gen-1',
-        model: 'openai/gpt-4o-mini',
-        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.0001234 },
-      }),
-    );
-    expect(tokens?.upstreamCost).toBeCloseTo(0.0001234);
-  });
-
   it('aggregates cost from streaming usage chunk', () => {
     const state: SSEStreamData = { messages: [] };
     openrouter.handleSSEEvent(

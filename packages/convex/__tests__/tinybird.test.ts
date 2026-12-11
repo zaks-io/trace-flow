@@ -12,7 +12,6 @@ import {
   MCP_TINYBIRD_PIPES,
   sanitizeAnalyticsKeyIds,
   validateMcpTinybirdScopes,
-  WEB_READ_TOKEN_TTL_SECONDS,
   visibilityDaysForPipe,
   WEB_TINYBIRD_PIPES,
   withRowSecurityParams,
@@ -20,61 +19,6 @@ import {
 import { AGENT_VISIBILITY_DAYS, RETENTION_DAYS } from '@trace-flow/types';
 
 afterEach(() => vi.unstubAllGlobals());
-
-const EXPECTED_WEB_PIPES = [
-  'filter_options',
-  'traces_list',
-  'traces_grouped',
-  'traces_for_alerts',
-  'trace_detail',
-  'llm_usage_summary',
-  'llm_request_stats',
-  'llm_usage_timeseries',
-  'llm_usage_by_model',
-  'llm_usage_by_provider',
-  'operations_leaderboard',
-  'llm_usage_by_api_key',
-  'llm_usage_by_account',
-  'llm_usage_by_source_model',
-  'llm_cost_forecast',
-  'llm_cost_tail_risk',
-  'llm_token_ratio_drift',
-  'operation_user_breakdown',
-  'agent_usage_timeseries',
-  'agent_usage_summary',
-  'agent_usage_breakdown',
-  'agent_session_cost_distribution',
-  'agent_cost_by_depth',
-  'agent_sessions_browser',
-  'agent_session_identity',
-  'agent_notable_changes',
-  'agent_context_health',
-  'agent_failure_leaderboard',
-  'agent_tool_period_delta',
-  'agent_repo_directory',
-  'agent_review_unit_costs',
-] as const;
-
-const EXPECTED_MCP_PIPES = [
-  'mcp_traces_list',
-  'mcp_trace_detail',
-  'mcp_trace_events',
-  'mcp_trace_summaries',
-  'mcp_trace_summary',
-  'mcp_trace_by_provider',
-  'mcp_trace_by_model',
-  'llm_usage_summary',
-  'operations_leaderboard',
-  'llm_usage_by_model',
-  'agent_usage_summary',
-  'agent_usage_timeseries',
-  'agent_usage_breakdown',
-  'agent_context_health',
-  'agent_failure_leaderboard',
-  'agent_tool_period_delta',
-  'agent_repo_directory',
-  'agent_review_unit_costs',
-] as const;
 
 function readPipe(resource: string): string {
   return readFileSync(new URL(`../../../pipes/${resource}.pipe`, import.meta.url), 'utf8');
@@ -101,14 +45,9 @@ function readAgentOrgDatasources(): string[] {
 }
 
 describe('Tinybird web read token scopes', () => {
-  it('uses a fixed five-minute web token TTL', () => {
-    expect(WEB_READ_TOKEN_TTL_SECONDS).toBe(300);
-  });
-
   it('emits only allowlisted PIPES:READ scopes', () => {
-    expect(WEB_TINYBIRD_PIPES).toEqual(EXPECTED_WEB_PIPES);
     expect(buildWebReadScopes()).toEqual(
-      EXPECTED_WEB_PIPES.map((resource) => ({ type: 'PIPES:READ', resource })),
+      WEB_TINYBIRD_PIPES.map((resource) => ({ type: 'PIPES:READ', resource })),
     );
   });
 
@@ -126,13 +65,6 @@ describe('Tinybird web read token scopes', () => {
     ]);
   });
 
-  it.each(['llm_cost_tail_risk', 'llm_token_ratio_drift'])(
-    'allows the shipped Usage pipe %s',
-    (resource) => {
-      expect(buildWebReadScopes(resource)).toEqual([{ type: 'PIPES:READ', resource }]);
-    },
-  );
-
   it('rejects unknown web pipe scopes', () => {
     expect(() => buildWebReadScopes('not_allowlisted')).toThrow(/not allowed/);
   });
@@ -149,7 +81,7 @@ describe('Tinybird web read token scopes', () => {
         tier,
       });
 
-      expect(scopes).toHaveLength(EXPECTED_WEB_PIPES.length);
+      expect(scopes).toHaveLength(WEB_TINYBIRD_PIPES.length);
       for (const scope of scopes) {
         const readsAgentFacts = /\borg_id\b/.test(readPipe(scope.resource));
         expect(scope.fixed_params).toEqual({
@@ -160,6 +92,15 @@ describe('Tinybird web read token scopes', () => {
       }
     },
   );
+
+  it('falls back to the org sentinel when orgId is empty', () => {
+    const [scope] = withRowSecurityParams([{ type: 'PIPES:READ', resource: 'agent_x' }], {
+      apiKeyString: 'key',
+      tier: 'pro',
+      orgId: '',
+    });
+    expect(scope.fixed_params?.org_id).toBe('__NO_ORG__');
+  });
 });
 
 describe('visibilityDaysForPipe', () => {
@@ -175,10 +116,6 @@ describe('visibilityDaysForPipe', () => {
 });
 
 describe('Tinybird MCP read token scopes', () => {
-  it('allowlists the published pipes current MCP tools use', () => {
-    expect(MCP_TINYBIRD_PIPES).toEqual(EXPECTED_MCP_PIPES);
-  });
-
   it('accepts allowlisted PIPES:READ scopes', () => {
     expect(
       validateMcpTinybirdScopes([

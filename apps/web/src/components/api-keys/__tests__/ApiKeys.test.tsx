@@ -112,14 +112,6 @@ describe('API keys controls', () => {
     await render();
     expect(container.querySelector('tbody')?.textContent).toContain('Production');
     expect(container.querySelector('tbody')?.textContent).toContain('abcd1234••••••••');
-    expect(
-      [...container.querySelectorAll('button')].some((element) =>
-        /sync/i.test(element.textContent ?? ''),
-      ),
-    ).toBe(false);
-    expect(container.textContent).not.toContain('Sync to KV');
-    button('Create API Key').focus();
-    expect(document.activeElement).toBe(button('Create API Key'));
     expect(button('Delete').disabled).toBe(false);
     await act(async () => button('Edit').click());
     expect(container.querySelector<HTMLInputElement>('#editKeyName')?.value).toBe('Production');

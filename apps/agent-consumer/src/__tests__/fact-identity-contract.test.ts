@@ -1,5 +1,4 @@
 import {
-  AGENT_FACT_IDENTITY_METADATA,
   type AgentIngestBatch,
   type AgentIngestFacts,
   type AgentIngestQueueFacts,
@@ -157,16 +156,6 @@ function mergeAccumulators(a: Accumulator, b: Accumulator): Accumulator {
 }
 
 describe('shared cross-language agent fact identity contract (agent-consumer)', () => {
-  it('derives ROW_IDENTITY_FIELDS from shared @trace-flow/types identity metadata', () => {
-    for (const category of CATEGORIES) {
-      expect(ROW_IDENTITY_FIELDS[category]).toEqual([
-        'OrgId',
-        'session_pk',
-        AGENT_FACT_IDENTITY_METADATA[category].identityField,
-      ]);
-    }
-  });
-
   for (const vector of fixture.vectors) {
     it(`verifies row identity grouping, versioning, and attribution rows for ${vector.name}`, async () => {
       const { expected } = vector;

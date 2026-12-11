@@ -118,7 +118,15 @@ describe('deleted organization authorization', () => {
     const t = initConvexTest();
     const ownerToken = 'https://auth.example/|auth0|key-owner';
     const memberToken = 'https://auth.example/|auth0|key-member';
-    const { orgId, memberId, memberMembershipId, ownerAnalyticsId } = await t.run(async (ctx) => {
+    const {
+      orgId,
+      memberId,
+      memberMembershipId,
+      ownerAnalyticsId,
+      memberInviteId,
+      ownerCollectorCredId,
+      memberCollectorCredId,
+    } = await t.run(async (ctx) => {
       const ownerId = await ctx.db.insert('users', {
         tokenIdentifier: ownerToken,
         email: 'key-owner@example.com',
@@ -133,7 +141,18 @@ describe('deleted organization authorization', () => {
         name: 'Key rotation org',
         ownerId,
       });
-      await Promise.all([ctx.db.patch(ownerId, { orgId }), ctx.db.patch(memberId, { orgId })]);
+      const memberInviteId = await ctx.db.insert('invites', {
+        email: 'key-member@example.com',
+        orgId,
+        invitedBy: ownerId,
+        status: 'accepted',
+        token: 'member-invite-token',
+        expiresAt: Date.now() + 60_000,
+      });
+      await Promise.all([
+        ctx.db.patch(ownerId, { orgId }),
+        ctx.db.patch(memberId, { orgId, inviteId: memberInviteId }),
+      ]);
       await ctx.db.insert('organizationMembers', {
         orgId,
         userId: ownerId,
@@ -165,7 +184,29 @@ describe('deleted organization authorization', () => {
         orgId,
         name: 'Member key',
       });
-      return { orgId, memberId, memberMembershipId, ownerAnalyticsId };
+      const ownerCollectorCredId = await ctx.db.insert('collectorCredentials', {
+        hashedSecret: 'owner-collector-hash',
+        orgId,
+        userId: ownerId,
+        collectorId: 'owner-collector',
+        status: 'active',
+      });
+      const memberCollectorCredId = await ctx.db.insert('collectorCredentials', {
+        hashedSecret: 'member-collector-hash',
+        orgId,
+        userId: memberId,
+        collectorId: 'member-collector',
+        status: 'active',
+      });
+      return {
+        orgId,
+        memberId,
+        memberMembershipId,
+        ownerAnalyticsId,
+        memberInviteId,
+        ownerCollectorCredId,
+        memberCollectorCredId,
+      };
     });
 
     const owner = t.withIdentity({ tokenIdentifier: ownerToken });
@@ -238,13 +279,31 @@ describe('deleted organization authorization', () => {
         key: 'member-secret',
       }),
     ).resolves.toBeNull();
-    const keys = await t.run((ctx) =>
-      ctx.db
+    const postRemoval = await t.run(async (ctx) => ({
+      keys: await ctx.db
         .query('apiKeys')
         .withIndex('by_org_id', (q) => q.eq('orgId', orgId))
         .collect(),
-    );
-    expect(keys).toMatchObject([{ analyticsKeyId: ownerAnalyticsId, keyPrefix: 'owner-se' }]);
+      memberUser: await ctx.db.get(memberId),
+      memberInvite: await ctx.db.get(memberInviteId),
+      ownerCollectorCred: await ctx.db.get(ownerCollectorCredId),
+      memberCollectorCred: await ctx.db.get(memberCollectorCredId),
+      kvDeletes: (await ctx.db.system.query('_scheduled_functions').collect())
+        .filter((job) => job.name.includes('deleteCollectorCredFromKV'))
+        .map((job) => job.args[0]),
+    }));
+    expect(postRemoval.keys).toMatchObject([
+      { analyticsKeyId: ownerAnalyticsId, keyPrefix: 'owner-se' },
+    ]);
+    expect(postRemoval.memberUser?.orgId).toBeUndefined();
+    expect(postRemoval.memberUser?.inviteId).toBeUndefined();
+    expect(postRemoval.memberInvite).toMatchObject({ status: 'expired' });
+    expect(postRemoval.ownerCollectorCred).toMatchObject({ status: 'active' });
+    expect(postRemoval.memberCollectorCred).toMatchObject({
+      status: 'revoked',
+      revokedAt: expect.any(Number),
+    });
+    expect(postRemoval.kvDeletes).toEqual([{ hashedSecret: 'member-collector-hash' }]);
   });
 
   it('detaches users and removes active memberships during retryable deletion batches', async () => {

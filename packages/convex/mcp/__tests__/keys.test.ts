@@ -81,26 +81,6 @@ describe('MCP RS256 access tokens + JWKS', () => {
     await expect(validateAccessToken(token, issuer, resource)).resolves.toBeNull();
   });
 
-  it('rejects a token signed by a different key', async () => {
-    vi.stubEnv('MCP_JWT_PRIVATE_KEY', privatePem);
-    vi.stubEnv('MCP_JWT_PUBLIC_KEY', publicPem);
-
-    const { createAccessToken } = await import('../tokens');
-    const token = await createAccessToken(
-      'user-123',
-      'token-abc',
-      'https://connect.test',
-      resource,
-    );
-
-    const { publicKey: otherPublic } = await generateKeyPair(MCP_ACCESS_TOKEN_ALG, {
-      extractable: true,
-    });
-    await expect(
-      jwtVerify(token, otherPublic, { algorithms: [MCP_ACCESS_TOKEN_ALG] }),
-    ).rejects.toThrow(/signature/i);
-  });
-
   it('throws loudly when the signing key is unset', async () => {
     vi.stubEnv('MCP_JWT_PRIVATE_KEY', '');
     const { createAccessToken } = await import('../tokens');

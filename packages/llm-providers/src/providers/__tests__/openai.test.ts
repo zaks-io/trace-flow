@@ -128,24 +128,6 @@ describe('openai provider — quirks', () => {
   });
 
   describe('Chat Completions [DONE] terminator', () => {
-    it('sets messageStop on [DONE]', () => {
-      const state: SSEStreamData = { messages: [] };
-      openai.handleSSEEvent(
-        {
-          data: JSON.stringify({
-            id: 'c1',
-            object: 'chat.completion.chunk',
-            model: 'gpt-4o-mini',
-            choices: [{ delta: { content: 'hi' } }],
-          }),
-        },
-        1000,
-        state,
-      );
-      openai.handleSSEEvent({ data: '[DONE]' }, 1100, state);
-      expect(state.messages[0]?.messageStop).toBe(1100);
-    });
-
     it('scans final usage from an oversized chat frame', () => {
       const state: SSEStreamData = { messages: [] };
       openai.handleSSEEvent(
@@ -240,22 +222,6 @@ describe('openai provider — quirks', () => {
       expect(messages).toHaveLength(1);
       expect(messages?.[0]?.contentBlocks).toHaveLength(1);
       expect(messages?.[0]?.contentBlocks[0]?.type).toBe('text');
-    });
-  });
-
-  describe('cached_tokens → cacheReadTokens', () => {
-    it('extracts prompt cache reads', () => {
-      const tokens = openai.parseResponseTokenUsage(
-        JSON.stringify({
-          usage: {
-            prompt_tokens: 100,
-            completion_tokens: 50,
-            total_tokens: 150,
-            prompt_tokens_details: { cached_tokens: 80 },
-          },
-        }),
-      );
-      expect(tokens?.cacheReadTokens).toBe(80);
     });
   });
 

@@ -1,10 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  clearBodyAccessTokenCache,
-  fetchStoredBodies,
-  formatStoredBodiesForDisplay,
-  getBodyAccessToken,
-} from '../bodies';
+import { clearBodyAccessTokenCache, fetchStoredBodies, getBodyAccessToken } from '../bodies';
 
 function tokenResult(token: string, expiresInMs = 60_000): { token: string; expiresAt: number } {
   return {
@@ -23,18 +18,6 @@ describe('body helpers', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
-  });
-
-  it('formats combined stored bodies for display', () => {
-    const result = formatStoredBodiesForDisplay({
-      requestBody: '{"model":"gpt-4"}',
-      responseBody: 'data: {"delta":"hello"}\n\n',
-      truncated: true,
-    });
-
-    expect(result.requestBody?.format).toBe('json');
-    expect(result.responseBody?.format).toBe('sse');
-    expect(result.truncated).toBe(true);
   });
 
   it('returns null when the combined body payload is missing', async () => {

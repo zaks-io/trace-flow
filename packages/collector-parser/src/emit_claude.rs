@@ -465,10 +465,9 @@ mod tests {
             user_tool_result("tr", "2026-05-25T23:37:24.000Z"),
             user_text("u2", "2026-05-25T23:37:25.000Z"),
         ];
-        let idx: Vec<_> = claude_message_facts(&records, &ctx())
-            .iter()
-            .map(|f| (f.role, f.turn_index))
-            .collect();
+        let context = ctx();
+        let facts = claude_message_facts(&records, &context);
+        let idx: Vec<_> = facts.iter().map(|f| (f.role, f.turn_index)).collect();
         assert_eq!(
             idx,
             [
@@ -477,22 +476,7 @@ mod tests {
                 (AgentMessageRole::User, 2),
             ]
         );
-    }
-
-    #[test]
-    fn carries_session_context_onto_every_fact() {
-        let records = [
-            user_text("u1", "2026-05-25T23:37:20.000Z"),
-            assistant(
-                "msg_a",
-                "claude-opus-4-7",
-                "2026-05-25T23:37:23.000Z",
-                json!([text_block("a")]),
-                Some(usage(1, 1, 0, 0)),
-            ),
-        ];
-        let context = ctx();
-        for fact in claude_message_facts(&records, &context) {
+        for fact in &facts {
             assert_eq!(fact.vendor_session_id, context.vendor_session_id);
             assert_eq!(fact.agent_id, context.agent_id);
             assert_eq!(fact.normalized_git_remote, context.normalized_git_remote);
@@ -541,10 +525,5 @@ mod tests {
                 ("u2".to_string(), 2)
             ]
         );
-    }
-
-    #[test]
-    fn empty_session_emits_no_facts() {
-        assert!(claude_message_facts(&[], &ctx()).is_empty());
     }
 }

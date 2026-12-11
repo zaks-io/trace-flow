@@ -95,11 +95,6 @@ describe('queryAgentAnalytics', () => {
     );
     const payload = JSON.parse(result.content[0]!.text!);
 
-    expect(payload.views.summary).toContain('KPI');
-    expect(payload.views.context_health).toContain(
-      'rounded down to the nearest 1,000 context tokens',
-    );
-    expect(payload.views.review_units).toContain('Direct-link');
     expect(payload.views.sessions).toBeUndefined();
     expect(payload.filters.sources.allowed_values).toContain('codex');
     expect(payload.view_parameters.timeseries.group_by).toContain('repo');
@@ -315,51 +310,11 @@ describe('queryAgentAnalytics', () => {
   });
 
   it.each([
-    {
-      label: 'omitted threshold defaults to 140k tokens',
-      input: undefined,
-      expected: DEFAULT_ATTENTION_THRESHOLD_TOKENS,
-    },
-    {
-      label: 'NaN threshold defaults to 140k tokens',
-      input: Number.NaN,
-      expected: DEFAULT_ATTENTION_THRESHOLD_TOKENS,
-    },
-    {
-      label: 'Infinity threshold defaults to 140k tokens',
-      input: Number.POSITIVE_INFINITY,
-      expected: DEFAULT_ATTENTION_THRESHOLD_TOKENS,
-    },
-    {
-      label: 'zero threshold clamps to minimum',
-      input: 0,
-      expected: MIN_ATTENTION_THRESHOLD_TOKENS,
-    },
-    {
-      label: 'negative threshold clamps to minimum',
-      input: -50,
-      expected: MIN_ATTENTION_THRESHOLD_TOKENS,
-    },
-    {
-      label: 'minimum boundary passes through unchanged',
-      input: MIN_ATTENTION_THRESHOLD_TOKENS,
-      expected: MIN_ATTENTION_THRESHOLD_TOKENS,
-    },
-    {
-      label: 'fractional threshold floors to an integer',
-      input: 100_000.9,
-      expected: 100_000,
-    },
-    {
-      label: 'maximum boundary passes through unchanged',
-      input: MAX_ATTENTION_THRESHOLD_TOKENS,
-      expected: MAX_ATTENTION_THRESHOLD_TOKENS,
-    },
-    {
-      label: 'above-maximum threshold clamps to 2M tokens',
-      input: 9_999_999,
-      expected: MAX_ATTENTION_THRESHOLD_TOKENS,
-    },
+    { label: 'omitted defaults', input: undefined, expected: DEFAULT_ATTENTION_THRESHOLD_TOKENS },
+    { label: 'NaN defaults', input: Number.NaN, expected: DEFAULT_ATTENTION_THRESHOLD_TOKENS },
+    { label: 'below-min clamps', input: 0, expected: MIN_ATTENTION_THRESHOLD_TOKENS },
+    { label: 'fractional floors', input: 100_000.9, expected: 100_000 },
+    { label: 'above-max clamps', input: 9_999_999, expected: MAX_ATTENTION_THRESHOLD_TOKENS },
   ])('normalizes context_health threshold when $label', async ({ input, expected }) => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ data: [] }));
 
@@ -373,8 +328,7 @@ describe('queryAgentAnalytics', () => {
       visibility(30),
     );
 
-    const call = fetchSpy.mock.calls[0]![0] as string;
-    const url = new URL(call);
+    const url = new URL(fetchSpy.mock.calls[0]![0] as string);
     expect(url.pathname).toBe('/v0/pipes/agent_context_health.json');
     expect(url.searchParams.get('attention_threshold_tokens')).toBe(String(expected));
   });

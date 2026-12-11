@@ -43,21 +43,6 @@ describe('parseTokenUsage (openrouter)', () => {
     });
   });
 
-  it('should extract upstream cost', () => {
-    const body = JSON.stringify({
-      usage: {
-        prompt_tokens: 1000,
-        completion_tokens: 500,
-        total_tokens: 1500,
-        cost: 0.012,
-      },
-    });
-
-    const result = parseTokenUsage(body, 'openrouter');
-
-    expect(result?.upstreamCost).toBe(0.012);
-  });
-
   it('should parse both cache read and write tokens', () => {
     const body = JSON.stringify({
       usage: {

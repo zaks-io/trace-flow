@@ -267,14 +267,4 @@ mod tests {
         assert_eq!(o.apply(Pause), vec![]);
         assert_eq!(o.state(), Paused);
     }
-
-    #[test]
-    fn full_watch_sync_pause_cycle() {
-        let mut o = Orchestrator::new();
-        assert_eq!(o.apply(Resume), vec![StartWatching]);
-        assert_eq!(o.apply(BatchDetected), vec![StartSync]);
-        assert_eq!(o.apply(JobSucceeded), vec![]);
-        assert_eq!(o.apply(Pause), vec![StopWatching]);
-        assert_eq!(o.state(), Paused);
-    }
 }

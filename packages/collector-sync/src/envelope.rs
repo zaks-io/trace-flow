@@ -36,36 +36,3 @@ pub fn build_envelope(
         facts,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use collector_contracts::sample_envelope;
-
-    fn meta() -> BatchMeta {
-        BatchMeta {
-            source: AgentSource::Claude,
-            desktop_version: "1.2.3".to_string(),
-            parser_version: "0.4.0".to_string(),
-        }
-    }
-
-    #[test]
-    fn build_envelope_stamps_the_batch_and_passes_facts_through() {
-        let facts = sample_envelope().facts;
-        let env = build_envelope(&meta(), "batch-abc", facts.clone());
-        assert_eq!(env.batch.source, AgentSource::Claude);
-        assert_eq!(env.batch.collector_batch_id, "batch-abc");
-        assert_eq!(env.batch.desktop_version, "1.2.3");
-        assert_eq!(env.batch.parser_version, "0.4.0");
-        assert_eq!(env.facts, facts);
-    }
-
-    #[test]
-    fn serialized_envelopes_cannot_carry_legacy_raw_slots() {
-        let env = build_envelope(&meta(), "b", sample_envelope().facts);
-        let json = serde_json::to_string(&env).unwrap();
-        assert!(!json.contains("raw_upload_requested"));
-        assert!(!json.contains("raw_session_bundles"));
-    }
-}

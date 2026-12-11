@@ -42,10 +42,6 @@ function assertValidRequestId(requestId: string) {
   }
 }
 
-export function bodyAccessRateLimitKey(userId: string): string {
-  return userId;
-}
-
 export function buildBodyAccessOwnershipSql(params: {
   requestId: string;
   analyticsKeyIds: string[];
@@ -167,7 +163,7 @@ export const issueToken = action({
     const subject = await ctx.runQuery(internal.bodyAccess.currentSubject, {});
 
     await rateLimiter.limit(ctx, 'bodyAccessToken', {
-      key: bodyAccessRateLimitKey(subject.userId),
+      key: subject.userId,
       throws: true,
     });
 

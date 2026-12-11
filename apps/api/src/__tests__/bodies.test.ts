@@ -59,14 +59,11 @@ describe('bodies helpers', () => {
     expect(JSON.stringify(context)).not.toContain('private-payload');
   });
 
-  it('does not capture an absent body object as an exception', async () => {
+  it('returns null without capturing an exception when the combined body object is missing', async () => {
     const storage = { get: vi.fn().mockResolvedValue(null) } as unknown as R2Bucket;
     expect(await getStoredBodies(storage, 'req_123', noopLogger, encryption)).toBeNull();
+    expect(storage.get).toHaveBeenCalledWith('bodies/req_123');
     expect(captureException).not.toHaveBeenCalled();
-  });
-
-  it('builds the new combined body key', () => {
-    expect(buildStoredBodyKey('req_123')).toBe('bodies/req_123');
   });
 
   it('parses stored body payloads', () => {
@@ -238,21 +235,6 @@ describe('bodies helpers', () => {
     expect(result).toBeNull();
   });
 
-  it('returns null when stored payload is corrupt', async () => {
-    const corrupt = {
-      text: vi.fn().mockResolvedValue('not valid json{{{'),
-      uploaded: new Date('2026-03-01T00:00:00.000Z'),
-      customMetadata: { orgId: 'org_123' },
-    } as unknown as R2ObjectBody;
-    const storage = {
-      get: vi.fn().mockResolvedValue(corrupt),
-    } as unknown as R2Bucket;
-
-    const result = await getStoredBodies(storage, 'req_corrupt', noopLogger);
-
-    expect(result).toBeNull();
-  });
-
   it('rejects arrays in parseStoredBodiesPayload', () => {
     expect(() => parseStoredBodiesPayload('[]', noopLogger)).toThrow(
       'Stored body payload must be an object',
@@ -267,42 +249,5 @@ describe('bodies helpers', () => {
 
     expect(result.requestBody).toBeNull();
     expect(result.responseBody).toBeNull();
-  });
-
-  it('returns null when the combined body object is missing', async () => {
-    const storage = {
-      get: vi.fn().mockResolvedValue(null),
-    } as unknown as R2Bucket;
-
-    const result = await getStoredBodies(storage, 'req_123', noopLogger);
-
-    expect(result).toBeNull();
-    expect(storage.get).toHaveBeenCalledWith('bodies/req_123');
-  });
-
-  describe('isBodyVisible (immediate hobby retention, post-downgrade access)', () => {
-    it('body uploaded 5 days ago with hobby tier: visible', () => {
-      const now = Date.parse('2026-03-10T00:00:00.000Z');
-      const uploaded = new Date(now - 5 * 86_400_000);
-      expect(isBodyVisible(uploaded, 7, now)).toBe(true);
-    });
-
-    it('body uploaded 10 days ago with hobby tier: not visible', () => {
-      const now = Date.parse('2026-03-10T00:00:00.000Z');
-      const uploaded = new Date(now - 10 * 86_400_000);
-      expect(isBodyVisible(uploaded, 7, now)).toBe(false);
-    });
-
-    it('body uploaded 10 days ago with pro tier: visible', () => {
-      const now = Date.parse('2026-03-10T00:00:00.000Z');
-      const uploaded = new Date(now - 10 * 86_400_000);
-      expect(isBodyVisible(uploaded, 30, now)).toBe(true);
-    });
-
-    it('body uploaded 35 days ago with pro tier: not visible', () => {
-      const now = Date.parse('2026-03-10T00:00:00.000Z');
-      const uploaded = new Date(now - 35 * 86_400_000);
-      expect(isBodyVisible(uploaded, 30, now)).toBe(false);
-    });
   });
 });

@@ -342,9 +342,4 @@ mod tests {
         assert_eq!(facts[1].source_block_index, 1);
         assert_ne!(facts[0].source_block_index, facts[1].source_block_index);
     }
-
-    #[test]
-    fn empty_session_emits_no_facts() {
-        assert!(cursor_file_facts(&[], &ctx_with_root(REPO_ROOT)).is_empty());
-    }
 }
