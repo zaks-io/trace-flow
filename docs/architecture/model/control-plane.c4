@@ -372,11 +372,17 @@ model {
         navigateTo mcpToolCall
       }
       mcpBackend.authorizeApiKey -> apiKeys 'authorizes API-key bearer tokens'
+      identity -> apiKeys 'schedules erasure for each key revoked during member removal' {
+        navigateTo manageKeys
+      }
+      readGrants -> apiKeys 'reads erasure targets and clears a pending key after its final pass succeeds' {
+        navigateTo organizationDeletion
+      }
       apiKeys -> readGrants 'erases a removed key\'s trace rows now and again an hour later' {
         navigateTo manageKeys
       }
       identity -> notifications 'sends invitation and signup emails'
-      erasure -> readGrants 'deletes the organization\'s trace rows from Tinybird before removing API keys' {
+      erasure -> readGrants 'deletes the organization\'s Tinybird traces for current keys and pending erasures, along with organization-scoped rows' {
         navigateTo organizationDeletion
       }
       erasure -> kvSync 'deletes each Collector Credential record it removes' {
