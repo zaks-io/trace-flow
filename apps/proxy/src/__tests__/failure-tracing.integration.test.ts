@@ -12,6 +12,8 @@ import { otlpBody } from '../otlp/__tests__/durableFixtures';
 const TRACE_ID = '11111111111111111111111111111111';
 const PARENT_ID = '2222222222222222';
 const PRIVATE_MESSAGE = 'private-provider-payload-do-not-record';
+const UPSTREAM_URL = 'https://api.openai.com/v1/chat/completions';
+const QUERY = '?key=secret-value';
 const runtimeBindings = env as unknown as ProxyEnv;
 
 function tracedHandler(
@@ -100,10 +102,12 @@ describe('Proxy failure trace correlation in workerd', () => {
           addonUnits: 0,
         }),
       );
+      const upstreamRequests: string[] = [];
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
         const request = new Request(input, init);
         const authorized = await authorizeApiKeyRequest(request.clone());
         if (authorized) return authorized;
+        upstreamRequests.push(request.url);
         await request.arrayBuffer();
         throw new TypeError(PRIVATE_MESSAGE);
       });
@@ -113,7 +117,7 @@ describe('Proxy failure trace correlation in workerd', () => {
       );
       const ctx = createExecutionContext();
       const response = await worker.fetch(
-        new Request('https://gateway.trace-flow.dev/openai/v1/chat/completions', {
+        new Request(`https://gateway.trace-flow.dev/openai/v1/chat/completions${QUERY}`, {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
@@ -134,14 +138,16 @@ describe('Proxy failure trace correlation in workerd', () => {
       );
       expect(response.status).toBe(502);
       await response.text();
+      expect(upstreamRequests).toEqual([`${UPSTREAM_URL}${QUERY}`]);
       const stored = await env.STORAGE.list({ prefix: 'trace-deliveries/' });
       const newObjects = stored.objects.filter((object) => !existingKeys.has(object.key));
       expect(newObjects).toHaveLength(1);
-      const envelope = await (await env.STORAGE.get(
-        newObjects[0]!.key,
-      ))!.json<TraceDeliveryEnvelope>();
+      const serialized = await (await env.STORAGE.get(newObjects[0]!.key))!.text();
+      expect(serialized).not.toContain('secret-value');
+      const envelope = JSON.parse(serialized) as TraceDeliveryEnvelope;
       if (envelope.message.type === 'otlp') throw new Error('Expected an LLM delivery');
       expect(envelope.message).toMatchObject({
+        targetUrl: UPSTREAM_URL,
         response: { status: 502 },
         error: { type: 'upstream_fetch_error' },
       });

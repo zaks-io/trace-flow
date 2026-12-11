@@ -493,9 +493,11 @@ views 'Security' {
       authorization so floods of bad keys are shed at the edge. Valid keys are authorized against
       Convex (30-second isolate cache for grants only; denials are never cached), converted to
       `sha256:` analytics identifiers, and stripped along with W3C/Sentry trace headers, hop-by-hop
-      headers and caller network headers before forwarding header-based provider credentials
-      upstream (query strings on proxied URLs are preserved in `targetUrl`, so provider keys must
-      use headers). Captured proxy bodies are pattern-redacted, encrypted per organization with
+      headers and caller network headers before forwarding the upstream request with its query
+      string and header-based provider credentials. The Proxy removes query strings, fragments,
+      and userinfo from `targetUrl` in R2 delivery envelopes, and the Proxy Consumer removes them
+      from `http.url` span attributes. Prefer header-based provider credentials. Captured proxy
+      bodies are pattern-redacted, encrypted per organization with
       AES-256-GCM from `BODY_ENCRYPTION_ROOT_KEY` inside the JSON delivery envelope and persisted to
       R2 before releasing terminal EOF (ordinary OTLP exports bypass pattern redaction).
       [[traceflow.proxyConsumer]] copies opaque ciphertext to `bodies/{requestId}` without holding

@@ -4,6 +4,7 @@ export * from './crypto';
 export * from './analytics-key';
 export * from './providers';
 export * from './time';
+export * from './url';
 export * from './body-format';
 export * from './message-parsing';
 export * from './redaction';

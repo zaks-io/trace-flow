@@ -62,6 +62,16 @@ describe('createQueueMessage', () => {
     });
   });
 
+  it('strips query strings, fragments, and userinfo from the queued target URL', () => {
+    const result = createQueueMessage({
+      ...baseParams,
+      targetUrl: 'https://user:pass@api.openai.com/v1/chat/completions?key=secret-value#frag',
+    });
+
+    expect(result.targetUrl).toBe(baseParams.targetUrl);
+    expect(result.request.provider).toBe('openai');
+  });
+
   it('should include SSE stream data when provided and non-empty', () => {
     const sseStreamData = {
       messages: [

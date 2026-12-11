@@ -11,7 +11,7 @@ import type {
   SubscriptionTier,
   SentryTraceContext,
 } from '@trace-flow/types';
-import { extractProviderFromUrl } from '@trace-flow/utils';
+import { extractProviderFromUrl, scrubUrl } from '@trace-flow/utils';
 import { boundedSSEMetadataValue } from '@trace-flow/llm-providers';
 import { sanitizeResponseMetadata, sanitizeSSEStreamData } from './queue-boundary';
 
@@ -68,7 +68,6 @@ export function createQueueMessage(params: {
     baggage,
     operationName,
     apiKey,
-    targetUrl,
     responseStatus,
     requestStart,
     requestSent,
@@ -90,6 +89,7 @@ export function createQueueMessage(params: {
     sentryTraceContext,
   } = params;
 
+  const targetUrl = scrubUrl(params.targetUrl);
   const provider = extractProviderFromUrl(targetUrl);
   const safeResponseMetadata = responseMetadata
     ? sanitizeResponseMetadata(responseMetadata)
