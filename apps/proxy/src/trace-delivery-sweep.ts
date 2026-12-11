@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import * as Sentry from '@sentry/cloudflare';
-import { axiomConfigFromEnv, createLogger } from '@trace-flow/logging';
+import { axiomConfigFromEnv, createLogger, type Logger } from '@trace-flow/logging';
 import {
   DURABLE_OBJECT_IGNORED_SPANS,
   sentryRequestPrivacy,
@@ -17,6 +17,9 @@ import {
   sweepTraceDeliveries,
 } from './delivery-sweep';
 import { checkProvisionalDeliveriesAccepted } from './provisional-acceptance';
+
+const PROVISIONAL_RESERVED_BUDGET_MS = SWEEP_BUDGET_MS / 2;
+const PREFER_PROVISIONAL_KEY = 'prefer_provisional_next';
 
 export interface TraceDeliverySweepEnv {
   REQUEST_QUEUE: Queue<QueueMessageUnion>;
@@ -56,6 +59,87 @@ class TraceDeliverySweepBase extends DurableObject<TraceDeliverySweepEnv> {
     return position;
   }
 
+  private async runCommittedPass(
+    namespace: string,
+    logger: Logger,
+    context: { cron: string; environment: string },
+    budgetMs: number,
+  ): Promise<void> {
+    const metrics = createSweepMetrics(false);
+    try {
+      const committedPrefix = `${TRACE_DELIVERY_PREFIX}${namespace}-`;
+      const position = await this.loadPosition('position', namespace, committedPrefix);
+      metrics.resumed = position.startAfter !== undefined;
+      try {
+        await sweepTraceDeliveries(
+          this.env.STORAGE,
+          this.env.REQUEST_QUEUE,
+          logger,
+          namespace,
+          {
+            startAfter: position.startAfter,
+            metrics,
+            checkpoint: async (startAfter) => {
+              if (startAfter === undefined) await this.ctx.storage.delete('position');
+              else await this.ctx.storage.put('position', { ...position, startAfter });
+            },
+          },
+          Date.now(),
+          budgetMs,
+        );
+      } finally {
+        metrics.passAgeMs = Date.now() - position.passStartedAt;
+      }
+      // The oldest envelope age covers pages scanned in this run, including a resumed run.
+      logger.info('proxy.delivery_sweep_completed', { ...context, ...metrics });
+    } catch (error) {
+      logger.error('proxy.delivery_sweep_failed', error, { ...context, ...metrics });
+      throw error;
+    }
+  }
+
+  private async runProvisionalPass(
+    namespace: string,
+    logger: Logger,
+    context: { cron: string; environment: string },
+    budgetMs: number,
+  ): Promise<void> {
+    const metrics = createProvisionalSweepMetrics(false);
+    try {
+      const provisionalPrefix = provisionalTraceDeliveryPrefix(namespace);
+      const position = await this.loadPosition(
+        'provisional_position',
+        namespace,
+        provisionalPrefix,
+      );
+      metrics.resumed = position.startAfter !== undefined;
+      try {
+        await sweepProvisionalTraceDeliveries(
+          this.env.STORAGE,
+          this.env.REQUEST_QUEUE,
+          logger,
+          namespace,
+          {
+            startAfter: position.startAfter,
+            metrics,
+            checkpoint: async (startAfter) => {
+              if (startAfter === undefined) await this.ctx.storage.delete('provisional_position');
+              else await this.ctx.storage.put('provisional_position', { ...position, startAfter });
+            },
+          },
+          (orgId, keys) => checkProvisionalDeliveriesAccepted(this.env.USAGE_TRACKER, orgId, keys),
+          { budgetMs },
+        );
+      } finally {
+        metrics.passAgeMs = Date.now() - position.passStartedAt;
+      }
+      logger.info('proxy.provisional_delivery_sweep_completed', { ...context, ...metrics });
+    } catch (error) {
+      logger.error('proxy.provisional_delivery_sweep_failed', error, { ...context, ...metrics });
+      throw error;
+    }
+  }
+
   async run(cron: string): Promise<void> {
     const logger = createLogger({
       service: 'proxy',
@@ -71,80 +155,43 @@ class TraceDeliverySweepBase extends DurableObject<TraceDeliverySweepEnv> {
     }
     this.running = true;
     const runStartedAt = Date.now();
-    const committedMetrics = createSweepMetrics(false);
+    let namespace: string;
     try {
-      const namespace = validateNamespace(this.env.TRACE_DELIVERY_NAMESPACE);
-      const committedPrefix = `${TRACE_DELIVERY_PREFIX}${namespace}-`;
-      const position = await this.loadPosition('position', namespace, committedPrefix);
-      committedMetrics.resumed = position.startAfter !== undefined;
-      try {
-        await sweepTraceDeliveries(this.env.STORAGE, this.env.REQUEST_QUEUE, logger, namespace, {
-          startAfter: position.startAfter,
-          metrics: committedMetrics,
-          checkpoint: async (startAfter) => {
-            if (startAfter === undefined) await this.ctx.storage.delete('position');
-            else await this.ctx.storage.put('position', { ...position, startAfter });
-          },
-        });
-      } finally {
-        committedMetrics.passAgeMs = Date.now() - position.passStartedAt;
-      }
-      // The oldest envelope age covers pages scanned in this run, including a resumed run.
-      logger.info('proxy.delivery_sweep_completed', { ...context, ...committedMetrics });
-
-      const remainingBudgetMs = SWEEP_BUDGET_MS - (Date.now() - runStartedAt);
-      if (remainingBudgetMs <= 0) return;
-
-      const provisionalMetrics = createProvisionalSweepMetrics(false);
-      try {
-        const provisionalPrefix = provisionalTraceDeliveryPrefix(namespace);
-        const provisionalPosition = await this.loadPosition(
-          'provisional_position',
-          namespace,
-          provisionalPrefix,
-        );
-        provisionalMetrics.resumed = provisionalPosition.startAfter !== undefined;
-        try {
-          await sweepProvisionalTraceDeliveries(
-            this.env.STORAGE,
-            this.env.REQUEST_QUEUE,
-            logger,
-            namespace,
-            {
-              startAfter: provisionalPosition.startAfter,
-              metrics: provisionalMetrics,
-              checkpoint: async (startAfter) => {
-                if (startAfter === undefined) await this.ctx.storage.delete('provisional_position');
-                else
-                  await this.ctx.storage.put('provisional_position', {
-                    ...provisionalPosition,
-                    startAfter,
-                  });
-              },
-            },
-            (orgId, keys) =>
-              checkProvisionalDeliveriesAccepted(this.env.USAGE_TRACKER, orgId, keys),
-            { budgetMs: remainingBudgetMs },
-          );
-        } finally {
-          provisionalMetrics.passAgeMs = Date.now() - provisionalPosition.passStartedAt;
-        }
-        logger.info('proxy.provisional_delivery_sweep_completed', {
-          ...context,
-          ...provisionalMetrics,
-        });
-      } catch (error) {
-        logger.error('proxy.provisional_delivery_sweep_failed', error, {
-          ...context,
-          ...provisionalMetrics,
-        });
-        throw error;
-      }
+      namespace = validateNamespace(this.env.TRACE_DELIVERY_NAMESPACE);
     } catch (error) {
-      if (committedMetrics.stopReason === 'error') {
-        logger.error('proxy.delivery_sweep_failed', error, { ...context, ...committedMetrics });
-      }
+      logger.error('proxy.delivery_sweep_failed', error, {
+        ...context,
+        ...createSweepMetrics(false),
+      });
+      this.ctx.waitUntil(
+        logger.flush().finally(() => {
+          this.running = false;
+        }),
+      );
       throw error;
+    }
+    try {
+      const preferProvisional =
+        (await this.ctx.storage.get<boolean>(PREFER_PROVISIONAL_KEY)) === true;
+
+      if (preferProvisional) {
+        // The previous cron exhausted its budget on committed envelopes; run provisional recovery
+        // first with a reserved budget so a sustained committed backlog cannot starve it, then
+        // still advance committed recovery with the remaining budget.
+        await this.ctx.storage.delete(PREFER_PROVISIONAL_KEY);
+        await this.runProvisionalPass(namespace, logger, context, PROVISIONAL_RESERVED_BUDGET_MS);
+        const committedBudgetMs = Math.max(1, SWEEP_BUDGET_MS - (Date.now() - runStartedAt));
+        await this.runCommittedPass(namespace, logger, context, committedBudgetMs);
+        return;
+      }
+
+      await this.runCommittedPass(namespace, logger, context, SWEEP_BUDGET_MS);
+      const remainingBudgetMs = SWEEP_BUDGET_MS - (Date.now() - runStartedAt);
+      if (remainingBudgetMs <= 0) {
+        await this.ctx.storage.put(PREFER_PROVISIONAL_KEY, true);
+        return;
+      }
+      await this.runProvisionalPass(namespace, logger, context, remainingBudgetMs);
     } finally {
       // Keep overlapping RPCs excluded until this run's log upload settles.
       this.ctx.waitUntil(

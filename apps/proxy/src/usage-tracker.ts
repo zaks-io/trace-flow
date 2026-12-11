@@ -88,6 +88,17 @@ class UsageTrackerBase extends DurableObject<Env> {
     }
   }
 
+  private logValidationFailure(operation: string, reason: string) {
+    const logger = createLogger({
+      service: 'proxy',
+      runtime: 'durable-object',
+      axiom: axiomConfigFromEnv(this.env),
+      context: { component: 'usage-tracker', operation },
+    });
+    logger.warn('proxy.usage_tracker_invalid_request', { reason });
+    this.ctx.waitUntil(logger.flush());
+  }
+
   async fetch(request: Request): Promise<Response> {
     return withNativeTrace(tracing, 'trace_flow.usage', async () => {
       const url = new URL(request.url);
@@ -117,6 +128,7 @@ class UsageTrackerBase extends DurableObject<Env> {
           !Array.isArray((body as ProvisionalStatusRequest).keys) ||
           !(body as ProvisionalStatusRequest).keys.every((key) => typeof key === 'string')
         ) {
+          this.logValidationFailure('provisional_status', 'invalid_provisional_status_body');
           return Response.json({ error: 'Invalid provisional status request' }, { status: 400 });
         }
         const { orgId, keys } = body as ProvisionalStatusRequest;
@@ -133,6 +145,7 @@ class UsageTrackerBase extends DurableObject<Env> {
           typeof (body as ProvisionalRevokeRequest).key !== 'string' ||
           !(body as ProvisionalRevokeRequest).key
         ) {
+          this.logValidationFailure('provisional_revoke', 'invalid_provisional_revoke_body');
           return Response.json({ error: 'Invalid provisional revoke request' }, { status: 400 });
         }
         const { orgId, key } = body as ProvisionalRevokeRequest;

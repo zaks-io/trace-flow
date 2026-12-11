@@ -29,10 +29,12 @@ deletes the preallocated committed key with bounded retries before returning 503
 
 - **Forward cutover:** Pre-upgrade proxy isolates wrote provisional OTLP envelopes under plain
   `trace-deliveries/{namespace}-{uuid}` keys without `customMetadata`, which are indistinguishable
-  from committed envelopes. Before deploying this change, verify
-  `otlp.provisional_delivery_discard_failed == 0` over the previous 10 minutes (or let existing
-  `trace-deliveries/{namespace}-` objects drain). Once upgraded isolates serve traffic, every new
-  provisional OTLP write uses `trace-deliveries/provisional-{namespace}-`.
+  from committed envelopes. A short quiet metric window alone does not prove rejected legacy
+  envelopes are absent if an older backlog delayed recovery. To confirm zero legacy rejected
+  envelopes remain, stop pre-upgrade writers (completing the Worker cutover) and drain existing
+  `trace-deliveries/{namespace}-` objects — or confirm zero `otlp.provisional_delivery_discard_failed`
+  events back to the oldest surviving object's `uploaded` timestamp. Once upgraded isolates serve
+  traffic, every new provisional OTLP write uses `trace-deliveries/provisional-{namespace}-`.
 - **Proxy rollback:** Because `trace-deliveries/provisional-{namespace}-` is invisible to the
   previous sweep, rolling back `apps/proxy` keeps rejected provisional exports strictly unrecorded
   (fail closed). The explicit tradeoff is that any accepted provisional export whose immediate
@@ -93,8 +95,14 @@ checkpointed passes:
    a multi-org backlog never exceeds Worker subrequest limits.
 
 Both passes check the 30-second elapsed-time budget between pages; the current page and its
-bounded listing retries finish before stopping. Recovery references use Queue `sendBatch` in
-groups of up to 100 messages, keeping publication at most 100 batch calls per run. See the
+bounded listing retries finish before stopping. If a committed pass exhausts the 30-second budget
+before the provisional pass can run, the coordinator records `prefer_provisional_next` so the next
+cron runs provisional recovery first with a reserved 15-second budget and then still advances
+committed recovery, preventing a sustained committed backlog from starving provisional exports.
+Recovery references use Queue `sendBatch` in groups of up to 100 messages: up to 100 batch calls
+for the committed pass (10 pages × 1,000 / 100) and up to 10 for the provisional pass (at most 10
+pages × 100 / 100, further bounded by the 600-subrequest ceiling), for a combined maximum of 110
+batch calls per run. See the
 [Queues batch limits](https://developers.cloudflare.com/queues/configuration/javascript-apis/#queue).
 
 After every fully published page, the coordinator durably saves the last scanned

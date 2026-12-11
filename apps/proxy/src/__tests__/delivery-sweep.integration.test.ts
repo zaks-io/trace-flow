@@ -109,9 +109,11 @@ it('resumes after eviction and deletion of the page boundary, and revisits keys 
   await evictDurableObject(t.stub);
   await t.configure();
   await t.stub.run('*/5 * * * *');
-  expect(list).toHaveBeenNthCalledWith(
-    2,
-    expect.objectContaining({ startAfter: position!.startAfter }),
+  expect(list).toHaveBeenCalledWith(
+    expect.objectContaining({
+      prefix: `trace-deliveries/${t.name}-`,
+      startAfter: position!.startAfter,
+    }),
   );
   expect(
     await runInDurableObject(t.stub, (_instance, state) => state.storage.get('position')),

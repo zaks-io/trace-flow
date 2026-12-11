@@ -83,6 +83,7 @@ export async function sweepTraceDeliveries(
     metrics: SweepMetrics;
   },
   now = Date.now(),
+  budgetMs = SWEEP_BUDGET_MS,
 ): Promise<SweepMetrics> {
   const prefix = `${TRACE_DELIVERY_PREFIX}${validateNamespace(namespace)}-`;
   const { metrics, checkpoint } = progress;
@@ -91,7 +92,7 @@ export async function sweepTraceDeliveries(
 
   try {
     while (metrics.pages < MAX_SWEEP_PAGES) {
-      if (metrics.pages > 0 && Date.now() - startedAt >= SWEEP_BUDGET_MS) {
+      if (metrics.pages > 0 && Date.now() - startedAt >= budgetMs) {
         metrics.stopReason = 'time_budget';
         return metrics;
       }

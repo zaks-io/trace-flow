@@ -151,7 +151,7 @@ function logPayloadSummary(
 
 const AMBIGUOUS_DISCARD_MAX_ATTEMPTS = 3;
 const AMBIGUOUS_DISCARD_BASE_DELAY_MS = 50;
-const AMBIGUOUS_DELETE_WAIT_MS = 2_000;
+const AMBIGUOUS_CLEANUP_WAIT_MS = 3_000;
 
 async function retryBounded(
   operation: () => Promise<void>,
@@ -501,9 +501,13 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
       { revoke: true, maxAttempts: AMBIGUOUS_DISCARD_MAX_ATTEMPTS },
       orgLogger,
     );
-    // Keep any still-running delete + final log flush alive past the 503 response.
+    // Keep any still-running cleanup + final log flush alive past the 503 response, while
+    // bounding how long a stalled delete or revoke RPC can hold the 503 response open.
     c.executionCtx.waitUntil(settled);
-    await Promise.allSettled([revokeTask, waitWithTimeout(deleteTask, AMBIGUOUS_DELETE_WAIT_MS)]);
+    await waitWithTimeout(
+      Promise.allSettled([revokeTask, deleteTask]).then(() => undefined),
+      AMBIGUOUS_CLEANUP_WAIT_MS,
+    );
   };
 
   let decision: TracingDecision;
@@ -574,33 +578,34 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
       message: 'OTLP delivery persistence failed',
       operation: 'otlp.delivery_persist',
     });
-    const cleanupTasks: Promise<unknown>[] = [];
+    const cleanupTasks: Promise<void>[] = [];
     if (pendingCommittedKey) {
       const committedKeyToDelete = pendingCommittedKey;
-      cleanupTasks.push(
-        retryBounded(
-          () => c.env.STORAGE.delete(committedKeyToDelete),
-          AMBIGUOUS_DISCARD_MAX_ATTEMPTS,
-        ).then((result) => {
-          if (!result.ok) {
-            orgLogger.error('otlp.committed_delivery_discard_failed', undefined, {
-              deliveryKey: committedKeyToDelete,
-            });
-            captureSafeException(result.error, {
-              message: 'OTLP failed committed delivery cleanup failed',
-              operation: 'otlp.delivery_discard',
-            });
-          }
-        }),
-      );
+      const deleteCommitted = retryBounded(
+        () => c.env.STORAGE.delete(committedKeyToDelete),
+        AMBIGUOUS_DISCARD_MAX_ATTEMPTS,
+      ).then((result) => {
+        if (!result.ok) {
+          orgLogger.error('otlp.committed_delivery_discard_failed', undefined, {
+            deliveryKey: committedKeyToDelete,
+          });
+          captureSafeException(result.error, {
+            message: 'OTLP failed committed delivery cleanup failed',
+            operation: 'otlp.delivery_discard',
+          });
+        }
+      });
+      c.executionCtx.waitUntil(deleteCommitted.finally(() => orgLogger.flush()));
+      cleanupTasks.push(waitWithTimeout(deleteCommitted, AMBIGUOUS_CLEANUP_WAIT_MS));
     }
     if (provisionalDelivery && provisionalKey && provisionalAccepted) {
       cleanupTasks.push(awaitAmbiguousDiscard());
     }
     if (cleanupTasks.length > 0) {
       await Promise.allSettled(cleanupTasks);
+    } else {
+      c.executionCtx.waitUntil(orgLogger.flush());
     }
-    c.executionCtx.waitUntil(orgLogger.flush());
     return c.json({ error: { code: 503, message: 'Trace persistence failed' } }, 503, {
       'Retry-After': '1',
     });

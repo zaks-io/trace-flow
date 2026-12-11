@@ -368,6 +368,14 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
 
     let dropFirstCheckResponse = true;
     let failFirstRevoke = true;
+    let revokeStarted!: () => void;
+    const revokeReached = new Promise<void>((resolve) => {
+      revokeStarted = resolve;
+    });
+    let releaseRevoke!: () => void;
+    const revokeGate = new Promise<void>((resolve) => {
+      releaseRevoke = resolve;
+    });
     const flakyUsageTracker = {
       idFromName: (name: string) => bindings.USAGE_TRACKER.idFromName(name),
       get: (id: DurableObjectId) => {
@@ -376,9 +384,13 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
           fetch: async (request: RequestInfo | URL, init?: RequestInit) => {
             const req = new Request(request, init);
             const pathname = new URL(req.url).pathname;
-            if (pathname === '/provisional-revoke' && failFirstRevoke) {
-              failFirstRevoke = false;
-              return new Response('transient DO error', { status: 503 });
+            if (pathname === '/provisional-revoke') {
+              if (failFirstRevoke) {
+                failFirstRevoke = false;
+                return new Response('transient DO error', { status: 503 });
+              }
+              revokeStarted();
+              await revokeGate;
             }
             const response = await realStub.fetch(req);
             if (pathname === '/check' && dropFirstCheckResponse) {
@@ -398,8 +410,17 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
       usageTrackerOverride: flakyUsageTracker,
     });
 
-    // Do NOT wait on waitUntil: bounded-retry revocation must finish BEFORE 503 returns.
-    const { response, ctx } = await scenario.sendOtlp(false);
+    // Gate the succeeding revoke attempt to prove the handler waits BEFORE returning 503.
+    let responseSettled = false;
+    const responsePromise = scenario.sendOtlp(false).finally(() => {
+      responseSettled = true;
+    });
+    await revokeReached;
+    await Promise.resolve();
+    expect(responseSettled).toBe(false);
+    releaseRevoke();
+
+    const { response, ctx } = await responsePromise;
 
     expect(response.status).toBe(503);
     expect(scenario.queueSend).not.toHaveBeenCalled();
@@ -441,6 +462,14 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
       .mockImplementation((keys) => bindings.STORAGE.delete(keys));
 
     let failFirstRevoke = true;
+    let revokeStarted!: () => void;
+    const revokeReached = new Promise<void>((resolve) => {
+      revokeStarted = resolve;
+    });
+    let releaseRevoke!: () => void;
+    const revokeGate = new Promise<void>((resolve) => {
+      releaseRevoke = resolve;
+    });
     const flakyUsageTracker = {
       idFromName: (name: string) => bindings.USAGE_TRACKER.idFromName(name),
       get: (id: DurableObjectId) => {
@@ -448,9 +477,13 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
         return {
           fetch: async (request: RequestInfo | URL, init?: RequestInit) => {
             const req = new Request(request, init);
-            if (new URL(req.url).pathname === '/provisional-revoke' && failFirstRevoke) {
-              failFirstRevoke = false;
-              throw new Error('transient revoke failure');
+            if (new URL(req.url).pathname === '/provisional-revoke') {
+              if (failFirstRevoke) {
+                failFirstRevoke = false;
+                throw new Error('transient revoke failure');
+              }
+              revokeStarted();
+              await revokeGate;
             }
             return realStub.fetch(req);
           },
@@ -467,8 +500,17 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
       usageTrackerOverride: flakyUsageTracker,
     });
 
-    // Do NOT wait on waitUntil: both delete attempts and bounded-retry revoke run before 503.
-    const { response, ctx } = await scenario.sendOtlp(false);
+    // Gate the succeeding revoke attempt to prove the handler waits BEFORE returning 503.
+    let responseSettled = false;
+    const responsePromise = scenario.sendOtlp(false).finally(() => {
+      responseSettled = true;
+    });
+    await revokeReached;
+    await Promise.resolve();
+    expect(responseSettled).toBe(false);
+    releaseRevoke();
+
+    const { response, ctx } = await responsePromise;
 
     expect(response.status).toBe(503);
     expect(scenario.queueSend).not.toHaveBeenCalled();
@@ -554,14 +596,42 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
       },
     );
 
+    let committedDeleteStarted!: () => void;
+    const committedDeleteReached = new Promise<void>((resolve) => {
+      committedDeleteStarted = resolve;
+    });
+    let releaseCommittedDelete!: () => void;
+    const committedDeleteGate = new Promise<void>((resolve) => {
+      releaseCommittedDelete = resolve;
+    });
+    const gatedDelete = vi.fn(async (keys: string | string[]) => {
+      if (typeof keys === 'string' && !keys.startsWith('trace-deliveries/provisional-')) {
+        committedDeleteStarted();
+        await committedDeleteGate;
+      }
+      return bindings.STORAGE.delete(keys);
+    });
+
     const scenario = await setupScenario({
       monthlyUnits: 10,
       usageTrackerOverride: legacyUsageTracker,
-      storageOverride: { put: timeoutSecondPut as unknown as R2Bucket['put'] },
+      storageOverride: {
+        put: timeoutSecondPut as unknown as R2Bucket['put'],
+        delete: gatedDelete,
+      },
     });
 
-    // Do NOT wait on waitUntil: fallback committed cleanup must finish BEFORE 503 returns.
-    const { response, ctx } = await scenario.sendOtlp(false);
+    // Gate committed deletion to prove the handler awaits it BEFORE returning 503.
+    let responseSettled = false;
+    const responsePromise = scenario.sendOtlp(false).finally(() => {
+      responseSettled = true;
+    });
+    await committedDeleteReached;
+    await Promise.resolve();
+    expect(responseSettled).toBe(false);
+    releaseCommittedDelete();
+
+    const { response, ctx } = await responsePromise;
 
     expect(response.status).toBe(503);
     expect(scenario.queueSend).not.toHaveBeenCalled();
@@ -805,5 +875,71 @@ describe('OTLP provisional delivery sweep and durability in workerd', () => {
         }),
       }),
     );
+  });
+
+  it('alternates priority to provisional recovery after a committed pass exhausts the 30s budget', async () => {
+    const baseNow = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(baseNow);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+
+    const scenario = await setupScenario({
+      monthlyUnits: 10,
+      queueOverride: { send: vi.fn().mockRejectedValue(new Error('queue outage')) },
+    });
+
+    // Create one accepted provisional OTLP envelope awaiting recovery.
+    expect((await scenario.postOtlp()).status).toBe(200);
+    const provisionalKey = await requireSingleKey(
+      provisionalTraceDeliveryPrefix(scenario.namespace),
+    );
+
+    // Also place committed envelopes and simulate every committed page taking 31s.
+    const committedKey1 = `trace-deliveries/${scenario.namespace}-a`;
+    const committedKey2 = `trace-deliveries/${scenario.namespace}-b`;
+    await bindings.STORAGE.put(committedKey1, JSON.stringify({ version: 1 }));
+    await bindings.STORAGE.put(committedKey2, JSON.stringify({ version: 1 }));
+
+    const agedNow = baseNow + 600_000;
+    clock.mockReturnValue(agedNow);
+    let elapsed = 0;
+    const sendBatch = vi.fn(async (messages: MessageSendRequest<TraceDeliveryMessage>[]) => {
+      const result = await bindings.REQUEST_QUEUE.sendBatch(messages);
+      if (messages.some((m) => m.body.key.startsWith(`trace-deliveries/${scenario.namespace}-`))) {
+        elapsed += 31_000;
+        clock.mockReturnValue(agedNow + elapsed);
+      }
+      return result;
+    });
+    const list = vi.fn((options: R2ListOptions) =>
+      bindings.STORAGE.list(
+        options.prefix === `trace-deliveries/${scenario.namespace}-`
+          ? { ...options, limit: 1 }
+          : options,
+      ),
+    );
+    await scenario.configureSweep({
+      STORAGE: {
+        ...bindings.STORAGE,
+        list,
+        delete: (keys: string | string[]) => bindings.STORAGE.delete(keys),
+      } as unknown as R2Bucket,
+      REQUEST_QUEUE: {
+        send: scenario.queueSend,
+        sendBatch,
+      } as unknown as ProxyEnv['REQUEST_QUEUE'],
+    });
+
+    // Run 1: committed pass consumes 31s (time_budget) and defers provisional to next run.
+    await scenario.runScheduledSweep();
+    const run1Keys = sendBatch.mock.calls.flatMap(([batch]) => batch.map((m) => m.body.key));
+    expect(run1Keys).toEqual([committedKey1]);
+
+    // Run 2: provisional pass runs FIRST with reserved budget so it is never starved,
+    // and committed recovery still advances on the same cron.
+    sendBatch.mockClear();
+    await scenario.runScheduledSweep();
+    const run2Keys = sendBatch.mock.calls.flatMap(([batch]) => batch.map((m) => m.body.key));
+    expect(run2Keys).toEqual([provisionalKey, committedKey2]);
   });
 });
