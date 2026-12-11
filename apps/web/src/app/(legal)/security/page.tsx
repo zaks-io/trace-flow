@@ -187,8 +187,10 @@ export default function SecurityPage() {
             forwarded upstream. Header-based provider API keys (<Code>Authorization</Code>,{' '}
             <Code>x-api-key</Code>) pass through to authenticate with the upstream LLM provider and
             are not written to Trace Flow&apos;s application database, analytics tables, or stored
-            request and response bodies. Do not pass provider keys in URL query parameters, because
-            query strings on proxied URLs can be recorded in trace URL metadata.
+            request and response bodies. The proxy forwards query strings to the provider and
+            removes query strings, fragments, and URL credentials from recorded trace URLs. Do not
+            pass provider keys in URL query strings, because edge request telemetry can still
+            capture the incoming request URL.
           </p>
         </Section>
 

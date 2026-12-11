@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import type { LLMTokenUsage } from '@trace-flow/types';
+import type { LLMTokenUsage, QueueMessage } from '@trace-flow/types';
 import {
+  requestAttributes,
   tokenAttributes,
   costAttributes,
   upstreamCostAttribute,
@@ -11,6 +12,30 @@ import {
   contentBlockSpanAttributes,
   toolCallBracketEvents,
 } from '../index';
+
+describe('requestAttributes', () => {
+  it('scrubs the http.url attribute for legacy queue messages', () => {
+    const message: QueueMessage = {
+      requestId: 'request-1',
+      apiKey: 'key-id',
+      targetUrl: 'https://user:pass@api.openai.com/v1/chat/completions?key=secret-value#frag',
+      request: { id: 'request-1', provider: 'openai', model: 'gpt-4o', messages: [], timestamp: 0 },
+      response: { id: 'request-1', provider: 'openai', status: 200, timestamp: 1, latency: 1 },
+      timing: {
+        requestStart: 0,
+        requestSent: 0,
+        responseReceived: 1,
+        firstTokenReceived: undefined,
+        responseComplete: 1,
+      },
+      receivedAt: 1,
+    };
+
+    expect(
+      requestAttributes(message, { isStreaming: false, operationName: 'chat' })['http.url'],
+    ).toBe('https://api.openai.com/v1/chat/completions');
+  });
+});
 
 describe('tokenAttributes', () => {
   it('preserves explicit zero fields while omitting undefined ones', () => {

@@ -10,6 +10,7 @@
     "./security-headers": "./src/security-headers.ts",
     "./sentry-sampling": "./src/sentry-sampling.ts",
     "./trace-context": "./src/trace-context.ts",
+    "./url": "./src/url.ts",
     "./sentry-tracing": "./src/sentry-tracing.ts",
     "./native-tracing": "./src/native-tracing.ts",
     "./ingress-tracing": "./src/ingress-tracing.ts"
