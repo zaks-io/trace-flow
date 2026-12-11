@@ -414,4 +414,40 @@ describe('superseded snapshot cleanup', () => {
     expect(activeJobCount()).toBe(0);
     expect(maxActiveJobs()).toBe(1);
   });
+
+  it('prioritizes never-cleaned and older-cleaned organizations first so later orgs cannot starve across sweeps', async () => {
+    const persistedChunks: OrgCleanupCompletion[][] = [];
+    const { deletes } = transport({
+      rowsByOrg: {
+        'org-recent': [old],
+        'org-older': [old],
+        'org-never': [old],
+      },
+      // Fail chunk 2 so only chunk 1 completes
+      failOnDeleteCall: (callIndex) => callIndex === 10,
+    });
+
+    // Cap 200 bytes allows 1 org per chunk (~141 bytes manifest each)
+    const result = await cleanupAgentSnapshotsBatch(
+      env,
+      [
+        { orgId: 'org-recent', previousCleanupAt: Date.now() - 60_000 },
+        { orgId: 'org-older', previousCleanupAt: Date.now() - 3_600_000 },
+        { orgId: 'org-never' },
+      ],
+      {
+        maxConditionBytes: 200,
+        onChunkCompleted: async (chunkCompleted) => {
+          persistedChunks.push(chunkCompleted);
+        },
+      },
+    );
+
+    // org-never (oldest/never cleaned) ran FIRST in chunk 1 ahead of org-recent
+    expect(persistedChunks).toHaveLength(1);
+    expect(persistedChunks[0]!.map((entry) => entry.orgId)).toEqual(['org-never']);
+    expect(result.completed.map((entry) => entry.orgId)).toEqual(['org-never']);
+    expect(result.failed.map((entry) => entry.orgId)).toEqual(['org-older', 'org-recent']);
+    expect(deletes[0]!.condition).toContain("OrgId = 'org-never'");
+  });
 });

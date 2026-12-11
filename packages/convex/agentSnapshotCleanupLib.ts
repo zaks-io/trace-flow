@@ -1,6 +1,8 @@
 import { agentAnalyticsDayBounds, sha256Hex } from '@trace-flow/utils';
 import {
   AGENT_SNAPSHOT_TARGETS,
+  TinybirdAuthError,
+  TinybirdQueryError,
   fetchPipe,
   listActiveDeleteJobs,
   startDeleteRows,
@@ -101,6 +103,7 @@ interface PublishedDay {
 interface OrgCleanupPlan {
   orgId: string;
   fingerprint: string;
+  previousCleanupAt: number;
   targetCondition: string;
   manifestCondition: string;
 }
@@ -228,6 +231,10 @@ export async function cleanupAgentSnapshotsBatch(
   if (plans.length === 0) {
     return { completed: [], failed, skipped };
   }
+
+  // Prioritize never-cleaned or oldest-cleaned organizations first so an org whose earlier chunk
+  // timed out on a prior sweep is never starved behind recently cleaned siblings.
+  plans.sort((a, b) => a.previousCleanupAt - b.previousCleanupAt);
 
   const chunks = packOrgCleanupChunks(plans, maxConditionBytes);
   const completed: OrgCleanupCompletion[] = [];
@@ -367,6 +374,7 @@ async function planOrgCleanup(
     plan: {
       orgId: candidate.orgId,
       fingerprint,
+      previousCleanupAt: candidate.previousCleanupAt ?? 0,
       targetCondition: `OrgId = ${org} AND (${versions})`,
       manifestCondition: `OrgId = ${org} AND notEmpty(SnapshotDays) AND arrayAll(day -> (${supersededDays}), SnapshotDays)`,
     },
@@ -549,6 +557,12 @@ async function waitForTerminalDeleteJob(
     if (isTerminalDeleteJobError(err)) {
       return;
     }
+    const message = formatErrorMessage(err);
+    if (message === 'Tinybird deletion status returned an unexpected status') {
+      throw new Error(
+        `${message} (jobId=${jobId}); after verifying the Tinybird delete_data job is terminal, clear via agentSnapshotCleanup:forceReleaseDeleteSlot`,
+      );
+    }
     throw err;
   }
 }
@@ -699,6 +713,13 @@ function sqlLiteral(value: string): string {
 }
 
 function formatErrorMessage(error: unknown): string {
+  // Never forward raw Tinybird HTTP response bodies into batch results or Convex action logs.
+  if (error instanceof TinybirdAuthError) {
+    return 'Tinybird snapshot pointer query failed: HTTP 403';
+  }
+  if (error instanceof TinybirdQueryError) {
+    return `Tinybird snapshot pointer query failed: HTTP ${error.status}`;
+  }
   return error instanceof Error ? error.message : String(error);
 }
 

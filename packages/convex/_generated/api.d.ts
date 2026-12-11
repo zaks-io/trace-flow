@@ -1588,7 +1588,7 @@ export declare const internal: {
     forceReleaseDeleteSlot: FunctionReference<
       "mutation",
       "internal",
-      { expectedOwner: string },
+      { expectedJobId?: string; expectedOwner?: string },
       boolean
     >;
     inspectDeleteSlot: FunctionReference<

@@ -455,22 +455,39 @@ function isReconcilableDeleteSlot(
 }
 
 /**
- * Operator recovery escape hatch for an uncertain delete slot whose submission predates Tinybird's
- * 48-hour Jobs API history (or cannot be verified via `/v0/jobs?kind=delete_data`). Call only
- * after confirming via Tinybird `jobs_log` / workspace state that no delete job is still running.
+ * Operator recovery escape hatch for a delete slot that cannot be reconciled automatically (either
+ * an uncertain submission predating Tinybird's 48-hour Jobs API history via `expectedOwner`, or a
+ * recorded `pendingDeleteJobId` stuck returning an unrecognized status via `expectedJobId`). Call
+ * only after confirming via Tinybird `jobs_log` / workspace state that no delete job is running.
  */
 export const forceReleaseDeleteSlot = internalMutation({
-  args: { expectedOwner: v.string() },
+  args: {
+    expectedOwner: v.optional(v.string()),
+    expectedJobId: v.optional(v.string()),
+  },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const state = await loadCleanupState(ctx);
     if (!state) return false;
     const now = Date.now();
-    if (!isReconcilableDeleteSlot(state, args.expectedOwner, now)) {
-      return false;
+    if (args.expectedJobId !== undefined) {
+      if (
+        state.pendingDeleteJobId !== args.expectedJobId ||
+        (args.expectedOwner !== undefined && state.pendingDeleteOwner !== args.expectedOwner)
+      ) {
+        return false;
+      }
+      await ctx.db.patch(state._id, clearDeleteSlotPatch(now));
+      return true;
     }
-    await ctx.db.patch(state._id, clearDeleteSlotPatch(now));
-    return true;
+    if (
+      args.expectedOwner !== undefined &&
+      isReconcilableDeleteSlot(state, args.expectedOwner, now)
+    ) {
+      await ctx.db.patch(state._id, clearDeleteSlotPatch(now));
+      return true;
+    }
+    return false;
   },
 });
 

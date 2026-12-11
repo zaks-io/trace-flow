@@ -101,18 +101,26 @@ describe('agentSnapshotCleanup Convex integration', () => {
     vi.stubEnv('TINYBIRD_API_URL', 'https://tinybird.test');
 
     const { t, orgIds } = await seedOrgs(2);
+    // Wait: assert raw Tinybird response body text is NEVER forwarded into Convex action errors
     const { deletes } = transport({
       rowsByOrg: {
         [String(orgIds[0])]: [old],
-        [String(orgIds[1])]: new Error('tinybird unavailable'),
+        [String(orgIds[1])]: new Error('sensitive raw upstream body secret-payload'),
       },
     });
 
-    await expect(
-      t.action(internal.agentSnapshotCleanup.cleanupBatch, {
+    let thrownMessage = '';
+    try {
+      await t.action(internal.agentSnapshotCleanup.cleanupBatch, {
         orgIds: [orgIds[0]!, orgIds[1]!],
-      }),
-    ).rejects.toThrow('Agent snapshot cleanup failed for 1 organization(s)');
+      });
+    } catch (error) {
+      thrownMessage = error instanceof Error ? error.message : String(error);
+    }
+    expect(thrownMessage).toBe(
+      'Agent snapshot cleanup failed for 1 organization(s): Tinybird snapshot pointer query failed: HTTP 500',
+    );
+    expect(thrownMessage).not.toContain('secret-payload');
 
     expect(deletes).toHaveLength(10);
     const after = await t.run(async (ctx) => ({
@@ -630,7 +638,7 @@ describe('agentSnapshotCleanup Convex integration', () => {
     const { t, orgIds } = await seedOrgs(2);
     let statusMode: 'missing' | 'unknown' | 'done' = 'unknown';
 
-    const { deletes, maxActiveJobs, activeJobCount } = transport({
+    const { deletes, maxActiveJobs, activeJobCount, finishRemoteJob } = transport({
       rowsByOrg: {
         [String(orgIds[0])]: [old],
         [String(orgIds[1])]: [old],
@@ -663,12 +671,35 @@ describe('agentSnapshotCleanup Convex integration', () => {
     statusMode = 'missing';
     await expect(
       t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[1]!] }),
-    ).rejects.toThrow('Tinybird deletion status returned an unexpected status');
+    ).rejects.toThrow('agentSnapshotCleanup:forceReleaseDeleteSlot');
     expect(deletes).toHaveLength(1);
     expect(activeJobCount()).toBe(1);
     expect(maxActiveJobs()).toBe(1);
 
-    // Once job-1 reports recognized terminal 'done', Batch 2 clears the slot and completes cleanly
+    // Operator recovery rejects wrong expectedJobId or expectedOwner-only without expectedJobId,
+    // and clears ONLY when expectedJobId matches the exact recorded job
+    expect(
+      await t.mutation(internal.agentSnapshotCleanup.forceReleaseDeleteSlot, {
+        expectedJobId: 'job-wrong',
+      }),
+    ).toBe(false);
+    expect(
+      await t.mutation(internal.agentSnapshotCleanup.forceReleaseDeleteSlot, {
+        expectedOwner: 'any-owner',
+      }),
+    ).toBe(false);
+
+    // Simulate operator confirming job-1 is terminal remotely, then releasing by exact expectedJobId
+    finishRemoteJob('job-1');
+    expect(
+      await t.mutation(internal.agentSnapshotCleanup.forceReleaseDeleteSlot, {
+        expectedJobId: 'job-1',
+      }),
+    ).toBe(true);
+    expect(await t.query(internal.agentSnapshotCleanup.inspectDeleteSlot, {})).toEqual({
+      kind: 'idle',
+    });
+
     statusMode = 'done';
     await t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[1]!] });
     expect(deletes).toHaveLength(11);
