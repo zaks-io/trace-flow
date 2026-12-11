@@ -260,6 +260,51 @@ test('fails verification if any worker serves an older version or a different co
   );
 });
 
+test('checks the persistent Convex field key before configuring Preview', () => {
+  const run = (names) =>
+    Bun.spawnSync({
+      cmd: [
+        'bash',
+        '-ec',
+        `bun() {
+           case "$*" in
+             '--no-env-file x convex env list --names-only --env-file /dev/null') echo "$MOCK_NAMES" ;;
+             *'env set'*) echo write >&2; cat >/dev/null ;;
+             '--no-env-file -e '*) echo fixture-namespace ;;
+             *) return 1 ;;
+           esac
+         }
+         export -f bun
+         export PREVIEW_SHA="$(git rev-parse HEAD)"
+         exec bash scripts/ci/deploy-preview-convex.sh configure`,
+      ],
+      cwd: root,
+      env: {
+        PATH: process.env.PATH,
+        NEXT_PUBLIC_CONVEX_URL: environment.PREVIEW_CONVEX_URL,
+        PREVIEW_CONVEX_URL: environment.PREVIEW_CONVEX_URL,
+        MOCK_NAMES: names,
+        ...Object.fromEntries(
+          (
+            'AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET BODY_ACCESS_JWT_SECRET PIPES_API_SHARED_SECRET ' +
+            'USAGE_SYNC_SECRET AGENT_INGEST_SHARED_SECRET SENTRY_DSN MCP_JWT_SECRET MCP_JWT_PUBLIC_KEY ' +
+            'MCP_JWT_PRIVATE_KEY MCP_BACKEND_SHARED_SECRET SPLITCH_API_KEY OPENROUTER_API_KEY PREVIEW_CONVEX_KV_TOKEN ' +
+            'PREVIEW_CLOUDFLARE_ANALYTICS_TOKEN TB_TOKEN CLOUDFLARE_ACCOUNT_ID PREVIEW_API_KEYS_NAMESPACE_ID ' +
+            'PREVIEW_MODEL_PRICING_NAMESPACE_ID TB_HOST PREVIEW_TINYBIRD_WORKSPACE_ID'
+          )
+            .split(' ')
+            .map((name) => [name, 'fixture']),
+        ),
+      },
+    });
+
+  const missing = run('SENTRY_DSN');
+  expect(missing.exitCode).toBe(1);
+  expect(missing.stderr.toString()).toContain('CONVEX_FIELD_ENCRYPTION_KEY');
+  expect(missing.stderr.toString()).not.toContain('write');
+  expect(run('SENTRY_DSN\nCONVEX_FIELD_ENCRYPTION_KEY').exitCode).toBe(0);
+});
+
 test('deploys both consumers before publishers and fails without advancing after an error', () => {
   mkdirSync(join(root, '.wrangler'), { recursive: true });
   const scratch = mkdtempSync(join(root, '.wrangler', 'preview-test-'));

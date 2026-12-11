@@ -113,38 +113,15 @@ export function OnboardingGuard({ children }: { children: React.ReactNode }) {
 
 ### 3. Onboarding Wizard Component
 
-**File**: `apps/web/src/components/OnboardingWizard.tsx`
+The proposed `OnboardingWizard` initializes its progress indicator from the saved status and
+renders one of the four steps above. Continue saves the next status before advancing. Skip
+saves `completed` and returns the user to the dashboard.
 
-```typescript
-export function OnboardingWizard({ initialStatus }) {
-  const [step, setStep] = useState(getInitialStep(initialStatus));
-  const updateStatus = useMutation(api.onboarding.updateOnboardingStatus);
-
-  const steps = [
-    { id: 'welcome', component: WelcomeStep },
-    { id: 'api-key', component: ApiKeyStep },
-    { id: 'first-request', component: FirstRequestStep },
-    { id: 'complete', component: CompleteStep },
-  ];
-
-  const CurrentStep = steps[step].component;
-
-  return (
-    <div className="onboarding-container">
-      <ProgressIndicator current={step} total={steps.length} />
-      <CurrentStep
-        onNext={() => {
-          updateStatus({ status: getStatusForStep(step + 1) });
-          setStep(step + 1);
-        }}
-        onSkip={() => {
-          updateStatus({ status: 'completed' });
-        }}
-      />
-    </div>
-  );
-}
-```
+The current [Usage component](../../apps/web/src/components/usage/Usage.tsx) renders
+[GettingStarted](../../apps/web/src/components/onboarding/GettingStarted.tsx) while waiting
+for the first trace. It passes the one-time secret as `apiKey`, the stored prefix as
+`existingKeyPrefix`, and the creation and trace-query state as `isPreparingApiKey`,
+`apiKeyError`, and `isWaitingForFirstTrace`.
 
 ### 4. Welcome Step
 
@@ -173,53 +150,11 @@ export function WelcomeStep({ onNext }) {
 
 ### 5. API Key Step
 
-**File**: `apps/web/src/components/onboarding/ApiKeyStep.tsx`
-
-```typescript
-export function ApiKeyStep({ onNext }) {
-  const createApiKey = useMutation(api.apiKeys.create);
-  const [apiKey, setApiKey] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    createApiKey({ name: 'My First Key' }).then(setApiKey);
-  }, []);
-
-  return (
-    <div className="space-y-6">
-      <h2>Your API Key</h2>
-      <p>Use this key to send requests through Trace Flow:</p>
-
-      {apiKey ? (
-        <div className="bg-muted p-4 rounded-lg font-mono flex justify-between">
-          <span>{apiKey}</span>
-          <Button
-            variant="ghost"
-            onClick={() => {
-              navigator.clipboard.writeText(apiKey);
-              setCopied(true);
-            }}
-          >
-            {copied ? 'Copied!' : 'Copy'}
-          </Button>
-        </div>
-      ) : (
-        <Skeleton className="h-12" />
-      )}
-
-      <Alert>
-        <AlertDescription>
-          Save this key somewhere safe. You won't be able to see it again.
-        </AlertDescription>
-      </Alert>
-
-      <Button onClick={onNext} disabled={!apiKey}>
-        Continue
-      </Button>
-    </div>
-  );
-}
-```
+[GettingStarted](../../apps/web/src/components/onboarding/GettingStarted.tsx) shows the one-time
+secret returned by the `api.apiKeys.createKey` action. The [default key hook](../../apps/web/src/hooks/useDefaultApiKey.ts)
+requests an ingest key with a 90-day expiry when onboarding needs one. On subsequent visits the
+list supplies only the key prefix. Users who did not save their key can create another in API key
+management.
 
 ### 6. First Request Step
 

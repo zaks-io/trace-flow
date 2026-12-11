@@ -570,8 +570,8 @@ model {
       agentViews -> pipeClient 'queries agent pipes' {
         navigateTo exploreAgentSessions
       }
-      traceViews -> convexClient 'reads alerts and API key metadata' {
-        navigateTo configureAlerts
+      traceViews -> convexClient 'reads API key metadata' {
+        navigateTo dashboardQuery
       }
       settingsViews -> convexClient 'manages keys, alerts and billing' {
         navigateTo manageKeys

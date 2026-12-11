@@ -10,6 +10,10 @@ if [[ "${1:-}" == "configure" ]]; then
     echo 'Remove the billing or email credentials from the Preview Convex deployment.' >&2
     exit 1
   fi
+  if ! grep -Fxq 'CONVEX_FIELD_ENCRYPTION_KEY' <<<"$names"; then
+    echo 'Configure CONVEX_FIELD_ENCRYPTION_KEY on the persistent Preview Convex deployment before deploying.' >&2
+    exit 1
+  fi
 
   for name in AUTH0_CLIENT_SECRET BODY_ACCESS_JWT_SECRET PIPES_API_SHARED_SECRET \
     USAGE_SYNC_SECRET AGENT_INGEST_SHARED_SECRET SENTRY_DSN MCP_JWT_SECRET MCP_JWT_PUBLIC_KEY \
