@@ -11,13 +11,13 @@ What exists today:
 - encrypted R2 agent deliveries, versioned canonical facts, and Workers that coordinate snapshots
 - dev and production-configured queue/consumer wiring
 - Tinybird `agent_*` datasources and read pipes
-- Rust parser/sync libraries for Claude Code, Codex CLI, and macOS Cursor
+- Rust parser/sync libraries for Claude Code, Codex CLI, Antigravity, Muse Code, and macOS Cursor
 - user-facing `trace-flow` CLI code path for login, source listing, sync, status, and disconnect
 - macOS/Windows Tauri desktop Collector code path using the shared collector embedder
 - Linux `trace-flow` systemd service, per-user or host-wide, with `collector.toml` inputs and an
   owner-only credential file; verified locally against a fake ingest, not yet against production
-- published macOS arm64 and Windows x64 installers with signed updater artifacts and a manifest-last
-  channel
+- published macOS arm64 and Windows x64 desktop installers with signed updater artifacts and a manifest-last
+  channel, plus `trace-flow-cli-v0.2.0` prebuilt macOS/Linux CLI artifacts on GitHub Releases
 - required Rust workspace CI and a release-gated CLI build
 - Convex Collector Credential mint/revoke/KV sync and Agent Session ownership claims
 - `/app/agents` dashboard surfaces
@@ -25,7 +25,7 @@ What exists today:
 What does not exist today:
 
 - a green production smoke proving the normal-user collector path end to end
-- a published CLI installer artifact; the tagged `/install.sh` target currently resolves to no release
+- a newer CLI release bundling Antigravity and Muse Code (current `trace-flow-cli-v0.2.0` predates them; the old `/install.sh` route is not used)
 - Connected Desktops web surface for list/revoke/status
 - live production observability gates
 - normal-user production verification for macOS Cursor ingestion

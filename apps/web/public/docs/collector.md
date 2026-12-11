@@ -36,10 +36,19 @@ does not upload raw transcripts.
 ## Install the CLI
 
 The `trace-flow` CLI runs on macOS (Apple silicon or Intel) and on Linux (x86_64 or ARM64) with
-glibc 2.39 or newer, such as Ubuntu 24.04 or Debian 13 and later. No prebuilt CLI release is
-published yet, so build it from source with a current stable Rust toolchain from
-[rustup](https://rustup.rs). On Linux, first install `pkg-config` and the D-Bus headers
-(`sudo apt install pkg-config libdbus-1-dev` on Debian and Ubuntu). Then run:
+glibc 2.39 or newer, such as Ubuntu 24.04 or Debian 13 and later. Prebuilt binaries and a shell
+installer are published on [GitHub Releases](https://github.com/zaks-io/trace-flow/releases)
+(latest release: `trace-flow-cli-v0.2.0`):
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf \
+  https://github.com/zaks-io/trace-flow/releases/download/trace-flow-cli-v0.2.0/trace-flow-cli-installer.sh | sh
+```
+
+To include unreleased changes on `main` (such as Antigravity and Muse Code support), build from
+source with a current stable Rust toolchain from [rustup](https://rustup.rs). On Linux, first
+install `pkg-config` and the D-Bus headers (`sudo apt install pkg-config libdbus-1-dev` on Debian
+and Ubuntu). Then run:
 
 ```sh
 cargo install --git https://github.com/zaks-io/trace-flow --locked trace-flow-cli

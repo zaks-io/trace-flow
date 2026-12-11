@@ -14,14 +14,25 @@ Supported sources:
 
 Raw transcripts do not leave the machine through the fact-ingest path.
 
-## Build from source
+## Install
 
-The tagged CLI installer referenced by the old `/install.sh` route is not currently published. Build
-the CLI from this repository, or use the signed desktop app described in
+Prebuilt binaries and a shell installer for macOS (Apple Silicon and Intel) and Linux (x86_64 and
+ARM64, glibc 2.39+) are published on
+[GitHub Releases](https://github.com/zaks-io/trace-flow/releases) (latest release:
+`trace-flow-cli-v0.2.0`). The old `/install.sh` web route is not published; use the GitHub Release
+asset or build from source. For a desktop menu-bar installer, see
 [`apps/desktop/README.md`](../desktop/README.md).
 
-On Linux the build needs `pkg-config` and the D-Bus headers for the optional Secret Service store
-(`sudo apt install pkg-config libdbus-1-dev` on Debian and Ubuntu).
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf \
+  https://github.com/zaks-io/trace-flow/releases/download/trace-flow-cli-v0.2.0/trace-flow-cli-installer.sh | sh
+```
+
+### Build from source
+
+Build from source to pick up unreleased changes on `main` (including Antigravity and Muse Code
+support). On Linux the build needs `pkg-config` and the D-Bus headers for the optional Secret
+Service store (`sudo apt install pkg-config libdbus-1-dev` on Debian and Ubuntu).
 
 ```sh
 cargo install --path apps/cli --locked   # installs `trace-flow` into ~/.cargo/bin
@@ -129,7 +140,7 @@ first_backfill = "7d"       # optional: 24h, 7d, 30d, or 1y for the first pass
 
 [[inputs]]
 name = "claude"             # shown in status and logs instead of the path
-source = "claude"           # claude or codex
+source = "claude"           # claude, codex, antigravity, or muse
 path = "~/.claude"          # the agent home, what CLAUDE_CONFIG_DIR would name
 
 [[inputs]]
@@ -138,8 +149,11 @@ source = "codex"
 path = "/srv/agents/*/.codex" # globs are expanded again every cycle
 ```
 
-Without a config, one-shot per-user commands read `~/.claude`, `~/.codex`, `CLAUDE_CONFIG_DIR`, and
-`CODEX_HOME`. `sync --watch` and host-wide mode read only a config's inputs, and commands that read
+Without a config, one-shot per-user commands read standard agent homes (`~/.claude`, `~/.codex`,
+`~/.gemini/antigravity*`, `~/.muse/share/muse`, `~/.local/share/muse`, plus Cursor on macOS) and
+their environment overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ANTIGRAVITY_APP_DATA_DIR`,
+`GEMINI_HOME`, `MUSE_DATA_DIR`, `MUSE_HOME`, `XDG_DATA_HOME`). `sync --watch` and host-wide mode
+read only a config's inputs, and commands that read
 inputs need a `--config` file to exist. `status` shows a config problem instead of failing, and
 `service uninstall` and `disconnect` never read the config. An unknown key, an invalid value, a
 missing config, or a missing login exits with status 78 (`EX_CONFIG`), and the units do not restart
@@ -213,16 +227,15 @@ The same Cargo checks are required by `.github/workflows/ci.yml` and the product
 ## Release workflow
 
 `.github/workflows/cli-release.yml` builds versioned release artifacts from a matching
-`trace-flow-cli-v*` tag. No CLI release is currently published (`trace-flow-cli-v0.1.1` was published
-once and withdrawn), which is why public docs must not advertise `/install.sh` as an available
-installer.
+`trace-flow-cli-v*` tag and publishes them to GitHub Releases (`trace-flow-cli-v0.2.0` is the
+current published release; the old `/install.sh` web route is not used).
 
 When publishing a new release, push the version tag first and dispatch the workflow from that tag:
 
 ```sh
-git tag trace-flow-cli-v0.2.0
-git push origin trace-flow-cli-v0.2.0
-gh workflow run cli-release.yml --ref trace-flow-cli-v0.2.0 -f tag=trace-flow-cli-v0.2.0
+git tag trace-flow-cli-v0.3.0
+git push origin trace-flow-cli-v0.3.0
+gh workflow run cli-release.yml --ref trace-flow-cli-v0.3.0 -f tag=trace-flow-cli-v0.3.0
 ```
 
 Use `tag=dry-run` to build without creating a GitHub Release. Required macOS signing secrets are

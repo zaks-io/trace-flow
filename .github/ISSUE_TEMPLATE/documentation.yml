@@ -1,0 +1,28 @@
+name: Documentation issue
+description: Report inaccurate, outdated, or missing documentation or architecture map details
+labels:
+  - documentation
+body:
+  - type: input
+    id: location
+    attributes:
+      label: Page URL or repository file path
+      placeholder: 'e.g. README.md, apps/cli/README.md, https://trace-flow.dev/docs/collector'
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: What is outdated, unclear, or missing?
+      description: Describe the discrepancy and link any relevant code or commit if known.
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested fix
+      description: Optional wording or links that would fix the issue.
+    validations:
+      required: false
