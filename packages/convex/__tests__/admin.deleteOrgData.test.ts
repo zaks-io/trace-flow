@@ -731,15 +731,15 @@ describe('admin.deleteOrgData', () => {
     expect(providers.ingest).toHaveBeenCalledTimes(2);
   });
 
-  it("deletes all of a member's retired alerts before marking it removed, across batches", async () => {
+  it("deletes all of a member's MCP refresh tokens before marking it removed, across batches", async () => {
     const t = initConvexTest();
     const { orgId, userId, membershipId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {
-        email: 'alerts@example.com',
+        email: 'tokens@example.com',
         enabled: true,
-        tokenIdentifier: 'alerts',
+        tokenIdentifier: 'tokens',
       });
-      const orgId = await ctx.db.insert('organizations', { name: 'Alerts', ownerId: userId });
+      const orgId = await ctx.db.insert('organizations', { name: 'Tokens', ownerId: userId });
       const membershipId = await ctx.db.insert('organizationMembers', {
         orgId,
         userId,
@@ -747,18 +747,14 @@ describe('admin.deleteOrgData', () => {
         status: 'active',
         joinedAt: 1,
       });
-      // One more alert than a batch can delete.
+      // One more refresh token than a batch can delete.
       for (let i = 0; i <= 500; i++) {
-        await ctx.db.insert('alerts', {
-          name: `Alert ${i}`,
-          field: 'cost',
-          operator: '>',
-          value: i,
-          severity: 'warning',
-          enabled: true,
+        await ctx.db.insert('mcpRefreshTokens', {
+          hashedTokenId: `token-hash-${i}`,
           userId,
-          createdAt: 1,
-          updatedAt: 1,
+          auth0RefreshToken: `enc:v1:token-${i}`,
+          encryptionVersion: 1,
+          expiresAt: 100_000,
         });
       }
       return { orgId, userId, membershipId };
@@ -776,18 +772,18 @@ describe('admin.deleteOrgData', () => {
     }
 
     const state = await t.run(async (ctx) => ({
-      alerts: await ctx.db
-        .query('alerts')
+      tokens: await ctx.db
+        .query('mcpRefreshTokens')
         .withIndex('by_user_id', (q) => q.eq('userId', userId))
         .collect(),
       membership: await ctx.db.get(membershipId),
     }));
     expect(batches).toBeGreaterThan(1);
-    expect(state.alerts).toEqual([]);
+    expect(state.tokens).toEqual([]);
     expect(state.membership).toMatchObject({ status: 'removed' });
   });
 
-  it('keeps the retired alerts of a member who has already joined another organization', async () => {
+  it('keeps the MCP refresh tokens of a member who has already joined another organization', async () => {
     const t = initConvexTest();
     const { orgId, userId, membershipId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {
@@ -805,16 +801,12 @@ describe('admin.deleteOrgData', () => {
         status: 'active',
         joinedAt: 1,
       });
-      await ctx.db.insert('alerts', {
-        name: 'Alert in the new organization',
-        field: 'cost',
-        operator: '>',
-        value: 1,
-        severity: 'warning',
-        enabled: true,
+      await ctx.db.insert('mcpRefreshTokens', {
+        hashedTokenId: 'moved-member-token',
         userId,
-        createdAt: 1,
-        updatedAt: 1,
+        auth0RefreshToken: 'enc:v1:moved-token',
+        encryptionVersion: 1,
+        expiresAt: 100_000,
       });
       return { orgId, userId, membershipId };
     });
@@ -823,14 +815,44 @@ describe('admin.deleteOrgData', () => {
     const batch = await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
 
     const state = await t.run(async (ctx) => ({
-      alerts: await ctx.db
-        .query('alerts')
+      tokens: await ctx.db
+        .query('mcpRefreshTokens')
         .withIndex('by_user_id', (q) => q.eq('userId', userId))
         .collect(),
       membership: await ctx.db.get(membershipId),
     }));
     expect(batch.hasMore).toBe(false);
-    expect(state.alerts).toHaveLength(1);
+    expect(state.tokens).toHaveLength(1);
     expect(state.membership).toMatchObject({ status: 'removed' });
+    const status = await t.query(internal.admin.orgDeletion.getOrgDeletionStatus, { orgId });
+    expect(status?.convexDeleted.alerts).toBe(0);
+  });
+
+  it('preserves historical convexDeleted.alerts counts on pre-existing orgDeletions records', async () => {
+    const t = initConvexTest();
+    const orgId = await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', {
+        email: 'legacy-count@example.com',
+        enabled: true,
+        tokenIdentifier: 'legacy-count',
+      });
+      return ctx.db.insert('organizations', { name: 'Legacy Count', ownerId: userId });
+    });
+
+    const run = await beginDeletionSweep(t, orgId);
+    await t.run(async (ctx) => {
+      const deletion = await ctx.db
+        .query('orgDeletions')
+        .withIndex('by_org', (q) => q.eq('orgId', orgId))
+        .unique();
+      if (!deletion) throw new Error('Expected deletion record');
+      await ctx.db.patch(deletion._id, {
+        convexDeleted: { ...deletion.convexDeleted, alerts: 2 },
+      });
+    });
+
+    await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
+    const status = await t.query(internal.admin.orgDeletion.getOrgDeletionStatus, { orgId });
+    expect(status?.convexDeleted.alerts).toBe(2);
   });
 });

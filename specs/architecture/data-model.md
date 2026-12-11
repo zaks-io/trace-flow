@@ -297,23 +297,12 @@ Pricing data is used by the Proxy Consumer and Agent Consumer to calculate costs
 
 Pricing is synced to a KV namespace for fast lookup during queue processing.
 
-### Alerts Table
+### Cost Alert Tables
 
-```typescript
-alerts: defineTable({
-  name: v.string(),
-  field: v.string(), // e.g., "latency", "error_rate"
-  operator: v.string(), // e.g., ">", "<", "=="
-  value: v.union(v.number(), v.string(), v.boolean()),
-  severity: v.string(),
-  enabled: v.boolean(),
-  userId: v.id('users'),
-  createdAt: v.number(),
-  updatedAt: v.number(),
-}).index('by_user_id', ['userId']);
-```
-
-Alert definitions stored for future alerting implementation.
+Organization-scoped cost alerts live in `costAlerts`, `costAlertChannels`, `costAlertMonitors`,
+`costAlertStates`, and `costAlertDeliveries` in `packages/convex/schema.ts`. The legacy user-scoped
+`alerts` table was emptied in production and removed from `packages/convex/schema.ts` in `TRA-518`
+(deleting the empty physical table in the Convex dashboard is a separate step).
 
 ### MCP Tables
 
