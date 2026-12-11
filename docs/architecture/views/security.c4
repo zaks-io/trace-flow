@@ -497,10 +497,12 @@ views 'Security' {
       `sha256:` analytics identifiers, and stripped along with W3C/Sentry trace headers, hop-by-hop
       headers and caller network headers before forwarding the upstream request with its query
       string and header-based provider credentials. The Proxy removes query strings, fragments,
-      and userinfo from `targetUrl` in R2 delivery envelopes, and the Proxy Consumer removes them
-      from `http.url` span attributes. Do not pass provider credentials in URL query parameters
-      (Cloudflare native request traces and Workers Logs exported to Axiom still capture the
-      incoming request URL). Captured proxy
+      and userinfo from `targetUrl` in R2 delivery envelopes, the Proxy Consumer removes them from
+      `http.url` span attributes, and all runtime Workers set
+      `observability.redact_query_string = true` so Cloudflare Workers Observability traces and
+      Workers Logs exported to Axiom omit URL query strings. Do not pass provider credentials in
+      URL query parameters because other edge logging (such as Workers Trace Events Logpush),
+      client logs, and network intermediaries can still capture request URLs. Captured proxy
       bodies are pattern-redacted, encrypted per organization with
       AES-256-GCM from `BODY_ENCRYPTION_ROOT_KEY` inside the JSON delivery envelope and persisted to
       R2 before releasing terminal EOF (ordinary OTLP exports bypass pattern redaction).
