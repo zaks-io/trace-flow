@@ -26,7 +26,7 @@ fn unit_identity(cursor: &UnitCursor) -> (String, String) {
             format!("file:{}:{}", file.mtime_ms.to_bits(), file.byte_offset),
         ),
         UnitCursor::Composer(composer) => (
-            format!("composer:{}", composer.composer_id),
+            composer_key(&composer.composer_id),
             format!(
                 "composer:{}:{}:{}",
                 composer.bubble_count,
@@ -35,6 +35,10 @@ fn unit_identity(cursor: &UnitCursor) -> (String, String) {
             ),
         ),
     }
+}
+
+fn composer_key(id: &str) -> String {
+    format!("composer:{id}")
 }
 
 impl CursorStore {
@@ -95,13 +99,28 @@ impl CursorStore {
         source: AgentSource,
         file_path: &str,
     ) -> Result<bool, CursorStoreError> {
+        self.has_stale_quarantine(source, file_path)
+    }
+
+    pub(crate) fn has_stale_composer_quarantine(
+        &self,
+        composer_id: &str,
+    ) -> Result<bool, CursorStoreError> {
+        self.has_stale_quarantine(AgentSource::Cursor, &composer_key(composer_id))
+    }
+
+    fn has_stale_quarantine(
+        &self,
+        source: AgentSource,
+        key: &str,
+    ) -> Result<bool, CursorStoreError> {
         let version: Option<String> = self
             .conn
             .prepare_cached(
                 "SELECT parser_version FROM quarantined_units \
                  WHERE org_id = ?1 AND source = ?2 AND unit_key = ?3",
             )?
-            .query_row(params![self.org_id, source_key(source), file_path], |row| {
+            .query_row(params![self.org_id, source_key(source), key], |row| {
                 row.get(0)
             })
             .optional()?;

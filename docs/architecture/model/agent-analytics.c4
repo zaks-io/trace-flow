@@ -139,6 +139,7 @@ model {
     collectorState = database 'Collector local state' {
       #agent-analytics
       summary 'connection.json, per-organization cursors-<org>.sqlite3 checkpoints and the cursor gate lock'
+      description 'Parser upgrades retry known transcripts and Cursor composers. Accepted fact hashes limit uploads to changed facts and their session context.'
       technology 'SQLite and JSON files'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-embedder/src/connection.rs 'Source'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-sync/src/cursor.rs 'SQLite cursor schema'

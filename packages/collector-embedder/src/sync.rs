@@ -45,9 +45,8 @@ use crate::sources::{cursor_db_path, ingestable_sources, SourceHomes};
 /// The parser version the ingest worker's compatibility policy gates on, next to
 /// [`RunConfig::app_version`]. It tracks the `collector-parser` crate. Bump it whenever fact identity or
 /// content changes, so known transcripts are re-parsed and quarantined units retried.
-/// 0.3.0: Claude compact-boundary re-appends dropped; Codex continuation pages scoped and their
-/// inherited cumulative tokens no longer recounted.
-pub const PARSER_VERSION: &str = "0.3.0";
+/// 0.4.0: redact tool commands before classification and parse Antigravity and Muse sessions.
+pub const PARSER_VERSION: &str = "0.4.0";
 
 /// How far back a sync reaches.
 #[derive(Debug, Clone, Copy)]
@@ -1343,12 +1342,27 @@ mod tests {
         let state = crate::test_support::private_tempdir();
         let claude_dir = home.path().join(".claude/projects/p1");
         std::fs::create_dir_all(&claude_dir).unwrap();
-        std::fs::write(claude_dir.join("known.jsonl"), CLAUDE).unwrap();
-        let hits = Arc::new(Mutex::new(0u32));
+        let transcript = r#"{"type":"assistant","timestamp":"2026-05-27T00:00:00Z","sessionId":"known","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"APP_LABEL=ci git status"}}]}}"#;
+        let first_sync = 1_779_840_000_000;
+        let write_transcript = |name: &str, content: &[u8]| {
+            let path = claude_dir.join(name);
+            std::fs::write(&path, content).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_millis(first_sync as u64))
+                .unwrap();
+        };
+        write_transcript("known.jsonl", transcript.as_bytes());
+        let uploads = Arc::new(Mutex::new(
+            Vec::<collector_contracts::AgentIngestEnvelope>::new(),
+        ));
         let ingest_url = spawn_http({
-            let hits = Arc::clone(&hits);
-            move |_raw| {
-                *hits.lock().unwrap() += 1;
+            let uploads = Arc::clone(&uploads);
+            move |raw| {
+                let envelope = serde_json::from_str(&request_json(&raw)).unwrap();
+                uploads.lock().unwrap().push(envelope);
                 raw_response(
                     202,
                     "Accepted",
@@ -1362,25 +1376,34 @@ mod tests {
             state.path(),
             ingest_url.clone(),
             false,
-            1_779_840_000_000,
+            first_sync,
         )
         .await;
-        std::fs::write(claude_dir.join("unknown.jsonl"), CLAUDE).unwrap();
+        write_transcript("unknown.jsonl", CLAUDE);
         let mut old_store = cursor_store(state.path());
-        old_store.set_active_parser_version("0.1.0");
+        old_store.set_active_parser_version("0.3.0");
+        // Restore the 0.3.0 fact hash for the same accepted tool invocation.
+        let mut prior = uploads.lock().unwrap()[0].facts.clone();
+        let tool = &mut prior.tool_events[0];
+        tool.command_program = "APP_LABEL=ci".to_string();
+        tool.command_family = tool.command_program.clone();
+        tool.command_subcommand = "git".to_string();
+        let (_, prior_cursors) = old_store
+            .filter_unsent_facts(AgentSource::Claude, prior)
+            .unwrap();
+        old_store
+            .advance_facts(AgentSource::Claude, &prior_cursors)
+            .unwrap();
         for cursor in old_store.list(AgentSource::Claude).unwrap() {
             old_store.advance(AgentSource::Claude, &cursor).unwrap();
         }
-        old_store.mark_parser_version("0.1.0").unwrap();
+        old_store.mark_parser_version("0.3.0").unwrap();
+        let upgrade = first_sync + 7 * 86_400_000;
+        old_store
+            .mark_complete_sync(upgrade - 60_000, first_sync)
+            .unwrap();
 
-        let migrated = run_fact_sync(
-            home.path(),
-            state.path(),
-            ingest_url,
-            false,
-            9_000_000_000_000,
-        )
-        .await;
+        let migrated = run_fact_sync(home.path(), state.path(), ingest_url, false, upgrade).await;
         let claude = migrated
             .reports
             .iter()
@@ -1392,7 +1415,13 @@ mod tests {
         assert_eq!(claude.selected, 1);
         assert_eq!(migrated.files_read, 1);
         assert_eq!(claude.advanced, 1);
-        assert_eq!(*hits.lock().unwrap(), 2);
+        let uploads = uploads.lock().unwrap();
+        assert_eq!(uploads.len(), 2);
+        let corrected = &uploads[1].facts.tool_events;
+        assert_eq!(corrected.len(), 1);
+        assert_eq!(corrected[0].tool_use_id.as_deref(), Some("t1"));
+        assert_eq!(corrected[0].command_program, "git");
+        assert_eq!(corrected[0].command_subcommand, "status");
         assert_eq!(
             cursor_store(state.path())
                 .parser_version()
