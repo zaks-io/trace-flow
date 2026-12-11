@@ -144,8 +144,10 @@ derived its distinct-user state from the old user ID via Tinybird's
 preserving buckets older than the request facts. After promotion on production and Dev, all three
 rollups were restored to `FORWARD_QUERY SELECT *` so future upstream rewrites copy directly from
 the compacted schema. Any retained pre-TRA-519 workspace (such as a preserved `local-stack.sh`
-volume or `trace_flow_preview`) must either deploy `d10163f1` once before deploying the restored
-`SELECT *` or be reset (`scripts/dev/local-stack.sh reset`).
+volume or `trace_flow_preview`) must deploy `d10163f1` once before deploying the restored
+`SELECT *` to preserve rollup history, or recreate the local stack with
+`scripts/dev/local-stack.sh down --purge` followed by `scripts/dev/local-stack.sh up` (which
+deletes all local stack data).
 
 ### Span Attributes
 
