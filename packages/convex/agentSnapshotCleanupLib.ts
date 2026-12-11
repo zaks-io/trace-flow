@@ -2,6 +2,7 @@ import { agentAnalyticsDayBounds, sha256Hex } from '@trace-flow/utils';
 import {
   AGENT_SNAPSHOT_TARGETS,
   fetchPipe,
+  listActiveDeleteJobs,
   startDeleteRows,
   waitForDeleteRows,
 } from '@trace-flow/tinybird-client';
@@ -39,13 +40,39 @@ export interface OrgCleanupFailure {
   error: string;
 }
 
+export type DeleteSlotInspection =
+  | { kind: 'idle' }
+  | { kind: 'busy' }
+  | { kind: 'wait_job'; jobId: string }
+  | { kind: 'reconcile'; expectedOwner: string; datasource: string | null };
+
+export type DeleteSlotClaimResult =
+  | { kind: 'claimed' }
+  | { kind: 'busy' }
+  | { kind: 'wait_job'; jobId: string }
+  | { kind: 'reconcile'; expectedOwner: string; datasource: string | null };
+
+export interface DeleteSlotController {
+  inspect: () => Promise<DeleteSlotInspection>;
+  claim: (args: {
+    owner: string;
+    datasource: string;
+    leaseDurationMs: number;
+  }) => Promise<DeleteSlotClaimResult>;
+  recordJob: (args: { owner?: string; expectedOwner?: string; jobId: string }) => Promise<boolean>;
+  markUncertain: (args: { owner: string }) => Promise<void>;
+  release: (args: {
+    owner?: string;
+    clearJobId?: string;
+    expectedUncertainOwner?: string;
+  }) => Promise<void>;
+}
+
 export interface CleanupBatchOptions {
   maxConditionBytes?: number;
   deadlineMs?: number;
   pointerFetchTimeoutMs?: number;
-  pendingDeleteJobId?: string;
-  onDeleteJobStarted?: (jobId: string) => Promise<void>;
-  onDeleteJobFinished?: (jobId: string) => Promise<void>;
+  deleteSlot?: DeleteSlotController;
   onChunkCompleted?: (completed: OrgCleanupCompletion[]) => Promise<void>;
 }
 
@@ -79,10 +106,7 @@ export async function cleanupAgentSnapshots(
   orgId: string,
   previousFingerprint: string | undefined,
   previousCleanupAt: number | undefined,
-  options: Pick<
-    CleanupBatchOptions,
-    'pendingDeleteJobId' | 'onDeleteJobStarted' | 'onDeleteJobFinished'
-  > = {},
+  options: Pick<CleanupBatchOptions, 'deleteSlot'> = {},
 ): Promise<string | null> {
   const result = await cleanupAgentSnapshotsBatch(
     env,
@@ -124,14 +148,9 @@ export async function cleanupAgentSnapshotsBatch(
   const cutoff = now - SNAPSHOT_READER_GRACE_MS;
   const deadlineMs = options.deadlineMs ?? now + CLEANUP_DEADLINE_MS;
 
-  if (options.pendingDeleteJobId) {
+  if (options.deleteSlot) {
     try {
-      await waitForOutstandingDeleteJob(
-        env,
-        options.pendingDeleteJobId,
-        deadlineMs,
-        options.onDeleteJobFinished,
-      );
+      await ensureDeleteSlotReady(env, options.deleteSlot, deadlineMs);
     } catch (err) {
       const error = formatErrorMessage(err);
       return {
@@ -220,14 +239,14 @@ export async function cleanupAgentSnapshotsBatch(
 
     try {
       for (const datasource of AGENT_SNAPSHOT_TARGETS) {
-        await deleteRowsAndWait(env, datasource, targetCondition, deadlineMs, options);
+        await deleteRowsAndWait(env, datasource, targetCondition, deadlineMs, options.deleteSlot);
       }
       await deleteRowsAndWait(
         env,
         'agent_snapshot_manifest',
         manifestCondition,
         deadlineMs,
-        options,
+        options.deleteSlot,
       );
       const chunkCompleted = chunk.map((plan) => ({
         orgId: plan.orgId,
@@ -426,30 +445,126 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-async function waitForOutstandingDeleteJob(
+const MAX_DELETE_SLOT_ATTEMPTS = 5;
+
+async function ensureDeleteSlotReady(
+  env: CleanupEnv,
+  slot: DeleteSlotController,
+  deadlineMs: number,
+): Promise<void> {
+  const state = await slot.inspect();
+  if (state.kind === 'idle') return;
+  if (state.kind === 'busy') {
+    throw new Error('Another snapshot cleanup delete is already in progress');
+  }
+  if (state.kind === 'wait_job') {
+    await waitForAndReleasePendingJob(env, slot, state.jobId, deadlineMs);
+    return;
+  }
+  await reconcileUncertainDeleteSlot(env, slot, state.expectedOwner, state.datasource, deadlineMs);
+}
+
+async function acquireDeleteSlot(
+  env: CleanupEnv,
+  slot: DeleteSlotController,
+  owner: string,
+  datasource: string,
+  deadlineMs: number,
+): Promise<void> {
+  for (let attempt = 0; attempt < MAX_DELETE_SLOT_ATTEMPTS; attempt++) {
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs <= 0) {
+      throw new Error('Tinybird deletion has not completed before its deadline');
+    }
+    const result = await slot.claim({
+      owner,
+      datasource,
+      leaseDurationMs: remainingMs,
+    });
+    if (result.kind === 'claimed') return;
+    if (result.kind === 'busy') {
+      throw new Error('Another snapshot cleanup delete is already in progress');
+    }
+    if (result.kind === 'wait_job') {
+      await waitForAndReleasePendingJob(env, slot, result.jobId, deadlineMs);
+      continue;
+    }
+    await reconcileUncertainDeleteSlot(
+      env,
+      slot,
+      result.expectedOwner,
+      result.datasource,
+      deadlineMs,
+    );
+  }
+  throw new Error('Another snapshot cleanup delete is already in progress');
+}
+
+async function waitForAndReleasePendingJob(
+  env: CleanupEnv,
+  slot: DeleteSlotController,
+  jobId: string,
+  deadlineMs: number,
+): Promise<void> {
+  await waitForTerminalDeleteJob(env, jobId, deadlineMs);
+  await slot.release({ clearJobId: jobId });
+}
+
+async function waitForTerminalDeleteJob(
   env: CleanupEnv,
   jobId: string,
   deadlineMs: number,
-  onDeleteJobFinished?: (jobId: string) => Promise<void>,
 ): Promise<void> {
   if (Date.now() >= deadlineMs) {
     throw new Error('Tinybird deletion has not completed before its deadline');
   }
-  const options = {
-    baseUrl: env.TINYBIRD_HOST,
-    token: env.TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN,
-  };
   try {
-    await waitForDeleteRows(options, jobId, deadlineMs);
-    await onDeleteJobFinished?.(jobId);
+    await waitForDeleteRows(
+      { baseUrl: env.TINYBIRD_HOST, token: env.TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN },
+      jobId,
+      deadlineMs,
+    );
   } catch (err) {
-    // Terminal remote failures (failed job or expired 404 receipt) mean no delete is still
-    // running, so clear the persisted job ID and allow subsequent batches to retry cleanly.
+    // Only recognized terminal remote failures (error/cancelled/404/invalid ID) prove the remote
+    // job is no longer running; transient or indeterminate status errors must keep the slot locked.
     if (isTerminalDeleteJobError(err)) {
-      await onDeleteJobFinished?.(jobId);
       return;
     }
     throw err;
+  }
+}
+
+async function reconcileUncertainDeleteSlot(
+  env: CleanupEnv,
+  slot: DeleteSlotController,
+  expectedOwner: string,
+  datasource: string | null,
+  deadlineMs: number,
+): Promise<void> {
+  if (Date.now() >= deadlineMs) {
+    throw new Error('Tinybird deletion has not completed before its deadline');
+  }
+  const activeJobIds = await listActiveDeleteJobs(
+    { baseUrl: env.TINYBIRD_HOST, token: env.TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN },
+    datasource,
+    deadlineMs,
+  );
+  if (activeJobIds.length === 0) {
+    await slot.release({ expectedUncertainOwner: expectedOwner });
+    return;
+  }
+  let lastAdoptedJobId: string | null = null;
+  for (const jobId of activeJobIds) {
+    const adopted = await slot.recordJob({ expectedOwner, jobId });
+    if (adopted) {
+      lastAdoptedJobId = jobId;
+    }
+    await waitForTerminalDeleteJob(env, jobId, deadlineMs);
+  }
+  if (lastAdoptedJobId !== null) {
+    await slot.release({ clearJobId: lastAdoptedJobId });
+  } else {
+    await slot.release({ expectedUncertainOwner: expectedOwner });
   }
 }
 
@@ -458,11 +573,16 @@ async function deleteRowsAndWait(
   datasource: string,
   condition: string,
   deadlineMs: number,
-  hooks?: Pick<CleanupBatchOptions, 'onDeleteJobStarted' | 'onDeleteJobFinished'>,
+  slot?: DeleteSlotController,
 ): Promise<void> {
   if (Date.now() >= deadlineMs) {
     throw new Error('Tinybird deletion has not completed before its deadline');
   }
+  const attemptOwner = slot ? crypto.randomUUID() : undefined;
+  if (slot && attemptOwner) {
+    await acquireDeleteSlot(env, slot, attemptOwner, datasource, deadlineMs);
+  }
+
   const options = {
     baseUrl: env.TINYBIRD_HOST,
     token: env.TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN,
@@ -470,17 +590,59 @@ async function deleteRowsAndWait(
     condition,
     deadlineMs,
   };
-  const jobId = await startDeleteRows(options);
-  await hooks?.onDeleteJobStarted?.(jobId);
+
+  let jobId: string;
   try {
-    await waitForDeleteRows(options, jobId, deadlineMs);
-    await hooks?.onDeleteJobFinished?.(jobId);
+    jobId = await startDeleteRows(options);
   } catch (err) {
-    if (isTerminalDeleteJobError(err)) {
-      await hooks?.onDeleteJobFinished?.(jobId);
+    if (slot && attemptOwner) {
+      if (isDefinitiveDeleteRejection(err)) {
+        await slot.release({ owner: attemptOwner });
+      } else {
+        await slot.markUncertain({ owner: attemptOwner }).catch(() => undefined);
+      }
     }
     throw err;
   }
+
+  if (slot && attemptOwner) {
+    try {
+      const recorded = await slot.recordJob({ owner: attemptOwner, jobId });
+      if (!recorded) {
+        throw new Error('Snapshot cleanup delete lease was lost before recording job receipt');
+      }
+    } catch (err) {
+      await slot.markUncertain({ owner: attemptOwner }).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  try {
+    await waitForDeleteRows(options, jobId, deadlineMs);
+    if (slot) {
+      await slot.release({ clearJobId: jobId });
+    }
+  } catch (err) {
+    if (slot && isTerminalDeleteJobError(err)) {
+      await slot.release({ clearJobId: jobId });
+    }
+    throw err;
+  }
+}
+
+function isDefinitiveDeleteRejection(error: unknown): boolean {
+  const message = formatErrorMessage(error);
+  if (
+    message === 'Invalid delete datasource' ||
+    message === 'Tinybird row deletion remained rate limited before its deadline' ||
+    message === 'Tinybird row deletion failed: HTTP 429 without a valid retry delay'
+  ) {
+    return true;
+  }
+  const httpMatch = /^Tinybird row deletion failed: HTTP (\d{3})$/.exec(message);
+  if (!httpMatch) return false;
+  const status = Number(httpMatch[1]);
+  return status >= 400 && status < 500 && status !== 408;
 }
 
 function isTerminalDeleteJobError(error: unknown): boolean {

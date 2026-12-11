@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startDeleteRows, waitForDeleteRows } from '../deleteRows';
+import { listActiveDeleteJobs, startDeleteRows, waitForDeleteRows } from '../deleteRows';
 
 const options = {
   baseUrl: 'https://tinybird.test',
@@ -113,5 +113,101 @@ describe('waitForDeleteRows', () => {
 
     await expect(result).resolves.toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('continues polling during cancelling and treats error or cancelled as terminal failures', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-16T00:00:00Z'));
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ job_id: 'job-1', status: 'cancelling' }))
+      .mockResolvedValueOnce(Response.json({ job_id: 'job-1', status: 'cancelled' }));
+
+    const result = waitForDeleteRows(options, 'job-1', Date.now() + 10_000);
+    const assertion = expect(result).rejects.toThrow('Tinybird deletion job failed');
+    await vi.advanceTimersByTimeAsync(2_000);
+    await assertion;
+  });
+
+  it.each([undefined, null, '', 'queued', 'unknown'])(
+    'distinguishes indeterminate status %j from explicit terminal failures',
+    async (status) => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        Response.json(status === undefined ? { job_id: 'job-1' } : { job_id: 'job-1', status }),
+      );
+
+      await expect(waitForDeleteRows(options, 'job-1', Date.now() + 10_000)).rejects.toThrow(
+        'Tinybird deletion status returned an unexpected status',
+      );
+    },
+  );
+});
+
+describe('listActiveDeleteJobs', () => {
+  it('returns active delete job IDs for the target datasource and fails closed on unattributed active deletes', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({
+        jobs: [
+          {
+            id: 'job-active',
+            kind: 'delete',
+            status: 'working',
+            datasource: { name: 'snapshot_rows' },
+          },
+          {
+            id: 'job-unattributed',
+            kind: 'delete',
+            status: 'waiting',
+            datasource: null,
+          },
+          {
+            id: 'job-other-ds',
+            kind: 'delete',
+            status: 'working',
+            datasource: { name: 'otel_trace_spans' },
+          },
+          {
+            id: 'job-done',
+            kind: 'delete',
+            status: 'done',
+            datasource: { name: 'snapshot_rows' },
+          },
+          {
+            id: 'job-error',
+            kind: 'delete',
+            status: 'error',
+            datasource: { name: 'snapshot_rows' },
+          },
+          {
+            id: 'job-copy',
+            kind: 'copy',
+            status: 'working',
+            datasource: { name: 'snapshot_rows' },
+          },
+        ],
+      }),
+    );
+
+    const active = await listActiveDeleteJobs(options, 'snapshot_rows', Date.now() + 10_000);
+    expect(active).toEqual(['job-active', 'job-unattributed']);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('https://tinybird.test/v0/jobs?kind=delete');
+  });
+
+  it('throws on unexpected job status instead of treating the list as clear', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({
+        jobs: [
+          {
+            id: 'job-mystery',
+            kind: 'delete',
+            status: 'paused',
+            datasource: { name: 'snapshot_rows' },
+          },
+        ],
+      }),
+    );
+
+    await expect(
+      listActiveDeleteJobs(options, 'snapshot_rows', Date.now() + 10_000),
+    ).rejects.toThrow('Tinybird deletion status returned an unexpected status');
   });
 });

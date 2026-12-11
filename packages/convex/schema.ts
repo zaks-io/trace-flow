@@ -478,6 +478,12 @@ export default defineSchema({
     activeBatchSchedulerId: v.optional(v.id('_scheduled_functions')),
     nextPageSchedulerId: v.optional(v.id('_scheduled_functions')),
     pendingDeleteJobId: v.optional(v.string()),
+    pendingDeleteOwner: v.optional(v.string()),
+    pendingDeleteDatasource: v.optional(v.string()),
+    pendingDeleteStatus: v.optional(
+      v.union(v.literal('submitting'), v.literal('running'), v.literal('uncertain')),
+    ),
+    pendingDeleteLeaseExpiresAt: v.optional(v.number()),
     updatedAt: v.number(),
   }).index('by_key', ['key']),
 

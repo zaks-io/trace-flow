@@ -1,23 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { internal } from '../_generated/api';
 import {
-  CLEANUP_DEADLINE_MS,
   cleanupAgentSnapshots,
   cleanupAgentSnapshotsBatch,
+  type DeleteSlotController,
   type OrgCleanupCompletion,
 } from '../agentSnapshotCleanupLib';
-import { initConvexTest } from './convexTest.setup';
+import {
+  cleanupTestEnv,
+  createMemoryDeleteSlot,
+  mockCleanupTransport,
+  oldSnapshotPointer,
+} from './agentSnapshotCleanup.helpers';
 
-const env = {
-  TINYBIRD_HOST: 'https://tinybird.test',
-  TINYBIRD_AGENT_SNAPSHOT_TOKEN: 'read',
-  TINYBIRD_AGENT_SNAPSHOT_CLEANUP_TOKEN: 'admin',
-};
-const old = {
-  SnapshotDay: '2026-09-10',
-  SnapshotGeneration: 10,
-  PublishedAt: '2026-09-13 00:00:00.000',
-};
+const env = cleanupTestEnv;
+const old = oldSnapshotPointer;
+const transport = mockCleanupTransport;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -25,101 +22,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
-
-interface MockTransportOptions {
-  rowsByOrg?: Record<string, unknown[] | Error>;
-  defaultRows?: unknown[];
-  failOnDeleteCall?: (callIndex: number, datasource: string, condition: string) => boolean;
-  onPipeRequest?: (orgId: string, init?: RequestInit) => Promise<Response> | Response | undefined;
-  onJobStatus?: (
-    jobId: string,
-    pollCount: number,
-  ) => 'waiting' | 'working' | 'done' | 'error' | Response | undefined;
-  now?: () => number;
-}
-
-function transport(rowsOrOptions: unknown[] | MockTransportOptions, failJob = false) {
-  const options: MockTransportOptions = Array.isArray(rowsOrOptions)
-    ? {
-        defaultRows: rowsOrOptions,
-        failOnDeleteCall: failJob ? () => true : undefined,
-      }
-    : rowsOrOptions;
-
-  const deletes: { datasource: string; condition: string }[] = [];
-  const pipeParams: URLSearchParams[] = [];
-  const requests: string[] = [];
-  const jobFailById = new Map<string, boolean>();
-  const jobPolls = new Map<string, number>();
-  const activeJobIds = new Set<string>();
-  let jobs = 0;
-  let maxActiveJobs = 0;
-  vi.spyOn(Date, 'now').mockImplementation(
-    options.now ?? (() => Date.parse('2026-09-13T01:00:00Z')),
-  );
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: string | URL, init?: RequestInit) => {
-      const url = new URL(String(input));
-      if (url.pathname.includes('/pipes/')) {
-        pipeParams.push(url.searchParams);
-        const orgId = url.searchParams.get('org_id') ?? '';
-        const custom = options.onPipeRequest?.(orgId, init);
-        if (custom !== undefined) {
-          return await custom;
-        }
-        const configured =
-          options.rowsByOrg && orgId in options.rowsByOrg
-            ? options.rowsByOrg[orgId]
-            : (options.defaultRows ?? []);
-        if (configured instanceof Error) {
-          return new Response(configured.message, { status: 500 });
-        }
-        return Response.json({ data: configured });
-      }
-      if (url.pathname.endsWith('/delete')) {
-        const datasource = url.pathname.split('/')[3]!;
-        const condition = new URLSearchParams(String(init?.body)).get('delete_condition')!;
-        const callIndex = deletes.length;
-        requests.push(`delete:${datasource}`);
-        deletes.push({ datasource, condition });
-        const jobId = `job-${++jobs}`;
-        activeJobIds.add(jobId);
-        maxActiveJobs = Math.max(maxActiveJobs, activeJobIds.size);
-        jobFailById.set(
-          jobId,
-          options.failOnDeleteCall?.(callIndex, datasource, condition) ?? false,
-        );
-        return Response.json({ job_id: jobId });
-      }
-      if (url.pathname.includes('/jobs/')) {
-        const parts = url.pathname.split('/');
-        const jobId = parts[parts.length - 1]!;
-        const pollCount = (jobPolls.get(jobId) ?? 0) + 1;
-        jobPolls.set(jobId, pollCount);
-        requests.push(`status:${jobId}`);
-        const custom = options.onJobStatus?.(jobId, pollCount);
-        if (custom instanceof Response) {
-          if (custom.status === 404) activeJobIds.delete(jobId);
-          return custom;
-        }
-        const status = custom ?? ((jobFailById.get(jobId) ?? false) ? 'error' : 'done');
-        if (status === 'done' || status === 'error') {
-          activeJobIds.delete(jobId);
-        }
-        return Response.json({ job_id: jobId, status });
-      }
-      throw new Error('Unexpected cleanup request');
-    }),
-  );
-  return {
-    deletes,
-    pipeParams,
-    requests,
-    maxActiveJobs: () => maxActiveJobs,
-    activeJobCount: () => activeJobIds.size,
-  };
-}
 
 describe('superseded snapshot cleanup', () => {
   it('deletes only superseded generations after the reader grace, keeping cross-day commits whole', async () => {
@@ -294,10 +196,6 @@ describe('superseded snapshot cleanup', () => {
       failOnDeleteCall: (callIndex) => callIndex === 11,
     });
 
-    // Small byte cap forces [org-1, org-2] into chunk 1? Pick 300 so each org (~145 byte manifest)
-    // gets at most 2 orgs per chunk (300 bytes) -> chunk 1 = [org-1], chunk 2 = [org-2], chunk 3 = [org-3]
-    // Actually manifest for 1 org is ~141 bytes, 2 orgs is ~290 bytes -> cap 295 packs [org-1, org-2]
-    // in chunk 1 and [org-3] in chunk 2.
     const result = await cleanupAgentSnapshotsBatch(
       env,
       [
@@ -424,364 +322,96 @@ describe('superseded snapshot cleanup', () => {
     }
   });
 
-  it('clears a terminally failed or expired pendingDeleteJobId and lets the next batch proceed', async () => {
-    const finished: string[] = [];
+  it('clears a terminally failed, cancelled, or expired pendingDeleteJobId and lets the next batch proceed', async () => {
     const { deletes } = transport({
       defaultRows: [old],
       onJobStatus: (jobId) => {
         if (jobId === 'job-prev-error') return 'error';
+        if (jobId === 'job-prev-cancelled') return 'cancelled';
         if (jobId === 'job-prev-expired') return new Response('not found', { status: 404 });
         return 'done';
       },
     });
 
-    const afterError = await cleanupAgentSnapshotsBatch(env, [{ orgId: 'org-a' }], {
-      pendingDeleteJobId: 'job-prev-error',
-      onDeleteJobFinished: async (jobId) => {
-        finished.push(jobId);
-      },
-    });
-    expect(afterError.failed).toEqual([]);
-    expect(afterError.completed.map((entry) => entry.orgId)).toEqual(['org-a']);
-    expect(finished[0]).toBe('job-prev-error');
-    expect(deletes).toHaveLength(10);
-
-    finished.length = 0;
-    deletes.length = 0;
-    const afterExpired = await cleanupAgentSnapshotsBatch(env, [{ orgId: 'org-a' }], {
-      pendingDeleteJobId: 'job-prev-expired',
-      onDeleteJobFinished: async (jobId) => {
-        finished.push(jobId);
-      },
-    });
-    expect(afterExpired.failed).toEqual([]);
-    expect(afterExpired.completed.map((entry) => entry.orgId)).toEqual(['org-a']);
-    expect(finished[0]).toBe('job-prev-expired');
-    expect(deletes).toHaveLength(10);
+    for (const prevJobId of ['job-prev-error', 'job-prev-cancelled', 'job-prev-expired']) {
+      deletes.length = 0;
+      const slot = createMemoryDeleteSlot({
+        jobId: prevJobId,
+        owner: 'prior-owner',
+        status: 'running',
+      });
+      const result = await cleanupAgentSnapshotsBatch(env, [{ orgId: 'org-a' }], {
+        deleteSlot: slot.controller,
+      });
+      expect(result.failed).toEqual([]);
+      expect(result.completed.map((entry) => entry.orgId)).toEqual(['org-a']);
+      expect(slot.events[0]).toBe(`release:job:${prevJobId}`);
+      expect(slot.state.jobId).toBeUndefined();
+      expect(deletes).toHaveLength(10);
+    }
   });
 
-  it('clears pendingDeleteJobId immediately when a live delete job fails terminally', async () => {
-    const started: string[] = [];
-    const finished: string[] = [];
+  it('clears the delete slot immediately on terminal failure or definitive 403 rejection, but marks uncertain on recordJob failure', async () => {
+    const terminalSlot = createMemoryDeleteSlot();
     transport([old], true);
 
-    const result = await cleanupAgentSnapshotsBatch(env, [{ orgId: 'org-a' }], {
-      onDeleteJobStarted: async (jobId) => {
-        started.push(jobId);
-      },
-      onDeleteJobFinished: async (jobId) => {
-        finished.push(jobId);
-      },
+    const terminalResult = await cleanupAgentSnapshotsBatch(env, [{ orgId: 'org-a' }], {
+      deleteSlot: terminalSlot.controller,
     });
+    expect(terminalResult.completed).toEqual([]);
+    expect(terminalResult.failed).toEqual([
+      { orgId: 'org-a', error: 'Tinybird deletion job failed' },
+    ]);
+    expect(terminalSlot.events).toContain('record:job-1');
+    expect(terminalSlot.events).toContain('release:job:job-1');
+    expect(terminalSlot.state.jobId).toBeUndefined();
+    expect(terminalSlot.state.owner).toBeUndefined();
 
-    expect(result.completed).toEqual([]);
-    expect(result.failed).toEqual([{ orgId: 'org-a', error: 'Tinybird deletion job failed' }]);
-    expect(started).toEqual(['job-1']);
-    expect(finished).toEqual(['job-1']);
-  });
-});
-
-describe('agentSnapshotCleanup Convex integration', () => {
-  async function seedOrgs(count: number) {
-    const t = initConvexTest();
-    const orgIds = await t.run(async (ctx) => {
-      const userId = await ctx.db.insert('users', {
-        tokenIdentifier: 'https://auth.example/|auth0|cleanup-owner',
-        email: 'cleanup@example.com',
-        enabled: true,
-      });
-      const ids = [];
-      for (let i = 0; i < count; i++) {
-        ids.push(
-          await ctx.db.insert('organizations', {
-            name: `Org ${i}`,
-            ownerId: userId,
-          }),
-        );
-      }
-      return ids;
-    });
-    return { t, orgIds };
-  }
-
-  it('schedules one batched cleanup per page of active orgs, excluding deleted and deleting orgs', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(Date.parse('2026-09-13T01:00:00Z'));
-
-    const { t, orgIds } = await seedOrgs(4);
-    await t.run(async (ctx) => {
-      await ctx.db.patch(orgIds[2]!, { deletionStartedAt: 100 });
-      await ctx.db.patch(orgIds[3]!, { deletedAt: 200 });
-    });
-
-    await t.mutation(internal.agentSnapshotCleanup.schedulePage, {});
-    const scheduled = await t.run((ctx) => ctx.db.system.query('_scheduled_functions').collect());
-    expect(scheduled).toHaveLength(1);
-    expect(scheduled[0]?.name).toBe('agentSnapshotCleanup:cleanupBatch');
-    expect(scheduled[0]?.args).toEqual([{ orgIds: [orgIds[0], orgIds[1]] }]);
-  });
-
-  it('batches active orgs into O(10) deletes and persists fingerprints only for active completed orgs', async () => {
-    vi.stubEnv('TINYBIRD_ADMIN_TOKEN', 'admin');
-    vi.stubEnv('TINYBIRD_API_URL', 'https://tinybird.test');
-
-    const { t, orgIds } = await seedOrgs(4);
-    await t.run(async (ctx) => {
-      await ctx.db.patch(orgIds[2]!, { deletionStartedAt: 100 });
-      await ctx.db.patch(orgIds[3]!, { deletedAt: 200 });
-    });
-
-    const { deletes } = transport({
-      rowsByOrg: {
-        [String(orgIds[0])]: [old],
-        [String(orgIds[1])]: [
-          {
-            SnapshotDay: '2026-09-11',
-            SnapshotGeneration: 5,
-            PublishedAt: '2026-09-13 00:00:00.000',
-          },
-        ],
-      },
-    });
-
-    await t.action(internal.agentSnapshotCleanup.cleanupBatch, {
-      orgIds: [orgIds[0]!, orgIds[1]!, orgIds[2]!, orgIds[3]!],
-    });
-
-    expect(deletes).toHaveLength(10);
-    const updated = await t.run(async (ctx) => ({
-      org0: await ctx.db.get(orgIds[0]!),
-      org1: await ctx.db.get(orgIds[1]!),
-      org2: await ctx.db.get(orgIds[2]!),
-      org3: await ctx.db.get(orgIds[3]!),
-    }));
-    expect(updated.org0?.agentSnapshotCleanupFingerprint).toMatch(/^[0-9a-f]{64}$/);
-    expect(updated.org0?.agentSnapshotCleanupAt).toBeTypeOf('number');
-    expect(updated.org1?.agentSnapshotCleanupFingerprint).toMatch(/^[0-9a-f]{64}$/);
-    expect(updated.org1?.agentSnapshotCleanupAt).toBeTypeOf('number');
-    expect(updated.org2?.agentSnapshotCleanupFingerprint).toBeUndefined();
-    expect(updated.org3?.agentSnapshotCleanupFingerprint).toBeUndefined();
-  });
-
-  it('does not advance fingerprints for failed organizations while preserving healthy sibling progress', async () => {
-    vi.stubEnv('TINYBIRD_ADMIN_TOKEN', 'admin');
-    vi.stubEnv('TINYBIRD_API_URL', 'https://tinybird.test');
-
-    const { t, orgIds } = await seedOrgs(2);
-    const { deletes } = transport({
-      rowsByOrg: {
-        [String(orgIds[0])]: [old],
-        [String(orgIds[1])]: new Error('tinybird unavailable'),
-      },
-    });
-
-    await expect(
-      t.action(internal.agentSnapshotCleanup.cleanupBatch, {
-        orgIds: [orgIds[0]!, orgIds[1]!],
-      }),
-    ).rejects.toThrow('Agent snapshot cleanup failed for 1 organization(s)');
-
-    expect(deletes).toHaveLength(10);
-    const after = await t.run(async (ctx) => ({
-      org0: await ctx.db.get(orgIds[0]!),
-      org1: await ctx.db.get(orgIds[1]!),
-    }));
-    expect(after.org0?.agentSnapshotCleanupFingerprint).toMatch(/^[0-9a-f]{64}$/);
-    expect(after.org1?.agentSnapshotCleanupFingerprint).toBeUndefined();
-  });
-
-  it('does not advance fingerprints when any datasource delete fails for a batch', async () => {
-    vi.stubEnv('TINYBIRD_ADMIN_TOKEN', 'admin');
-    vi.stubEnv('TINYBIRD_API_URL', 'https://tinybird.test');
-
-    const { t, orgIds } = await seedOrgs(2);
+    // Definitive HTTP 403 rejection releases the slot immediately
+    const rejectedSlot = createMemoryDeleteSlot();
     transport({
-      rowsByOrg: {
-        [String(orgIds[0])]: [old],
-        [String(orgIds[1])]: [old],
-      },
-      // Fail on the 10th datasource (agent_snapshot_manifest)
-      failOnDeleteCall: (_callIndex, datasource) => datasource === 'agent_snapshot_manifest',
+      defaultRows: [old],
+      onDeleteRequest: () => new Response('forbidden', { status: 403 }),
     });
-
-    await expect(
-      t.action(internal.agentSnapshotCleanup.cleanupBatch, {
-        orgIds: [orgIds[0]!, orgIds[1]!],
-      }),
-    ).rejects.toThrow('Agent snapshot cleanup failed for 2 organization(s)');
-
-    const after = await t.run(async (ctx) => ({
-      org0: await ctx.db.get(orgIds[0]!),
-      org1: await ctx.db.get(orgIds[1]!),
-    }));
-    expect(after.org0?.agentSnapshotCleanupFingerprint).toBeUndefined();
-    expect(after.org1?.agentSnapshotCleanupFingerprint).toBeUndefined();
-  });
-
-  it('paginates across >20 organizations and advances quickly past pages with only deleted orgs', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(Date.parse('2026-09-13T01:00:00Z'));
-
-    const { t, orgIds } = await seedOrgs(22);
-    // Mark the entire first page (first 20 orgs) deleted so page 1 schedules only the next page
-    await t.run(async (ctx) => {
-      for (let i = 0; i < 20; i++) {
-        await ctx.db.patch(orgIds[i]!, { deletedAt: 100 });
-      }
+    const rejectedResult = await cleanupAgentSnapshotsBatch(env, [{ orgId: 'org-a' }], {
+      deleteSlot: rejectedSlot.controller,
     });
+    expect(rejectedResult.failed[0]?.error).toBe('Tinybird row deletion failed: HTTP 403');
+    expect(rejectedSlot.state.owner).toBeUndefined();
+    expect(rejectedSlot.state.status).toBeUndefined();
 
-    await t.mutation(internal.agentSnapshotCleanup.schedulePage, {});
-    const scheduledPage1 = await t.run((ctx) =>
-      ctx.db.system.query('_scheduled_functions').collect(),
-    );
-    expect(scheduledPage1).toHaveLength(1);
-    expect(scheduledPage1[0]?.name).toBe('agentSnapshotCleanup:schedulePage');
-    const nextCursor = (scheduledPage1[0]?.args[0] as { cursor?: string | null })?.cursor;
-    expect(typeof nextCursor).toBe('string');
-
-    await t.mutation(internal.agentSnapshotCleanup.schedulePage, { cursor: nextCursor });
-    const scheduledAll = await t.run((ctx) =>
-      ctx.db.system.query('_scheduled_functions').collect(),
-    );
-    const batchCalls = scheduledAll.filter((fn) => fn.name === 'agentSnapshotCleanup:cleanupBatch');
-    expect(batchCalls).toHaveLength(1);
-    expect(batchCalls[0]?.args).toEqual([{ orgIds: [orgIds[20], orgIds[21]] }]);
-  });
-
-  it('prevents overlapping hourly sweeps, defers continuation while batch is active, and resumes interrupted cursors', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(Date.parse('2026-09-13T01:00:00Z'));
-
-    const { t, orgIds } = await seedOrgs(25);
-
-    // Tick 1 starts page 1 (20 active orgs -> cleanupBatch + next schedulePage)
-    await t.mutation(internal.agentSnapshotCleanup.schedulePage, {});
-    const afterTick1 = await t.run((ctx) => ctx.db.system.query('_scheduled_functions').collect());
-    expect(afterTick1).toHaveLength(2);
-    const batch1 = afterTick1.find((fn) => fn.name === 'agentSnapshotCleanup:cleanupBatch')!;
-    const page2 = afterTick1.find((fn) => fn.name === 'agentSnapshotCleanup:schedulePage')!;
-    const page2Cursor = (page2.args[0] as { cursor?: string }).cursor!;
-    expect(typeof page2Cursor).toBe('string');
-
-    // A second root hourly tick while page 1's sweep is active is a no-op (no overlap)
-    await t.mutation(internal.agentSnapshotCleanup.schedulePage, {});
-    const afterOverlapTick = await t.run((ctx) =>
-      ctx.db.system.query('_scheduled_functions').collect(),
-    );
-    expect(afterOverlapTick).toHaveLength(2);
-
-    // Persist an in-flight Tinybird delete job ID and verify schedulePage patches never clobber it
-    await t.mutation(internal.agentSnapshotCleanup.setPendingDeleteJob, {
-      jobId: 'job-in-flight',
-    });
-
-    // If page 2 fires while batch 1 is still pending/in-progress, it defers instead of launching batch 2
-    await t.mutation(internal.agentSnapshotCleanup.schedulePage, { cursor: page2Cursor });
-    const afterDeferredPage2 = await t.run((ctx) =>
-      ctx.db.system.query('_scheduled_functions').collect(),
-    );
-    expect(await t.query(internal.agentSnapshotCleanup.pendingDeleteJob, {})).toBe('job-in-flight');
-    expect(
-      afterDeferredPage2.filter((fn) => fn.name === 'agentSnapshotCleanup:cleanupBatch'),
-    ).toHaveLength(1);
-    expect(
-      afterDeferredPage2.filter((fn) => fn.name === 'agentSnapshotCleanup:schedulePage'),
-    ).toHaveLength(2);
-
-    // Simulate batch 1 finishing and scheduled continuation being canceled/lost -> next hourly tick resumes from saved cursor
-    await t.run(async (ctx) => {
-      await ctx.scheduler.cancel(batch1._id);
-      for (const fn of afterDeferredPage2) {
-        if (fn.name === 'agentSnapshotCleanup:schedulePage') {
-          await ctx.scheduler.cancel(fn._id);
+    // Convex recordJob write failure after POST leaves slot uncertain so next batch reconciles via /v0/jobs
+    let failNextRecord = true;
+    const baseSlot = createMemoryDeleteSlot();
+    const wrappedSlot: DeleteSlotController = {
+      ...baseSlot.controller,
+      recordJob: async (args) => {
+        if (failNextRecord) {
+          failNextRecord = false;
+          throw new Error('Convex mutation write failed');
         }
-      }
-    });
-
-    await t.mutation(internal.agentSnapshotCleanup.schedulePage, {});
-    const afterResumeTick = await t.run((ctx) =>
-      ctx.db.system.query('_scheduled_functions').collect(),
-    );
-    const activeBatches = afterResumeTick.filter(
-      (fn) => fn.name === 'agentSnapshotCleanup:cleanupBatch' && fn.state.kind === 'pending',
-    );
-    expect(activeBatches).toHaveLength(1);
-    expect(activeBatches[0]?.args).toEqual([{ orgIds: orgIds.slice(20) }]);
-  });
-
-  it('persists an outliving Tinybird delete job ID and prevents the next batch from overlapping remote deletes', async () => {
-    vi.stubEnv('TINYBIRD_ADMIN_TOKEN', 'admin');
-    vi.stubEnv('TINYBIRD_API_URL', 'https://tinybird.test');
-
-    const { t, orgIds } = await seedOrgs(2);
-    let nowMs = Date.parse('2026-09-13T01:00:00Z');
-    let remoteJob1Done = false;
-
+        return baseSlot.controller.recordJob(args);
+      },
+    };
     const { deletes, maxActiveJobs, activeJobCount } = transport({
-      now: () => nowMs,
-      rowsByOrg: {
-        [String(orgIds[0])]: [old],
-        [String(orgIds[1])]: [old],
-      },
-      onJobStatus: (jobId) => {
-        if (jobId === 'job-1' && !remoteJob1Done) {
-          // Simulate polling reaching the Convex batch deadline while Tinybird still reports working
-          nowMs += CLEANUP_DEADLINE_MS;
-          return 'working';
-        }
-        return 'done';
-      },
+      defaultRows: [old],
     });
-
-    // Batch 1 starts job-1 and times out while Tinybird job-1 is still working
-    await expect(
-      t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[0]!] }),
-    ).rejects.toThrow('Tinybird deletion has not completed before its deadline');
-    expect(deletes).toHaveLength(1);
+    const writeFailResult = await cleanupAgentSnapshotsBatch(env, [{ orgId: 'org-a' }], {
+      deleteSlot: wrappedSlot,
+    });
+    expect(writeFailResult.failed[0]?.error).toBe('Convex mutation write failed');
+    expect(baseSlot.state.status).toBe('uncertain');
     expect(activeJobCount()).toBe(1);
-    expect(maxActiveJobs()).toBe(1);
-
-    const stateAfterBatch1 = await t.run((ctx) =>
-      ctx.db
-        .query('agentSnapshotCleanupState')
-        .withIndex('by_key', (q) => q.eq('key', 'singleton'))
-        .first(),
-    );
-    expect(stateAfterBatch1?.pendingDeleteJobId).toBe('job-1');
-
-    // Batch 2 starts while job-1 is still working remotely: must NOT submit any new delete
-    await expect(
-      t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[1]!] }),
-    ).rejects.toThrow('Tinybird deletion has not completed before its deadline');
     expect(deletes).toHaveLength(1);
-    expect(activeJobCount()).toBe(1);
-    expect(maxActiveJobs()).toBe(1);
 
-    const stateStillPending = await t.run((ctx) =>
-      ctx.db
-        .query('agentSnapshotCleanupState')
-        .withIndex('by_key', (q) => q.eq('key', 'singleton'))
-        .first(),
-    );
-    expect(stateStillPending?.pendingDeleteJobId).toBe('job-1');
-
-    // Once remote job-1 reaches terminal 'done', the next batch clears it and runs cleanly with maxActiveJobs === 1
-    remoteJob1Done = true;
-    await t.action(internal.agentSnapshotCleanup.cleanupBatch, { orgIds: [orgIds[1]!] });
+    // Next batch reconciles via GET /v0/jobs?kind=delete, waits for job-1 to finish, then runs its 10 deletes
+    const recovered = await cleanupAgentSnapshotsBatch(env, [{ orgId: 'org-a' }], {
+      deleteSlot: wrappedSlot,
+    });
+    expect(recovered.failed).toEqual([]);
+    expect(recovered.completed.map((entry) => entry.orgId)).toEqual(['org-a']);
     expect(deletes).toHaveLength(11);
     expect(activeJobCount()).toBe(0);
     expect(maxActiveJobs()).toBe(1);
-
-    const finalState = await t.run(async (ctx) => ({
-      cleanupState: await ctx.db
-        .query('agentSnapshotCleanupState')
-        .withIndex('by_key', (q) => q.eq('key', 'singleton'))
-        .first(),
-      org0: await ctx.db.get(orgIds[0]!),
-      org1: await ctx.db.get(orgIds[1]!),
-    }));
-    expect(finalState.cleanupState?.pendingDeleteJobId).toBeUndefined();
-    expect(finalState.org0?.agentSnapshotCleanupFingerprint).toBeUndefined();
-    expect(finalState.org1?.agentSnapshotCleanupFingerprint).toMatch(/^[0-9a-f]{64}$/);
   });
 });

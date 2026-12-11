@@ -70,9 +70,75 @@ export async function waitForDeleteRows(
     const body: { job_id?: unknown; status?: unknown } = await response.json();
     if (body.job_id !== jobId) throw new Error('Tinybird deletion job identity mismatch');
     if (body.status === 'done') return;
-    if (!['waiting', 'working'].includes(String(body.status)))
+    if (body.status === 'error' || body.status === 'cancelled') {
       throw new Error('Tinybird deletion job failed');
+    }
+    if (body.status !== 'waiting' && body.status !== 'working' && body.status !== 'cancelling') {
+      throw new Error('Tinybird deletion status returned an unexpected status');
+    }
     await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  throw new Error('Tinybird deletion has not completed before its deadline');
+}
+
+export async function listActiveDeleteJobs(
+  options: Pick<DeleteRowsOptions, 'baseUrl' | 'token'>,
+  datasource: string | null,
+  deadlineMs: number,
+): Promise<string[]> {
+  if (datasource !== null && !/^[a-zA-Z0-9_]+$/.test(datasource)) {
+    throw new Error('Invalid delete datasource');
+  }
+  while (Date.now() < deadlineMs) {
+    const url = new URL('/v0/jobs', options.baseUrl);
+    url.searchParams.set('kind', 'delete');
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${options.token}` },
+      signal: AbortSignal.timeout(Math.min(10_000, Math.max(1, deadlineMs - Date.now()))),
+    });
+    if (response.status === 429) {
+      await waitForRateLimit(response, deadlineMs, 'Tinybird deletion jobs list');
+      continue;
+    }
+    if (!response.ok) {
+      throw new Error(`Tinybird deletion jobs list failed: HTTP ${response.status}`);
+    }
+    const body: { jobs?: unknown } = await response.json();
+    if (!Array.isArray(body.jobs)) {
+      throw new Error('Tinybird deletion jobs list returned invalid payload');
+    }
+    const activeJobIds: string[] = [];
+    for (const rawJob of body.jobs) {
+      if (!rawJob || typeof rawJob !== 'object') {
+        throw new Error('Tinybird deletion jobs list returned invalid job entry');
+      }
+      const job = rawJob as {
+        id?: unknown;
+        job_id?: unknown;
+        kind?: unknown;
+        status?: unknown;
+        datasource?: { name?: unknown } | null;
+      };
+      if (job.kind !== undefined && job.kind !== 'delete') continue;
+      const jobDatasource =
+        job.datasource && typeof job.datasource.name === 'string' ? job.datasource.name : null;
+      if (datasource !== null && jobDatasource !== null && jobDatasource !== datasource) {
+        continue;
+      }
+      if (job.status === 'done' || job.status === 'error' || job.status === 'cancelled') {
+        continue;
+      }
+      if (job.status !== 'waiting' && job.status !== 'working' && job.status !== 'cancelling') {
+        throw new Error('Tinybird deletion status returned an unexpected status');
+      }
+      const jobId =
+        typeof job.id === 'string' ? job.id : typeof job.job_id === 'string' ? job.job_id : null;
+      if (!jobId || !/^[a-zA-Z0-9-]{1,128}$/.test(jobId)) {
+        throw new Error('Tinybird deletion jobs list returned an active job without a valid ID');
+      }
+      activeJobIds.push(jobId);
+    }
+    return activeJobIds;
   }
   throw new Error('Tinybird deletion has not completed before its deadline');
 }

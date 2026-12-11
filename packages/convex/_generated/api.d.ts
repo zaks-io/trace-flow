@@ -1553,6 +1553,15 @@ export declare const internal: {
     >;
   };
   agentSnapshotCleanup: {
+    claimDeleteSlot: FunctionReference<
+      "mutation",
+      "internal",
+      { datasource: string; leaseDurationMs: number; owner: string },
+      | { kind: "claimed" }
+      | { kind: "busy" }
+      | { jobId: string; kind: "wait_job" }
+      | { datasource: null | string; expectedOwner: string; kind: "reconcile" }
+    >;
     cleanup: FunctionReference<
       "action",
       "internal",
@@ -1571,11 +1580,20 @@ export declare const internal: {
       { fingerprint: string; orgId: Id<"organizations"> },
       null
     >;
-    pendingDeleteJob: FunctionReference<
+    inspectDeleteSlot: FunctionReference<
       "query",
       "internal",
       Record<string, never>,
-      null | string
+      | { kind: "idle" }
+      | { kind: "busy" }
+      | { jobId: string; kind: "wait_job" }
+      | { datasource: null | string; expectedOwner: string; kind: "reconcile" }
+    >;
+    markDeleteSlotUncertain: FunctionReference<
+      "mutation",
+      "internal",
+      { owner: string },
+      null
     >;
     recordCompleted: FunctionReference<
       "mutation",
@@ -1583,16 +1601,22 @@ export declare const internal: {
       { entries: Array<{ fingerprint: string; orgId: Id<"organizations"> }> },
       null
     >;
+    recordDeleteJob: FunctionReference<
+      "mutation",
+      "internal",
+      { expectedOwner?: string; jobId: string; owner?: string },
+      boolean
+    >;
+    releaseDeleteSlot: FunctionReference<
+      "mutation",
+      "internal",
+      { clearJobId?: string; expectedUncertainOwner?: string; owner?: string },
+      null
+    >;
     schedulePage: FunctionReference<
       "mutation",
       "internal",
       { cursor?: string | null },
-      null
-    >;
-    setPendingDeleteJob: FunctionReference<
-      "mutation",
-      "internal",
-      { clearIfMatch?: string; jobId?: string },
       null
     >;
     status: FunctionReference<

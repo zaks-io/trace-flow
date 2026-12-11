@@ -6,6 +6,7 @@ import {
   internalQuery,
   type ActionCtx,
   type MutationCtx,
+  type QueryCtx,
 } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import {
@@ -13,6 +14,9 @@ import {
   cleanupAgentSnapshots,
   cleanupAgentSnapshotsBatch,
   type CleanupEnv,
+  type DeleteSlotClaimResult,
+  type DeleteSlotController,
+  type DeleteSlotInspection,
 } from './agentSnapshotCleanupLib';
 
 const PAGE_SIZE = 20;
@@ -52,14 +56,47 @@ const recordCompletedRef = makeFunctionReference<
   { entries: { orgId: Id<'organizations'>; fingerprint: string }[] },
   null
 >('agentSnapshotCleanup:recordCompleted');
-const pendingDeleteJobRef = makeFunctionReference<'query', Record<string, never>, string | null>(
-  'agentSnapshotCleanup:pendingDeleteJob',
-);
-const setPendingDeleteJobRef = makeFunctionReference<
+const inspectDeleteSlotRef = makeFunctionReference<
+  'query',
+  Record<string, never>,
+  DeleteSlotInspection
+>('agentSnapshotCleanup:inspectDeleteSlot');
+const claimDeleteSlotRef = makeFunctionReference<
   'mutation',
-  { jobId?: string; clearIfMatch?: string },
+  { owner: string; datasource: string; leaseDurationMs: number },
+  DeleteSlotClaimResult
+>('agentSnapshotCleanup:claimDeleteSlot');
+const recordDeleteJobRef = makeFunctionReference<
+  'mutation',
+  { owner?: string; expectedOwner?: string; jobId: string },
+  boolean
+>('agentSnapshotCleanup:recordDeleteJob');
+const markDeleteSlotUncertainRef = makeFunctionReference<'mutation', { owner: string }, null>(
+  'agentSnapshotCleanup:markDeleteSlotUncertain',
+);
+const releaseDeleteSlotRef = makeFunctionReference<
+  'mutation',
+  { owner?: string; clearJobId?: string; expectedUncertainOwner?: string },
   null
->('agentSnapshotCleanup:setPendingDeleteJob');
+>('agentSnapshotCleanup:releaseDeleteSlot');
+
+const deleteSlotResultValidator = v.union(
+  v.object({ kind: v.literal('busy') }),
+  v.object({ kind: v.literal('wait_job'), jobId: v.string() }),
+  v.object({
+    kind: v.literal('reconcile'),
+    expectedOwner: v.string(),
+    datasource: v.union(v.string(), v.null()),
+  }),
+);
+const inspectDeleteSlotValidator = v.union(
+  v.object({ kind: v.literal('idle') }),
+  deleteSlotResultValidator,
+);
+const claimDeleteSlotValidator = v.union(
+  v.object({ kind: v.literal('claimed') }),
+  deleteSlotResultValidator,
+);
 
 export { schedulePageRef as scheduleAgentSnapshotCleanup };
 
@@ -135,10 +172,7 @@ export const schedulePage = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const continuationCursor = typeof args.cursor === 'string' ? args.cursor : null;
-    const state = await ctx.db
-      .query('agentSnapshotCleanupState')
-      .withIndex('by_key', (q) => q.eq('key', SINGLETON_KEY))
-      .first();
+    const state = await loadCleanupState(ctx);
 
     const batchActive = await isScheduledJobActive(ctx, state?.activeBatchSchedulerId);
 
@@ -277,60 +311,201 @@ export const recordCompleted = internalMutation({
   },
 });
 
-export const pendingDeleteJob = internalQuery({
+async function loadCleanupState(
+  ctx: QueryCtx | MutationCtx,
+): Promise<Doc<'agentSnapshotCleanupState'> | null> {
+  return await ctx.db
+    .query('agentSnapshotCleanupState')
+    .withIndex('by_key', (q) => q.eq('key', SINGLETON_KEY))
+    .first();
+}
+
+function evaluateDeleteSlot(
+  state: Doc<'agentSnapshotCleanupState'> | null,
+  now: number,
+): DeleteSlotInspection {
+  if (!state) return { kind: 'idle' };
+  if (state.pendingDeleteJobId !== undefined) {
+    return { kind: 'wait_job', jobId: state.pendingDeleteJobId };
+  }
+  if (state.pendingDeleteOwner !== undefined) {
+    if (
+      state.pendingDeleteStatus === 'uncertain' ||
+      (state.pendingDeleteLeaseExpiresAt ?? 0) <= now
+    ) {
+      return {
+        kind: 'reconcile',
+        expectedOwner: state.pendingDeleteOwner,
+        datasource: state.pendingDeleteDatasource ?? null,
+      };
+    }
+    return { kind: 'busy' };
+  }
+  return { kind: 'idle' };
+}
+
+function clearDeleteSlotPatch(updatedAt: number) {
+  return {
+    pendingDeleteJobId: undefined,
+    pendingDeleteOwner: undefined,
+    pendingDeleteDatasource: undefined,
+    pendingDeleteStatus: undefined,
+    pendingDeleteLeaseExpiresAt: undefined,
+    updatedAt,
+  };
+}
+
+export const inspectDeleteSlot = internalQuery({
   args: {},
-  returns: v.union(v.string(), v.null()),
-  handler: async (ctx) => {
-    const state = await ctx.db
-      .query('agentSnapshotCleanupState')
-      .withIndex('by_key', (q) => q.eq('key', SINGLETON_KEY))
-      .first();
-    return state?.pendingDeleteJobId ?? null;
+  returns: inspectDeleteSlotValidator,
+  handler: async (ctx) => evaluateDeleteSlot(await loadCleanupState(ctx), Date.now()),
+});
+
+export const claimDeleteSlot = internalMutation({
+  args: {
+    owner: v.string(),
+    datasource: v.string(),
+    leaseDurationMs: v.number(),
+  },
+  returns: claimDeleteSlotValidator,
+  handler: async (ctx, args) => {
+    const state = await loadCleanupState(ctx);
+    const now = Date.now();
+    const current = evaluateDeleteSlot(state, now);
+    if (current.kind !== 'idle') {
+      return current;
+    }
+    const leaseDurationMs =
+      Number.isFinite(args.leaseDurationMs) && args.leaseDurationMs > 0
+        ? args.leaseDurationMs
+        : CLEANUP_DEADLINE_MS;
+    const claimFields = {
+      pendingDeleteOwner: args.owner,
+      pendingDeleteDatasource: args.datasource,
+      pendingDeleteStatus: 'submitting' as const,
+      pendingDeleteLeaseExpiresAt: now + leaseDurationMs,
+      updatedAt: now,
+    };
+    if (state) {
+      await ctx.db.patch(state._id, {
+        ...claimFields,
+        pendingDeleteJobId: undefined,
+      });
+    } else {
+      await ctx.db.insert('agentSnapshotCleanupState', {
+        key: SINGLETON_KEY,
+        ...claimFields,
+      });
+    }
+    return { kind: 'claimed' as const };
   },
 });
 
-export const setPendingDeleteJob = internalMutation({
+export const recordDeleteJob = internalMutation({
   args: {
-    jobId: v.optional(v.string()),
-    clearIfMatch: v.optional(v.string()),
+    owner: v.optional(v.string()),
+    expectedOwner: v.optional(v.string()),
+    jobId: v.string(),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const state = await loadCleanupState(ctx);
+    if (!state) return false;
+    const now = Date.now();
+    if (args.owner !== undefined) {
+      if (state.pendingDeleteOwner !== args.owner || state.pendingDeleteJobId !== undefined) {
+        return false;
+      }
+      await ctx.db.patch(state._id, {
+        pendingDeleteJobId: args.jobId,
+        pendingDeleteStatus: 'running',
+        updatedAt: now,
+      });
+      return true;
+    }
+    if (args.expectedOwner !== undefined) {
+      const canAdopt =
+        state.pendingDeleteStatus === 'uncertain' ||
+        state.pendingDeleteStatus === 'running' ||
+        (state.pendingDeleteLeaseExpiresAt ?? 0) <= now;
+      if (state.pendingDeleteOwner !== args.expectedOwner || !canAdopt) {
+        return false;
+      }
+      await ctx.db.patch(state._id, {
+        pendingDeleteJobId: args.jobId,
+        pendingDeleteStatus: 'running',
+        updatedAt: now,
+      });
+      return true;
+    }
+    return false;
+  },
+});
+
+export const markDeleteSlotUncertain = internalMutation({
+  args: { owner: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const state = await loadCleanupState(ctx);
+    if (state?.pendingDeleteOwner === args.owner && state.pendingDeleteJobId === undefined) {
+      await ctx.db.patch(state._id, {
+        pendingDeleteStatus: 'uncertain',
+        updatedAt: Date.now(),
+      });
+    }
+    return null;
+  },
+});
+
+export const releaseDeleteSlot = internalMutation({
+  args: {
+    owner: v.optional(v.string()),
+    clearJobId: v.optional(v.string()),
+    expectedUncertainOwner: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const state = await ctx.db
-      .query('agentSnapshotCleanupState')
-      .withIndex('by_key', (q) => q.eq('key', SINGLETON_KEY))
-      .first();
-    const updatedAt = Date.now();
-    if (args.clearIfMatch !== undefined) {
-      if (state?.pendingDeleteJobId === args.clearIfMatch) {
-        await ctx.db.patch(state._id, { pendingDeleteJobId: undefined, updatedAt });
+    const state = await loadCleanupState(ctx);
+    if (!state) return null;
+    const now = Date.now();
+    if (args.clearJobId !== undefined) {
+      if (state.pendingDeleteJobId === args.clearJobId) {
+        await ctx.db.patch(state._id, clearDeleteSlotPatch(now));
       }
       return null;
     }
-    if (args.jobId !== undefined) {
-      if (state) {
-        await ctx.db.patch(state._id, { pendingDeleteJobId: args.jobId, updatedAt });
-      } else {
-        await ctx.db.insert('agentSnapshotCleanupState', {
-          key: SINGLETON_KEY,
-          pendingDeleteJobId: args.jobId,
-          updatedAt,
-        });
+    if (args.owner !== undefined) {
+      if (state.pendingDeleteOwner === args.owner && state.pendingDeleteJobId === undefined) {
+        await ctx.db.patch(state._id, clearDeleteSlotPatch(now));
+      }
+      return null;
+    }
+    if (args.expectedUncertainOwner !== undefined) {
+      const isReconcilable =
+        state.pendingDeleteStatus === 'uncertain' ||
+        (state.pendingDeleteLeaseExpiresAt ?? 0) <= now;
+      if (
+        state.pendingDeleteOwner === args.expectedUncertainOwner &&
+        state.pendingDeleteJobId === undefined &&
+        isReconcilable
+      ) {
+        await ctx.db.patch(state._id, clearDeleteSlotPatch(now));
       }
     }
     return null;
   },
 });
 
-async function createDeleteJobHooks(ctx: ActionCtx) {
-  const outstandingJobId = await ctx.runQuery(pendingDeleteJobRef, {});
+function createDeleteSlotController(ctx: ActionCtx): DeleteSlotController {
   return {
-    ...(outstandingJobId !== null ? { pendingDeleteJobId: outstandingJobId } : {}),
-    onDeleteJobStarted: async (jobId: string) => {
-      await ctx.runMutation(setPendingDeleteJobRef, { jobId });
+    inspect: () => ctx.runQuery(inspectDeleteSlotRef, {}),
+    claim: (args) => ctx.runMutation(claimDeleteSlotRef, args),
+    recordJob: (args) => ctx.runMutation(recordDeleteJobRef, args),
+    markUncertain: async (args) => {
+      await ctx.runMutation(markDeleteSlotUncertainRef, args);
     },
-    onDeleteJobFinished: async (jobId: string) => {
-      await ctx.runMutation(setPendingDeleteJobRef, { clearIfMatch: jobId });
+    release: async (args) => {
+      await ctx.runMutation(releaseDeleteSlotRef, args);
     },
   };
 }
@@ -341,13 +516,12 @@ export const cleanup = internalAction({
   handler: async (ctx, args) => {
     const current = await ctx.runQuery(statusRef, args);
     if (!current) return null;
-    const deleteJobHooks = await createDeleteJobHooks(ctx);
     const fingerprint = await cleanupAgentSnapshots(
       resolveCleanupEnv(),
       args.orgId,
       current.fingerprint,
       current.completedAt,
-      deleteJobHooks,
+      { deleteSlot: createDeleteSlotController(ctx) },
     );
     if (fingerprint !== null) {
       await ctx.runMutation(completedRef, { orgId: args.orgId, fingerprint });
@@ -364,7 +538,6 @@ export const cleanupBatch = internalAction({
     const activeOrgs = await ctx.runQuery(statusesRef, { orgIds: args.orgIds });
     if (activeOrgs.length === 0) return null;
 
-    const deleteJobHooks = await createDeleteJobHooks(ctx);
     const result = await cleanupAgentSnapshotsBatch(
       resolveCleanupEnv(),
       activeOrgs.map((org) => ({
@@ -373,7 +546,7 @@ export const cleanupBatch = internalAction({
         previousCleanupAt: org.completedAt,
       })),
       {
-        ...deleteJobHooks,
+        deleteSlot: createDeleteSlotController(ctx),
         onChunkCompleted: async (completedEntries) => {
           if (completedEntries.length === 0) return;
           await ctx.runMutation(recordCompletedRef, {

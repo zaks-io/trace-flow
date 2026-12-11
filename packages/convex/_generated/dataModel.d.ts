@@ -95,7 +95,11 @@ export type DataModel = {
       cursor?: string;
       key: "singleton";
       nextPageSchedulerId?: Id<"_scheduled_functions">;
+      pendingDeleteDatasource?: string;
       pendingDeleteJobId?: string;
+      pendingDeleteLeaseExpiresAt?: number;
+      pendingDeleteOwner?: string;
+      pendingDeleteStatus?: "submitting" | "running" | "uncertain";
       updatedAt: number;
       _id: Id<"agentSnapshotCleanupState">;
       _creationTime: number;
@@ -107,7 +111,11 @@ export type DataModel = {
       | "cursor"
       | "key"
       | "nextPageSchedulerId"
+      | "pendingDeleteDatasource"
       | "pendingDeleteJobId"
+      | "pendingDeleteLeaseExpiresAt"
+      | "pendingDeleteOwner"
+      | "pendingDeleteStatus"
       | "updatedAt";
     indexes: {
       by_id: ["_id"];

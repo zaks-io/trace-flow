@@ -97,6 +97,7 @@ describe('@trace-flow/tinybird-client entry points', () => {
     // Admin / deletion surface
     expect(root.runAdminSql).toBe(admin.runAdminSql);
     expect(root.runAdminSqlNoResult).toBe(admin.runAdminSqlNoResult);
+    expect(root.listActiveDeleteJobs).toBe(admin.listActiveDeleteJobs);
     expect(root.startDeleteRows).toBe(admin.startDeleteRows);
     expect(root.waitForDeleteRows).toBe(admin.waitForDeleteRows);
 
@@ -142,6 +143,7 @@ describe('@trace-flow/tinybird-client entry points', () => {
     expect('runAdminSql' in recovery).toBe(false);
 
     expect(Object.keys(admin).sort()).toEqual([
+      'listActiveDeleteJobs',
       'runAdminSql',
       'runAdminSqlNoResult',
       'startDeleteRows',
