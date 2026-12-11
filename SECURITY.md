@@ -14,3 +14,7 @@ not promised.
 This project processes model requests and agent activity, which can contain sensitive information.
 Review the capture, retention, redaction, and access settings before connecting your own data.
 Redaction is not a guarantee that all sensitive content will be removed.
+
+For the full security architecture, trust boundaries, guarantees, non-goals, and known
+architectural limits, see the [Security Threat Profile](./specs/security/threat-model.md) and the
+interactive [Security Boundaries](https://specs.trace-flow.dev/view/securityBoundaries/) diagrams.

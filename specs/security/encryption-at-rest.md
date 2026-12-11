@@ -1,13 +1,20 @@
 # Encryption At Rest
 
-Trace Flow encrypts stored LLM request/response bodies before writing them to Cloudflare R2.
+Trace Flow encrypts stored LLM request/response bodies before writing them to Cloudflare R2. For
+the full system threat model, trust boundaries, and key isolation across Workers and Convex, see
+[threat-model.md](./threat-model.md) and the
+[Security boundaries](https://specs.trace-flow.dev/view/securityBoundaries/) diagram.
 
 ## Current Body Storage Path
 
-`apps/proxy/src/storage.ts` stores one encrypted R2 object per proxied LLM request:
+`apps/proxy/src/delivery.ts` encrypts the request/response body inside each transient
+`trace-deliveries/` envelope before releasing terminal response EOF, and `apps/proxy-consumer`
+copies the opaque ciphertext to `bodies/{requestId}` without binding `BODY_ENCRYPTION_ROOT_KEY`:
 
 ```text
-Client -> Proxy -> encrypted R2 object at bodies/{requestId}
+Client -> Proxy (encrypts body into R2 trace-deliveries/ envelope before EOF)
+       -> Proxy Consumer (copies opaque ciphertext to bodies/{requestId}, no root key)
+       -> Raw API (verifies Body Access Token + Convex recheck, decrypts bodies/{requestId})
 ```
 
 The stored plaintext shape before encryption is:
@@ -48,9 +55,21 @@ Encryption lives in `packages/utils/src/crypto.ts`.
 - key context: organization id and key id
 - authenticated data: envelope metadata plus the R2 object key
 
-The Proxy refuses to store body objects when the organization id or root encryption key is missing.
-Storage failure does not block the client response; the request still streams and the queue message
-can still be sent.
+The Proxy validates `BODY_ENCRYPTION_ROOT_KEY` up front (`assertBodyEncryptionRootKey`) and refuses
+to serve requests when the root encryption key is missing or malformed. During capture, the
+response `TransformStream` (`apps/proxy/src/streaming/capture.ts`) withholds the final byte and
+transport EOF until the encrypted `trace-deliveries/` envelope persists in R2; storage failures
+fail the stream instead of silently dropping traces.
+
+## Other Encrypted Surfaces
+
+- **Agent Consumer staging (`AGENT_DELIVERY_ENCRYPTION_ROOT_KEY`):** `apps/agent-consumer` uses the
+  same AES-256-GCM / HKDF-SHA-256 primitive with a separate production root key to encrypt
+  transient agent fact deliveries in `AGENT_DELIVERIES` (`packages/utils/src/agent-delivery.ts`).
+- **Convex database fields (`CONVEX_FIELD_ENCRYPTION_KEY`):** `packages/convex/lib/fieldEncryption.ts`
+  encrypts sensitive control-plane fields (`mcp.auth0RefreshToken`,
+  `costAlertChannels.webhook.secret`, and `costAlertChannels.webhook.header`) using AES-256-GCM and
+  HKDF-SHA-256 with purpose- and binding-scoped AAD (`enc:v1:`).
 
 ## Read Path
 
@@ -80,6 +99,9 @@ rotation unless there is a root-key incident.
 Current coverage lives in:
 
 - `packages/utils/src/crypto.test.ts`
-- `apps/proxy/src/__tests__/storage.test.ts`
+- `apps/proxy/src/__tests__/delivery.test.ts`
+- `apps/proxy/src/__tests__/startup.test.ts`
+- `apps/proxy/src/__tests__/streaming/capture.test.ts`
 - `apps/proxy/src/__tests__/index.test.ts`
 - `apps/api/src/__tests__/bodies.test.ts`
+- `packages/convex/__tests__/fieldEncryption.test.ts`

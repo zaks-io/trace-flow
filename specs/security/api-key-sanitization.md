@@ -1,5 +1,12 @@
 # API Key Sanitization for Tinybird Queries
 
+> **Historical design note (pre-SHA-256 cutover):** This document records the earlier raw-UUID
+> sanitization design. Trace Flow now derives `sha256:<hex>` analytics key identifiers before
+> analytics ingestion and escapes ClickHouse string literals in `packages/convex/tinybirdSql.ts`.
+> For the current design and threat model, see
+> [docs/guides/analytics-credentials.md](../../docs/guides/analytics-credentials.md) and
+> [threat-model.md](./threat-model.md).
+
 ## Problem
 
 API keys are passed as parameters to Tinybird queries via JWT tokens. The keys are joined into a comma-separated string in `packages/convex/integrations/tinybird.ts` and passed to Tinybird's `fixed_params.api_keys`. If a malicious API key value contains SQL metacharacters, it could potentially inject SQL into Tinybird queries.

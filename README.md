@@ -122,7 +122,7 @@ Key security properties:
 - **Credential separation:** Proxy API keys (`X-Trace-Flow-Api-Key`), MCP read permissions, and hidden Collector Credentials are strictly separated. Upstream provider credentials pass through the gateway without being persisted.
 - **Worker isolation:** Body decryption keys (`apps/api`) and Tinybird Pipe forwarding (`apps/pipes-api`) run in separate Workers ([ADR 0020](./docs/adr/0020-read-side-secret-boundaries.md)). Tinybird reads use short-lived, tenant-scoped JWTs minted by Convex.
 
-See the [privacy policy](https://trace-flow.dev/privacy), [security overview](https://trace-flow.dev/security), and [SECURITY.md](./SECURITY.md).
+See the [security threat profile](./specs/security/threat-model.md), [security boundary diagrams](https://specs.trace-flow.dev/view/securityBoundaries/), [privacy policy](https://trace-flow.dev/privacy), [security overview](https://trace-flow.dev/security), and [SECURITY.md](./SECURITY.md).
 
 ## Architecture
 

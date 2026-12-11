@@ -38,7 +38,7 @@ export default function SecurityPage() {
         </p>
         <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Security</h1>
         <p className="font-mono text-[11px] text-muted-foreground/50">
-          Effective September 4, 2026
+          Effective December 11, 2026
         </p>
       </header>
 
@@ -57,7 +57,16 @@ export default function SecurityPage() {
           <p>
             You remain responsible for what you send through the proxy. The controls below reduce
             blast radius and stop common categories of sensitive data from being persisted, but they
-            are not a substitute for treating prompt content as sensitive in your own systems.
+            are not a substitute for treating prompt content as sensitive in your own systems. For
+            the full threat profile, trust boundaries, non-goals, and architectural limits, see our{' '}
+            <ExternalLink href="https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md">
+              Security Threat Profile
+            </ExternalLink>{' '}
+            and interactive{' '}
+            <ExternalLink href="https://specs.trace-flow.dev/view/securityBoundaries/">
+              Security Boundaries
+            </ExternalLink>{' '}
+            diagrams.
           </p>
         </Section>
 
@@ -74,7 +83,9 @@ export default function SecurityPage() {
             Each ciphertext is bound to its owning organization and storage location: a body cannot
             be decrypted outside the context it was written in. Rotating the root encryption key
             requires keeping the previous root available until older body objects expire or are
-            re-encrypted.
+            re-encrypted. Sensitive control-plane fields in Convex (cost-alert webhook secrets,
+            custom webhook headers, and MCP Auth0 refresh tokens) are separately encrypted at rest
+            with AES-256-GCM using a Convex-only field encryption key.
           </p>
         </Section>
 
@@ -147,10 +158,13 @@ export default function SecurityPage() {
               mutating data.
             </li>
             <li>
-              Tinybird queries from the dashboard use short-lived (10-minute) JWTs signed by Convex,
-              scoped per user with <Code>fixed_params.api_keys</Code> and{' '}
-              <Code>fixed_params.org_id</Code> so a user only sees their organization&apos;s data.
-              The Tinybird admin token never leaves the Convex environment.
+              The dashboard never receives a Tinybird JWT or R2 credentials. Convex issues a
+              short-lived (5-minute) Pipe Access Grant that Pipes API exchanges with Convex for a
+              60-second Tinybird JWT scoped with <Code>fixed_params.api_keys</Code> (SHA-256
+              analytics identifiers), <Code>fixed_params.org_id</Code>, and{' '}
+              <Code>fixed_params.retention_days</Code>. Raw body reads use a 60-second
+              request-scoped Body Access Token that Raw API rechecks with Convex before decrypting
+              from R2. The Tinybird admin token never leaves the Convex environment.
             </li>
           </ul>
         </Section>
