@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildStoredBodyKey } from '@trace-flow/types';
-import type { Logger } from '@trace-flow/logging';
+import { createLogger, type Logger } from '@trace-flow/logging';
 import { encryptStoredBodyPayload } from '@trace-flow/utils';
 import { captureException } from '@sentry/cloudflare';
 import { getStoredBodies, isBodyVisible, parseStoredBodiesPayload } from '../bodies';
@@ -46,17 +46,70 @@ describe('bodies helpers', () => {
     vi.clearAllMocks();
   });
 
-  it('captures unreadable bodies without sending stored content to Sentry', async () => {
+  const requestId = 'req_unreadable';
+
+  it.each([
+    {
+      source: 'malformed plaintext JSON',
+      canary: 'private-plaintext',
+      storedBody: (canary: string) => canary,
+      errorName: 'SyntaxError',
+    },
+    {
+      source: 'a corrupt encrypted envelope',
+      canary: 'privateCiphertextCanary',
+      storedBody: async (canary: string) => {
+        const envelope = await encryptStoredBodyPayload('{}', {
+          rootKeyBase64: ROOT_KEY,
+          orgId: 'org_123',
+          objectKey: buildStoredBodyKey(requestId),
+        });
+        return JSON.stringify({ ...envelope, data: canary });
+      },
+      errorName: 'DOMException',
+    },
+    {
+      source: 'invalid decrypted JSON',
+      canary: 'private-decrypted',
+      storedBody: async (canary: string) =>
+        JSON.stringify(
+          await encryptStoredBodyPayload(canary, {
+            rootKeyBase64: ROOT_KEY,
+            orgId: 'org_123',
+            objectKey: buildStoredBodyKey(requestId),
+          }),
+        ),
+      errorName: 'SyntaxError',
+    },
+  ])('sanitizes logs and Sentry for $source', async ({ canary, storedBody, errorName }) => {
+    const body = await storedBody(canary);
     const storage = {
-      get: vi
-        .fn()
-        .mockResolvedValue(createObjectBody('private-payload-invalid-json', '2026-10-04')),
+      get: vi.fn().mockResolvedValue(createObjectBody(body, '2026-10-04')),
     } as unknown as R2Bucket;
-    expect(await getStoredBodies(storage, 'req_123', noopLogger, encryption)).toBeNull();
-    expect(captureException).toHaveBeenCalledOnce();
-    const [error, context] = vi.mocked(captureException).mock.calls[0]!;
-    expect((error as Error).message).toBe('Stored body payload could not be read');
-    expect(JSON.stringify(context)).not.toContain('private-payload');
+    const consoleError = vi.fn();
+    const logger = createLogger({
+      service: 'raw-api',
+      runtime: 'node',
+      console: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: consoleError },
+    });
+    const logError = vi.spyOn(logger, 'error');
+
+    expect(await getStoredBodies(storage, requestId, logger, encryption)).toBeNull();
+
+    expect(logError).toHaveBeenCalledExactlyOnceWith('api.stored_bodies_parse_failed', undefined, {
+      requestId,
+      errorName,
+    });
+    expect(consoleError).toHaveBeenCalledOnce();
+    expect(consoleError.mock.calls[0]![0]).not.toContain(canary);
+
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'Error', message: 'Stored body payload could not be read' }),
+      { tags: { operation: 'api.stored_bodies_parse' }, extra: { requestId } },
+    );
+    const [error] = vi.mocked(captureException).mock.calls[0]!;
+    expect(error).not.toHaveProperty('cause');
+    expect((error as Error).stack).not.toContain(canary);
   });
 
   it('returns null without capturing an exception when the combined body object is missing', async () => {
@@ -213,24 +266,6 @@ describe('bodies helpers', () => {
     } as unknown as R2Bucket;
 
     const result = await getStoredBodies(storage, 'req_missing_key', noopLogger);
-
-    expect(result).toBeNull();
-  });
-
-  it('returns null when encrypted ciphertext is corrupt', async () => {
-    const encryptedBody = JSON.parse(
-      await createEncryptedStoredBody('req_corrupt_encrypted', {
-        requestBody: 'request body',
-        responseBody: 'response body',
-      }),
-    ) as Record<string, unknown>;
-    encryptedBody.data = 'corrupt';
-    const combined = createObjectBody(JSON.stringify(encryptedBody), '2026-03-01T00:00:00.000Z');
-    const storage = {
-      get: vi.fn().mockResolvedValue(combined),
-    } as unknown as R2Bucket;
-
-    const result = await getStoredBodies(storage, 'req_corrupt_encrypted', noopLogger, encryption);
 
     expect(result).toBeNull();
   });

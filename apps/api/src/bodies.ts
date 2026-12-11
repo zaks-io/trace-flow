@@ -105,6 +105,12 @@ interface StoredBodiesResult {
   uploaded: Date;
 }
 
+function classifyStoredBodyError(error: unknown): string {
+  if (error instanceof SyntaxError) return 'SyntaxError';
+  if (error instanceof DOMException) return 'DOMException';
+  return 'Error';
+}
+
 export async function getStoredBodies(
   storage: R2Bucket,
   requestId: string,
@@ -132,10 +138,11 @@ export async function getStoredBodies(
       uploaded: combinedObject.uploaded,
     };
   } catch (error) {
-    logger.error('api.stored_bodies_parse_failed', error, {
+    // JSON and decryption exceptions can contain stored customer content.
+    logger.error('api.stored_bodies_parse_failed', undefined, {
       requestId,
+      errorName: classifyStoredBodyError(error),
     });
-    // JSON/decryption errors may contain stored customer content, so report a safe marker.
     captureException(new Error('Stored body payload could not be read'), {
       tags: { operation: 'api.stored_bodies_parse' },
       extra: { requestId },
