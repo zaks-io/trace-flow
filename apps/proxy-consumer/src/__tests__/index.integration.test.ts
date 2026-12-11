@@ -276,6 +276,76 @@ describe('Queue Handler Integration', () => {
     expect(await env.STORAGE.get(failedKey)).toBeNull();
   });
 
+  it('stages accepted provisional OTLP envelopes, retries only a failed delete, and never stages a discarded one', async () => {
+    env.NUM_SHARDS = 97;
+    const apiKey = `otlp-provisional-handoff-${crypto.randomUUID()}`;
+    const acceptedKeys = [
+      buildTraceDeliveryKey('dev-provisional-handoff-1'),
+      buildTraceDeliveryKey('dev-provisional-handoff-2'),
+    ];
+    for (const [index, key] of acceptedKeys.entries()) {
+      const trace = createMockTrace(`provisional-trace-${index}`);
+      const envelope: TraceDeliveryEnvelope = {
+        version: 1,
+        message: {
+          type: 'otlp',
+          apiKey,
+          traces: [trace],
+          receivedAt: trace.ReceivedAt,
+        },
+      };
+      await env.STORAGE.put(key, JSON.stringify(envelope), {
+        customMetadata: { provisional: '1', orgId: 'org-provisional' },
+      });
+    }
+    const discardedKey = buildTraceDeliveryKey('dev-provisional-discarded');
+
+    const deleteSpy = vi.spyOn(env.STORAGE, 'delete');
+    deleteSpy.mockRejectedValueOnce(new Error('provisional delete failed'));
+    const outcomes = new Map<string, string>();
+    const makeMsg = (key: string) => ({
+      id: key,
+      timestamp: new Date(),
+      body: { type: 'delivery', key } satisfies TraceDeliveryMessage,
+      attempts: 0,
+      ack: () => outcomes.set(key, 'ack'),
+      retry: () => outcomes.set(key, 'retry'),
+    });
+    const batchOf = (keys: string[]) =>
+      ({
+        queue: 'trace-flow-requests-dev',
+        messages: keys.map(makeMsg),
+        metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+        retryAll: () => undefined,
+        ackAll: () => undefined,
+      }) as unknown as MessageBatch<TraceDeliveryMessage>;
+
+    await worker.queue(batchOf([...acceptedKeys, discardedKey]), env, createExecutionContext());
+
+    const failedKey = deleteSpy.mock.calls[0]![0] as string;
+    const succeededKey = acceptedKeys.find((key) => key !== failedKey)!;
+    expect(outcomes.get(failedKey)).toBe('retry');
+    expect(outcomes.get(succeededKey)).toBe('ack');
+    expect(outcomes.get(discardedKey)).toBe('ack');
+    expect(await env.STORAGE.get(failedKey)).not.toBeNull();
+    expect(await env.STORAGE.get(succeededKey)).toBeNull();
+
+    // Retry only the failed provisional delivery; staged spans deduplicate cleanly.
+    deleteSpy.mockRestore();
+    await worker.queue(batchOf([failedKey]), env, createExecutionContext());
+    expect(outcomes.get(failedKey)).toBe('ack');
+    expect(await env.STORAGE.get(failedKey)).toBeNull();
+
+    const shardId = calculateShardId(apiKey, 97);
+    const stub = env.TRACE_BATCHER.get(env.TRACE_BATCHER.idFromName(`batcher-${shardId}`));
+    const stagedForRun: string[] = await runInDurableObject(stub, (_instance, state) =>
+      [...state.storage.sql.exec<{ data: string }>('SELECT data FROM traces')]
+        .map((row) => (JSON.parse(row.data) as { TraceId: string }).TraceId)
+        .filter((traceId) => traceId.startsWith('provisional-trace-')),
+    );
+    expect(stagedForRun.sort()).toEqual(['provisional-trace-0', 'provisional-trace-1']);
+  });
+
   it('leaves an explicit DLQ replay blocked when its envelope is missing', async () => {
     env.NUM_SHARDS = 1000;
     const batcher = env.TRACE_BATCHER.get(env.TRACE_BATCHER.idFromName('batcher-999'));

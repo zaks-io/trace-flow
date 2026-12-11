@@ -8,7 +8,11 @@ import type {
   TraceDeliveryPayload,
 } from '@trace-flow/types';
 import { buildStoredBodyKey } from '@trace-flow/types';
-import { buildTraceDeliveryKey, encryptStoredBodyPayload } from '@trace-flow/utils';
+import {
+  buildTraceDeliveryKey,
+  encryptStoredBodyPayload,
+  TRACE_DELIVERY_PREFIX,
+} from '@trace-flow/utils';
 
 interface BodyInput {
   requestId: string;
@@ -27,6 +31,30 @@ export async function buildTraceDeliveryEnvelope(
   return { version: 1, message, ...(body ? { body } : {}) };
 }
 
+const PROVISIONAL_KEY_SEGMENT = '-provisional-';
+
+export function createProvisionalTraceDeliveryKey(namespace: string): string {
+  return buildTraceDeliveryKey(
+    `${validateNamespace(namespace)}${PROVISIONAL_KEY_SEGMENT}${crypto.randomUUID()}`,
+  );
+}
+
+export function isProvisionalTraceDeliveryKey(key: string, namespace: string): boolean {
+  return key.startsWith(
+    `${TRACE_DELIVERY_PREFIX}${validateNamespace(namespace)}${PROVISIONAL_KEY_SEGMENT}`,
+  );
+}
+
+export function isProvisionalTraceDeliveryObject(
+  object: Pick<R2Object, 'key' | 'customMetadata'>,
+  namespace: string,
+): boolean {
+  return (
+    object.customMetadata?.provisional === '1' ||
+    isProvisionalTraceDeliveryKey(object.key, namespace)
+  );
+}
+
 export async function persistTraceDelivery(
   storage: R2Bucket,
   envelope: TraceDeliveryEnvelope,
@@ -36,6 +64,28 @@ export async function persistTraceDelivery(
   const stored = await storage.put(key, JSON.stringify(envelope), {
     onlyIf: { etagDoesNotMatch: '*' },
     httpMetadata: { contentType: 'application/json' },
+  });
+  if (!stored) throw new Error(`Trace delivery key collision: ${key}`);
+  return key;
+}
+
+export async function persistProvisionalTraceDelivery(
+  storage: R2Bucket,
+  envelope: TraceDeliveryEnvelope,
+  namespace: string,
+  key: string,
+  orgId: string,
+): Promise<string> {
+  if (!isProvisionalTraceDeliveryKey(key, namespace)) {
+    throw new Error(`Invalid provisional trace delivery key for namespace: ${key}`);
+  }
+  if (!orgId) {
+    throw new Error('Provisional trace delivery requires a non-empty organization ID');
+  }
+  const stored = await storage.put(key, JSON.stringify(envelope), {
+    onlyIf: { etagDoesNotMatch: '*' },
+    httpMetadata: { contentType: 'application/json' },
+    customMetadata: { provisional: '1', orgId },
   });
   if (!stored) throw new Error(`Trace delivery key collision: ${key}`);
   return key;

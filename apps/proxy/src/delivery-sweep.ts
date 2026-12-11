@@ -1,7 +1,8 @@
 import type { Logger } from '@trace-flow/logging';
 import type { TraceDeliveryMessage } from '@trace-flow/types';
 import { TRACE_DELIVERY_PREFIX } from '@trace-flow/utils';
-import { validateNamespace } from './delivery';
+import { OUTBOUND_CONCURRENCY, runWithConcurrency } from './concurrency';
+import { isProvisionalTraceDeliveryObject, validateNamespace } from './delivery';
 
 const LIST_PAGE_SIZE = 1_000;
 const MAX_SWEEP_PAGES = 10;
@@ -19,11 +20,18 @@ export interface SweepMetrics {
   scanned: number;
   enqueued: number;
   enqueueFailures: number;
+  provisionalDiscarded: number;
+  provisionalDiscardFailures: number;
   latencyMs: number;
   resumed: boolean;
   hasMore: boolean;
   stopReason: 'complete' | 'page_limit' | 'time_budget' | 'error';
 }
+
+export type ProvisionalAcceptanceChecker = (
+  orgId: string,
+  keys: string[],
+) => Promise<ReadonlySet<string>>;
 
 export function createSweepMetrics(resumed: boolean): SweepMetrics {
   return {
@@ -36,6 +44,8 @@ export function createSweepMetrics(resumed: boolean): SweepMetrics {
     scanned: 0,
     enqueued: 0,
     enqueueFailures: 0,
+    provisionalDiscarded: 0,
+    provisionalDiscardFailures: 0,
     latencyMs: 0,
     resumed,
     hasMore: true,
@@ -53,9 +63,11 @@ export async function sweepTraceDeliveries(
     checkpoint: (startAfter: string | undefined) => Promise<void>;
     metrics: SweepMetrics;
   },
+  checkProvisionalAccepted: ProvisionalAcceptanceChecker,
   now = Date.now(),
 ): Promise<SweepMetrics> {
-  const prefix = `${TRACE_DELIVERY_PREFIX}${validateNamespace(namespace)}-`;
+  const validatedNamespace = validateNamespace(namespace);
+  const prefix = `${TRACE_DELIVERY_PREFIX}${validatedNamespace}-`;
   const { metrics, checkpoint } = progress;
   let startAfter = progress.startAfter;
   const startedAt = Date.now();
@@ -68,7 +80,7 @@ export async function sweepTraceDeliveries(
       }
       const page = await listTraceDeliveryPage(
         storage,
-        { prefix, limit: LIST_PAGE_SIZE, startAfter },
+        { prefix, limit: LIST_PAGE_SIZE, startAfter, include: ['customMetadata'] },
         metrics,
       );
       metrics.pages++;
@@ -78,12 +90,49 @@ export async function sweepTraceDeliveries(
         throw new Error('Trace delivery sweep position did not advance');
       }
 
-      const pending = page.objects.filter((object) => {
+      const aged = page.objects.filter(
+        (object) => now - object.uploaded.getTime() >= SWEEP_MIN_AGE_MS,
+      );
+      const pending: R2Object[] = [];
+      const provisionalByOrg = new Map<string, R2Object[]>();
+      const unacceptedProvisional: R2Object[] = [];
+
+      for (const object of aged) {
+        if (!isProvisionalTraceDeliveryObject(object, validatedNamespace)) {
+          pending.push(object);
+          continue;
+        }
+        const orgId = object.customMetadata?.orgId;
+        if (!orgId) {
+          // Fail closed when provisional metadata lacks an owning org for verification.
+          unacceptedProvisional.push(object);
+          continue;
+        }
+        const group = provisionalByOrg.get(orgId);
+        if (group) group.push(object);
+        else provisionalByOrg.set(orgId, [object]);
+      }
+
+      await runWithConcurrency(
+        [...provisionalByOrg.entries()],
+        OUTBOUND_CONCURRENCY,
+        async ([orgId, objects]) => {
+          const acceptedKeys = await checkProvisionalAccepted(
+            orgId,
+            objects.map((object) => object.key),
+          );
+          for (const object of objects) {
+            if (acceptedKeys.has(object.key)) pending.push(object);
+            else unacceptedProvisional.push(object);
+          }
+        },
+      );
+
+      for (const object of pending) {
         const ageMs = now - object.uploaded.getTime();
-        if (!(ageMs >= SWEEP_MIN_AGE_MS)) return false;
         metrics.oldestEnvelopeAgeMs = Math.max(metrics.oldestEnvelopeAgeMs, ageMs);
-        return true;
-      });
+      }
+
       for (let offset = 0; offset < pending.length; offset += QUEUE_BATCH_SIZE) {
         const batch = pending.slice(offset, offset + QUEUE_BATCH_SIZE);
         metrics.queueBatchAttempts++;
@@ -99,6 +148,18 @@ export async function sweepTraceDeliveries(
           throw error;
         }
       }
+
+      await runWithConcurrency(unacceptedProvisional, OUTBOUND_CONCURRENCY, async (object) => {
+        try {
+          await storage.delete(object.key);
+          metrics.provisionalDiscarded++;
+        } catch (error) {
+          metrics.provisionalDiscardFailures++;
+          logger.error('proxy.delivery_sweep_provisional_discard_failed', error, {
+            deliveryKey: object.key,
+          });
+        }
+      });
 
       startAfter = page.truncated ? lastKey : undefined;
       await checkpoint(startAfter);

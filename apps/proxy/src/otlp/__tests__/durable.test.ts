@@ -86,6 +86,10 @@ describe('OTLP durable acceptance', () => {
     const pending = postOTLP(env, otlpBody());
 
     await vi.waitFor(() => expect(storagePut).toHaveBeenCalledTimes(1));
+    expect(storagePut.mock.calls[0]![0]).toMatch(/^trace-deliveries\/dev-provisional-/);
+    expect(storagePut.mock.calls[0]![2]).toMatchObject({
+      customMetadata: { provisional: '1', orgId: 'org-otlp' },
+    });
     expect(queueSend).not.toHaveBeenCalled();
     allowUsage();
     const { response, ctx } = await pending;

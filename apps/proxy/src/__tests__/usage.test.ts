@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { checkUsage, _clearUsageCache } from '../usage';
+import {
+  checkProvisionalDeliveriesAccepted,
+  revokeProvisionalDelivery,
+} from '../provisional-acceptance';
 import { _clearAll } from '../cache';
 
 beforeEach(async () => {
@@ -188,5 +192,45 @@ describe('checkUsage', () => {
 
     // DO must be called every time to increment the counter
     expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('forwards provisionalDeliveryKey when provided and rejects non-ok status responses', async () => {
+    const kvData = JSON.stringify({ tier: 'pro', monthlyUnits: 10000, addonUnits: 0 });
+    const { env, mockFetch } = createMockEnv(kvData, { allowed: true });
+    await checkUsage(env, 'org-prov', 2, undefined, 'trace-deliveries/dev-provisional-1');
+
+    const request: Request = mockFetch.mock.calls[0]![0];
+    expect(await request.json()).toMatchObject({
+      count: 2,
+      orgId: 'org-prov',
+      provisionalDeliveryKey: 'trace-deliveries/dev-provisional-1',
+    });
+
+    const failingTracker = {
+      idFromName: vi.fn().mockReturnValue('id'),
+      get: vi.fn().mockReturnValue({
+        fetch: vi.fn().mockResolvedValue(new Response('bad', { status: 500 })),
+      }),
+    } as unknown as DurableObjectNamespace;
+    await expect(
+      checkProvisionalDeliveriesAccepted(failingTracker, 'org-prov', [
+        'trace-deliveries/dev-provisional-1',
+      ]),
+    ).rejects.toThrow('HTTP 500');
+    await expect(
+      revokeProvisionalDelivery(failingTracker, 'org-prov', 'trace-deliveries/dev-provisional-1'),
+    ).rejects.toThrow('HTTP 500');
+
+    const malformedTracker = {
+      idFromName: vi.fn().mockReturnValue('id'),
+      get: vi.fn().mockReturnValue({
+        fetch: vi.fn().mockResolvedValue(Response.json({ acceptedKeys: [123] })),
+      }),
+    } as unknown as DurableObjectNamespace;
+    await expect(
+      checkProvisionalDeliveriesAccepted(malformedTracker, 'org-prov', [
+        'trace-deliveries/dev-provisional-1',
+      ]),
+    ).rejects.toThrow('Malformed provisional delivery status response');
   });
 });

@@ -19,7 +19,7 @@ export function makeEnv(options?: {
   const queueSend = vi.fn().mockResolvedValue(undefined);
   const storagePut = options?.storageError
     ? vi.fn().mockRejectedValue(options.storageError)
-    : vi.fn(async (_key: string, value: string) => {
+    : vi.fn(async (_key: string, value: string, _putOptions?: R2PutOptions) => {
         storedValue = value;
         return { key: 'stored' };
       });

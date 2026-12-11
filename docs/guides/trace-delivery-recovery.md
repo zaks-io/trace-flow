@@ -10,7 +10,18 @@ message. OTLP returns a retryable 503 when durable intake fails, including tempo
 usage-check failures.
 
 The proxy's scheduled sweep republishes pending references. Queue failure after the
-R2 write cannot discard the envelope. Each environment sweeps its own prefix, including
+R2 write cannot discard an accepted envelope. OTLP requests that write an envelope
+in parallel with the usage check store it under a provisional key
+(`trace-deliveries/{namespace}-provisional-{uuid}`) with `customMetadata`
+(`provisional: '1'`, `orgId`) while `UsageTracker` atomically records that key in its
+`provisional_deliveries` SQLite table if and only if quota allows the export. Any
+non-recording outcome discards the provisional object in `waitUntil` (and revokes
+acceptance on ambiguous DO or R2 failures), and if deletion fails the sweep verifies
+provisional keys against `UsageTracker` before enqueueing: accepted keys are
+republished for normal recovery, while unaccepted keys are deleted by the sweep and
+never enqueued. `UsageTracker`'s alarm prunes accepted keys only after `STORAGE.head`
+confirms the envelope is gone from R2, so accepted exports retain recovery eligibility
+across prolonged outages. Each environment sweeps its own prefix, including
 dev and preview when they share a bucket. The consumer copies the encrypted Body Object
 to its canonical `bodies/{requestId}` key, stages metadata in its Durable Object, and
 only then removes the envelope. Repeated references are safe after that handoff.
@@ -55,12 +66,16 @@ envelopes remain the source of truth, with no recovery expiration.
 
 A failed queue batch stops the sweep without advancing that page's position. The
 next cron retries the page; successful earlier batches may be published again.
-Consumers already deduplicate those references. No sweep deletes an envelope or
-changes the consumer acknowledgement boundary.
+Consumers already deduplicate those references. The sweep never deletes a committed
+or accepted envelope or changes the consumer acknowledgement boundary; it deletes
+only unaccepted provisional OTLP envelopes after `UsageTracker` confirms they were
+not accepted (or when required provisional metadata is missing), failing closed if
+`UsageTracker` is unreachable.
 
 `proxy.delivery_sweep_completed` and `proxy.delivery_sweep_failed` report the producer
 `environment`, `pages`, `listAttempts`, `throttles`, `scanned`, `enqueued`,
-`queueBatchAttempts`, `enqueueFailures`, `latencyMs`, `passAgeMs`, `resumed`, `hasMore`,
+`queueBatchAttempts`, `enqueueFailures`, `provisionalDiscarded`,
+`provisionalDiscardFailures`, `latencyMs`, `passAgeMs`, `resumed`, `hasMore`,
 and `stopReason`. `enqueueFailures` counts rejected batch calls; an uncertain failed
 publication is not counted as confirmed `enqueued`. A bounded run has
 `stopReason=page_limit` or `time_budget` and `hasMore=true`; it is a successful partial

@@ -17,6 +17,7 @@ export async function checkUsage(
   orgId: string,
   count: number,
   prefetchedSubscription?: SubscriptionKVData,
+  provisionalDeliveryKey?: string,
 ): Promise<UsageCheckResult> {
   const cached = cachedUsageCheck(orgId);
   if (cached) return cached;
@@ -46,9 +47,17 @@ export async function checkUsage(
       new Request('http://do/check', {
         method: 'POST',
         headers: internalTraceHeaders(),
-        body: JSON.stringify({ count, subscriptionConfig, orgId }),
+        body: JSON.stringify({
+          count,
+          subscriptionConfig,
+          orgId,
+          ...(provisionalDeliveryKey !== undefined ? { provisionalDeliveryKey } : {}),
+        }),
       }),
     );
+    if (!doResponse.ok) {
+      return { status: 'error', reason: 'do_unreachable' };
+    }
     result = await doResponse.json();
   } catch {
     return { status: 'error', reason: 'do_unreachable' };

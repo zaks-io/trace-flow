@@ -1,4 +1,5 @@
 import type { SubscriptionKVData } from '@trace-flow/types';
+import { isTraceDeliveryKey } from '@trace-flow/utils';
 
 export interface UsageSnapshot {
   orgId: string;
@@ -28,6 +29,12 @@ interface CounterRow {
 
 const MAX_PENDING_PERIODS = 128;
 const LEGACY_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
+/** Keep accepted provisional keys long enough for in-flight R2 writes and normal consumer handoff. */
+export const PROVISIONAL_GC_MIN_AGE_MS = 10 * 60_000;
+/** Recheck interval when an accepted provisional envelope is still waiting in R2 for recovery. */
+export const PROVISIONAL_GC_RECHECK_MS = 10 * 60_000;
+/** Stay well below Cloudflare Durable Object SQLite's 100 bound-parameter limit per statement. */
+const PROVISIONAL_SQL_CHUNK_SIZE = 50;
 
 export class UsagePeriod {
   constructor(private readonly storage: DurableObjectStorage) {
@@ -54,6 +61,13 @@ export class UsagePeriod {
       period_start INTEGER PRIMARY KEY, period_end INTEGER NOT NULL,
       subscription_units INTEGER NOT NULL, addon_units INTEGER NOT NULL
     )`);
+    storage.sql.exec(`CREATE TABLE IF NOT EXISTS provisional_deliveries (
+      delivery_key TEXT PRIMARY KEY,
+      accepted_at INTEGER NOT NULL,
+      next_check_at INTEGER NOT NULL
+    )`);
+    storage.sql.exec(`CREATE INDEX IF NOT EXISTS idx_provisional_deliveries_next_check
+      ON provisional_deliveries (next_check_at)`);
   }
 
   private config(): ConfigRow | undefined {
@@ -118,7 +132,16 @@ export class UsagePeriod {
     );
   }
 
-  check(orgId: string, incoming: SubscriptionKVData, count: number, now: number) {
+  check(
+    orgId: string,
+    incoming: SubscriptionKVData,
+    count: number,
+    now: number,
+    provisionalDeliveryKey?: string,
+  ) {
+    if (provisionalDeliveryKey !== undefined && !isTraceDeliveryKey(provisionalDeliveryKey)) {
+      throw new Error('Invalid provisional delivery key');
+    }
     return this.storage.transactionSync(() => {
       let config = this.config();
       const start = incoming.currentPeriodStart ?? config?.period_start ?? now;
@@ -210,6 +233,15 @@ export class UsagePeriod {
         subscriptionCount,
         count - subscriptionCount,
       );
+      if (provisionalDeliveryKey !== undefined) {
+        this.storage.sql.exec(
+          `INSERT OR IGNORE INTO provisional_deliveries (delivery_key, accepted_at, next_check_at)
+           VALUES (?, ?, ?)`,
+          provisionalDeliveryKey,
+          now,
+          now + PROVISIONAL_GC_MIN_AGE_MS,
+        );
+      }
       return { allowed: true };
     });
   }
@@ -272,5 +304,94 @@ export class UsagePeriod {
       counters.addon_units_used !== counters.last_pushed_addon ||
       this.storage.sql.exec('SELECT period_start FROM usage_outbox LIMIT 1').toArray().length > 0
     );
+  }
+
+  private assertOrgMatches(orgId: string): void {
+    if (!orgId) throw new Error('Invalid usage period or organization');
+    const config = this.config();
+    if (config && config.org_id !== orgId) throw new Error('Usage organization mismatch');
+  }
+
+  acceptedProvisionalDeliveries(orgId: string, keys: string[]): string[] {
+    this.assertOrgMatches(orgId);
+    for (const key of keys) {
+      if (!isTraceDeliveryKey(key)) throw new Error('Invalid provisional delivery key');
+    }
+    const unique = [...new Set(keys)];
+    const accepted: string[] = [];
+    for (let offset = 0; offset < unique.length; offset += PROVISIONAL_SQL_CHUNK_SIZE) {
+      const chunk = unique.slice(offset, offset + PROVISIONAL_SQL_CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = this.storage.sql
+        .exec<{ delivery_key: string }>(
+          `SELECT delivery_key FROM provisional_deliveries WHERE delivery_key IN (${placeholders})`,
+          ...chunk,
+        )
+        .toArray();
+      for (const row of rows) accepted.push(row.delivery_key);
+    }
+    return accepted;
+  }
+
+  revokeProvisionalDelivery(orgId: string, key: string): boolean {
+    this.assertOrgMatches(orgId);
+    if (!isTraceDeliveryKey(key)) throw new Error('Invalid provisional delivery key');
+    return this.storage.transactionSync(() => {
+      const exists =
+        this.storage.sql
+          .exec('SELECT 1 FROM provisional_deliveries WHERE delivery_key = ?', key)
+          .toArray().length > 0;
+      if (exists) {
+        this.storage.sql.exec('DELETE FROM provisional_deliveries WHERE delivery_key = ?', key);
+      }
+      return exists;
+    });
+  }
+
+  dueProvisionalDeliveries(now: number, limit: number): string[] {
+    return this.storage.sql
+      .exec<{ delivery_key: string }>(
+        `SELECT delivery_key FROM provisional_deliveries
+         WHERE next_check_at <= ?
+         ORDER BY next_check_at ASC
+         LIMIT ?`,
+        now,
+        limit,
+      )
+      .toArray()
+      .map((row) => row.delivery_key);
+  }
+
+  reconcileProvisionalDeliveries(
+    deletedKeys: string[],
+    rescheduled: { key: string; nextCheckAt: number }[],
+  ): void {
+    if (deletedKeys.length === 0 && rescheduled.length === 0) return;
+    this.storage.transactionSync(() => {
+      for (let offset = 0; offset < deletedKeys.length; offset += PROVISIONAL_SQL_CHUNK_SIZE) {
+        const chunk = deletedKeys.slice(offset, offset + PROVISIONAL_SQL_CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(', ');
+        this.storage.sql.exec(
+          `DELETE FROM provisional_deliveries WHERE delivery_key IN (${placeholders})`,
+          ...chunk,
+        );
+      }
+      for (const item of rescheduled) {
+        this.storage.sql.exec(
+          'UPDATE provisional_deliveries SET next_check_at = ? WHERE delivery_key = ?',
+          item.nextCheckAt,
+          item.key,
+        );
+      }
+    });
+  }
+
+  nextProvisionalCheckAt(): number | null {
+    const row = this.storage.sql
+      .exec<{ next_check_at: number | null }>(
+        'SELECT MIN(next_check_at) AS next_check_at FROM provisional_deliveries',
+      )
+      .one();
+    return row.next_check_at;
   }
 }

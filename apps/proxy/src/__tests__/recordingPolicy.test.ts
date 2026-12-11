@@ -140,4 +140,27 @@ describe('startRecordingPolicy', () => {
     expect((await pending.evaluation).decision.reason).toBe('exceeded');
     expect(env._doFetch).toHaveBeenCalledTimes(1);
   });
+
+  it('creates and forwards a provisional delivery key only when a usage DO check runs', async () => {
+    const createKey = vi.fn(() => 'trace-deliveries/dev-provisional-1');
+    const env = makeEnv({ billing: JSON.stringify(HOBBY_SUB), doResponse: { allowed: true } });
+    const pending = await startRecordingPolicy(env, 'org-1', 2, undefined, {
+      createProvisionalKey: createKey,
+    });
+    expect(createKey).toHaveBeenCalledTimes(1);
+    expect(pending.provisionalDeliveryKey).toBe('trace-deliveries/dev-provisional-1');
+    const req: Request = env._doFetch.mock.calls[0]![0];
+    expect(await req.json()).toMatchObject({
+      provisionalDeliveryKey: 'trace-deliveries/dev-provisional-1',
+    });
+
+    const suspendedEnv = makeEnv({
+      billing: JSON.stringify({ ...ACTIVE_SUB, status: 'suspended' }),
+    });
+    const suspended = await startRecordingPolicy(suspendedEnv, 'org-2', 1, undefined, {
+      createProvisionalKey: createKey,
+    });
+    expect(suspended.provisionalDeliveryKey).toBeUndefined();
+    expect(createKey).toHaveBeenCalledTimes(1);
+  });
 });

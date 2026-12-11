@@ -18,9 +18,12 @@ import { validateImportedExecutionRequest } from './imported/validate';
 import { buildImportedExecutionTraces } from './imported/traces';
 import {
   buildTraceDeliveryEnvelope,
+  createProvisionalTraceDeliveryKey,
   enqueueTraceDelivery,
+  persistProvisionalTraceDelivery,
   persistTraceDelivery,
 } from '../delivery';
+import { revokeProvisionalDelivery } from '../provisional-acceptance';
 
 interface Env {
   REQUEST_QUEUE: Queue<QueueMessageUnion>;
@@ -144,28 +147,51 @@ function logPayloadSummary(
 }
 
 /**
- * A provisional envelope that outlives a rejection is replayed by the delivery sweep, recording an
- * export the policy declined, so a failed discard is reported rather than ignored.
+ * Cleans up a provisional envelope after a non-recording or unacknowledged outcome. Even if R2
+ * deletion fails, the delivery sweep only republishes provisional envelopes whose key was
+ * atomically recorded as accepted by UsageTracker. When the Durable Object or R2 outcome was
+ * ambiguous, we also revoke the key in UsageTracker so an unacknowledged export cannot be swept.
  */
 async function discardProvisionalDelivery(
   storage: R2Bucket,
+  usageTracker: DurableObjectNamespace,
+  orgId: string,
+  deliveryKey: string,
   delivery: Promise<string>,
+  revokeOnUnconfirmedDelete: boolean,
   logger: Logger,
 ): Promise<void> {
-  let deliveryKey: string;
+  let persisted = true;
   try {
-    deliveryKey = await delivery;
+    await delivery;
   } catch {
-    return;
+    persisted = false;
   }
+  let deleteConfirmed = false;
   try {
-    await storage.delete(deliveryKey);
-  } catch (err) {
-    logger.error('otlp.provisional_delivery_discard_failed', undefined, { deliveryKey });
-    captureSafeException(err, {
-      message: 'OTLP provisional delivery discard failed',
-      operation: 'otlp.delivery_discard',
-    });
+    if (persisted) {
+      try {
+        await storage.delete(deliveryKey);
+        deleteConfirmed = true;
+      } catch (err) {
+        logger.error('otlp.provisional_delivery_discard_failed', undefined, { deliveryKey });
+        captureSafeException(err, {
+          message: 'OTLP provisional delivery discard failed',
+          operation: 'otlp.delivery_discard',
+        });
+      }
+    }
+    if (revokeOnUnconfirmedDelete && !deleteConfirmed) {
+      try {
+        await revokeProvisionalDelivery(usageTracker, orgId, deliveryKey);
+      } catch (err) {
+        logger.error('otlp.provisional_delivery_revoke_failed', undefined, { deliveryKey });
+        captureSafeException(err, {
+          message: 'OTLP provisional delivery revoke failed',
+          operation: 'otlp.delivery_revoke',
+        });
+      }
+    }
   } finally {
     await logger.flush();
   }
@@ -351,7 +377,9 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
     );
   }
 
-  const recording = await startRecordingPolicy(c.env, keyData.orgId, traces.length, orgLogger);
+  const recording = await startRecordingPolicy(c.env, keyData.orgId, traces.length, orgLogger, {
+    createProvisionalKey: () => createProvisionalTraceDeliveryKey(c.env.TRACE_DELIVERY_NAMESPACE),
+  });
   const message: OTLPQueueMessage = {
     type: 'otlp',
     apiKey,
@@ -362,25 +390,48 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
       : {}),
     sentry_trace_context: currentSentryTraceContext(),
   };
-  const persistDelivery = async (tier: SubscriptionTier | undefined): Promise<string> => {
+  const persistDelivery = async (
+    tier: SubscriptionTier | undefined,
+    provisionalKey?: string,
+  ): Promise<string> => {
     // The transform stamped a default tier before the org's tier was known; apply the real one now.
     applyTierToTraces(traces, receivedAtNano, tier);
     const envelope = await buildTraceDeliveryEnvelope(message);
+    if (provisionalKey !== undefined) {
+      return persistProvisionalTraceDelivery(
+        c.env.STORAGE,
+        envelope,
+        c.env.TRACE_DELIVERY_NAMESPACE,
+        provisionalKey,
+        keyData.orgId,
+      );
+    }
     return persistTraceDelivery(c.env.STORAGE, envelope, c.env.TRACE_DELIVERY_NAMESPACE);
   };
 
   // Writing the envelope while the usage Durable Object answers keeps that round trip off the
-  // response path. Every outcome that does not record must discard it.
+  // response path. Provisional objects carry metadata and require UsageTracker acceptance before
+  // sweep recovery; non-recording outcomes also delete them immediately.
+  const provisionalKey =
+    recording.provisionalTier !== undefined ? recording.provisionalDeliveryKey : undefined;
   const provisionalDelivery =
-    recording.provisionalTier === undefined
+    provisionalKey === undefined
       ? undefined
-      : persistDelivery(recording.provisionalTier);
+      : persistDelivery(recording.provisionalTier, provisionalKey);
   // A failed write only matters if the export is recorded, which is decided below.
   provisionalDelivery?.catch(() => undefined);
-  const discardProvisional = () => {
-    if (provisionalDelivery) {
+  const discardProvisional = (revokeOnUnconfirmedDelete: boolean) => {
+    if (provisionalDelivery && provisionalKey) {
       c.executionCtx.waitUntil(
-        discardProvisionalDelivery(c.env.STORAGE, provisionalDelivery, orgLogger),
+        discardProvisionalDelivery(
+          c.env.STORAGE,
+          c.env.USAGE_TRACKER,
+          keyData.orgId,
+          provisionalKey,
+          provisionalDelivery,
+          revokeOnUnconfirmedDelete,
+          orgLogger,
+        ),
       );
     }
   };
@@ -389,12 +440,12 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
   try {
     ({ decision } = await recording.evaluation);
   } catch (err) {
-    discardProvisional();
+    discardProvisional(true);
     throw err;
   }
 
   if (!decision.record) {
-    discardProvisional();
+    discardProvisional(decision.reason === 'internal_error');
     const rejection = otlpRejectionFor(decision.reason);
     orgLogger.warn('otlp.reject', {
       reason: rejection.logReason,
@@ -426,7 +477,11 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
       message: 'OTLP delivery persistence failed',
       operation: 'otlp.delivery_persist',
     });
-    c.executionCtx.waitUntil(orgLogger.flush());
+    if (provisionalDelivery && provisionalKey) {
+      discardProvisional(true);
+    } else {
+      c.executionCtx.waitUntil(orgLogger.flush());
+    }
     return c.json({ error: { code: 503, message: 'Trace persistence failed' } }, 503, {
       'Retry-After': '1',
     });

@@ -10,10 +10,12 @@ import type { QueueMessageUnion } from '@trace-flow/types';
 import { validateNamespace } from './delivery';
 import { TRACE_DELIVERY_PREFIX, sentryTracesSampleRate } from '@trace-flow/utils';
 import { createSweepMetrics, sweepTraceDeliveries } from './delivery-sweep';
+import { checkProvisionalDeliveriesAccepted } from './provisional-acceptance';
 
 export interface TraceDeliverySweepEnv {
   REQUEST_QUEUE: Queue<QueueMessageUnion>;
   STORAGE: R2Bucket;
+  USAGE_TRACKER: DurableObjectNamespace;
   TRACE_DELIVERY_NAMESPACE: string;
   AXIOM_TOKEN?: string;
   AXIOM_DATASET?: string;
@@ -64,14 +66,21 @@ class TraceDeliverySweepBase extends DurableObject<TraceDeliverySweepEnv> {
       metrics.resumed = position.startAfter !== undefined;
       await this.ctx.storage.put('position', position);
       try {
-        await sweepTraceDeliveries(this.env.STORAGE, this.env.REQUEST_QUEUE, logger, namespace, {
-          startAfter: position.startAfter,
-          metrics,
-          checkpoint: async (startAfter) => {
-            if (startAfter === undefined) await this.ctx.storage.delete('position');
-            else await this.ctx.storage.put('position', { ...position, startAfter });
+        await sweepTraceDeliveries(
+          this.env.STORAGE,
+          this.env.REQUEST_QUEUE,
+          logger,
+          namespace,
+          {
+            startAfter: position.startAfter,
+            metrics,
+            checkpoint: async (startAfter) => {
+              if (startAfter === undefined) await this.ctx.storage.delete('position');
+              else await this.ctx.storage.put('position', { ...position, startAfter });
+            },
           },
-        });
+          (orgId, keys) => checkProvisionalDeliveriesAccepted(this.env.USAGE_TRACKER, orgId, keys),
+        );
       } finally {
         metrics.passAgeMs = Date.now() - position.passStartedAt;
       }
