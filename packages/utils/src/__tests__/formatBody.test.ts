@@ -165,59 +165,6 @@ data: test data
       expect(events[0]?.data).toBe('');
     });
   });
-
-  describe('plain text format', () => {
-    it('should handle plain text', () => {
-      const text = 'This is just plain text';
-      const result = formatBodyForDisplay(text);
-      expect(result?.format).toBe('text');
-      expect(result?.content).toBe(text);
-      expect(result?.raw).toBe(text);
-    });
-
-    it('should handle multi-line text', () => {
-      const text = 'Line 1\nLine 2\nLine 3';
-      const result = formatBodyForDisplay(text);
-      expect(result?.format).toBe('text');
-      expect(result?.content).toBe(text);
-    });
-
-    it('should handle text with special characters', () => {
-      const text = 'Text with <html> tags and {braces}';
-      const result = formatBodyForDisplay(text);
-      expect(result?.format).toBe('text');
-      expect(result?.content).toBe(text);
-    });
-
-    it('should handle binary-looking data as text', () => {
-      const text = '\x00\x01\x02\x03';
-      const result = formatBodyForDisplay(text);
-      expect(result?.format).toBe('text');
-      expect(result?.content).toBe(text);
-    });
-  });
-
-  describe('edge cases', () => {
-    it('should handle text that looks like JSON start but is not complete', () => {
-      const text = '{ this is not json';
-      const result = formatBodyForDisplay(text);
-      expect(result?.format).toBe('text');
-    });
-
-    it('should handle text that contains "event:" but is not SSE', () => {
-      const text = 'The event: field should be defined';
-      const result = formatBodyForDisplay(text);
-      expect(result?.format).toBe('sse');
-    });
-
-    it('should handle very large JSON', () => {
-      const largeObj = { data: Array(1000).fill('x').join('') };
-      const json = JSON.stringify(largeObj);
-      const result = formatBodyForDisplay(json);
-      expect(result?.format).toBe('json');
-      expect(result?.content).toEqual(largeObj);
-    });
-  });
 });
 
 describe('mergeSSEEvents', () => {

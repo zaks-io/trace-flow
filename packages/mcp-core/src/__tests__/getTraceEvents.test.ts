@@ -12,55 +12,22 @@ describe('formatEventRow', () => {
     total_count: 1,
   };
 
-  it('parses basic event fields', () => {
+  it('parses fields, nanosecond timestamp, and safe JSON attributes', () => {
     const result = formatEventRow(baseRow);
     expect(result.span_id).toBe('1234567890abcdef');
     expect(result.span_name).toBe('gen_ai.request');
     expect(result.event_name).toBe('input.text');
-  });
-
-  it('converts timestamp from nanoseconds to ISO string', () => {
-    const result = formatEventRow(baseRow);
     expect(result.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(result.attributes).toEqual({ 'gen_ai.message.role': 'user' });
   });
 
-  it('falls back safely for invalid timestamps', () => {
-    const result = formatEventRow({ ...baseRow, event_timestamp: Number.NaN });
-    expect(result.timestamp).toBe('');
-  });
-
-  it('parses JSON attributes', () => {
-    const result = formatEventRow(baseRow);
-    expect(result.attributes).toEqual({
-      'gen_ai.message.role': 'user',
-    });
-  });
-
-  it('handles invalid JSON in attributes', () => {
-    const row: EventRow = {
-      ...baseRow,
-      event_attributes: 'not valid json',
-    };
-    const result = formatEventRow(row);
-    expect(result.attributes).toEqual({});
-  });
-
-  it('returns empty object for empty attributes string', () => {
-    const row: EventRow = {
-      ...baseRow,
-      event_attributes: '',
-    };
-    const result = formatEventRow(row);
-    expect(result.attributes).toEqual({});
-  });
-
-  it('handles empty JSON object in attributes', () => {
-    const row: EventRow = {
-      ...baseRow,
-      event_attributes: '{}',
-    };
-    const result = formatEventRow(row);
-    expect(result.attributes).toEqual({});
+  it('falls back safely for invalid timestamps and empty or invalid attributes', () => {
+    expect(formatEventRow({ ...baseRow, event_timestamp: Number.NaN }).timestamp).toBe('');
+    expect(formatEventRow({ ...baseRow, event_attributes: 'not valid json' }).attributes).toEqual(
+      {},
+    );
+    expect(formatEventRow({ ...baseRow, event_attributes: '' }).attributes).toEqual({});
+    expect(formatEventRow({ ...baseRow, event_attributes: '{}' }).attributes).toEqual({});
   });
 
   it('keeps only safe metadata attributes', () => {

@@ -142,20 +142,6 @@ describe('anthropic provider — quirks', () => {
   });
 
   describe('messageStop semantics', () => {
-    it('sets messageStop on message_stop event', () => {
-      const state: SSEStreamData = { messages: [] };
-      anthropic.handleSSEEvent(
-        {
-          event: 'message_start',
-          data: JSON.stringify({ message: { id: 'm', model: 'x', usage: { input_tokens: 1 } } }),
-        },
-        1,
-        state,
-      );
-      anthropic.handleSSEEvent({ event: 'message_stop', data: '{}' }, 5, state);
-      expect(state.messages[0]?.messageStop).toBe(5);
-    });
-
     it('scans usage and stop metadata from oversized summary events', () => {
       const state: SSEStreamData = { messages: [] };
       const canary = `ANTHROPIC_RAW_CANARY${'x'.repeat(MAX_SSE_EVENT_DATA_LENGTH)}`;

@@ -16,7 +16,4 @@ export * from './agent-delivery-identity';
 export * from './bounded-body';
 export * from './sentry-sampling';
 
-// Backward compat — djb2Hash was previously exported as hashString
-export { djb2Hash as hashString } from './crypto';
-
 export { agentAnalyticsDayBounds, MAX_AGENT_ANALYTICS_DAY_BUCKETS } from './agent-retention';
