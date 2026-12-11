@@ -121,27 +121,14 @@ Common attributes are extracted into the materialized view for indexed access.
 
 ### Materialized View: `otel_genai_spans`
 
-Defined in `datasources/otel_genai_spans.datasource`:
+[The GenAI span materialization](../../materializations/materialize_otel_genai_spans.pipe)
+indexes spans whose source is `proxy` or `imported_execution`. Dashboard lists filter on typed
+`Source`, `Provider`, `Model` and `BaggageOperation`. Raw trace detail, including child spans,
+events and links, comes from `otel_trace_spans`.
 
-```
-DESCRIPTION >
-    Materialized view with extracted GenAI semantic convention attributes.
-    Provides indexed columns for efficient filtering on operation, provider, and model.
-
-SCHEMA >
-    // ... all columns from otel_trace_spans, plus:
-    `OperationName` LowCardinality(String),
-    `Provider` LowCardinality(String),
-    `Model` LowCardinality(String)
-
-ENGINE_SORTING_KEY "ReceivedAt, ApiKey, OperationName, TraceId, SpanId"
-```
-
-The materialized view:
-
-- Extracts common GenAI attributes into indexed columns
-- Provides efficient filtering by operation, provider, and model
-- Uses different sorting key optimized for GenAI queries
+`llm_request_facts` provides typed request metrics to the MCP list and summary pipes. It also feeds
+`trace_filter_options`, which groups API key, provider, model, status and operation dimensions by
+ingestion month and expires them 35 days after they were last seen.
 
 ### Span Attributes
 
@@ -503,7 +490,7 @@ Agent dashboard and MCP surfaces should prefer serving tables and bounded pipes 
    deletion. Both deletions remove rows through the Datasources API by analytics key ID
 
 Removing an API key deletes its rows from every API key datasource, including
-`trace_filter_options`, which has no TTL. It runs when the key is removed and again an hour later,
+`trace_filter_options`. The deletion runs when the key is removed and again an hour later,
 after spans the Proxy had already accepted have landed. Organization deletion does the same for
 the keys the organization still has. A span that reaches Tinybird after the last pass, replayed
 from the Proxy Consumer's dead-letter queue or flushed late by a TraceBatcher that could not reach

@@ -18,7 +18,7 @@ model {
 
       spans = tables 'Trace spans' {
         #llm-capture
-        summary 'otel_trace_spans as written by the Proxy Consumer, with GenAI spans and filter options materialized from it'
+        summary 'Raw OTel spans with events and links, indexed GenAI request spans, and request filter dimensions retained for 35 days'
         technology 'Tinybird datasources'
         link https://github.com/zaks-io/trace-flow/blob/main/datasources/otel_trace_spans.datasource 'otel_trace_spans'
         link https://github.com/zaks-io/trace-flow/blob/main/datasources/otel_genai_spans.datasource 'otel_genai_spans'
@@ -129,14 +129,14 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/pipes/agent_snapshot_copy_intent_jobs.pipe 'Source'
       }
 
-      materializations -> spans 'reads new span rows and writes GenAI spans and filter options'
-      materializations -> llmUsage 'writes request facts from spans, then rolls them up'
+      materializations -> spans 'reads raw spans, writes indexed GenAI request spans and derives filter options from request facts'
+      materializations -> llmUsage 'writes request facts from spans, then reads them for usage rollups and trace filter options'
       materializations -> agentFacts 'reads new fact rows'
       materializations -> agentReceipts 'writes receipts and identity days'
       copies -> agentFacts 'reads facts for the requested days'
       copies -> agentSnapshots 'appends a snapshot generation'
-      endpoints -> spans 'reads'
-      endpoints -> llmUsage 'reads'
+      endpoints -> spans 'reads indexed spans for dashboard lists, filter dimensions for dashboard controls, and raw spans for detail'
+      endpoints -> llmUsage 'reads request facts for MCP trace lists and summaries, plus facts and rollups for usage queries'
       endpoints -> agentFacts 'reads fact versions for priced usage, cost by depth, review unit costs and session identity'
       endpoints -> agentSnapshots 'reads the greatest committed generation per day through the manifest'
       deliveryPipes -> agentReceipts 'reads receipts and identity days'
