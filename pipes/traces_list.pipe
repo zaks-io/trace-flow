@@ -22,43 +22,43 @@ SQL >
         BaggageOperation,
         -- Must match AccountKey in materialize_llm_execution_accounts so account drilldowns reconcile.
         if(
-            JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution',
+            Source = 'imported_execution',
             concat(
                 lower(JSONExtractString(ResourceAttributes, 'cliproxyapi.installation.id')), '/',
-                JSONExtractString(SpanAttributes, 'gen_ai.system'), '/',
+                Provider, '/',
                 JSONExtractString(SpanAttributes, 'cliproxyapi.account.coverage'), '/',
                 JSONExtractString(SpanAttributes, 'cliproxyapi.account.ref')
             ),
             ''
         ) AS AccountKey
     FROM otel_genai_spans
-    WHERE JSONExtractString(SpanAttributes, 'trace_flow.source') IN ('proxy', 'imported_execution')
+    WHERE Source IN ('proxy', 'imported_execution')
         AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
         AND ReceivedAt >= toInt64(toUnixTimestamp(now() - toIntervalDay({{ Int32(retention_days, 7) }}))) * 1000000000
         {% if defined(client_source) %}
-        AND JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution'
+        AND Source = 'imported_execution'
         AND JSONExtractString(SpanAttributes, 'cliproxyapi.client.source') = {{ String(client_source) }}
         {% end %}
         {% if defined(client_session_id) %}
         AND JSONExtractString(SpanAttributes, 'cliproxyapi.client.session.id') = {{ String(client_session_id) }}
         {% end %}
         {% if defined(client_agent_id) %}
-        AND JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution'
+        AND Source = 'imported_execution'
         AND JSONExtractString(SpanAttributes, 'cliproxyapi.client.agent.id') = {{ String(client_agent_id) }}
         {% end %}
         {% if defined(client_parent_session_id) %}
         AND JSONExtractString(SpanAttributes, 'cliproxyapi.client.session.parent_id') = {{ String(client_parent_session_id) }}
         {% end %}
         {% if defined(inbound_trace_id) %}
-        AND JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution'
+        AND Source = 'imported_execution'
         AND JSONExtractString(SpanAttributes, 'cliproxyapi.inbound.trace_id') = {{ String(inbound_trace_id) }}
         {% end %}
         {% if defined(request_id) %}
-        AND JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution'
+        AND Source = 'imported_execution'
         AND JSONExtractString(SpanAttributes, 'cliproxyapi.request.id') = {{ String(request_id) }}
         {% end %}
         {% if defined(execution_id) %}
-        AND JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution'
+        AND Source = 'imported_execution'
         AND JSONExtractString(SpanAttributes, 'cliproxyapi.execution.id') = {{ String(execution_id) }}
         {% end %}
         {% if defined(provider) %}
