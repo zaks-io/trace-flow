@@ -15,7 +15,7 @@ export function formatApiKeyPrefix(keyPrefix: string): string {
   return keyPrefix ? `${keyPrefix}••••••••` : '••••••••';
 }
 
-export function isApiKeyActive(apiKey: Pick<ApiKeyLike, 'expiresAt'>, now = Date.now()): boolean {
+function isApiKeyActive(apiKey: Pick<ApiKeyLike, 'expiresAt'>, now = Date.now()): boolean {
   return apiKey.expiresAt > now;
 }
 

@@ -7,14 +7,6 @@ export const AGENT_SOURCES = ['claude', 'codex', 'cursor', 'antigravity', 'muse'
 /** Hero-chart metric switcher. Cost is the default and is always an estimate. */
 export type AgentMetric = 'cost' | 'tokens' | 'messages' | 'sessions' | 'tool-events';
 
-export const AGENT_METRICS: AgentMetric[] = [
-  'cost',
-  'tokens',
-  'messages',
-  'sessions',
-  'tool-events',
-];
-
 /** In-chart split dimension. Tool Events carry no model, so model is usage-only. */
 export type AgentGroupBy = 'none' | 'source' | 'model' | 'repo';
 

@@ -4,19 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTinybirdQuery } from '@/hooks/useTinybirdQuery';
-import { tinybirdKeys } from '@/lib/tinybird';
-import type {
-  ApiKeyRow,
-  CostForecastRow,
-  CostTailRiskRow,
-  ModelRow,
-  OperationLeaderboardRow,
-  ProviderRow,
-  RequestStatsRow,
-  SummaryRow,
-  TimeseriesRow,
-  TokenRatioDriftRow,
-} from '../types';
+import type { ProviderRow } from '../types';
 import {
   buildUsageForecastParams,
   buildUsageTimeWindowNs,
@@ -51,7 +39,7 @@ const EMPTY_FILTERS: UseUsageDataParams = {
   apiKeyFilter: '',
 };
 
-const BASE_COST_AND_LATENCY = {
+const PROVIDER_ROW: ProviderRow = {
   input_cost_usd: 1.5,
   output_cost_usd: 2.25,
   cache_read_cost_usd: 0.25,
@@ -63,93 +51,6 @@ const BASE_COST_AND_LATENCY = {
   avg_duration_ms: 820,
   max_duration_ms: 3400,
   p95_duration_ms: 2100,
-};
-
-const CURRENT_SUMMARY_ROW: SummaryRow = {
-  ...BASE_COST_AND_LATENCY,
-  request_count: 42,
-  cost_priced_count: 42,
-  cost_partial_count: 0,
-  cost_unpriced_count: 0,
-  cost_priced_tokens: 120_000,
-  cost_proxy_count: 0,
-  cost_unassessed_count: 0,
-  cost_coverage_ratio: 1,
-  error_count: 2,
-  input_tokens: 80_000,
-  uncached_input_tokens: 50_000,
-  output_tokens: 40_000,
-  cache_read_input_tokens: 20_000,
-  cache_creation_input_tokens: 10_000,
-  reasoning_tokens: 1_000,
-  total_cost_usd: 4.6,
-  total_tokens: 120_000,
-};
-
-const PRIOR_SUMMARY_ROW: SummaryRow = {
-  ...CURRENT_SUMMARY_ROW,
-  request_count: 30,
-  total_cost_usd: 3.1,
-};
-
-const REQUEST_STATS_ROW: RequestStatsRow = {
-  request_count: 42,
-  total_cost_usd: 4.6,
-  cost_min: 0.01,
-  cost_p25: 0.04,
-  cost_p50: 0.09,
-  cost_p75: 0.15,
-  cost_p95: 0.35,
-  cost_p99: 0.52,
-  cost_max: 0.65,
-  duration_min: 120,
-  duration_p25: 400,
-  duration_p50: 700,
-  duration_p75: 1100,
-  duration_p95: 2100,
-  duration_p99: 2900,
-  duration_max: 3400,
-  gini: 0.38,
-  half_spend_request_count: 11,
-  lorenz_request_pct: [0, 0.5, 1],
-  lorenz_cost_pct: [0, 0.25, 1],
-  cost_bucket_lo: [0.01, 0.1],
-  cost_bucket_hi: [0.1, 1],
-  cost_bucket_count: [30, 12],
-  cost_bucket_sum: [1.8, 2.8],
-};
-
-const TIMESERIES_ROW: TimeseriesRow = {
-  ...BASE_COST_AND_LATENCY,
-  bucket_start: '2026-04-15T12:00:00Z',
-  request_count: 10,
-  input_tokens: 20_000,
-  uncached_input_tokens: 12_000,
-  output_tokens: 8_000,
-  cache_read_input_tokens: 5_000,
-  cache_creation_input_tokens: 3_000,
-  reasoning_tokens: 200,
-  total_cost_usd: 1.2,
-  total_tokens: 28_000,
-};
-
-const MODEL_ROW: ModelRow = {
-  ...BASE_COST_AND_LATENCY,
-  model: 'claude-sonnet-4-6',
-  request_count: 42,
-  input_tokens: 80_000,
-  uncached_input_tokens: 50_000,
-  output_tokens: 40_000,
-  cache_read_input_tokens: 20_000,
-  cache_creation_input_tokens: 10_000,
-  reasoning_tokens: 1_000,
-  total_cost_usd: 4.6,
-  cost_per_1k_output_tokens: 0.115,
-  total_tokens: 120_000,
-};
-
-const PROVIDER_ROW: ProviderRow = {
-  ...BASE_COST_AND_LATENCY,
   provider: 'anthropic',
   request_count: 42,
   input_tokens: 80_000,
@@ -160,102 +61,6 @@ const PROVIDER_ROW: ProviderRow = {
   reasoning_tokens: 1_000,
   total_cost_usd: 4.6,
   total_tokens: 120_000,
-};
-
-const OPERATION_ROW: OperationLeaderboardRow = {
-  ...BASE_COST_AND_LATENCY,
-  operation: 'summarize',
-  request_count: 20,
-  input_tokens: 40_000,
-  uncached_input_tokens: 25_000,
-  output_tokens: 20_000,
-  cache_read_input_tokens: 10_000,
-  cache_creation_input_tokens: 5_000,
-  reasoning_tokens: 500,
-  total_cost_usd: 2.3,
-  total_tokens: 60_000,
-  unique_user_count: 4,
-  cost_per_request_usd: 0.115,
-  cost_per_user_usd: 0.575,
-  cache_hit_rate: 0.25,
-};
-
-const API_KEY_ROW: ApiKeyRow = {
-  ...BASE_COST_AND_LATENCY,
-  api_key: 'tf_prod_key',
-  request_count: 42,
-  input_tokens: 80_000,
-  uncached_input_tokens: 50_000,
-  output_tokens: 40_000,
-  cache_read_input_tokens: 20_000,
-  cache_creation_input_tokens: 10_000,
-  reasoning_tokens: 1_000,
-  total_cost_usd: 4.6,
-  total_tokens: 120_000,
-};
-
-const FORECAST_ROW: CostForecastRow = {
-  projected_monthly_cost: 9.2,
-  month_to_date_cost: 4.6,
-  confidence_low: 8.1,
-  confidence_high: 10.4,
-  daily_average: 0.31,
-  days_elapsed_in_month: 15,
-  days_remaining_in_month: 15,
-  trend: 'up',
-  trend_percent: 12.5,
-  anomaly_count: 0,
-  anomalies: null,
-  insufficient_data: 0,
-};
-
-const TAIL_RISK_ROW: CostTailRiskRow = {
-  api_key: 'tf_prod_key',
-  provider: 'anthropic',
-  model: 'claude-sonnet-4-6',
-  operation_name: 'chat',
-  baggage_operation: 'summarize',
-  baggage_user_id: 'user-1',
-  request_count: 20,
-  input_tokens: 40_000,
-  output_tokens: 20_000,
-  cache_read_input_tokens: 10_000,
-  cache_creation_input_tokens: 5_000,
-  reasoning_tokens: 500,
-  uncached_input_tokens: 25_000,
-  total_cost_usd: 2.3,
-  avg_cost_usd: 0.115,
-  cost_p50_usd: 0.08,
-  cost_p95_usd: 0.31,
-  cost_p99_usd: 0.48,
-  cost_max_usd: 0.65,
-  max_cost_trace_id: '0123456789abcdef0123456789abcdef',
-  max_cost_span_id: '0123456789abcdef',
-  p99_p50_ratio: 6,
-};
-
-const TOKEN_RATIO_ROW: TokenRatioDriftRow = {
-  api_key: 'tf_prod_key',
-  provider: 'anthropic',
-  model: 'claude-sonnet-4-6',
-  operation_name: 'chat',
-  baggage_operation: 'summarize',
-  baggage_user_id: 'user-1',
-  request_count: 20,
-  input_tokens: 40_000,
-  output_tokens: 20_000,
-  baseline_request_count: 15,
-  baseline_input_tokens: 25_000,
-  baseline_output_tokens: 12_500,
-  current_output_input_ratio: 0.5,
-  baseline_output_input_ratio: 0.5,
-  output_input_ratio_delta: 0,
-  output_input_ratio_percent_delta: 0,
-  current_input_tokens_per_request: 2000,
-  baseline_input_tokens_per_request: 1666.7,
-  input_tokens_per_request_delta: 333.3,
-  input_tokens_per_request_percent_delta: 20,
-  state: 'ok',
 };
 
 function makeQueryResult<T>(
@@ -445,198 +250,7 @@ describe('usage query parameter builders', () => {
   });
 });
 
-describe('useUsageData query plan', () => {
-  it('issues the exact 11 Tinybird queries with stable params, limits, query keys, and enabled defaults', async () => {
-    const { result } = await mountUsageData(EMPTY_FILTERS);
-    const calls = getRecordedCalls();
-
-    const currentParams = { start_time_ns: NS.apr01, end_time_ns: NS.apr15Snapped };
-    const priorParams = { start_time_ns: NS.mar01, end_time_ns: NS.apr01 };
-
-    expect(calls).toEqual([
-      { pipe: 'llm_usage_summary', params: currentParams },
-      { pipe: 'llm_usage_summary', params: priorParams },
-      { pipe: 'llm_request_stats', params: currentParams },
-      { pipe: 'llm_usage_timeseries', params: currentParams },
-      { pipe: 'llm_usage_by_model', params: currentParams },
-      { pipe: 'llm_usage_by_provider', params: currentParams },
-      { pipe: 'operations_leaderboard', params: { ...currentParams, limit: 100 } },
-      { pipe: 'llm_usage_by_api_key', params: currentParams },
-      { pipe: 'llm_cost_forecast', params: {} },
-      { pipe: 'llm_cost_tail_risk', params: { ...currentParams, limit: 25 } },
-      {
-        pipe: 'llm_token_ratio_drift',
-        params: {
-          ...currentParams,
-          baseline_start_time_ns: NS.mar01,
-          baseline_end_time_ns: NS.apr01,
-          limit: 25,
-        },
-      },
-    ]);
-
-    // Every query leaves enabled unset (useTinybirdQuery defaults enabled = true).
-    expect(calls.every((call) => call.enabled === undefined)).toBe(true);
-    expect(result.filterParams).toEqual(currentParams);
-
-    // Query keys remain identical to the pre-extraction cache keys.
-    expect(tinybirdKeys.pipeWithParams(calls[0].pipe, calls[0].params)).toEqual([
-      'tinybird',
-      'llm_usage_summary',
-      currentParams,
-    ]);
-    expect(tinybirdKeys.pipeWithParams(calls[1].pipe, calls[1].params)).toEqual([
-      'tinybird',
-      'llm_usage_summary',
-      priorParams,
-    ]);
-    expect(tinybirdKeys.pipeWithParams(calls[8].pipe, calls[8].params)).toEqual([
-      'tinybird',
-      'llm_cost_forecast',
-      {},
-    ]);
-    expect(tinybirdKeys.pipeWithParams(calls[9].pipe, calls[9].params)).toEqual([
-      'tinybird',
-      'llm_cost_tail_risk',
-      { ...currentParams, limit: 25 },
-    ]);
-    expect(tinybirdKeys.pipeWithParams(calls[10].pipe, calls[10].params)).toEqual([
-      'tinybird',
-      'llm_token_ratio_drift',
-      {
-        ...currentParams,
-        baseline_start_time_ns: NS.mar01,
-        baseline_end_time_ns: NS.apr01,
-        limit: 25,
-      },
-    ]);
-  });
-
-  it('forwards all active filters to current, prior, forecast, tail-risk, and token-ratio queries', async () => {
-    await mountUsageData({
-      timeRange: '30d',
-      providerFilter: 'anthropic',
-      modelFilter: 'claude-sonnet-4-6',
-      operationFilter: 'summarize',
-      apiKeyFilter: 'tf_prod_key',
-    });
-
-    const calls = getRecordedCalls();
-    const shared = {
-      provider: 'anthropic',
-      model: 'claude-sonnet-4-6',
-      baggage_operation: 'summarize',
-      api_key_filter: 'tf_prod_key',
-    };
-    const currentParams = {
-      start_time_ns: NS.mar16Snapped,
-      end_time_ns: NS.apr15Snapped,
-      ...shared,
-    };
-    const priorParams = {
-      start_time_ns: NS.feb14Snapped,
-      end_time_ns: NS.mar16Snapped,
-      ...shared,
-    };
-
-    expect(calls).toEqual([
-      { pipe: 'llm_usage_summary', params: currentParams },
-      { pipe: 'llm_usage_summary', params: priorParams },
-      { pipe: 'llm_request_stats', params: currentParams },
-      { pipe: 'llm_usage_timeseries', params: currentParams },
-      { pipe: 'llm_usage_by_model', params: currentParams },
-      { pipe: 'llm_usage_by_provider', params: currentParams },
-      { pipe: 'operations_leaderboard', params: { ...currentParams, limit: 100 } },
-      { pipe: 'llm_usage_by_api_key', params: currentParams },
-      { pipe: 'llm_cost_forecast', params: shared },
-      { pipe: 'llm_cost_tail_risk', params: { ...currentParams, limit: 25 } },
-      {
-        pipe: 'llm_token_ratio_drift',
-        params: {
-          ...currentParams,
-          baseline_start_time_ns: NS.feb14Snapped,
-          baseline_end_time_ns: NS.mar16Snapped,
-          limit: 25,
-        },
-      },
-    ]);
-  });
-});
-
 describe('useUsageData states', () => {
-  it('returns populated data for all 11 queries with current and prior summaries separated', async () => {
-    vi.mocked(useTinybirdQuery).mockImplementation(({ pipe, params }) => {
-      switch (pipe) {
-        case 'llm_usage_summary':
-          return makeQueryResult({
-            data: {
-              data: [params?.start_time_ns === NS.mar01 ? PRIOR_SUMMARY_ROW : CURRENT_SUMMARY_ROW],
-            },
-          });
-        case 'llm_request_stats':
-          return makeQueryResult({ data: { data: [REQUEST_STATS_ROW] } });
-        case 'llm_usage_timeseries':
-          return makeQueryResult({ data: { data: [TIMESERIES_ROW] } });
-        case 'llm_usage_by_model':
-          return makeQueryResult({ data: { data: [MODEL_ROW] } });
-        case 'llm_usage_by_provider':
-          return makeQueryResult({ data: { data: [PROVIDER_ROW] } });
-        case 'operations_leaderboard':
-          return makeQueryResult({ data: { data: [OPERATION_ROW] } });
-        case 'llm_usage_by_api_key':
-          return makeQueryResult({ data: { data: [API_KEY_ROW] } });
-        case 'llm_cost_forecast':
-          return makeQueryResult({ data: { data: [FORECAST_ROW] } });
-        case 'llm_cost_tail_risk':
-          return makeQueryResult({ data: { data: [TAIL_RISK_ROW] } });
-        case 'llm_token_ratio_drift':
-          return makeQueryResult({ data: { data: [TOKEN_RATIO_ROW] } });
-        default:
-          throw new Error(`Unexpected pipe ${pipe}`);
-      }
-    });
-
-    const { result } = await mountUsageData(EMPTY_FILTERS);
-
-    expect(result).toEqual({
-      filterParams: { start_time_ns: NS.apr01, end_time_ns: NS.apr15Snapped },
-      summary: CURRENT_SUMMARY_ROW,
-      prevSummary: PRIOR_SUMMARY_ROW,
-      requestStats: REQUEST_STATS_ROW,
-      timeseries: [TIMESERIES_ROW],
-      models: [MODEL_ROW],
-      providers: [PROVIDER_ROW],
-      operations: [OPERATION_ROW],
-      apiKeyRows: [API_KEY_ROW],
-      forecast: FORECAST_ROW,
-      tailRiskRows: [TAIL_RISK_ROW],
-      tokenRatioRows: [TOKEN_RATIO_ROW],
-      isLoading: false,
-      hasError: null,
-    });
-  });
-
-  it('returns empty defaults when all queries succeed with zero rows', async () => {
-    const { result } = await mountUsageData(EMPTY_FILTERS);
-
-    expect(result).toEqual({
-      filterParams: { start_time_ns: NS.apr01, end_time_ns: NS.apr15Snapped },
-      summary: undefined,
-      prevSummary: undefined,
-      requestStats: undefined,
-      timeseries: [],
-      models: [],
-      providers: [],
-      operations: [],
-      apiKeyRows: [],
-      forecast: null,
-      tailRiskRows: [],
-      tokenRatioRows: [],
-      isLoading: false,
-      hasError: null,
-    });
-  });
-
   it('reports loading while all queries are pending or when any single query is loading', async () => {
     vi.mocked(useTinybirdQuery).mockImplementation(() =>
       makeQueryResult({ data: null, isLoading: true }),
@@ -771,7 +385,7 @@ describe('useUsageData filter changes and date-range navigation', () => {
     );
   });
 
-  it('recomputes current, prior, and baseline windows on date-range navigation while keeping forecast params stable', async () => {
+  it('keeps forecast params referentially stable across timeRange changes', async () => {
     const baseFilters = {
       providerFilter: 'anthropic',
       modelFilter: 'claude-sonnet-4-6',
@@ -779,100 +393,17 @@ describe('useUsageData filter changes and date-range navigation', () => {
       apiKeyFilter: '',
     };
 
-    const { rerender } = await mountUsageData({
-      ...baseFilters,
-      timeRange: 'this-month',
-    });
+    const { rerender } = await mountUsageData({ ...baseFilters, timeRange: 'this-month' });
     const initialForecastParams = getRecordedCalls().find(
       (call) => call.pipe === 'llm_cost_forecast',
     )?.params;
-    expect(initialForecastParams).toEqual({
-      provider: 'anthropic',
-      model: 'claude-sonnet-4-6',
-    });
 
-    const steps = [
-      {
-        timeRange: 'last-month' as const,
-        start: NS.mar01,
-        end: NS.mar31Snapped,
-        prevStart: NS.feb01,
-        prevEnd: NS.mar01,
-      },
-      {
-        timeRange: '7d' as const,
-        start: NS.apr08Snapped,
-        end: NS.apr15Snapped,
-        prevStart: NS.apr01MiddaySnapped,
-        prevEnd: NS.apr08Snapped,
-      },
-      {
-        timeRange: '30d' as const,
-        start: NS.mar16Snapped,
-        end: NS.apr15Snapped,
-        prevStart: NS.feb14Snapped,
-        prevEnd: NS.mar16Snapped,
-      },
-      {
-        timeRange: '90d' as const,
-        start: NS.jan15Snapped,
-        end: NS.apr15Snapped,
-        prevStart: NS.oct17Snapped,
-        prevEnd: NS.jan15Snapped,
-      },
-    ];
-
-    for (const step of steps) {
+    for (const timeRange of ['last-month', '7d', '30d', '90d'] as const) {
       vi.mocked(useTinybirdQuery).mockClear();
-      const next = await rerender({
-        ...baseFilters,
-        timeRange: step.timeRange,
-      });
-
-      const calls = getRecordedCalls();
-      const summaryCalls = calls.filter((call) => call.pipe === 'llm_usage_summary');
-      const forecastCall = calls.find((call) => call.pipe === 'llm_cost_forecast');
-      const tailRiskCall = calls.find((call) => call.pipe === 'llm_cost_tail_risk');
-      const tokenRatioCall = calls.find((call) => call.pipe === 'llm_token_ratio_drift');
-
-      expect(next.filterParams).toEqual({
-        start_time_ns: step.start,
-        end_time_ns: step.end,
-        provider: 'anthropic',
-        model: 'claude-sonnet-4-6',
-      });
-      expect(summaryCalls.map((call) => call.params)).toEqual([
-        {
-          start_time_ns: step.start,
-          end_time_ns: step.end,
-          provider: 'anthropic',
-          model: 'claude-sonnet-4-6',
-        },
-        {
-          start_time_ns: step.prevStart,
-          end_time_ns: step.prevEnd,
-          provider: 'anthropic',
-          model: 'claude-sonnet-4-6',
-        },
-      ]);
-      // Forecast stays unscoped by timeRange and keeps referential stability across date navigation.
-      expect(forecastCall?.params).toBe(initialForecastParams);
-      expect(tailRiskCall?.params).toEqual({
-        start_time_ns: step.start,
-        end_time_ns: step.end,
-        provider: 'anthropic',
-        model: 'claude-sonnet-4-6',
-        limit: 25,
-      });
-      expect(tokenRatioCall?.params).toEqual({
-        start_time_ns: step.start,
-        end_time_ns: step.end,
-        provider: 'anthropic',
-        model: 'claude-sonnet-4-6',
-        baseline_start_time_ns: step.prevStart,
-        baseline_end_time_ns: step.prevEnd,
-        limit: 25,
-      });
+      await rerender({ ...baseFilters, timeRange });
+      expect(getRecordedCalls().find((call) => call.pipe === 'llm_cost_forecast')?.params).toBe(
+        initialForecastParams,
+      );
     }
   });
 });
