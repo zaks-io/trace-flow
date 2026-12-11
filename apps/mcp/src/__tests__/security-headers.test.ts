@@ -315,4 +315,13 @@ describe('MCP worker baseline security headers', () => {
     expect(res.headers.get('Location')).toBe(`${CONNECT_ORIGIN}/v2/oauth-metadata`);
     expectBaselineSecurityHeaders(res);
   });
+
+  it('applies baseline security headers to unhandled 500 responses when upstream discovery fetch rejects', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('upstream network failure'));
+
+    const res = await SELF.fetch('http://localhost/.well-known/oauth-authorization-server');
+
+    expect(res.status).toBe(500);
+    expectBaselineSecurityHeaders(res);
+  });
 });
