@@ -1,0 +1,14 @@
+- name: recent_users_ordered_by_cost
+  description: Per-user facts omit anonymous requests and imported executions while retaining output order
+  expected_http_status: 200
+  parameters: api_keys=llm-rollup-visibility-fixture&start_time_ns=1&retention_days=30&baggage_operation=rollup-visibility
+  expected_result: |
+    {"baggage_user_id":"u2","request_count":1,"input_tokens":10,"uncached_input_tokens":10,"output_tokens":2,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":1,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"total_cost_usd":4,"input_cost_usd":4,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":12,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"cost_per_request_usd":4,"cache_hit_rate":null}
+    {"baggage_user_id":"u1","request_count":2,"input_tokens":20,"uncached_input_tokens":20,"output_tokens":4,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":2,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"total_cost_usd":3,"input_cost_usd":3,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":24,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"cost_per_request_usd":1.5,"cache_hit_rate":null}
+
+- name: user_filter_never_extends_fact_visibility
+  description: A wider supplied window still limits the scoped user to the past 30 days
+  expected_http_status: 200
+  parameters: api_keys=llm-rollup-visibility-fixture&start_time_ns=1&retention_days=365&baggage_user_id=u1&baggage_operation=rollup-visibility
+  expected_result: |
+    {"baggage_user_id":"u1","request_count":2,"input_tokens":20,"uncached_input_tokens":20,"output_tokens":4,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":2,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"total_cost_usd":3,"input_cost_usd":3,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":24,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"cost_per_request_usd":1.5,"cache_hit_rate":null}

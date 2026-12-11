@@ -82,6 +82,7 @@ views 'Scenarios' {
 
   dynamic view exploreUsage {
     title 'Reading data / Inspect LLM spend and operations'
+    description 'Pro rollup reads reach back 365 days. Per-user operation breakdowns and baggage user filters read request facts with the 30-day Pro window. Both paths use 7-day visibility on Hobby.'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/features/llm-usage-reporting.md 'Separate usage page (proposal)'
     order 3
     variant sequence
@@ -91,7 +92,7 @@ views 'Scenarios' {
       navigateTo dashboardQuery
     }
     traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints 'calls the requested endpoint on cache miss'
-    traceflow.tinybird.endpoints -> traceflow.tinybird.llmUsage 'reads scoped usage facts and rollups'
+    traceflow.tinybird.endpoints -> traceflow.tinybird.llmUsage 'reads scoped rollups or request facts when the query needs individual requests'
     traceflow.web.usageViews <- traceflow.web.pipeClient 'renders totals, time series and breakdowns'
   }
 

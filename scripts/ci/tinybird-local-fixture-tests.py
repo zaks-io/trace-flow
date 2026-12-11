@@ -112,16 +112,82 @@ def seed_published_snapshots(client) -> None:
         raise RuntimeError("Snapshot manifest fixture insert was not fully acknowledged")
 
 
+def seed_llm_rollup_visibility(client) -> None:
+    # Keep both recent and expired facts physically present so the endpoint tests exercise
+    # their visibility predicates even after the static fixtures age out.
+    now = int(time.time())
+    requests = (
+        (2, "u1", 1, "proxy"),
+        (3, "u1", 2, "proxy"),
+        (2, "u2", 4, "proxy"),
+        (2, "", 8, "proxy"),
+        (60, "u1", 16, "proxy"),
+        (360, "u3", 32, "proxy"),
+        (366, "u4", 64, "proxy"),
+        (2, "u1", 128, "imported_execution"),
+    )
+    spans = []
+    for index, (age_days, user_id, cost, source) in enumerate(requests, start=1):
+        timestamp_ns = (now - age_days * 86400) * 1000000000
+        spans.append(
+            {
+                "ReceivedAt": timestamp_ns,
+                "Timestamp": timestamp_ns,
+                "TraceId": f"519{index:029x}",
+                "SpanId": f"{index:016x}",
+                "ParentSpanId": "",
+                "TraceState": "",
+                "SpanName": "chat rollup-test-model",
+                "SpanKind": "SPAN_KIND_CLIENT",
+                "ServiceName": "fixture",
+                "ResourceAttributes": "{}",
+                "StatusCode": "STATUS_CODE_OK",
+                "StatusMessage": "",
+                "ApiKey": "llm-rollup-visibility-fixture",
+                "Duration": 100000000,
+                "TierAtIngestion": "pro",
+                "RetentionExpiresAt": (now + 86400) * 1000000000,
+                "SpanAttributes": json.dumps(
+                    {
+                        "trace_flow.source": source,
+                        "gen_ai.system": "openai",
+                        "gen_ai.request.model": "rollup-test-model",
+                        "gen_ai.operation.name": "chat",
+                        "gen_ai.usage.input_tokens": 10,
+                        "gen_ai.usage.output_tokens": 2,
+                        "gen_ai.usage.quality": "complete",
+                        "gen_ai.cost.input": cost,
+                        "gen_ai.cost.total": cost,
+                        "baggage.operation": "rollup-visibility",
+                        "baggage.user_id": user_id,
+                    }
+                ),
+            }
+        )
+    payload = "\n".join(json.dumps(span, separators=(",", ":")) for span in spans)
+    receipt = client._req(
+        "/v0/events?name=otel_trace_spans&wait=true",
+        method="POST",
+        data=payload.encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    successful = receipt.get("successful_rows")
+    quarantined = receipt.get("quarantined_rows")
+    if successful != len(spans) or quarantined != 0:
+        raise RuntimeError(f"LLM rollup fixture insert returned {successful} rows and {quarantined} quarantined")
+
+
 def main() -> None:
     config = {"path": str(ROOT), "name": "trace_flow_prod"}
     project = Project(folder=str(ROOT), workspace_name="trace_flow_prod", max_depth=3)
     client, _ = get_tinybird_local_client(config, test=True, silent=True)
 
-    def build_with_published_snapshots(*args, **kwargs):
+    def build_with_derived_fixtures(*args, **kwargs):
         error = build_project(*args, **kwargs)
         if not error:
             # The official fixture runner has no setup hook between its isolated build and
             # assertions, so seed snapshots from directly loaded versioned fixtures at this exact boundary.
+            seed_llm_rollup_visibility(client)
             seed_published_snapshots(client)
         return error
 
@@ -137,7 +203,7 @@ def main() -> None:
                 time.monotonic() - started_at
             ) * 1000
 
-    test_common.build_project = build_with_published_snapshots
+    test_common.build_project = build_with_derived_fixtures
     test_common.get_pipe_data = timed_pipe_data
     test_common.run_tests(tuple(sys.argv[1:]), project, client, config)
     for pipe_name, family in PERFORMANCE_FAMILIES.items():

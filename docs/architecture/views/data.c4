@@ -186,7 +186,7 @@ views 'Data' {
     traceflow.tinybird.spans -> traceflow.tinybird.materializations 'new span rows'
     traceflow.tinybird.materializations -> traceflow.tinybird.llmUsage 'request facts (trace_flow.source in proxy, imported_execution) and usage rollups (Source = proxy)'
     traceflow.tinybird.materializations -> traceflow.tinybird.spans 'indexes GenAI requests and derives 35-day filter options from request facts'
-    traceflow.tinybird.llmUsage -> traceflow.tinybird.endpoints 'usage rollups and typed request facts for MCP trace lists and summaries'
+    traceflow.tinybird.llmUsage -> traceflow.tinybird.endpoints 'proxy rollups for usage totals and request facts for user filters, per-user operation breakdowns and MCP traces'
     traceflow.tinybird.spans -> traceflow.tinybird.endpoints 'indexed requests for dashboard lists, filter options for controls, and raw spans for detail'
     traceflow.tinybird.endpoints -> traceflow.pipesApi 'JSON rows'
     traceflow.pipesApi -> traceflow.web 'cached query results' {

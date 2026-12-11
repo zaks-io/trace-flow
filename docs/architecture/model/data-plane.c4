@@ -30,7 +30,7 @@ model {
 
       llmUsage = tables 'LLM usage rollups' {
         #llm-capture
-        summary 'One fact row per LLM Request materialized from spans, its hourly, daily and monthly rollups, and the upstream accounts and plans of imported CLIProxyAPI executions'
+        summary 'Typed LLM request facts, hourly, daily and monthly proxy rollups with mergeable distinct-user counts, and upstream accounts and plans for imported CLIProxyAPI executions'
         technology 'Tinybird datasources'
         link https://github.com/zaks-io/trace-flow/blob/main/datasources/llm_request_facts.datasource 'llm_request_facts'
         link https://github.com/zaks-io/trace-flow/blob/main/datasources/llm_usage_hourly.datasource 'llm_usage_hourly'
@@ -136,7 +136,7 @@ model {
       copies -> agentFacts 'reads facts for the requested days'
       copies -> agentSnapshots 'appends a snapshot generation'
       endpoints -> spans 'reads indexed spans for dashboard lists, filter dimensions for dashboard controls, and raw spans for detail'
-      endpoints -> llmUsage 'reads request facts for MCP trace lists and summaries, plus facts and rollups for usage queries'
+      endpoints -> llmUsage 'reads proxy rollups for usage totals and request facts for user filters, per-user operation breakdowns and MCP trace analytics'
       endpoints -> agentFacts 'reads fact versions for priced usage, cost by depth, review unit costs and session identity'
       endpoints -> agentSnapshots 'reads the greatest committed generation per day through the manifest'
       deliveryPipes -> agentReceipts 'reads receipts and identity days'
