@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { checkUsage, _clearUsageCache } from '../usage';
+import {
+  checkProvisionalDeliveriesAccepted,
+  revokeProvisionalDelivery,
+} from '../provisional-acceptance';
 import { _clearAll } from '../cache';
 
 beforeEach(async () => {
@@ -9,7 +13,7 @@ beforeEach(async () => {
 
 function createMockEnv(
   kvData: string | null,
-  doResponse: { allowed: boolean; periodEnd?: number },
+  doResponse: { allowed: boolean; periodEnd?: number; provisionalAccepted?: boolean },
 ) {
   const mockFetch = vi.fn().mockResolvedValue(Response.json(doResponse));
   const mockStub = { fetch: mockFetch };
@@ -188,5 +192,71 @@ describe('checkUsage', () => {
 
     // DO must be called every time to increment the counter
     expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('forwards provisionalDeliveryKey, reports provisionalAccepted accurately across DO versions, and rejects non-ok status responses', async () => {
+    const kvData = JSON.stringify({ tier: 'pro', monthlyUnits: 10000, addonUnits: 0 });
+    const upgraded = createMockEnv(kvData, { allowed: true, provisionalAccepted: true });
+    const upgradedResult = await checkUsage(
+      upgraded.env,
+      'org-prov',
+      2,
+      undefined,
+      'trace-deliveries/provisional-dev-1',
+    );
+    expect(upgradedResult).toEqual({
+      status: 'allowed',
+      tier: 'pro',
+      provisionalAccepted: true,
+    });
+
+    const request: Request = upgraded.mockFetch.mock.calls[0]![0];
+    expect(await request.json()).toMatchObject({
+      count: 2,
+      orgId: 'org-prov',
+      provisionalDeliveryKey: 'trace-deliveries/provisional-dev-1',
+    });
+
+    // Simulate a pre-upgrade UsageTracker during a rolling deploy that omits provisionalAccepted.
+    const legacy = createMockEnv(kvData, { allowed: true });
+    const legacyResult = await checkUsage(
+      legacy.env,
+      'org-prov',
+      2,
+      undefined,
+      'trace-deliveries/provisional-dev-2',
+    );
+    expect(legacyResult).toEqual({
+      status: 'allowed',
+      tier: 'pro',
+      provisionalAccepted: false,
+    });
+
+    const failingTracker = {
+      idFromName: vi.fn().mockReturnValue('id'),
+      get: vi.fn().mockReturnValue({
+        fetch: vi.fn().mockResolvedValue(new Response('bad', { status: 500 })),
+      }),
+    } as unknown as DurableObjectNamespace;
+    await expect(
+      checkProvisionalDeliveriesAccepted(failingTracker, 'org-prov', [
+        'trace-deliveries/provisional-dev-1',
+      ]),
+    ).rejects.toThrow('HTTP 500');
+    await expect(
+      revokeProvisionalDelivery(failingTracker, 'org-prov', 'trace-deliveries/provisional-dev-1'),
+    ).rejects.toThrow('HTTP 500');
+
+    const malformedTracker = {
+      idFromName: vi.fn().mockReturnValue('id'),
+      get: vi.fn().mockReturnValue({
+        fetch: vi.fn().mockResolvedValue(Response.json({ acceptedKeys: [123] })),
+      }),
+    } as unknown as DurableObjectNamespace;
+    await expect(
+      checkProvisionalDeliveriesAccepted(malformedTracker, 'org-prov', [
+        'trace-deliveries/provisional-dev-1',
+      ]),
+    ).rejects.toThrow('Malformed provisional delivery status response');
   });
 });

@@ -24,7 +24,7 @@ beforeEach(async () => {
 
 function makeEnv(opts: {
   billing: string | null;
-  doResponse?: { allowed: boolean; periodEnd?: number };
+  doResponse?: { allowed: boolean; periodEnd?: number; provisionalAccepted?: boolean };
   doFails?: boolean;
 }) {
   const mockFetch = opts.doFails
@@ -139,5 +139,33 @@ describe('startRecordingPolicy', () => {
     expect(pending.provisionalTier).toBeUndefined();
     expect((await pending.evaluation).decision.reason).toBe('exceeded');
     expect(env._doFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates and forwards a provisional delivery key only when a usage DO check runs', async () => {
+    const createKey = vi.fn(() => 'trace-deliveries/provisional-dev-1');
+    const env = makeEnv({
+      billing: JSON.stringify(HOBBY_SUB),
+      doResponse: { allowed: true, provisionalAccepted: true },
+    });
+    const pending = await startRecordingPolicy(env, 'org-1', 2, undefined, {
+      createProvisionalKey: createKey,
+    });
+    expect(createKey).toHaveBeenCalledTimes(1);
+    expect(pending.provisionalDeliveryKey).toBe('trace-deliveries/provisional-dev-1');
+    const evaluation = await pending.evaluation;
+    expect(evaluation.usageCheck).toMatchObject({ status: 'allowed', provisionalAccepted: true });
+    const req: Request = env._doFetch.mock.calls[0]![0];
+    expect(await req.json()).toMatchObject({
+      provisionalDeliveryKey: 'trace-deliveries/provisional-dev-1',
+    });
+
+    const suspendedEnv = makeEnv({
+      billing: JSON.stringify({ ...ACTIVE_SUB, status: 'suspended' }),
+    });
+    const suspended = await startRecordingPolicy(suspendedEnv, 'org-2', 1, undefined, {
+      createProvisionalKey: createKey,
+    });
+    expect(suspended.provisionalDeliveryKey).toBeUndefined();
+    expect(createKey).toHaveBeenCalledTimes(1);
   });
 });
