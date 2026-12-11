@@ -56,7 +56,9 @@ export default defineSchema({
     currentPeriodEnd: v.number(),
     currentPeriodOverageSpentCents: v.number(),
     addonPurchaseCount: v.number(),
-    // Stripe ownership (org-scoped, not set until checkout)
+    // Deprecated legacy Stripe customer copy retained temporarily in validator until
+    // `migrations/contractCleanup:clearSubscriptionStripeCustomerIds` clears prod rows.
+    // All runtime reads and writes use `organizations.stripeCustomerId`.
     stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
     stripePlanItemId: v.optional(v.string()),
@@ -72,8 +74,10 @@ export default defineSchema({
     autoTopupPendingSince: v.optional(v.number()),
   })
     .index('by_org_id', ['orgId'])
-    .index('by_stripe_subscription_id', ['stripeSubscriptionId'])
-    .index('by_stripe_customer_id', ['stripeCustomerId']),
+    // Retained temporarily alongside legacy `stripeCustomerId` solely for global cross-org
+    // conflict detection during `migrations/contractCleanup:clearSubscriptionStripeCustomerIds`.
+    .index('by_stripe_customer_id', ['stripeCustomerId'])
+    .index('by_stripe_subscription_id', ['stripeSubscriptionId']),
 
   usage: defineTable({
     orgId: v.id('organizations'),
@@ -85,15 +89,13 @@ export default defineSchema({
 
   apiKeys: defineTable({
     permissions: v.optional(v.array(apiKeyPermissionValidator)),
-    key: v.optional(v.string()),
-    analyticsKeyId: v.optional(v.string()),
-    keyPrefix: v.optional(v.string()),
+    analyticsKeyId: v.string(),
+    keyPrefix: v.string(),
     expiresAt: v.number(),
-    userId: v.optional(v.id('users')),
-    orgId: v.optional(v.id('organizations')),
+    userId: v.id('users'),
+    orgId: v.id('organizations'),
     name: v.optional(v.string()),
   })
-    .index('by_key', ['key'])
     .index('by_analytics_key_id', ['analyticsKeyId'])
     .index('by_user_id', ['userId'])
     .index('by_org_id', ['orgId']),
@@ -149,6 +151,9 @@ export default defineSchema({
     .index('by_thread_seq', ['analystThreadId', 'seq'])
     .index('by_org_id', ['orgId']),
 
+  // Keep retired table validator until approved production data cleanup via
+  // `migrations/contractCleanup:clearLegacyAlerts`. Writes are rejected in `alerts.ts`;
+  // organization deletion still removes any existing member rows.
   alerts: defineTable({
     name: v.string(),
     field: v.string(),
@@ -315,13 +320,12 @@ export default defineSchema({
     .index('by_user_id', ['userId']),
 
   mcpRefreshTokens: defineTable({
-    tokenId: v.optional(v.string()),
     hashedTokenId: v.string(),
     userId: v.id('users'),
     clientId: v.optional(v.string()),
     resource: v.optional(v.string()),
     auth0RefreshToken: v.string(),
-    encryptionVersion: v.optional(v.number()),
+    encryptionVersion: v.number(),
     expiresAt: v.number(),
     rotatedAt: v.optional(v.number()),
     successorCount: v.optional(v.number()),
@@ -336,8 +340,7 @@ export default defineSchema({
   }).index('by_client_id', ['clientId']),
 
   mcpAuthCodes: defineTable({
-    code: v.optional(v.string()),
-    codeHash: v.optional(v.string()),
+    codeHash: v.string(),
     userId: v.id('users'),
     clientId: v.optional(v.string()),
     redirectUri: v.string(),
@@ -345,12 +348,10 @@ export default defineSchema({
     codeChallenge: v.optional(v.string()),
     codeChallengeMethod: v.optional(v.string()),
     auth0RefreshToken: v.string(),
-    encryptionVersion: v.optional(v.number()),
+    encryptionVersion: v.number(),
     expiresAt: v.number(),
     used: v.boolean(),
-  })
-    .index('by_code', ['code'])
-    .index('by_code_hash', ['codeHash']),
+  }).index('by_code_hash', ['codeHash']),
 
   invites: defineTable({
     email: v.string(),

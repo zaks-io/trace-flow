@@ -357,14 +357,13 @@ export type DataModel = {
   };
   apiKeys: {
     document: {
-      analyticsKeyId?: string;
+      analyticsKeyId: string;
       expiresAt: number;
-      key?: string;
-      keyPrefix?: string;
+      keyPrefix: string;
       name?: string;
-      orgId?: Id<"organizations">;
+      orgId: Id<"organizations">;
       permissions?: Array<"ingest" | "mcp:read">;
-      userId?: Id<"users">;
+      userId: Id<"users">;
       _id: Id<"apiKeys">;
       _creationTime: number;
     };
@@ -373,7 +372,6 @@ export type DataModel = {
       | "_id"
       | "analyticsKeyId"
       | "expiresAt"
-      | "key"
       | "keyPrefix"
       | "name"
       | "orgId"
@@ -383,7 +381,6 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_analytics_key_id: ["analyticsKeyId", "_creationTime"];
-      by_key: ["key", "_creationTime"];
       by_org_id: ["orgId", "_creationTime"];
       by_user_id: ["userId", "_creationTime"];
     };
@@ -771,11 +768,10 @@ export type DataModel = {
     document: {
       auth0RefreshToken: string;
       clientId?: string;
-      code?: string;
       codeChallenge?: string;
       codeChallengeMethod?: string;
-      codeHash?: string;
-      encryptionVersion?: number;
+      codeHash: string;
+      encryptionVersion: number;
       expiresAt: number;
       redirectUri: string;
       resource?: string;
@@ -789,7 +785,6 @@ export type DataModel = {
       | "_id"
       | "auth0RefreshToken"
       | "clientId"
-      | "code"
       | "codeChallenge"
       | "codeChallengeMethod"
       | "codeHash"
@@ -802,7 +797,6 @@ export type DataModel = {
     indexes: {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
-      by_code: ["code", "_creationTime"];
       by_code_hash: ["codeHash", "_creationTime"];
     };
     searchIndexes: {};
@@ -830,13 +824,12 @@ export type DataModel = {
     document: {
       auth0RefreshToken: string;
       clientId?: string;
-      encryptionVersion?: number;
+      encryptionVersion: number;
       expiresAt: number;
       hashedTokenId: string;
       resource?: string;
       rotatedAt?: number;
       successorCount?: number;
-      tokenId?: string;
       userId: Id<"users">;
       _id: Id<"mcpRefreshTokens">;
       _creationTime: number;
@@ -852,7 +845,6 @@ export type DataModel = {
       | "resource"
       | "rotatedAt"
       | "successorCount"
-      | "tokenId"
       | "userId";
     indexes: {
       by_id: ["_id"];

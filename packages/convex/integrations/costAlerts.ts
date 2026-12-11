@@ -14,7 +14,6 @@ import { fetchPipe as fetchPipeShared } from '../tinybirdTracing';
 import { sendCostAlertWebhookNotification } from './costAlertWebhookDelivery';
 import { sanitizeCostAlertDeliveryError } from '../costAlertWebhookSecurity';
 import { isLiveOrganization } from '../auth/userHelpers';
-import { resolveApiKeyAnalyticsId } from '../lib/apiKeyHelpers';
 import { decryptField, FIELD_ENCRYPTION_PURPOSES } from '../lib/fieldEncryption';
 
 const EMAIL_FROM = process.env.EMAIL_FROM ?? 'Trace Flow <noreply@updates.trace-flow.dev>';
@@ -617,22 +616,19 @@ async function sendEmailNotification(
   });
 }
 
-export async function resolveScopedApiKeys(
+export function resolveScopedApiKeys(
   alert: {
     apiKeyIds?: string[];
   },
-  apiKeys: { _id: string; analyticsKeyId?: string; key?: string }[],
-): Promise<string[]> {
+  apiKeys: { _id: string; analyticsKeyId: string }[],
+): string[] {
   const selected = alert.apiKeyIds?.length
     ? alert.apiKeyIds
         .map((apiKeyId) => apiKeys.find((apiKey) => apiKey._id === apiKeyId))
-        .filter((apiKey): apiKey is { _id: string; analyticsKeyId?: string; key?: string } =>
-          Boolean(apiKey),
-        )
+        .filter((apiKey): apiKey is { _id: string; analyticsKeyId: string } => Boolean(apiKey))
     : apiKeys;
 
-  const resolved = await Promise.all(selected.map((apiKey) => resolveApiKeyAnalyticsId(apiKey)));
-  return resolved.filter((id): id is string => id !== null);
+  return selected.map((apiKey) => apiKey.analyticsKeyId);
 }
 
 export async function decryptWebhookConfig(
@@ -836,14 +832,13 @@ export const evaluateOrg = internalAction({
 
     for (const alert of enabledAlerts) {
       try {
-        const scopedKeys = await resolveScopedApiKeys(
+        const scopedKeys = resolveScopedApiKeys(
           {
             apiKeyIds: alert.apiKeyIds?.map((apiKeyId) => String(apiKeyId)),
           },
           runtime.apiKeys.map((apiKey) => ({
             _id: String(apiKey._id),
             analyticsKeyId: apiKey.analyticsKeyId,
-            key: apiKey.key,
           })),
         );
 

@@ -397,12 +397,12 @@ export declare const api: {
         severity: "info" | "warning" | "error";
         value: number | string | boolean;
       },
-      any
+      null
     >;
-    list: FunctionReference<"query", "public", any, any>;
-    listEnabled: FunctionReference<"query", "public", any, any>;
-    remove: FunctionReference<"mutation", "public", { id: Id<"alerts"> }, any>;
-    toggle: FunctionReference<"mutation", "public", { id: Id<"alerts"> }, any>;
+    list: FunctionReference<"query", "public", {}, Array<any>>;
+    listEnabled: FunctionReference<"query", "public", {}, Array<any>>;
+    remove: FunctionReference<"mutation", "public", { id: Id<"alerts"> }, null>;
+    toggle: FunctionReference<"mutation", "public", { id: Id<"alerts"> }, null>;
     update: FunctionReference<
       "mutation",
       "public",
@@ -423,7 +423,7 @@ export declare const api: {
         severity?: "info" | "warning" | "error";
         value?: number | string | boolean;
       },
-      any
+      null
     >;
   };
   analyst: {
@@ -480,16 +480,6 @@ export declare const api: {
     >;
   };
   apiKeys: {
-    create: FunctionReference<
-      "mutation",
-      "public",
-      {
-        expiresAt: number;
-        name?: string;
-        permissions?: Array<"ingest" | "mcp:read">;
-      },
-      Id<"apiKeys">
-    >;
     createKey: FunctionReference<
       "action",
       "public",
@@ -510,9 +500,9 @@ export declare const api: {
         expiresAt: number;
         keyPrefix: string;
         name?: string;
-        orgId?: Id<"organizations">;
+        orgId: Id<"organizations">;
         permissions?: Array<"ingest" | "mcp:read">;
-        userId?: Id<"users">;
+        userId: Id<"users">;
       }>
     >;
     listAnalytics: FunctionReference<
@@ -1686,14 +1676,13 @@ export declare const internal: {
       Array<{
         _creationTime: number;
         _id: Id<"apiKeys">;
-        analyticsKeyId?: string;
+        analyticsKeyId: string;
         expiresAt: number;
-        key?: string;
-        keyPrefix?: string;
+        keyPrefix: string;
         name?: string;
-        orgId?: Id<"organizations">;
+        orgId: Id<"organizations">;
         permissions?: Array<"ingest" | "mcp:read">;
-        userId?: Id<"users">;
+        userId: Id<"users">;
       }>
     >;
     listForUser: FunctionReference<
@@ -1703,14 +1692,13 @@ export declare const internal: {
       Array<{
         _creationTime: number;
         _id: Id<"apiKeys">;
-        analyticsKeyId?: string;
+        analyticsKeyId: string;
         expiresAt: number;
-        key?: string;
-        keyPrefix?: string;
+        keyPrefix: string;
         name?: string;
-        orgId?: Id<"organizations">;
+        orgId: Id<"organizations">;
         permissions?: Array<"ingest" | "mcp:read">;
-        userId?: Id<"users">;
+        userId: Id<"users">;
       }>
     >;
   };
@@ -2377,33 +2365,6 @@ export declare const internal: {
           tier: "hobby" | "pro";
         }
       >;
-      getByStripeCustomerId: FunctionReference<
-        "query",
-        "internal",
-        { stripeCustomerId: string },
-        null | {
-          _creationTime: number;
-          _id: Id<"subscriptions">;
-          addonPurchaseCount: number;
-          addonUnits: number;
-          autoOverage?: boolean;
-          autoTopupPendingSince?: number;
-          cancelAtPeriodEnd?: boolean;
-          currentPeriodEnd: number;
-          currentPeriodOverageSpentCents: number;
-          currentPeriodStart: number;
-          deletionSchedulerId?: Id<"_scheduled_functions">;
-          gracePeriodSchedulerId?: Id<"_scheduled_functions">;
-          monthlyUnits: number;
-          orgId: Id<"organizations">;
-          overageCapCents?: number;
-          status: "active" | "grace" | "suspended" | "canceled";
-          stripeCustomerId?: string;
-          stripePlanItemId?: string;
-          stripeSubscriptionId?: string;
-          tier: "hobby" | "pro";
-        }
-      >;
       getByStripeSubscriptionId: FunctionReference<
         "query",
         "internal",
@@ -2461,12 +2422,6 @@ export declare const internal: {
         { orgId: Id<"organizations"> },
         null
       >;
-      setStripeCustomerId: FunctionReference<
-        "mutation",
-        "internal",
-        { orgId: Id<"organizations">; stripeCustomerId: string },
-        null
-      >;
       setTier: FunctionReference<
         "mutation",
         "internal",
@@ -2499,7 +2454,6 @@ export declare const internal: {
           currentPeriodStart?: number;
           orgId: Id<"organizations">;
           status: "active" | "grace" | "suspended" | "canceled";
-          stripeCustomerId?: string;
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
         },
@@ -2664,14 +2618,13 @@ export declare const internal: {
         apiKeys: Array<{
           _creationTime: number;
           _id: Id<"apiKeys">;
-          analyticsKeyId?: string;
+          analyticsKeyId: string;
           expiresAt: number;
-          key?: string;
-          keyPrefix?: string;
+          keyPrefix: string;
           name?: string;
-          orgId?: Id<"organizations">;
+          orgId: Id<"organizations">;
           permissions?: Array<"ingest" | "mcp:read">;
-          userId?: Id<"users">;
+          userId: Id<"users">;
         }>;
         channels: Array<{
           _creationTime: number;
@@ -2800,7 +2753,20 @@ export declare const internal: {
         "query",
         "internal",
         { hashedSecret: string },
-        any
+        {
+          _creationTime: number;
+          _id: Id<"collectorCredentials">;
+          collectorId: string;
+          expiresAt?: number;
+          hashedSecret: string;
+          lastSeenAt?: number;
+          name?: string;
+          orgId: Id<"organizations">;
+          platform?: string;
+          revokedAt?: number;
+          status: "active" | "revoked";
+          userId: Id<"users">;
+        } | null
       >;
       getInactiveCollectorHashes: FunctionReference<
         "query",
@@ -2812,7 +2778,28 @@ export declare const internal: {
         "query",
         "internal",
         { orgId: Id<"organizations"> },
-        any
+        {
+          _creationTime: number;
+          _id: Id<"subscriptions">;
+          addonPurchaseCount: number;
+          addonUnits: number;
+          autoOverage?: boolean;
+          autoTopupPendingSince?: number;
+          cancelAtPeriodEnd?: boolean;
+          currentPeriodEnd: number;
+          currentPeriodOverageSpentCents: number;
+          currentPeriodStart: number;
+          deletionSchedulerId?: Id<"_scheduled_functions">;
+          gracePeriodSchedulerId?: Id<"_scheduled_functions">;
+          monthlyUnits: number;
+          orgId: Id<"organizations">;
+          overageCapCents?: number;
+          status: "active" | "grace" | "suspended" | "canceled";
+          stripeCustomerId?: string;
+          stripePlanItemId?: string;
+          stripeSubscriptionId?: string;
+          tier: "hobby" | "pro";
+        } | null
       >;
       getSyncPage: FunctionReference<
         "query",
@@ -3011,7 +2998,7 @@ export declare const internal: {
       cleanupAuthCode: FunctionReference<
         "mutation",
         "internal",
-        { code?: string; codeHash?: string },
+        { codeHash: string },
         null
       >;
       cleanupRefreshToken: FunctionReference<
@@ -3085,52 +3072,48 @@ export declare const internal: {
       any
     >;
     backfillAll: FunctionReference<"mutation", "internal", {}, any>;
-    backfillHashedTokenIds: FunctionReference<"mutation", "internal", {}, any>;
     backfillOrgBilling: {
       backfillOrgBilling: FunctionReference<"mutation", "internal", any, any>;
     };
     backfillOrgs: {
       backfillOrgs: FunctionReference<"mutation", "internal", any, any>;
     };
-    backfillStripeCustomerIdToOrgs: {
-      backfillStripeCustomerIdToOrgs: FunctionReference<
-        "mutation",
-        "internal",
-        any,
-        any
-      >;
-    };
-    hardenSecrets: {
-      hardenSecretsBatch: FunctionReference<
+    contractCleanup: {
+      clearLegacyAlerts: FunctionReference<
         "mutation",
         "internal",
         {
           batchSize?: number;
           cursor?: string | null;
           dryRun?: boolean;
-          table:
-            | "apiKeys"
-            | "mcpAuthCodes"
-            | "mcpRefreshTokens"
-            | "costAlertChannels"
-            | "organizationStripeCustomers";
         },
         {
-          conflicts: number;
           continueCursor: string;
           deleted: number;
+          dryRun: boolean;
+          isDone: boolean;
+          scanned: number;
+          wouldDelete: number;
+        }
+      >;
+      clearSubscriptionStripeCustomerIds: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          batchSize?: number;
+          cursor?: string | null;
+          dryRun?: boolean;
+        },
+        {
+          backfilledOrgs: number;
+          conflicts: number;
+          continueCursor: string;
           dryRun: boolean;
           isDone: boolean;
           patched: number;
           scanned: number;
           skipped: number;
-          table:
-            | "apiKeys"
-            | "mcpAuthCodes"
-            | "mcpRefreshTokens"
-            | "costAlertChannels"
-            | "organizationStripeCustomers";
-          wouldDelete: number;
+          wouldBackfillOrgs: number;
           wouldPatch: number;
         }
       >;

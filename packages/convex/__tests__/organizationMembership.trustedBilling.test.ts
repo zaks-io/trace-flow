@@ -19,10 +19,6 @@ it('keeps trusted billing mutations working without a user identity or active me
     orgId: world.orgId,
     tier: 'hobby',
   });
-  await world.t.mutation(internal.billing.subscriptions.setStripeCustomerId, {
-    orgId: world.orgId,
-    stripeCustomerId: 'cus_billing',
-  });
   await world.t.mutation(internal.auth.organizations.setStripeCustomerId, {
     orgId: world.orgId,
     stripeCustomerId: 'cus_org',
@@ -42,7 +38,6 @@ it('keeps trusted billing mutations working without a user identity or active me
     expect(await ctx.db.get(world.subscriptionId)).toMatchObject({
       tier: 'hobby',
       status: 'grace',
-      stripeCustomerId: 'cus_billing',
       stripeSubscriptionId: 'sub_service',
       stripePlanItemId: 'item_service',
       currentPeriodStart: 20,

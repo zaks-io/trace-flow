@@ -48,7 +48,7 @@ function expectRetryAfter(retryAt: number | undefined, delayMs: number): number 
 
 async function seedOrg(t: ReturnType<typeof initConvexTest>, stripeSubscriptionId?: string) {
   const admin = t.withIdentity({ tokenIdentifier: 'deletion-admin' });
-  const orgId = await t.run(async (ctx) => {
+  const { orgId, ownerId } = await t.run(async (ctx) => {
     const ownerId = await ctx.db.insert('users', {
       email: 'deletion-admin@example.com',
       enabled: true,
@@ -70,9 +70,9 @@ async function seedOrg(t: ReturnType<typeof initConvexTest>, stripeSubscriptionI
         stripeSubscriptionId,
       });
     }
-    return orgId;
+    return { orgId, ownerId };
   });
-  return { orgId, admin };
+  return { orgId, ownerId, admin };
 }
 
 async function seedRetiringOrg(
@@ -471,10 +471,12 @@ describe('admin.deleteOrgData', () => {
 
   it('leaves a failed Stripe cancellation pending and resumes without redoing confirmed work', async () => {
     const t = initConvexTest();
-    const { orgId, admin } = await seedOrg(t, 'sub_pending');
+    const { orgId, ownerId, admin } = await seedOrg(t, 'sub_pending');
     const keyId = await t.run((ctx) =>
       ctx.db.insert('apiKeys', {
-        key: 'sk-test-deletion',
+        analyticsKeyId: `sha256:${'1'.repeat(64)}`,
+        keyPrefix: 'sk-test-',
+        userId: ownerId,
         orgId,
         expiresAt: Date.now() + 60_000,
       }),
@@ -680,10 +682,12 @@ describe('admin.deleteOrgData', () => {
 
   it('keeps API keys for Tinybird retries and skips the confirmed ingestion drain', async () => {
     const t = initConvexTest();
-    const { orgId, admin } = await seedOrg(t);
+    const { orgId, ownerId, admin } = await seedOrg(t);
     const keyId = await t.run((ctx) =>
       ctx.db.insert('apiKeys', {
-        key: 'sk-retry',
+        analyticsKeyId: `sha256:${'2'.repeat(64)}`,
+        keyPrefix: 'sk-retry',
+        userId: ownerId,
         orgId,
         expiresAt: Date.now() + 60_000,
       }),
@@ -727,7 +731,7 @@ describe('admin.deleteOrgData', () => {
     expect(providers.ingest).toHaveBeenCalledTimes(2);
   });
 
-  it("deletes all of a member's alerts before marking it removed, across batches", async () => {
+  it("deletes all of a member's retired alerts before marking it removed, across batches", async () => {
     const t = initConvexTest();
     const { orgId, userId, membershipId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {
@@ -783,7 +787,7 @@ describe('admin.deleteOrgData', () => {
     expect(state.membership).toMatchObject({ status: 'removed' });
   });
 
-  it('keeps the alerts of a member who has already joined another organization', async () => {
+  it('keeps the retired alerts of a member who has already joined another organization', async () => {
     const t = initConvexTest();
     const { orgId, userId, membershipId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {

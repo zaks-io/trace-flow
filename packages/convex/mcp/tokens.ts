@@ -18,8 +18,8 @@ import {
 import { getSigningKey } from './keys';
 import { s256Challenge } from '../httpRoutes/mcpPkce';
 import {
+  assertEncryptedFieldVersion,
   encryptField,
-  ensureEncryptedField,
   FIELD_ENCRYPTION_PURPOSES,
   FIELD_ENCRYPTION_VERSION,
 } from '../lib/fieldEncryption';
@@ -193,7 +193,6 @@ export const getRefreshToken = internalQuery({
 
     const {
       auth0RefreshToken: _auth0RefreshToken,
-      tokenId: _legacyTokenId,
       encryptionVersion: _encryptionVersion,
       ...safeToken
     } = token;
@@ -221,6 +220,18 @@ export const rotateRefreshToken = internalMutation({
       return { error: 'invalid_grant', error_description: 'Invalid or expired refresh token' };
     }
 
+    if (
+      token.rotatedAt !== undefined &&
+      (token.successorCount ?? 1) >= REFRESH_TOKEN_MAX_SUCCESSORS
+    ) {
+      return { error: 'invalid_grant', error_description: 'Invalid or expired refresh token' };
+    }
+
+    const encryptedRefreshToken = assertEncryptedFieldVersion(
+      token.auth0RefreshToken,
+      token.encryptionVersion,
+    );
+
     if (token.rotatedAt === undefined) {
       const graceExpiresAt = Math.min(token.expiresAt, now + REFRESH_TOKEN_REUSE_GRACE_MS);
       await ctx.db.patch(token._id, {
@@ -230,23 +241,11 @@ export const rotateRefreshToken = internalMutation({
       });
       await scheduleRefreshTokenCleanup(ctx, token.hashedTokenId, graceExpiresAt);
     } else {
-      const successorCount = token.successorCount ?? 1;
-      if (successorCount >= REFRESH_TOKEN_MAX_SUCCESSORS) {
-        return { error: 'invalid_grant', error_description: 'Invalid or expired refresh token' };
-      }
-      await ctx.db.patch(token._id, { successorCount: successorCount + 1 });
+      await ctx.db.patch(token._id, { successorCount: (token.successorCount ?? 1) + 1 });
     }
 
     const tokenId = crypto.randomUUID();
     const hashedTokenId = await sha256Hex(tokenId);
-    const { value: encryptedRefreshToken } = await ensureEncryptedField(
-      token.auth0RefreshToken,
-      {
-        purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
-        binding: String(token.userId),
-      },
-      token.encryptionVersion,
-    );
 
     await insertRefreshTokenRecord(ctx, {
       hashedTokenId,
@@ -320,15 +319,10 @@ export const exchangeAuthCode = internalMutation({
   returns: oauthGrantResultValidator,
   handler: async (ctx, args) => {
     const codeHash = await sha256Hex(args.code);
-    const authCode =
-      (await ctx.db
-        .query('mcpAuthCodes')
-        .withIndex('by_code_hash', (q) => q.eq('codeHash', codeHash))
-        .first()) ??
-      (await ctx.db
-        .query('mcpAuthCodes')
-        .withIndex('by_code', (q) => q.eq('code', args.code))
-        .first());
+    const authCode = await ctx.db
+      .query('mcpAuthCodes')
+      .withIndex('by_code_hash', (q) => q.eq('codeHash', codeHash))
+      .first();
 
     if (!authCode) {
       return { error: 'invalid_grant', error_description: 'Authorization code not found' };
@@ -362,20 +356,17 @@ export const exchangeAuthCode = internalMutation({
       return { error: 'invalid_grant', error_description: 'Code verifier mismatch' };
     }
 
+    const encryptedRefreshToken = assertEncryptedFieldVersion(
+      authCode.auth0RefreshToken,
+      authCode.encryptionVersion,
+    );
+
     // Mark code as used
     await ctx.db.patch(authCode._id, { used: true });
 
     // Create refresh token
     const tokenId = crypto.randomUUID();
     const hashedTokenId = await sha256Hex(tokenId);
-    const { value: encryptedRefreshToken } = await ensureEncryptedField(
-      authCode.auth0RefreshToken,
-      {
-        purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
-        binding: String(authCode.userId),
-      },
-      authCode.encryptionVersion,
-    );
 
     await insertRefreshTokenRecord(ctx, {
       hashedTokenId,
@@ -411,25 +402,14 @@ export const cleanupRefreshToken = internalMutation({
 
 export const cleanupAuthCode = internalMutation({
   args: {
-    codeHash: v.optional(v.string()),
-    code: v.optional(v.string()),
+    codeHash: v.string(),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<void> => {
-    const derivedCodeHash = args.codeHash ?? (args.code ? await sha256Hex(args.code) : undefined);
-    let authCode: Doc<'mcpAuthCodes'> | null = null;
-    if (derivedCodeHash) {
-      authCode = await ctx.db
-        .query('mcpAuthCodes')
-        .withIndex('by_code_hash', (q) => q.eq('codeHash', derivedCodeHash))
-        .first();
-    }
-    if (!authCode && args.code) {
-      authCode = await ctx.db
-        .query('mcpAuthCodes')
-        .withIndex('by_code', (q) => q.eq('code', args.code))
-        .first();
-    }
+    const authCode = await ctx.db
+      .query('mcpAuthCodes')
+      .withIndex('by_code_hash', (q) => q.eq('codeHash', args.codeHash))
+      .first();
 
     if (authCode) {
       await ctx.db.delete(authCode._id);

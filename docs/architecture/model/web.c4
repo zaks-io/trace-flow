@@ -654,12 +654,6 @@ model {
   traceflow.web.settingsViews.apiKeys -> traceflow.convex.apiKeys 'creates, edits and removes Proxy API Keys' {
     navigateTo manageKeys
   }
-  traceflow.web.settingsViews.alerts -> traceflow.convex.traceAlerts 'configures trace highlighting rules' {
-    navigateTo configureAlerts
-  }
-  traceflow.web.traceViews -> traceflow.convex.traceAlerts 'loads rules to evaluate against visible requests' {
-    navigateTo configureAlerts
-  }
   traceflow.web.settingsViews.alerts -> traceflow.convex.costAlerts 'configures monitors and channels and reads delivery history' {
     navigateTo configureAlerts
   }

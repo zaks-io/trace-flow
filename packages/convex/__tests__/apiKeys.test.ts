@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
 import { getFunctionName } from 'convex/server';
-import { analyticsKeyId } from '@trace-flow/utils';
 
 const authMocks = vi.hoisted(() => ({
   requireAuthenticated: vi.fn(),
@@ -53,10 +52,13 @@ function makeUser(overrides: Record<string, unknown> = {}) {
   };
 }
 
+const SAMPLE_ANALYTICS_KEY_ID = `sha256:${'a'.repeat(64)}`;
+
 function makeApiKey(overrides: Record<string, unknown> = {}) {
   return {
     _id: 'key_id' as any,
-    key: 'uuid-key-value',
+    analyticsKeyId: SAMPLE_ANALYTICS_KEY_ID,
+    keyPrefix: 'uuid-key',
     expiresAt: Date.now() + 86400000,
     userId: 'user_id' as any,
     orgId: 'org_id' as any,
@@ -152,15 +154,14 @@ describe('apiKeys.list handler logic', () => {
 
 describe('apiKeys.listAnalytics', () => {
   it('returns canonical identifiers and names without credentials', async () => {
-    const orgKey = makeApiKey({
-      _id: 'org_key',
-      key: 'org-secret',
+    const firstKey = makeApiKey({
+      _id: 'org_key_1',
+      analyticsKeyId: 'sha256:2f627f99a5328b27cad5cfba45e374b198a82b8f7e9e94649db6e37322b398e1',
       name: 'Production',
     });
-    const userKey = makeApiKey({
-      _id: 'user_key',
-      key: 'user-secret',
-      orgId: undefined,
+    const secondKey = makeApiKey({
+      _id: 'org_key_2',
+      analyticsKeyId: 'sha256:fa32968772a8ee3fbd6f842644e210e8d27d27ac97742fe7f1910778fc3fa21d',
       name: undefined,
     });
     authMocks.getCurrentEnabledUser.mockResolvedValue(makeUser());
@@ -168,10 +169,8 @@ describe('apiKeys.listAnalytics', () => {
     const ctx = {
       db: {
         query: vi.fn(() => ({
-          withIndex: vi.fn((indexName: string) => ({
-            collect: vi
-              .fn()
-              .mockResolvedValue(indexName === 'by_org_id' ? [orgKey] : [orgKey, userKey]),
+          withIndex: vi.fn(() => ({
+            collect: vi.fn().mockResolvedValue([firstKey, secondKey]),
           })),
         })),
       },
@@ -185,18 +184,16 @@ describe('apiKeys.listAnalytics', () => {
 
     expect(result).toEqual([
       {
-        _id: 'org_key',
+        _id: 'org_key_1',
         name: 'Production',
         identifier: 'sha256:2f627f99a5328b27cad5cfba45e374b198a82b8f7e9e94649db6e37322b398e1',
       },
       {
-        _id: 'user_key',
+        _id: 'org_key_2',
         name: undefined,
         identifier: 'sha256:fa32968772a8ee3fbd6f842644e210e8d27d27ac97742fe7f1910778fc3fa21d',
       },
     ]);
-    expect(JSON.stringify(result)).not.toContain('org-secret');
-    expect(JSON.stringify(result)).not.toContain('user-secret');
   });
 });
 
@@ -247,18 +244,12 @@ describe('apiKeys resource authorization', () => {
 
   it('excludes keys from a former organization in the MCP lookup', async () => {
     const user = makeUser({ orgId: 'new_org' });
-    const currentOrgKey = makeApiKey({ _id: 'current', userId: undefined, orgId: 'new_org' });
-    const formerOrgKey = makeApiKey({ _id: 'former', userId: user._id, orgId: 'old_org' });
+    const currentOrgKey = makeApiKey({ _id: 'current', orgId: 'new_org' });
     const ctx = makeCtx();
     ctx.db.get = vi.fn().mockResolvedValue(user);
-    ctx.db.query = vi
-      .fn()
-      .mockReturnValueOnce({
-        withIndex: vi.fn().mockReturnValue({ collect: vi.fn().mockResolvedValue([currentOrgKey]) }),
-      })
-      .mockReturnValueOnce({
-        withIndex: vi.fn().mockReturnValue({ collect: vi.fn().mockResolvedValue([formerOrgKey]) }),
-      });
+    ctx.db.query = vi.fn().mockReturnValueOnce({
+      withIndex: vi.fn().mockReturnValue({ collect: vi.fn().mockResolvedValue([currentOrgKey]) }),
+    });
 
     const result = await (
       listForUser as unknown as {
@@ -300,19 +291,18 @@ describe('apiKeys resource authorization', () => {
 });
 
 // ---------------------------------------------------------------------------
-// create handler logic
+// insertHashedKey handler logic
 // ---------------------------------------------------------------------------
 
-describe('apiKeys.create handler logic', () => {
-  it('inserts api key with user and org ids', async () => {
+describe('apiKeys hashed insert payload', () => {
+  it('inserts api key with analyticsKeyId, keyPrefix, userId, and orgId', async () => {
     const user = makeUser();
     const ctx = makeCtx();
     const expiresAt = Date.now() + 86400000;
 
-    // crypto.randomUUID() returns a UUID string
-    const key = 'mock-uuid-1234';
     await ctx.db.insert('apiKeys', {
-      key,
+      analyticsKeyId: SAMPLE_ANALYTICS_KEY_ID,
+      keyPrefix: 'mock-uui',
       expiresAt,
       userId: user._id,
       orgId: user.orgId,
@@ -322,7 +312,8 @@ describe('apiKeys.create handler logic', () => {
     expect(ctx._dbInsert).toHaveBeenCalledWith(
       'apiKeys',
       expect.objectContaining({
-        key,
+        analyticsKeyId: SAMPLE_ANALYTICS_KEY_ID,
+        keyPrefix: 'mock-uui',
         expiresAt,
         userId: 'user_id',
         orgId: 'org_id',
@@ -425,7 +416,7 @@ describe('apiKeys.remove handler logic', () => {
     await removeHandler(ctx, { id: apiKey._id });
 
     expect(ctx._dbDelete).toHaveBeenCalledWith('key_id');
-    const erasure = { analyticsKeyId: await analyticsKeyId(apiKey.key) };
+    const erasure = { analyticsKeyId: apiKey.analyticsKeyId };
     expect(
       ctx._schedulerRunAfter.mock.calls.map(([delay, fn, args]) => [
         delay,

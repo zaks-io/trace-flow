@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   flexRender,
   getCoreRowModel,
@@ -9,14 +9,10 @@ import {
   type VisibilityState,
 } from '@tanstack/react-table';
 import { cn } from '@/lib/utils';
-import { TableToolbar, type AlertFilterValue } from './table-toolbar';
+import { TableToolbar } from './table-toolbar';
 import type { UpstreamAccountOptions } from '@/hooks/useUpstreamAccountOptions';
-import type { TraceAlertSummary, Alert } from '@/types/alerts';
 import type { TableFilters } from '@/hooks/useTableFilters';
 import type { FilterOptions } from '@/hooks/useFilterOptions';
-import type { TraceTableMeta } from './metadata';
-
-export type { AlertFilterValue };
 
 const NEW_ROW_THRESHOLD_MS = 60_000;
 
@@ -48,10 +44,6 @@ interface DataTableProps<TData> {
   getRowId: (row: TData) => string;
   isLiveMode?: boolean;
   onLiveModeToggle?: () => void;
-  alertSummary?: Map<string, TraceAlertSummary>;
-  alerts?: Alert[];
-  alertFilter?: AlertFilterValue;
-  onAlertFilterChange?: (filter: AlertFilterValue) => void;
   filters?: TableFilters;
   filterOptions?: FilterOptions;
   filterOptionsLoading?: boolean;
@@ -77,10 +69,6 @@ export function DataTable<TData>({
   getRowId,
   isLiveMode,
   onLiveModeToggle,
-  alertSummary,
-  alerts,
-  alertFilter = 'all',
-  onAlertFilterChange,
   filters,
   filterOptions,
   filterOptionsLoading,
@@ -95,33 +83,11 @@ export function DataTable<TData>({
   hideToolbar,
   rowClassName,
 }: DataTableProps<TData>) {
-  const filteredData = useMemo(() => {
-    if (!alertSummary || alertFilter === 'all') {
-      return data;
-    }
-
-    return data.filter((row) => {
-      const rowData = row as { TraceId?: string };
-      const traceId = rowData.TraceId ?? '';
-      const summary = alertSummary.get(traceId);
-
-      if (alertFilter === 'has-alerts') {
-        return summary && summary.triggeredAlerts.length > 0;
-      }
-
-      // Filter by specific alert ID
-      if (summary) {
-        return summary.triggeredAlerts.some((t) => t.alert._id === alertFilter);
-      }
-      return false;
-    });
-  }, [data, alertSummary, alertFilter]);
-
   // Force re-render when "new" rows age out
   const [tick, forceUpdate] = useState(0);
   useEffect(() => {
     const now = new Date();
-    const newRowTimestamps = filteredData
+    const newRowTimestamps = data
       .map((row) => getReceivedAt(row))
       .filter((ts): ts is number => {
         if (ts === null) return false;
@@ -143,10 +109,10 @@ export function DataTable<TData>({
     }
     // `tick` is a dependency so each firing reschedules the timer for the next-oldest new row;
     // without it only the first (oldest) row would ever age out of the highlight.
-  }, [filteredData, tick]);
+  }, [data, tick]);
 
   const table = useReactTable({
-    data: filteredData,
+    data,
     columns,
     getCoreRowModel: getCoreRowModel(),
     state: {
@@ -156,9 +122,6 @@ export function DataTable<TData>({
       onColumnVisibilityChange(updater);
     },
     getRowId,
-    meta: {
-      alertSummary,
-    } satisfies TraceTableMeta,
   });
 
   return (
@@ -172,9 +135,6 @@ export function DataTable<TData>({
           onFilterChange={onFilterChange}
           onClearFilters={onClearFilters}
           hasActiveFilters={hasActiveFilters}
-          alerts={alerts}
-          alertFilter={alertFilter}
-          onAlertFilterChange={onAlertFilterChange}
           isLiveMode={isLiveMode}
           onLiveModeToggle={onLiveModeToggle}
           apiKeyOptions={apiKeyOptions}

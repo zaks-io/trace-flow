@@ -10,7 +10,11 @@ const script = fileURLToPath(new URL('./local-stack-smoke.mjs', import.meta.url)
 const registeredKey = '00000000-0000-4000-8000-000000000001';
 const analyticsKey = 'sha256:11e594f481958c10e3015d0bf0447a22f068a8a647f475df15ce2c7ab4b8f3f1';
 
-function smoke(t, mode = [], { recording = 'true', keys, user = true, cliFails = false } = {}) {
+function smoke(
+  t,
+  mode = [],
+  { recording = 'true', keys, user = true, cliFails = false, smokeApiKey } = {},
+) {
   const root = mkdtempSync(path.join(tmpdir(), 'trace-flow-smoke-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = path.join(root, 'bin');
@@ -21,7 +25,9 @@ function smoke(t, mode = [], { recording = 'true', keys, user = true, cliFails =
   const calls = path.join(root, 'calls');
   const preload = path.join(root, 'fetch.mjs');
   writeFileSync(requests, '');
-  const keyRecords = keys ?? [{ key: registeredKey, expiresAt: Date.now() + 60_000 }];
+  const keyRecords = keys ?? [
+    { analyticsKeyId: analyticsKey, keyPrefix: '00000000', expiresAt: Date.now() + 60_000 },
+  ];
   writeFileSync(
     path.join(bin, 'bunx'),
     `#!/bin/bash
@@ -98,6 +104,7 @@ globalThis.fetch = async (url, init = {}) => {
       KV_BRIDGE_TOKEN: 'fixture-bridge',
       STACK_API_KEYS_KV_ID: 'fixture-namespace',
       TRACE_FLOW_SMOKE_TIMEOUT_MS: '0',
+      ...(smokeApiKey === undefined ? {} : { TRACE_FLOW_SMOKE_API_KEY: smokeApiKey }),
     },
     encoding: 'utf8',
   });
@@ -116,11 +123,10 @@ globalThis.fetch = async (url, init = {}) => {
   };
 }
 
-test('runtime smoke obtains a Convex-registered key and queries its sha256 analytics ID', (t) => {
-  const { result, requests, calls } = smoke(t);
+test('runtime smoke uses TRACE_FLOW_SMOKE_API_KEY and queries its sha256 analytics ID', (t) => {
+  const { result, requests, calls } = smoke(t, [], { smokeApiKey: registeredKey });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(calls, /convex data users/);
-  assert.match(calls, /convex run apiKeys:listByOrgId/);
+  assert.equal(calls, '');
   assert.ok(requests.some((request) => request.path === '/v1/traces' && request.registeredKeyUsed));
   assert.ok(
     requests.some((request) => request.query.q?.includes(`AND ApiKey = '${analyticsKey}'`)),
@@ -130,7 +136,7 @@ test('runtime smoke obtains a Convex-registered key and queries its sha256 analy
 });
 
 test('runtime smoke fails when the proxy accepts but does not record the trace', (t) => {
-  const { result } = smoke(t, [], { recording: 'false' });
+  const { result } = smoke(t, [], { recording: 'false', smokeApiKey: registeredKey });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /did not record/);
 });
@@ -138,10 +144,23 @@ test('runtime smoke fails when the proxy accepts but does not record the trace',
 for (const [name, options, message] of [
   ['missing organization', { user: false }, /sign in first/],
   ['no keys', { keys: [] }, /finish onboarding/],
-  ['expired key', { keys: [{ key: registeredKey, expiresAt: 1 }] }, /unexpired ingest/],
+  [
+    'expired key',
+    { keys: [{ analyticsKeyId: analyticsKey, keyPrefix: '00000000', expiresAt: 1 }] },
+    /unexpired ingest/,
+  ],
   [
     'read-only key',
-    { keys: [{ key: registeredKey, expiresAt: Date.now() + 60_000, permissions: ['mcp:read'] }] },
+    {
+      keys: [
+        {
+          analyticsKeyId: analyticsKey,
+          keyPrefix: '00000000',
+          expiresAt: Date.now() + 60_000,
+          permissions: ['mcp:read'],
+        },
+      ],
+    },
     /unexpired ingest/,
   ],
   ['CLI failure', { cliFails: true }, /local Convex command failed/],

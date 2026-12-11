@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  assertEncryptedFieldVersion,
   assertFieldEncryptionKey,
   decryptField,
   ENCRYPTED_FIELD_PREFIX,
   encryptField,
-  ensureEncryptedField,
   FIELD_ENCRYPTION_PURPOSES,
   FIELD_ENCRYPTION_VERSION,
   isEncryptedField,
@@ -49,63 +49,65 @@ describe('fieldEncryption', () => {
 
     await expect(encryptField('', context)).resolves.toBe('');
     await expect(decryptField('', context, FIELD_ENCRYPTION_VERSION)).resolves.toBe('');
-    await expect(ensureEncryptedField('', context, undefined)).resolves.toEqual({
-      value: '',
-      changed: false,
-    });
+    expect(assertEncryptedFieldVersion('', FIELD_ENCRYPTION_VERSION)).toBe('');
   });
 
-  it('passes pre-backfill unversioned plaintext through decryptField even if prefixed like enc:v1:', async () => {
+  it('fails closed when encryptionVersion is missing or unsupported', async () => {
     const context = {
       purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
       binding: 'org_1:x-custom-token',
       keyBase64: TEST_KEY_A,
     };
+    const encrypted = await encryptField('secret-header', context);
 
-    await expect(decryptField('legacy-plaintext-value', context, undefined)).resolves.toBe(
-      'legacy-plaintext-value',
+    await expect(decryptField('legacy-plaintext-value', context, undefined)).rejects.toThrow(
+      'Encrypted field is missing required encryptionVersion',
     );
-    await expect(decryptField('enc:v1:not-even-ciphertext', context, undefined)).resolves.toBe(
-      'enc:v1:not-even-ciphertext',
+    await expect(decryptField(encrypted, context, undefined)).rejects.toThrow(
+      'Encrypted field is missing required encryptionVersion',
     );
-  });
-
-  it('encrypts legacy unversioned values even if they match the enc:v1: shape', async () => {
-    const context = {
-      purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
-      binding: 'org_1',
-      keyBase64: TEST_KEY_A,
-    };
-    const forged = 'enc:v1:AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA==';
-
-    const upgraded = await ensureEncryptedField(forged, context, undefined);
-    expect(upgraded.changed).toBe(true);
-    expect(upgraded.value).not.toBe(forged);
-    await expect(decryptField(upgraded.value, context, FIELD_ENCRYPTION_VERSION)).resolves.toBe(
-      forged,
+    await expect(decryptField(encrypted, context, 99)).rejects.toThrow(
+      'Unsupported field encryption version: 99',
+    );
+    await expect(decryptField('', context, undefined)).rejects.toThrow(
+      'Encrypted field is missing required encryptionVersion',
     );
   });
 
-  it('ensureEncryptedField skips versioned rows idempotently and rejects unknown versions', async () => {
+  it('assertEncryptedFieldVersion accepts valid versioned ciphertexts and rejects plaintext or unknown versions', async () => {
     const context = {
       purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
       binding: 'user_1',
       keyBase64: TEST_KEY_A,
     };
 
-    const first = await ensureEncryptedField('refresh-token-1', context, undefined);
-    expect(first.changed).toBe(true);
-    expect(isEncryptedField(first.value)).toBe(true);
+    const encrypted = await encryptField('refresh-token-1', context);
+    expect(assertEncryptedFieldVersion(encrypted, FIELD_ENCRYPTION_VERSION)).toBe(encrypted);
 
-    const second = await ensureEncryptedField(first.value, context, FIELD_ENCRYPTION_VERSION);
-    expect(second).toEqual({ value: first.value, changed: false });
-
-    await expect(ensureEncryptedField(first.value, context, 99)).rejects.toThrow(
+    expect(() => assertEncryptedFieldVersion(encrypted, undefined)).toThrow(
+      'Encrypted field is missing required encryptionVersion',
+    );
+    expect(() => assertEncryptedFieldVersion(encrypted, 99)).toThrow(
       'Unsupported field encryption version: 99',
     );
-    await expect(decryptField(first.value, context, 99)).rejects.toThrow(
-      'Unsupported field encryption version: 99',
+    expect(() => assertEncryptedFieldVersion('plaintext-value', FIELD_ENCRYPTION_VERSION)).toThrow(
+      'Encrypted field is missing valid ciphertext envelope',
     );
+    expect(() => assertEncryptedFieldVersion('enc:v1:A.B', FIELD_ENCRYPTION_VERSION)).toThrow(
+      'Encrypted field is missing valid ciphertext envelope',
+    );
+    expect(isEncryptedField('enc:v1:A.B')).toBe(false);
+
+    const shortIv = Buffer.alloc(8, 1).toString('base64');
+    const validIv = Buffer.alloc(12, 1).toString('base64');
+    const shortCiphertext = Buffer.alloc(8, 2).toString('base64');
+    const validCiphertext = Buffer.alloc(16, 2).toString('base64');
+    expect(() =>
+      assertEncryptedFieldVersion(`enc:v1:${shortIv}.${validCiphertext}`, FIELD_ENCRYPTION_VERSION),
+    ).toThrow('Encrypted field is missing valid ciphertext envelope');
+    expect(() =>
+      assertEncryptedFieldVersion(`enc:v1:${validIv}.${shortCiphertext}`, FIELD_ENCRYPTION_VERSION),
+    ).toThrow('Encrypted field is missing valid ciphertext envelope');
   });
 
   it('fails closed when CONVEX_FIELD_ENCRYPTION_KEY is missing or malformed', async () => {

@@ -7,7 +7,6 @@ const GCM_TAG_BYTES = 16;
 
 export const FIELD_ENCRYPTION_VERSION = 1;
 export const ENCRYPTED_FIELD_PREFIX = 'enc:v1:';
-const ENCRYPTED_FIELD_PATTERN = /^enc:v1:[A-Za-z0-9+/]+=*\.[A-Za-z0-9+/]+=*$/;
 
 export const FIELD_ENCRYPTION_PURPOSES = {
   mcpAuth0RefreshToken: 'mcp.auth0RefreshToken',
@@ -106,8 +105,36 @@ function buildFieldAad(purpose: string, binding: string): ArrayBuffer {
   );
 }
 
+function parseEncryptedEnvelope(stored: string): { iv: Uint8Array; ciphertext: Uint8Array } {
+  if (!stored.startsWith(ENCRYPTED_FIELD_PREFIX)) {
+    throw new Error('Encrypted field is missing expected version prefix');
+  }
+
+  const payload = stored.slice(ENCRYPTED_FIELD_PREFIX.length);
+  const parts = payload.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw new Error('Malformed encrypted field payload');
+  }
+
+  const iv = decodeBase64Strict(parts[0], 'Encrypted field IV');
+  if (iv.byteLength !== IV_BYTES) {
+    throw new Error('Malformed encrypted field IV');
+  }
+  const ciphertext = decodeBase64Strict(parts[1], 'Encrypted field ciphertext');
+  if (ciphertext.byteLength < GCM_TAG_BYTES) {
+    throw new Error('Malformed encrypted field ciphertext');
+  }
+
+  return { iv, ciphertext };
+}
+
 export function isEncryptedField(value: string): boolean {
-  return ENCRYPTED_FIELD_PATTERN.test(value);
+  try {
+    parseEncryptedEnvelope(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -133,29 +160,31 @@ export async function encryptField(
   return `${ENCRYPTED_FIELD_PREFIX}${encodeBase64(iv)}.${encodeBase64(new Uint8Array(ciphertext))}`;
 }
 
-/**
- * Upgrades an already-persisted value when its document is not yet marked with
- * `FIELD_ENCRYPTION_VERSION`. Explicit version tracking avoids regex-sniffing
- * legacy plaintext values that happen to start with `enc:v1:`.
- */
-export async function ensureEncryptedField(
-  stored: string,
-  context: FieldEncryptionContext,
-  encryptionVersion?: number,
-): Promise<{ value: string; changed: boolean }> {
-  if (encryptionVersion === FIELD_ENCRYPTION_VERSION) {
-    return { value: stored, changed: false };
+function assertSupportedEncryptionVersion(encryptionVersion?: number): void {
+  if (encryptionVersion === undefined) {
+    throw new Error('Encrypted field is missing required encryptionVersion');
   }
-  if (encryptionVersion !== undefined) {
+  if (encryptionVersion !== FIELD_ENCRYPTION_VERSION) {
     throw new Error(`Unsupported field encryption version: ${encryptionVersion}`);
   }
+}
+
+/**
+ * Verifies an already-persisted secret carries the current `FIELD_ENCRYPTION_VERSION`
+ * and valid ciphertext envelope before re-persisting it without re-encrypting.
+ * Fails closed on missing/unsupported version or plaintext payloads.
+ */
+export function assertEncryptedFieldVersion(stored: string, encryptionVersion?: number): string {
+  assertSupportedEncryptionVersion(encryptionVersion);
   if (stored === '') {
-    return { value: '', changed: false };
+    return '';
   }
-  return {
-    value: await encryptField(stored, context),
-    changed: true,
-  };
+  try {
+    parseEncryptedEnvelope(stored);
+  } catch {
+    throw new Error('Encrypted field is missing valid ciphertext envelope');
+  }
+  return stored;
 }
 
 /**
@@ -169,24 +198,7 @@ export async function decryptEncryptedField(
   if (stored === '') {
     return '';
   }
-  if (!stored.startsWith(ENCRYPTED_FIELD_PREFIX)) {
-    throw new Error('Encrypted field is missing expected version prefix');
-  }
-
-  const payload = stored.slice(ENCRYPTED_FIELD_PREFIX.length);
-  const parts = payload.split('.');
-  if (parts.length !== 2 || !parts[0] || !parts[1]) {
-    throw new Error('Malformed encrypted field payload');
-  }
-
-  const iv = decodeBase64Strict(parts[0], 'Encrypted field IV');
-  if (iv.byteLength !== IV_BYTES) {
-    throw new Error('Malformed encrypted field IV');
-  }
-  const ciphertext = decodeBase64Strict(parts[1], 'Encrypted field ciphertext');
-  if (ciphertext.byteLength < GCM_TAG_BYTES) {
-    throw new Error('Malformed encrypted field ciphertext');
-  }
+  const { iv, ciphertext } = parseEncryptedEnvelope(stored);
 
   const key = await deriveFieldKey(context.purpose, context.keyBase64);
   let plaintext: ArrayBuffer;
@@ -207,20 +219,17 @@ export async function decryptEncryptedField(
 }
 
 /**
- * Decrypts a persisted secret field using its explicit `encryptionVersion` marker.
- * Legacy pre-backfill rows (`encryptionVersion === undefined`) pass through verbatim
- * even if their plaintext happens to resemble `enc:v1:...`; versioned rows fail closed.
+ * Decrypts a persisted secret field using its required `encryptionVersion` marker.
+ * Fails closed whenever `encryptionVersion` is missing or unsupported.
  */
 export async function decryptField(
   stored: string,
   context: FieldEncryptionContext,
   encryptionVersion?: number,
 ): Promise<string> {
-  if (stored === '' || encryptionVersion === undefined) {
-    return stored;
-  }
-  if (encryptionVersion !== FIELD_ENCRYPTION_VERSION) {
-    throw new Error(`Unsupported field encryption version: ${encryptionVersion}`);
+  assertSupportedEncryptionVersion(encryptionVersion);
+  if (stored === '') {
+    return '';
   }
   return decryptEncryptedField(stored, context);
 }

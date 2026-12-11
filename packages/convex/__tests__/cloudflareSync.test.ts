@@ -54,7 +54,8 @@ describe('Cloudflare live KV sync', () => {
         cancelAtPeriodEnd: true,
       });
       await ctx.db.insert('apiKeys', {
-        key: 'unread-mirror',
+        analyticsKeyId: `sha256:${'a'.repeat(64)}`,
+        keyPrefix: 'unread-m',
         userId,
         orgId,
         expiresAt: Date.now() + 60_000,

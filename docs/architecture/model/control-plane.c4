@@ -294,12 +294,6 @@ model {
         }
       }
 
-      traceAlerts = component 'Trace alert rules' {
-        summary 'Per-user threshold rules on trace fields that the Web app evaluates to flag matching traces'
-        technology 'Convex queries and mutations'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/alerts.ts 'Source'
-      }
-
       waitlist = component 'Waitlist and feedback' {
         summary 'Waitlist signup and email confirmation, bulk invitations from the waitlist, and in-app feedback'
         technology 'Convex mutations, rate limiter'

@@ -92,6 +92,6 @@ describe('createOrgCheckoutSession Pro gate', () => {
     expect(stripeMocks.getStripeClient).toHaveBeenCalledOnce();
     expect(stripeMocks.createCustomer).toHaveBeenCalledOnce();
     expect(stripeMocks.createCheckoutSession).toHaveBeenCalledOnce();
-    expect(ctx.runMutation).toHaveBeenCalledTimes(2);
+    expect(ctx.runMutation).toHaveBeenCalledOnce();
   });
 });

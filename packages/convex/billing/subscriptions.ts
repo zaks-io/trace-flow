@@ -169,17 +169,6 @@ export const getByStripeSubscriptionId = internalQuery({
   },
 });
 
-export const getByStripeCustomerId = internalQuery({
-  args: { stripeCustomerId: v.string() },
-  returns: v.union(v.null(), subscriptionValidator),
-  handler: async (ctx, args) => {
-    return await ctx.db
-      .query('subscriptions')
-      .withIndex('by_stripe_customer_id', (q) => q.eq('stripeCustomerId', args.stripeCustomerId))
-      .first();
-  },
-});
-
 export const createOrgCheckoutSession = action({
   args: {
     successUrl: v.optional(v.string()),
@@ -209,7 +198,7 @@ export const createOrgCheckoutSession = action({
       );
     }
     const stripe = getStripeClient();
-    let stripeCustomerId = org.stripeCustomerId ?? subscription?.stripeCustomerId;
+    let stripeCustomerId = org.stripeCustomerId;
     if (!stripeCustomerId) {
       const customer = await stripe.customers.create(
         {
@@ -224,13 +213,7 @@ export const createOrgCheckoutSession = action({
       );
       stripeCustomerId = customer.id;
     }
-    // Dual-write: org table is the primary read path, subscription table
-    // is kept in sync for webhook lookups via resolveOrgSubscription
     await ctx.runMutation(internal.auth.organizations.setStripeCustomerId, {
-      orgId: user.orgId,
-      stripeCustomerId,
-    });
-    await ctx.runMutation(internal.billing.subscriptions.setStripeCustomerId, {
       orgId: user.orgId,
       stripeCustomerId,
     });
@@ -281,7 +264,7 @@ export const createAddonCheckoutSession = action({
     if (subscription?.tier !== 'pro') {
       throw new Error('Addons require a Pro subscription');
     }
-    const stripeCustomerId = org.stripeCustomerId ?? subscription?.stripeCustomerId;
+    const stripeCustomerId = org.stripeCustomerId;
     if (!stripeCustomerId) {
       throw new Error('Organization is missing Stripe customer');
     }
@@ -321,8 +304,8 @@ export const createBillingPortalSession = action({
   },
   returns: v.object({ url: v.string() }),
   handler: async (ctx, args) => {
-    const { org, subscription } = await requireOrgOwnerAction(ctx);
-    const stripeCustomerId = org.stripeCustomerId ?? subscription?.stripeCustomerId;
+    const { org } = await requireOrgOwnerAction(ctx);
+    const stripeCustomerId = org.stripeCustomerId;
     if (!stripeCustomerId) {
       throw new Error('Organization is missing Stripe customer');
     }
@@ -441,10 +424,7 @@ export const triggerAutoTopup = internalAction({
     }
 
     const org = await ctx.runQuery(internal.auth.organizations.getByIdInternal, { id: args.orgId });
-    const subscription = await ctx.runQuery(internal.billing.subscriptions.getByOrgId, {
-      orgId: args.orgId,
-    });
-    const stripeCustomerId = org?.stripeCustomerId ?? subscription?.stripeCustomerId;
+    const stripeCustomerId = org?.stripeCustomerId;
     if (!stripeCustomerId) throw new Error('Missing stripe customer');
 
     // Atomically reserve the overage spend before charging Stripe
@@ -545,12 +525,16 @@ export const reconcileCurrentOrgWithStripe = action({
     const stripe = getStripeClient();
     const stripeSub = await stripe.subscriptions.retrieve(subscription.stripeSubscriptionId);
     const planItem = stripeSub.items.data[0];
+    const stripeCustomerId =
+      typeof stripeSub.customer === 'string' ? stripeSub.customer : stripeSub.customer.id;
 
+    await ctx.runMutation(internal.auth.organizations.setStripeCustomerId, {
+      orgId: user.orgId,
+      stripeCustomerId,
+    });
     await ctx.runMutation(internal.billing.subscriptions.upsertStripeSubscriptionState, {
       orgId: user.orgId,
       status: mapStripeStatusToInternal(stripeSub.status),
-      stripeCustomerId:
-        typeof stripeSub.customer === 'string' ? stripeSub.customer : stripeSub.customer.id,
       stripeSubscriptionId: stripeSub.id,
       stripePlanItemId: planItem?.id,
       currentPeriodStart: (planItem?.current_period_start ?? 0) * 1000,
@@ -570,22 +554,6 @@ export const reconcileCurrentOrgWithStripe = action({
   },
 });
 
-export const setStripeCustomerId = internalMutation({
-  args: {
-    orgId: v.id('organizations'),
-    stripeCustomerId: v.string(),
-  },
-  returns: v.null(),
-  handler: async (ctx, args) => {
-    if (await ctx.auth.getUserIdentity()) await requireOrganizationOwner(ctx, args.orgId);
-    const subscription = await getSubscriptionByOrgId(mutationReadCtx(ctx), args.orgId);
-    if (!subscription) throw new Error('Subscription not found');
-    await ctx.db.patch(subscription._id, {
-      stripeCustomerId: args.stripeCustomerId,
-    });
-  },
-});
-
 export const upsertStripeSubscriptionState = internalMutation({
   args: {
     orgId: v.id('organizations'),
@@ -595,7 +563,6 @@ export const upsertStripeSubscriptionState = internalMutation({
       v.literal('suspended'),
       v.literal('canceled'),
     ),
-    stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
     stripePlanItemId: v.optional(v.string()),
     currentPeriodStart: v.optional(v.number()),
@@ -628,7 +595,6 @@ export const upsertStripeSubscriptionState = internalMutation({
 
     await ctx.db.patch(subscription._id, {
       status: args.status,
-      stripeCustomerId: args.stripeCustomerId ?? subscription.stripeCustomerId,
       stripeSubscriptionId: args.stripeSubscriptionId ?? subscription.stripeSubscriptionId,
       stripePlanItemId: args.stripePlanItemId ?? subscription.stripePlanItemId,
       currentPeriodStart: args.currentPeriodStart ?? subscription.currentPeriodStart,
@@ -764,7 +730,7 @@ export const revertToHobby = internalMutation({
       { orgId: args.orgId },
     );
 
-    // stripeCustomerId intentionally retained so the customer can re-subscribe
+    // organizations.stripeCustomerId is intentionally retained so the org can re-subscribe
     // without creating a duplicate Stripe customer
     await ctx.db.patch(subscription._id, {
       tier: 'hobby',

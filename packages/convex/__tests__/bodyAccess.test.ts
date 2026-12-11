@@ -32,7 +32,7 @@ function makeIssueTokenCtx() {
         userId: 'user_123',
         orgId: 'org_123',
       })
-      .mockResolvedValueOnce([{ key: VALID_API_KEY }]),
+      .mockResolvedValueOnce([{ analyticsKeyId: VALID_ANALYTICS_KEY_ID }]),
   };
 }
 

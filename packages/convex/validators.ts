@@ -60,25 +60,23 @@ export const apiKeyValidator = v.object({
   permissions: v.optional(v.array(apiKeyPermissionValidator)),
   _id: v.id('apiKeys'),
   _creationTime: v.number(),
-  key: v.optional(v.string()),
-  analyticsKeyId: v.optional(v.string()),
-  keyPrefix: v.optional(v.string()),
+  analyticsKeyId: v.string(),
+  keyPrefix: v.string(),
   expiresAt: v.number(),
-  userId: v.optional(v.id('users')),
-  orgId: v.optional(v.id('organizations')),
+  userId: v.id('users'),
+  orgId: v.id('organizations'),
   name: v.optional(v.string()),
 });
 
-// User-facing API key view returned by `apiKeys.list` — never includes plaintext `key`
-// or `analyticsKeyId`.
+// User-facing API key view returned by `apiKeys.list` — never includes `analyticsKeyId`.
 export const apiKeyPublicValidator = v.object({
   permissions: v.optional(v.array(apiKeyPermissionValidator)),
   _id: v.id('apiKeys'),
   _creationTime: v.number(),
   keyPrefix: v.string(),
   expiresAt: v.number(),
-  userId: v.optional(v.id('users')),
-  orgId: v.optional(v.id('organizations')),
+  userId: v.id('users'),
+  orgId: v.id('organizations'),
   name: v.optional(v.string()),
 });
 

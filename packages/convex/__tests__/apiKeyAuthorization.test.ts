@@ -1,5 +1,7 @@
+import { analyticsKeyId } from '@trace-flow/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActionCtx } from '../_generated/server';
+import { deriveApiKeyPrefix } from '../lib/apiKeyHelpers';
 import { createMcpBackend } from '../mcp/backend';
 import { initConvexTest } from './convexTest.setup';
 
@@ -39,17 +41,19 @@ async function seedMember(
       status: 'active',
       joinedAt: 1,
     });
-    const keyIds = await Promise.all(
-      keys.map(({ key, expiresAt, permissions }) =>
-        ctx.db.insert('apiKeys', {
-          key,
+    const keyIds = [];
+    for (const { key, expiresAt, permissions } of keys) {
+      keyIds.push(
+        await ctx.db.insert('apiKeys', {
+          analyticsKeyId: await analyticsKeyId(key),
+          keyPrefix: deriveApiKeyPrefix(key),
           expiresAt: expiresAt ?? Date.now() + 60_000,
           userId,
           orgId,
           ...(permissions === undefined ? {} : { permissions }),
         }),
-      ),
-    );
+      );
+    }
     return { userId, orgId, keyIds };
   });
 }
@@ -157,9 +161,10 @@ describe('live API key authorization', () => {
       reason: 'invalid',
     });
 
-    const replacementKeyId = await t.run((ctx) =>
+    const replacementKeyId = await t.run(async (ctx) =>
       ctx.db.insert('apiKeys', {
-        key: 'replacement-read-key',
+        analyticsKeyId: await analyticsKeyId('replacement-read-key'),
+        keyPrefix: deriveApiKeyPrefix('replacement-read-key'),
         expiresAt: Date.now() + 60_000,
         userId,
         orgId: nextOrgId,

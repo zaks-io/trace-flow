@@ -9,7 +9,6 @@ import {
   type McpUserContext,
 } from '@trace-flow/mcp-core';
 import { AGENT_VISIBILITY_DAYS, RETENTION_DAYS, type SubscriptionTier } from '@trace-flow/types';
-import { resolveApiKeyAnalyticsId } from '../lib/apiKeyHelpers';
 import type { Scope } from '@sentry/core';
 import { serializeConvexTraceContext } from '../convexTracing';
 
@@ -33,7 +32,7 @@ export function createMcpBackend(
   let keysPromise: ReturnType<typeof loadKeys> | null = null;
   const loadKeys = async () => {
     const keys = await ctx.runQuery(internal.apiKeys.listForUser, { userId });
-    return expectedOrgId ? keys.filter((key) => !key.orgId || key.orgId === expectedOrgId) : keys;
+    return expectedOrgId ? keys.filter((key) => key.orgId === expectedOrgId) : keys;
   };
   const getKeys = () => (keysPromise ??= loadKeys());
   const loadTier = async (orgId: Id<'organizations'> | undefined): Promise<SubscriptionTier> => {
@@ -59,16 +58,11 @@ export function createMcpBackend(
       const keys = await getKeys();
       const now = Date.now();
       const ids = new Set(apiKeyIds);
-      const analyticsKeyIds = (
-        await Promise.all(
-          keys
-            .filter(
-              (key) =>
-                ids.has(key._id) && key.expiresAt > now && hasApiKeyPermission(key, 'ingest'),
-            )
-            .map((key) => resolveApiKeyAnalyticsId(key)),
+      const analyticsKeyIds = keys
+        .filter(
+          (key) => ids.has(key._id) && key.expiresAt > now && hasApiKeyPermission(key, 'ingest'),
         )
-      ).filter((id): id is string => id !== null);
+        .map((key) => key.analyticsKeyId);
       const user = await ctx.runQuery(internal.auth.users.getUserById, { id: userId });
       if (expectedOrgId && (!user?.enabled || user.orgId !== expectedOrgId)) {
         throw new Error('Active organization membership required');

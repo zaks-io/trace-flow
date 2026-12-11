@@ -1,7 +1,9 @@
 import { mutation, query } from './_generated/server';
-import { v } from 'convex/values';
+import { ConvexError, v } from 'convex/values';
 import { requireAuthenticated } from './auth/auth';
-import { getCurrentEnabledUser, requireEnabledUser } from './auth/users';
+
+const RETIRED_ALERTS_MESSAGE =
+  'Legacy trace alerts have been retired. Reload the page to manage cost alerts.';
 
 const alertFieldValidator = v.union(
   v.literal('duration_ms'),
@@ -26,37 +28,27 @@ const alertOperatorValidator = v.union(
 
 const alertSeverityValidator = v.union(v.literal('info'), v.literal('warning'), v.literal('error'));
 
+/**
+ * Retired compatibility shims kept across the Convex-before-Web rollout window so the
+ * previous Web Worker bundle does not fail rendering `/app/alerts`, `/app/requests`,
+ * `/app/traces`, or `/app/trace/[traceId]` before the new Web bundle finishes deploying.
+ * All mutations reject writes immediately; remove this module after the rollout completes.
+ */
 export const list = query({
+  args: {},
+  returns: v.array(v.any()),
   handler: async (ctx) => {
     await requireAuthenticated(ctx);
-    const user = await getCurrentEnabledUser(ctx);
-
-    if (!user) {
-      return [];
-    }
-
-    return await ctx.db
-      .query('alerts')
-      .withIndex('by_user_id', (q) => q.eq('userId', user._id))
-      .collect();
+    return [];
   },
 });
 
 export const listEnabled = query({
+  args: {},
+  returns: v.array(v.any()),
   handler: async (ctx) => {
     await requireAuthenticated(ctx);
-    const user = await getCurrentEnabledUser(ctx);
-
-    if (!user) {
-      return [];
-    }
-
-    const alerts = await ctx.db
-      .query('alerts')
-      .withIndex('by_user_id', (q) => q.eq('userId', user._id))
-      .collect();
-
-    return alerts.filter((alert) => alert.enabled);
+    return [];
   },
 });
 
@@ -68,22 +60,10 @@ export const create = mutation({
     value: v.union(v.number(), v.string(), v.boolean()),
     severity: alertSeverityValidator,
   },
-  handler: async (ctx, args) => {
+  returns: v.null(),
+  handler: async (ctx) => {
     await requireAuthenticated(ctx);
-    const user = await requireEnabledUser(ctx);
-
-    const now = Date.now();
-    return await ctx.db.insert('alerts', {
-      name: args.name,
-      field: args.field,
-      operator: args.operator,
-      value: args.value,
-      severity: args.severity,
-      enabled: true,
-      userId: user._id,
-      createdAt: now,
-      updatedAt: now,
-    });
+    throw new ConvexError(RETIRED_ALERTS_MESSAGE);
   },
 });
 
@@ -96,69 +76,27 @@ export const update = mutation({
     value: v.optional(v.union(v.number(), v.string(), v.boolean())),
     severity: v.optional(alertSeverityValidator),
   },
-  handler: async (ctx, args) => {
+  returns: v.null(),
+  handler: async (ctx) => {
     await requireAuthenticated(ctx);
-    const user = await requireEnabledUser(ctx);
-
-    const alert = await ctx.db.get(args.id);
-    if (!alert) {
-      throw new Error('Alert not found');
-    }
-
-    if (alert.userId !== user._id) {
-      throw new Error('You do not have permission to update this alert');
-    }
-
-    const { id, ...updates } = args;
-    const fieldsToUpdate: Record<string, unknown> = { updatedAt: Date.now() };
-
-    for (const [key, value] of Object.entries(updates)) {
-      if (value !== undefined) {
-        fieldsToUpdate[key] = value;
-      }
-    }
-
-    await ctx.db.patch(id, fieldsToUpdate);
+    throw new ConvexError(RETIRED_ALERTS_MESSAGE);
   },
 });
 
 export const toggle = mutation({
   args: { id: v.id('alerts') },
-  handler: async (ctx, args) => {
+  returns: v.null(),
+  handler: async (ctx) => {
     await requireAuthenticated(ctx);
-    const user = await requireEnabledUser(ctx);
-
-    const alert = await ctx.db.get(args.id);
-    if (!alert) {
-      throw new Error('Alert not found');
-    }
-
-    if (alert.userId !== user._id) {
-      throw new Error('You do not have permission to toggle this alert');
-    }
-
-    await ctx.db.patch(args.id, {
-      enabled: !alert.enabled,
-      updatedAt: Date.now(),
-    });
+    throw new ConvexError(RETIRED_ALERTS_MESSAGE);
   },
 });
 
 export const remove = mutation({
   args: { id: v.id('alerts') },
-  handler: async (ctx, args) => {
+  returns: v.null(),
+  handler: async (ctx) => {
     await requireAuthenticated(ctx);
-    const user = await requireEnabledUser(ctx);
-
-    const alert = await ctx.db.get(args.id);
-    if (!alert) {
-      throw new Error('Alert not found');
-    }
-
-    if (alert.userId !== user._id) {
-      throw new Error('You do not have permission to delete this alert');
-    }
-
-    await ctx.db.delete(args.id);
+    throw new ConvexError(RETIRED_ALERTS_MESSAGE);
   },
 });

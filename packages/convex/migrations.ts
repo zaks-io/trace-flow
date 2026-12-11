@@ -1,33 +1,6 @@
 import { internalMutation } from './_generated/server';
 import { v } from 'convex/values';
-import { sha256Hex } from '@trace-flow/utils';
 import { scheduleKVSync } from './billing/subscriptions';
-
-// One-shot migration: backfill hashedTokenId for existing mcpRefreshTokens.
-// Run: npx convex run migrations:backfillHashedTokenIds
-// Delete after running.
-export const backfillHashedTokenIds = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const tokens = await ctx.db.query('mcpRefreshTokens').collect();
-    let patched = 0;
-    for (const token of tokens) {
-      // Skip tokens that already have hashedTokenId
-      if (token.hashedTokenId) continue;
-      // Old rows have tokenId but no hashedTokenId — hash and backfill
-      const rawTokenId = token.tokenId;
-      if (!rawTokenId) {
-        // Token has neither field — delete as orphaned
-        await ctx.db.delete(token._id);
-        continue;
-      }
-      const hashedTokenId = await sha256Hex(rawTokenId);
-      await ctx.db.patch(token._id, { hashedTokenId });
-      patched++;
-    }
-    return { total: tokens.length, patched };
-  },
-});
 
 // One-shot migration: advance expired billing period for an org.
 // Run: npx convex run migrations:advanceBillingPeriod '{"orgId": "k57axc8sefsfp6k28nx6c481js806pwv"}'

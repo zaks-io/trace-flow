@@ -4,23 +4,13 @@ import { useState, useMemo } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { ChevronRight, Copy, Check, ExternalLink, FileText, Hash } from 'lucide-react';
-import { type Preloaded, usePreloadedQuery } from 'convex/react';
-import { type api } from '@trace-flow/convex/_generated/api';
 import { validateTraceId } from '@trace-flow/utils';
 import { useLiveTraceDetail } from '@/hooks/useLiveTraceDetail';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { TokenSummaryCards } from '@/components/traces/TokenSummaryCards';
 import { SpanDetailPanel } from '@/components/traces/SpanDetailPanel';
 import { Skeleton } from '@/components/ui/skeleton';
-import { AlertBadge } from '@/components/alerts';
-import {
-  evaluateAlertsForTraces,
-  evaluateAlertsForSpans,
-  traceSpanToRequestRow,
-  getHighestSeverity,
-} from '@/lib/alerts';
 import { generateTraceMarkdown, estimateMarkdownTokens } from '@/lib/traceToMarkdown';
-import type { AlertSeverity } from '@/types/alerts';
 import { isLLMRequestSpan } from '@/lib/spans';
 
 const AgentGanttChart = dynamic(
@@ -40,43 +30,22 @@ const AgentGanttChart = dynamic(
 
 interface TraceDetailProps {
   traceId?: string;
-  preloadedAlerts: Preloaded<typeof api.alerts.listEnabled>;
 }
 
-export default function TraceDetail({ traceId, preloadedAlerts }: TraceDetailProps) {
+export default function TraceDetail({ traceId }: TraceDetailProps) {
   const [copied, setCopied] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
 
   const validatedTraceId = validateTraceId(traceId);
-  const alerts = usePreloadedQuery(preloadedAlerts);
 
   const { spans, loading, error } = useLiveTraceDetail({
     traceId: validatedTraceId,
     enabled: !!validatedTraceId,
   });
   const rootSpan = spans.find((s) => s.ParentSpanId === '');
-  const requestSpans = spans.filter(isLLMRequestSpan);
   const selectedSpan = spans.find((s) => s.SpanId === selectedSpanId);
-
-  const { triggeredAlerts, spanAlertSummary } = useMemo(() => {
-    if (!alerts || alerts.length === 0 || requestSpans.length === 0 || !validatedTraceId) {
-      return { triggeredAlerts: [], spanAlertSummary: new Map() };
-    }
-    const requestRows = requestSpans.map(traceSpanToRequestRow);
-    const traceAlertSummary = evaluateAlertsForTraces(requestRows, alerts);
-    const spanSummary = evaluateAlertsForSpans(requestRows, alerts);
-    return {
-      triggeredAlerts: traceAlertSummary.get(validatedTraceId)?.triggeredAlerts ?? [],
-      spanAlertSummary: spanSummary,
-    };
-  }, [alerts, requestSpans, validatedTraceId]);
-
-  const highestSeverity = useMemo(() => {
-    if (triggeredAlerts.length === 0) return null;
-    return getHighestSeverity(triggeredAlerts.map((t) => t.alert.severity as AlertSeverity));
-  }, [triggeredAlerts]);
 
   const estimatedTokens = useMemo(() => {
     if (spans.length === 0) return 0;
@@ -204,9 +173,6 @@ export default function TraceDetail({ traceId, preloadedAlerts }: TraceDetailPro
           </Link>
           <ChevronRight className="h-4 w-4 text-muted-foreground/50" />
           <span className="font-mono font-medium text-foreground">{traceId}</span>
-          {highestSeverity && (
-            <AlertBadge severity={highestSeverity} count={triggeredAlerts.length} size="md" />
-          )}
         </nav>
 
         <div className="flex-1" />
@@ -297,7 +263,6 @@ export default function TraceDetail({ traceId, preloadedAlerts }: TraceDetailPro
             spans={spans}
             selectedSpanId={selectedSpanId ?? undefined}
             onSpanSelect={handleSpanSelect}
-            spanAlertSummary={spanAlertSummary}
           />
         </div>
       </div>
@@ -311,9 +276,6 @@ export default function TraceDetail({ traceId, preloadedAlerts }: TraceDetailPro
         }
         isOpen={!!selectedSpan}
         onClose={() => setSelectedSpanId(null)}
-        triggeredAlerts={
-          selectedSpanId ? spanAlertSummary.get(selectedSpanId)?.triggeredAlerts : undefined
-        }
       />
     </div>
   );
