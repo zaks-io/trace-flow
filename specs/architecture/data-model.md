@@ -385,7 +385,9 @@ API keys connect the two databases:
 ```typescript
 // packages/convex/integrations/tinybird.ts
 export function visibilityDaysForPipe(resource: string, tier: SubscriptionTier): number {
-  return resource.startsWith('agent_') ? AGENT_VISIBILITY_DAYS[tier] : RETENTION_DAYS[tier];
+  if (resource.startsWith('agent_')) return AGENT_VISIBILITY_DAYS[tier];
+  if (LLM_ROLLUP_PIPES.has(resource)) return LLM_ROLLUP_VISIBILITY_DAYS[tier];
+  return RETENTION_DAYS[tier];
 }
 
 export function withRowSecurityParams(

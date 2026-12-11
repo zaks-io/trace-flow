@@ -7,6 +7,15 @@ DESCRIPTION >
 NODE daily_costs
 SQL >
     %
+    {% if defined(baggage_user_id) %}
+    WITH
+        now('UTC') - toIntervalDay(least({{ Int32(retention_days, 7) }}, 30)) AS fact_retention_cutoff,
+        if(
+            fact_retention_cutoff = toStartOfDay(fact_retention_cutoff),
+            fact_retention_cutoff,
+            toStartOfDay(fact_retention_cutoff) + toIntervalDay(1)
+        ) AS fact_full_day_cutoff
+    {% end %}
     SELECT
         {% if defined(baggage_user_id) %}toDate(toDateTime(intDiv(ReceivedAt, 1000000000), 'UTC')){% else %}toDate(BucketStart){% end %} AS day,
         {% if defined(baggage_user_id) %}sum(TotalCostMicrodollars){% else %}sumMerge(TotalCostMicrodollars){% end %} / 1000000 AS cost_usd
@@ -14,7 +23,7 @@ SQL >
     FROM llm_request_facts
     WHERE ReceivedAt >= toUnixTimestamp64Nano(toDateTime64(today() - INTERVAL 30 DAY, 9))
         AND ReceivedAt < toUnixTimestamp64Nano(toDateTime64(today(), 9))
-        AND ReceivedAt >= toUnixTimestamp64Nano(toDateTime64(now() - toIntervalDay(least({{ Int32(retention_days, 7) }}, 30)), 9))
+        AND ReceivedAt >= toUnixTimestamp64Nano(toDateTime64(fact_full_day_cutoff, 9, 'UTC'))
         AND Source = 'proxy'
         AND BaggageUserId = {{ String(baggage_user_id) }}
     {% else %}
