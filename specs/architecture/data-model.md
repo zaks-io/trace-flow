@@ -130,6 +130,22 @@ events and links, comes from `otel_trace_spans`.
 `trace_filter_options`, which groups API key, provider, model, status and operation dimensions by
 ingestion month and expires them 35 days after they were last seen.
 
+### LLM Usage Rollups
+
+The hourly, daily and monthly `llm_usage_*` tables aggregate proxy request facts by bucket,
+API key, provider, model, operation name, baggage operation and status. They retain 90 days,
+two years and five years respectively. Each bucket stores a mergeable distinct-user state that
+excludes empty user IDs. The operations leaderboard merges these states across buckets to estimate
+distinct users. Per-user breakdowns and baggage-user filters read scoped `llm_request_facts`.
+
+The cardinality migration projects each live rollup row's existing aggregate states and derives
+its distinct-user state from the old user ID. Tinybird's
+[forward-query backfill](https://www.tinybird.co/docs/forward/guides/evolve-data-source#materialized-data-sources)
+preserves buckets older than the request facts. The new sorting key lets
+`AggregatingMergeTree` compact states across users, and endpoint queries merge them even before
+compaction. After promotion, replace the one-time projection with `FORWARD_QUERY SELECT *` before
+the next upstream rewrite, so later backfills can copy from the new schema.
+
 ### Span Attributes
 
 Traces store rich metadata in `SpanAttributes` following OpenTelemetry GenAI semantic conventions:
@@ -358,7 +374,9 @@ API keys connect the two databases:
 ```typescript
 // packages/convex/integrations/tinybird.ts
 export function visibilityDaysForPipe(resource: string, tier: SubscriptionTier): number {
-  return resource.startsWith('agent_') ? AGENT_VISIBILITY_DAYS[tier] : RETENTION_DAYS[tier];
+  if (resource.startsWith('agent_')) return AGENT_VISIBILITY_DAYS[tier];
+  if (LLM_ROLLUP_PIPES.has(resource)) return LLM_ROLLUP_VISIBILITY_DAYS[tier];
+  return RETENTION_DAYS[tier];
 }
 
 export function withRowSecurityParams(
@@ -379,9 +397,10 @@ export function withRowSecurityParams(
 
 The sentinels `__NO_KEYS__` and `__NO_ORG__` keep an empty value from matching rows when a caller
 has no API keys or organization. `retention_days` caps reads at the Subscription Tier's Visibility
-Window for the data the pipe reads: proxy pipes get the Span retention (Hobby 7 days, Pro 30), and
-`agent_*` pipes get the agent window (Hobby 7 days, Pro 366, covering the one-calendar-year agent fact TTL). Convex derives
-both from the organization's tier; neither the Web nor the MCP worker can choose the value.
+Window for the data the pipe reads. Hobby gets 7 days across all three data classes. Pro gets 30 days
+on raw span and request fact pipes, 365 days on rollup-backed LLM usage pipes, and 366 days on
+`agent_*` pipes to cover the one-calendar-year agent fact TTL. User-filtered branches of rollup
+pipes cap their fact scans at 30 days. Convex derives the window from the organization's tier.
 
 Agent pipes also receive `org_id` as a fixed parameter. Agent rows are scoped by organization rather than by user-facing API key because Collector Credentials are not API keys and never appear in API-key filters.
 

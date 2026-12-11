@@ -16,12 +16,20 @@ import {
   WEB_TINYBIRD_PIPES,
   withRowSecurityParams,
 } from '../integrations/tinybird';
-import { AGENT_VISIBILITY_DAYS, RETENTION_DAYS } from '@trace-flow/types';
+import {
+  AGENT_VISIBILITY_DAYS,
+  LLM_ROLLUP_VISIBILITY_DAYS,
+  RETENTION_DAYS,
+} from '@trace-flow/types';
 
 afterEach(() => vi.unstubAllGlobals());
 
 function readPipe(resource: string): string {
   return readFileSync(new URL(`../../../pipes/${resource}.pipe`, import.meta.url), 'utf8');
+}
+
+function readsLlmRollup(pipe: string): boolean {
+  return /\bFROM llm_usage_(hourly|daily|monthly)\b/.test(pipe);
 }
 
 const datasourceDir = new URL('../../../datasources/', import.meta.url);
@@ -74,7 +82,7 @@ describe('Tinybird web read token scopes', () => {
     (tier) => {
       const proxyDays = RETENTION_DAYS[tier];
       const agentDays = AGENT_VISIBILITY_DAYS[tier];
-      expect(agentDays).toBeGreaterThanOrEqual(proxyDays);
+      const rollupDays = LLM_ROLLUP_VISIBILITY_DAYS[tier];
       const scopes = withRowSecurityParams(buildWebReadScopes(), {
         apiKeyString: 'key-a,key-b',
         orgId: 'org_123',
@@ -83,11 +91,16 @@ describe('Tinybird web read token scopes', () => {
 
       expect(scopes).toHaveLength(WEB_TINYBIRD_PIPES.length);
       for (const scope of scopes) {
-        const readsAgentFacts = /\borg_id\b/.test(readPipe(scope.resource));
+        const pipe = readPipe(scope.resource);
+        const readsAgentFacts = /\borg_id\b/.test(pipe);
         expect(scope.fixed_params).toEqual({
           api_keys: 'key-a,key-b',
           org_id: 'org_123',
-          retention_days: readsAgentFacts ? agentDays : proxyDays,
+          retention_days: readsAgentFacts
+            ? agentDays
+            : readsLlmRollup(pipe)
+              ? rollupDays
+              : proxyDays,
         });
       }
     },
@@ -104,13 +117,19 @@ describe('Tinybird web read token scopes', () => {
 });
 
 describe('visibilityDaysForPipe', () => {
-  it('gives every allowlisted org-scoped pipe the agent window and the rest proxy retention', () => {
-    const pipes = new Set<string>([...WEB_TINYBIRD_PIPES, ...MCP_TINYBIRD_PIPES]);
+  it('matches the Pro visibility window to the data every scoped pipe reads', () => {
+    const pipes = new Set<string>([
+      ...WEB_TINYBIRD_PIPES,
+      ...MCP_TINYBIRD_PIPES,
+      'llm_cost_hourly_spike',
+      'llm_high_cost_requests',
+      'llm_model_approval_anomalies',
+    ]);
     for (const resource of pipes) {
-      const readsAgentFacts = /\borg_id\b/.test(readPipe(resource));
-      expect(visibilityDaysForPipe(resource, 'pro'), resource).toBe(
-        readsAgentFacts ? AGENT_VISIBILITY_DAYS.pro : RETENTION_DAYS.pro,
-      );
+      const pipe = readPipe(resource);
+      const expectedDays = /\borg_id\b/.test(pipe) ? 366 : readsLlmRollup(pipe) ? 365 : 30;
+      expect(visibilityDaysForPipe(resource, 'pro'), resource).toBe(expectedDays);
+      expect(visibilityDaysForPipe(resource, 'hobby'), resource).toBe(7);
     }
   });
 });

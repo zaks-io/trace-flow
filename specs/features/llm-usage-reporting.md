@@ -16,6 +16,17 @@ A cost analytics deep-dive page at `/app/usage`, distinct from the Dashboard ove
 
 All pipes return cost values already converted to USD (divided by 1,000,000 in the pipe).
 
+### Visibility and user filters
+
+Proxy usage rollups are visible for 7 days on Hobby and 365 days on Pro. Long ranges use daily
+rollups at the boundaries of the requested window and monthly rollups for the intervening full
+months. Usage and Operations currently offer presets through 90 days.
+
+Filtering by baggage user ID and opening an operation's per-user breakdown use raw proxy request
+facts, which are visible for 7 days on Hobby and 30 days on Pro. The operation leaderboard merges
+distinct-user estimates across rollup buckets and excludes requests without a user ID from that
+metric. Raw request distributions and imported execution reports follow the request fact window.
+
 ### Pipe Changes (from baseline)
 
 All pipes were updated to SELECT the individual cost columns (`InputCostMicrodollars`, `OutputCostMicrodollars`, `CacheReadCostMicrodollars`, `CacheCreationCostMicrodollars`, `ReasoningCostMicrodollars`) that already exist in the `llm_usage_hourly/1d/1mo` rollup tables. No schema migrations required.

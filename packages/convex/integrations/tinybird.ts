@@ -7,7 +7,12 @@ import { requireEnabledActionUser } from '../auth/actionUser';
 import type { Doc } from '../_generated/dataModel';
 import { internal } from '../_generated/api';
 import type { Id } from '../_generated/dataModel';
-import { AGENT_VISIBILITY_DAYS, RETENTION_DAYS, type SubscriptionTier } from '@trace-flow/types';
+import {
+  AGENT_VISIBILITY_DAYS,
+  LLM_ROLLUP_VISIBILITY_DAYS,
+  RETENTION_DAYS,
+  type SubscriptionTier,
+} from '@trace-flow/types';
 import { rateLimiter } from '../rateLimits';
 import { NORMALIZED_API_KEY_SQL, sanitizeAnalyticsKeyIds, sqlStringLiteral } from '../tinybirdSql';
 import { signPipesAccessGrant } from '../pipesAccessGrant';
@@ -97,6 +102,17 @@ export const MCP_TINYBIRD_PIPES = [
 
 const MCP_TINYBIRD_PIPE_SET = new Set<string>(MCP_TINYBIRD_PIPES);
 
+const LLM_ROLLUP_PIPES = new Set([
+  'llm_usage_summary',
+  'llm_usage_timeseries',
+  'llm_usage_by_model',
+  'llm_usage_by_provider',
+  'llm_usage_by_api_key',
+  'operations_leaderboard',
+  'llm_cost_forecast',
+  'llm_cost_hourly_spike',
+]);
+
 // Sentinels keep a token scoped to nothing rather than matching empty strings,
 // so a keyless/orgless caller can never read another tenant's rows.
 const NO_KEYS_SENTINEL = '__NO_KEYS__';
@@ -109,16 +125,18 @@ interface RowSecurityParams {
 }
 
 /**
- * The tier's Visibility Window for the data a pipe reads, in days. Agent pipes read
- * one-year agent facts; every other pipe reads proxy Spans kept for the tier's retention.
+ * Use the tier's visibility window for the pipe's backing data. Rollup pipes that also
+ * support user filtering enforce the shorter fact window in that query branch.
  */
 export function visibilityDaysForPipe(resource: string, tier: SubscriptionTier): number {
-  return resource.startsWith('agent_') ? AGENT_VISIBILITY_DAYS[tier] : RETENTION_DAYS[tier];
+  if (resource.startsWith('agent_')) return AGENT_VISIBILITY_DAYS[tier];
+  if (LLM_ROLLUP_PIPES.has(resource)) return LLM_ROLLUP_VISIBILITY_DAYS[tier];
+  return RETENTION_DAYS[tier];
 }
 
 /**
  * Stamp the row-security fixed_params onto every scope. `api_keys` +
- * `retention_days` gate the `llm_request_facts` pipes; `org_id` + `retention_days`
+ * `retention_days` gate LLM usage and trace pipes; `org_id` + `retention_days`
  * gate the agent pipes (which deliberately do NOT use `api_keys`). Both
  * token-minting paths (`generateWebReadToken` and the MCP `generateTokenInternal`)
  * build their fixed_params here so neither can silently issue a token missing
