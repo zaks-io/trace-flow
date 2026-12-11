@@ -9,7 +9,7 @@ import { BentoCell } from './BentoCell';
 import { computeDelta } from './delta';
 import { DeltaBadge } from './DeltaBadge';
 import { buildContextBins } from './contextDistribution';
-import { DEFAULT_ATTENTION_THRESHOLD_TOKENS } from './contextHealth';
+import { DEFAULT_ATTENTION_THRESHOLD_TOKENS, highContextMinimum } from './contextHealth';
 import type { AgentContextHealthRow } from './types';
 
 const CHART_CONFIG = {
@@ -42,9 +42,7 @@ export function ContextDistributionCell({
     <BentoCell
       title="Per-turn context size"
       hint="where your turns sit on the context window"
-      caveat={`Per-turn context = input + cache read + cache write. The ${formatNumber(
-        threshold,
-      )} marker is a rough accuracy guide, not a limit. Last ${windowDays} days.`}
+      caveat={`Per-turn context includes input, cache reads and cache writes, rounded down to the nearest 1,000 tokens.${row ? ` High-context turns start at ${highContextMinimum(threshold).toLocaleString('en-US')} tokens.` : ''} Last ${windowDays} days.`}
       contextReference={contextReference}
     >
       {hasData && row ? (
@@ -62,7 +60,7 @@ export function ContextDistributionCell({
           </div>
 
           <ChartContainer config={CHART_CONFIG} className="mt-3 !aspect-auto h-[150px] w-full">
-            <BarChart data={bins} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+            <BarChart data={bins} margin={{ top: 20, right: 8, bottom: 0, left: 0 }}>
               <XAxis dataKey="label" tick={{ fontSize: 10 }} tickMargin={6} interval={0} />
               <YAxis tick={{ fontSize: 10 }} width={28} allowDecimals={false} />
               <ChartTooltip
@@ -101,19 +99,18 @@ export function ContextDistributionCell({
 
           {row.worst_session_context_max > 0 && (
             <p className="mt-2 text-[11px] text-muted-foreground">
-              Heaviest conversation peaked at{' '}
+              Heaviest conversation reached at least{' '}
               <span className="font-mono font-semibold tabular-nums text-amber-400">
-                {formatNumber(row.worst_session_context_max)}
+                {row.worst_session_context_max.toLocaleString('en-US')}
               </span>{' '}
               tokens
               {row.worst_session_calls_over_threshold > 0 && (
                 <>
-                  {' '}
-                  across{' '}
+                  , with{' '}
                   <span className="font-mono font-semibold tabular-nums text-foreground">
                     {formatNumber(row.worst_session_calls_over_threshold)}
                   </span>{' '}
-                  high-context turns
+                  high-context {row.worst_session_calls_over_threshold === 1 ? 'turn' : 'turns'}
                 </>
               )}
               .

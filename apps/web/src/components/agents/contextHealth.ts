@@ -20,6 +20,11 @@ export function resolveAttentionThreshold(value: string | null | undefined): num
   );
 }
 
+/** First 1,000-token bin strictly above the threshold used by the context-health pipe. */
+export function highContextMinimum(threshold: number): number {
+  return (Math.floor(threshold / 1000) + 1) * 1000;
+}
+
 export function formatContextTokens(value: number): string {
   return `${formatNumber(Math.round(value))} tokens`;
 }

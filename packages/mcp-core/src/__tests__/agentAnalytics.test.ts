@@ -96,7 +96,9 @@ describe('queryAgentAnalytics', () => {
     const payload = JSON.parse(result.content[0]!.text!);
 
     expect(payload.views.summary).toContain('KPI');
-    expect(payload.views.context_health).toContain('context');
+    expect(payload.views.context_health).toContain(
+      'rounded down to the nearest 1,000 context tokens',
+    );
     expect(payload.views.review_units).toContain('Direct-link');
     expect(payload.views.sessions).toBeUndefined();
     expect(payload.filters.sources.allowed_values).toContain('codex');

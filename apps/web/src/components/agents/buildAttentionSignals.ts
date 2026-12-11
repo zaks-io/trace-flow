@@ -1,4 +1,5 @@
 import { formatCurrency, formatNumber, formatPercent } from '@/lib/format';
+import { highContextMinimum } from './contextHealth';
 import type {
   AgentContextHealthRow,
   AgentNotableChangeRow,
@@ -47,16 +48,13 @@ export function buildAttentionSignals({
   contextHealth,
   notableTotal,
   failures,
-  attentionThresholdTokens,
 }: {
   summary: AgentSummaryRow | null;
   contextHealth: AgentContextHealthRow | null;
   notableTotal: AgentNotableChangeRow | null;
   failures: FailureLeaderboardRow[];
-  attentionThresholdTokens: number;
 }): AttentionSignal[] {
   const signals: AttentionSignal[] = [];
-  const threshold = formatNumber(attentionThresholdTokens);
 
   if (summary?.coverage_pct != null && summary.coverage_pct < ATTENTION_THRESHOLDS.coverageFloor) {
     signals.push({
@@ -87,10 +85,12 @@ export function buildAttentionSignals({
     const crossing = contextHealth.pct_calls_over_threshold;
     const priorCrossing = contextHealth.prior_pct_calls_over_threshold;
     if (crossing > ATTENTION_THRESHOLDS.contextCrossRatio && crossing > priorCrossing) {
+      const turns = contextHealth.calls_over_threshold;
+      const minimum = highContextMinimum(contextHealth.attention_threshold_tokens);
       signals.push({
         id: 'context-pressure',
         severity: 'warn',
-        label: `${formatNumber(contextHealth.calls_over_threshold)} turns over ${threshold} tokens (${pct(crossing)})`,
+        label: `${formatNumber(turns)} ${turns === 1 ? 'turn' : 'turns'} with at least ${minimum.toLocaleString('en-US')} context tokens (${pct(crossing)})`,
         detail: `Up from ${pct(priorCrossing)} of turns in the previous window.`,
       });
     }
