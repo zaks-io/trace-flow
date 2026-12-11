@@ -286,4 +286,81 @@ describe('listActiveDeleteJobs', () => {
       }),
     ).rejects.toThrow('did not cover the uncertain submission window');
   });
+
+  it('requires a strictly older millisecond on a full page so microsecond timestamps at the cutoff are not skipped', async () => {
+    vi.useFakeTimers();
+    const submittedAtMs = Date.parse('2026-09-16T00:01:00.000Z');
+    vi.setSystemTime(submittedAtMs + 5_000);
+    // Cutoff is 2026-09-16T00:00:00.000Z; page 1's oldest job is 900 microseconds AFTER the cutoff
+    const page1 = Array.from({ length: 100 }, (_, index) => ({
+      id: `done-${index}`,
+      kind: 'delete_data',
+      status: 'done',
+      created_at: index === 99 ? '2026-09-16 00:00:00.000900' : '2026-09-16 00:01:01.000000',
+      datasource: { name: 'otel_trace_spans' },
+    }));
+    const page2 = [
+      {
+        id: 'job-microsecond-active',
+        kind: 'delete_data',
+        status: 'working',
+        created_at: '2026-09-16 00:00:00.000800',
+        datasource: { name: 'snapshot_rows' },
+      },
+    ];
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ jobs: page1 }))
+      .mockResolvedValueOnce(Response.json({ jobs: page2 }));
+
+    const active = await listActiveDeleteJobs({
+      ...options,
+      datasource: 'snapshot_rows',
+      submittedAtMs,
+      deadlineMs: Date.now() + 10_000,
+    });
+    expect(active).toEqual(['job-microsecond-active']);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails closed on a short page when the submission predates Tinybird 48-hour jobs history', async () => {
+    vi.useFakeTimers();
+    const nowMs = Date.parse('2026-09-18T02:00:00.000Z');
+    vi.setSystemTime(nowMs);
+    const submittedAtMs = nowMs - 49 * 60 * 60 * 1_000;
+
+    const fullPage = Array.from({ length: 100 }, (_, index) => ({
+      id: `done-recent-${index}`,
+      kind: 'delete_data',
+      status: 'done',
+      created_at: new Date(nowMs - index * 60_000).toISOString().replace('T', ' ').replace('Z', ''),
+      datasource: { name: 'otel_trace_spans' },
+    }));
+    const shortPage = [
+      {
+        id: 'done-older',
+        kind: 'delete_data',
+        status: 'done',
+        created_at: new Date(nowMs - 47 * 60 * 60 * 1_000)
+          .toISOString()
+          .replace('T', ' ')
+          .replace('Z', ''),
+        datasource: { name: 'otel_trace_spans' },
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ jobs: fullPage }))
+      .mockResolvedValueOnce(Response.json({ jobs: shortPage }));
+
+    await expect(
+      listActiveDeleteJobs({
+        ...options,
+        datasource: 'snapshot_rows',
+        submittedAtMs,
+        deadlineMs: Date.now() + 10_000,
+      }),
+    ).rejects.toThrow('did not cover the uncertain submission window');
+  });
 });

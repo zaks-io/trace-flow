@@ -17,6 +17,7 @@ export interface ListActiveDeleteJobsOptions extends Pick<DeleteRowsOptions, 'ba
 const DEFAULT_START_DEADLINE_MS = 30_000;
 const TINYBIRD_DELETE_JOB_KIND = 'delete_data';
 const TINYBIRD_JOBS_PAGE_LIMIT = 100;
+const TINYBIRD_JOBS_HISTORY_WINDOW_MS = 48 * 60 * 60 * 1000;
 const CLOCK_SKEW_BUFFER_MS = 60_000;
 const MAX_JOBS_LIST_PAGES = 5;
 
@@ -151,13 +152,15 @@ export async function listActiveDeleteJobs(
     }
 
     if (jobs.length < TINYBIRD_JOBS_PAGE_LIMIT) {
-      coveredSubmissionWindow = true;
+      coveredSubmissionWindow =
+        coverageCutoffMs !== null &&
+        coverageCutoffMs > Date.now() - TINYBIRD_JOBS_HISTORY_WINDOW_MS;
       break;
     }
     if (
       coverageCutoffMs !== null &&
       pageOldestCreatedAtMs !== null &&
-      pageOldestCreatedAtMs <= coverageCutoffMs
+      pageOldestCreatedAtMs < coverageCutoffMs
     ) {
       coveredSubmissionWindow = true;
       break;
