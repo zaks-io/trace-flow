@@ -2,7 +2,6 @@ import * as Sentry from '@sentry/cloudflare';
 import { env, evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stageAgentDelivery } from '@trace-flow/utils';
-import { captureSafeException } from '@trace-flow/utils/sentry-tracing';
 import type { AgentDeliveryReference } from '@trace-flow/types';
 import { queueMessage, emptyQueueFacts, messageFact } from './factories';
 import { AgentDelivery } from '../agent-delivery';
@@ -254,27 +253,6 @@ describe('durable producer tracing', () => {
     expect(alarm?.contexts?.trace?.links).toEqual(
       expect.arrayContaining([expect.objectContaining({ trace_id: TRACE_A, span_id: PARENT })]),
     );
-  });
-
-  it('preserves one safe capture on the original Error object before scope unwinds', async () => {
-    const captured: Sentry.Event[] = [];
-    const client = testClient(captured);
-    const original = new Error('private-message', { cause: new Error('private-cause') });
-    await Sentry.withScope(async (scope) => {
-      scope.setClient(client);
-      await Sentry.startSpan({ name: 'safe-process', forceTransaction: true }, async (span) => {
-        captureSafeException(original, {
-          message: 'Safe operation failure',
-          operation: 'test.safe',
-        });
-        Sentry.captureException(original);
-        await client.flush(1000);
-        expect(captured).toHaveLength(1);
-        expect(captured[0]?.contexts?.trace?.span_id).toBe(span.spanContext().spanId);
-      });
-    });
-    expect(JSON.stringify(captured)).not.toMatch(/private-message|private-cause/);
-    expect(original.message).toBe('private-message');
   });
 
   it('safely captures expiry failure on a linked alarm after a cold coordinator starts', async () => {

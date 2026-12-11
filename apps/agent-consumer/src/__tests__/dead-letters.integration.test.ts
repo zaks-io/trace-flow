@@ -1,7 +1,13 @@
-import { env as workerEnv, runInDurableObject } from 'cloudflare:test';
+import {
+  createExecutionContext,
+  env as workerEnv,
+  runInDurableObject,
+  waitOnExecutionContext,
+} from 'cloudflare:test';
 import { sha256Hex } from '@trace-flow/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentDeadLettersInstance } from '../dead-letters';
+import { TraceRecovery } from '../index';
 
 const env = workerEnv as unknown as {
   AGENT_DEAD_LETTERS: DurableObjectNamespace<AgentDeadLettersInstance>;
@@ -112,4 +118,25 @@ describe('AgentDeadLetters', () => {
       payload,
     });
   });
+});
+
+describe('TraceRecovery dead-letter shard guard', () => {
+  it.each(['org-1', '', ' __dlq__ ', 'other:__dlq__'])(
+    'rejects shard %j for both recovery operations',
+    async (shardId) => {
+      const ctx = createExecutionContext();
+      const service = new TraceRecovery(ctx, workerEnv);
+      await expect(async () => service.listRecovery(shardId)).rejects.toThrow(
+        'Agent recovery records exist only in the shared dead-letter store',
+      );
+      await expect(async () =>
+        service.reconcileRecovery(shardId, {
+          recoveryId: 1,
+          action: 'retire-dead-letter',
+          reason: 'operator decision',
+        }),
+      ).rejects.toThrow('shardId must be "__dlq__"');
+      await waitOnExecutionContext(ctx);
+    },
+  );
 });

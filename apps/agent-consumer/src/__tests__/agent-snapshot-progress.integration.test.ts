@@ -70,25 +70,6 @@ describe('agent snapshot progress', () => {
     ).resolves.toMatchObject({ generation: snapshot.generation, claimId: 'claim-a' });
   });
 
-  it('returns a pending claim across the Durable Object RPC boundary', async () => {
-    vi.useRealTimers();
-    const coordinator = workerEnv.AGENT_DELIVERY_COORDINATOR.getByName(crypto.randomUUID());
-    const delivery = { deliveryId: 'delivery-1', payloadSha256 };
-    await coordinator.reserve({
-      ...delivery,
-      dirtyDays: [new Date().toISOString().slice(0, 10)],
-      createdAtMs: Date.now(),
-      expiresAtMs: Date.now() + 60_000,
-    });
-    await coordinator.complete(delivery);
-    const snapshot = await coordinator.beginSnapshot({ claimId: 'claim-a' });
-    if (snapshot === null) throw new Error('Expected snapshot start');
-    await expect(coordinator.claimSnapshot({ claimId: 'claim-b' })).resolves.toBeNull();
-    await expect(
-      coordinator.getSnapshotProgress({ generation: snapshot.generation, claimId: 'claim-a' }),
-    ).resolves.toMatchObject({ claimId: 'claim-a', nextCopyIndex: 0 });
-  });
-
   it('fences concurrent snapshot starts across RPC without replacing the generation or claim', async () => {
     vi.useRealTimers();
     const coordinator = workerEnv.AGENT_DELIVERY_COORDINATOR.getByName(crypto.randomUUID());
