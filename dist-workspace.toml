@@ -7,8 +7,9 @@ ci = "github"
 packages = ["trace-flow-cli"]
 installers = ["shell"]
 # cli-release.yml carries hand-applied hardening beyond the generated dist workflow:
-# action SHA pinning, explicit permissions, and release tag validation. Re-run
-# `dist generate` locally when bumping cargo-dist-version, then re-apply those edits.
+# action SHA pinning, explicit permissions, Production environment gates, main-only
+# dispatch with tag-ancestry SHA pinning, and signing secrets scoped to the macOS build
+# step. Re-run `dist generate` locally when bumping cargo-dist-version, then re-apply those edits.
 allow-dirty = ["ci"]
 targets = [
     "aarch64-apple-darwin",
