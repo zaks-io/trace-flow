@@ -144,7 +144,7 @@ ConvexUsageRecord --> AutoTopup["checkAutoTopup"]
 ### Upgrade / Subscribe Flow
 
 1. Org owner calls `createOrgCheckoutSession` action
-2. Action creates Stripe Customer if missing, persists ID to both `organizations` and `subscriptions` tables
+2. Action creates Stripe Customer if missing and persists ID to the `organizations` table
 3. Creates Checkout Session with a single plan line item
 4. `checkout.session.completed` persists `stripeCustomerId` to org table (safety net), retrieves full subscription from Stripe, calls `upsertStripeSubscriptionState`
 5. `setTier` to `pro` triggers `tinybird.extendRetention` to update retention for existing traces (hobby 7d → pro 30d)
