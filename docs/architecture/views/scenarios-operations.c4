@@ -80,6 +80,7 @@ views 'Scenarios' {
     traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'confirms the agentIngestion step'
 
     traceflow.convex.erasure -> traceflow.convex.readGrants 'deleteOrgTraces'
+    traceflow.convex.readGrants -> traceflow.convex.apiKeys 'collects current and pending analytics key IDs for this organization'
     traceflow.convex.readGrants -> traceflow.tinybird.spans 'deletes span, filter and request rows for the organization\'s analytics key IDs'
     traceflow.convex.readGrants -> traceflow.tinybird.llmUsage 'deletes hourly, daily and monthly usage rows'
     traceflow.convex.readGrants -> traceflow.tinybird.agentFacts 'deletes agent fact versions, receipts and snapshots by organization'
@@ -88,7 +89,7 @@ views 'Scenarios' {
 
     loop 'until no organization records remain' {
       traceflow.convex.erasure -> traceflow.convexDb.alertTables 'deletes cost alert monitors and alerts'
-      traceflow.convex.erasure -> traceflow.convexDb.apiKeyTables 'deletes API keys'
+      traceflow.convex.erasure -> traceflow.convexDb.apiKeyTables 'deletes API keys and pending key erasure records'
       traceflow.convex.erasure -> traceflow.convexDb.collectorTables 'deletes Collector Credentials'
       traceflow.convex.erasure -> traceflow.convex.kvSync 'schedules each credential record\'s removal'
       traceflow.convex.kvSync -> traceflow.collectorCreds 'deletes collector:{sha256}'

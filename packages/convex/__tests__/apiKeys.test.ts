@@ -15,7 +15,7 @@ vi.mock('../auth/auth', () => ({
   requireAuthenticated: authMocks.requireAuthenticated,
 }));
 
-vi.mock('../auth/users', () => ({
+vi.mock('../auth/userHelpers', () => ({
   getCurrentEnabledUser: authMocks.getCurrentEnabledUser,
   requireEnabledUser: authMocks.requireEnabledUser,
   getActiveOrganizationMembership: authMocks.getActiveOrganizationMembership,
@@ -240,6 +240,7 @@ describe('apiKeys.remove handler logic', () => {
       'You do not have permission to delete this API key',
     );
     expect(ctx._dbDelete).not.toHaveBeenCalled();
+    expect(ctx._dbInsert).not.toHaveBeenCalled();
     expect(ctx._schedulerRunAfter).not.toHaveBeenCalled();
   });
 
@@ -253,7 +254,13 @@ describe('apiKeys.remove handler logic', () => {
     await removeHandler(ctx, { id: apiKey._id });
 
     expect(ctx._dbDelete).toHaveBeenCalledWith('key_id');
-    const erasure = { analyticsKeyId: apiKey.analyticsKeyId };
+    expect(ctx._dbInsert).toHaveBeenCalledWith('apiKeyErasures', {
+      orgId: user.orgId,
+      analyticsKeyId: apiKey.analyticsKeyId,
+      createdAt: expect.any(Number),
+      secondPassAt: expect.any(Number),
+    });
+    const erasure = { analyticsKeyId: apiKey.analyticsKeyId, erasureId: 'new_key_id' };
     expect(
       ctx._schedulerRunAfter.mock.calls.map(([delay, fn, args]) => [
         delay,
@@ -261,8 +268,12 @@ describe('apiKeys.remove handler logic', () => {
         args,
       ]),
     ).toEqual([
-      [0, 'integrations/tinybird:deleteApiKeyTraces', erasure],
-      [API_KEY_ERASURE_SECOND_PASS_MS, 'integrations/tinybird:deleteApiKeyTraces', erasure],
+      [0, 'integrations/tinybird:deleteApiKeyTraces', { ...erasure, pass: 'initial' }],
+      [
+        API_KEY_ERASURE_SECOND_PASS_MS,
+        'integrations/tinybird:deleteApiKeyTraces',
+        { ...erasure, pass: 'final' },
+      ],
     ]);
   });
 });

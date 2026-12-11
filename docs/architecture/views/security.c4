@@ -709,7 +709,10 @@ views 'Security' {
       [security threat profile](https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md).
 
       Convex enforces enabled accounts, active organization membership and non-deleting org state
-      across queries, mutations, actions and Worker authorization routes. Sensitive database fields
+      across queries, mutations, actions and Worker authorization routes. Removing a key or its owner
+      from the organization schedules Tinybird erasure immediately and after one hour. Separate
+      pending erasure records supply key IDs for organization deletion and grant no access.
+      Sensitive database fields
       (`mcp.auth0RefreshToken`, `costAlertChannels.webhook.secret` and custom webhook headers) are
       encrypted at rest under `CONVEX_FIELD_ENCRYPTION_KEY` (AES-256-GCM with purpose-bound AAD).
       Outbound cost-alert webhooks pin connections to validated public IPs, refuse redirects, block
@@ -907,7 +910,7 @@ views 'Security' {
       }
     include
       traceflow.convex.erasure -> traceflow.convex.readGrants with {
-        title 'deletes Tinybird org rows'
+        title 'deletes org rows and traces for current keys and pending erasures'
       }
     include
       traceflow.convex.erasure -> traceflow.convex.kvSync with {
