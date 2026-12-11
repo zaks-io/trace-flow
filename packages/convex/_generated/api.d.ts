@@ -1553,16 +1553,80 @@ export declare const internal: {
     >;
   };
   agentSnapshotCleanup: {
+    claimDeleteSlot: FunctionReference<
+      "mutation",
+      "internal",
+      { datasource: string; leaseDurationMs: number; owner: string },
+      | { kind: "claimed" }
+      | { kind: "busy" }
+      | { jobId: string; kind: "wait_job" }
+      | {
+          datasource: null | string;
+          expectedOwner: string;
+          kind: "reconcile";
+          startedAt: null | number;
+        }
+    >;
     cleanup: FunctionReference<
       "action",
       "internal",
       { orgId: Id<"organizations"> },
       null
     >;
+    cleanupBatch: FunctionReference<
+      "action",
+      "internal",
+      { orgIds: Array<Id<"organizations">> },
+      null
+    >;
     completed: FunctionReference<
       "mutation",
       "internal",
       { fingerprint: string; orgId: Id<"organizations"> },
+      null
+    >;
+    forceReleaseDeleteSlot: FunctionReference<
+      "mutation",
+      "internal",
+      { expectedJobId?: string; expectedOwner?: string },
+      boolean
+    >;
+    inspectDeleteSlot: FunctionReference<
+      "query",
+      "internal",
+      Record<string, never>,
+      | { kind: "idle" }
+      | { kind: "busy" }
+      | { jobId: string; kind: "wait_job" }
+      | {
+          datasource: null | string;
+          expectedOwner: string;
+          kind: "reconcile";
+          startedAt: null | number;
+        }
+    >;
+    markDeleteSlotUncertain: FunctionReference<
+      "mutation",
+      "internal",
+      { owner: string },
+      null
+    >;
+    recordCompleted: FunctionReference<
+      "mutation",
+      "internal",
+      { entries: Array<{ fingerprint: string; orgId: Id<"organizations"> }> },
+      null
+    >;
+    recordDeleteJob: FunctionReference<
+      "mutation",
+      "internal",
+      { jobId: string; owner: string },
+      boolean
+    >;
+    releaseDeleteSlot: FunctionReference<
+      "mutation",
+      "internal",
+      { clearJobId?: string; expectedUncertainOwner?: string; owner?: string },
       null
     >;
     schedulePage: FunctionReference<
@@ -1576,6 +1640,16 @@ export declare const internal: {
       "internal",
       { orgId: Id<"organizations"> },
       null | { completedAt?: number; fingerprint?: string }
+    >;
+    statuses: FunctionReference<
+      "query",
+      "internal",
+      { orgIds: Array<Id<"organizations">> },
+      Array<{
+        completedAt?: number;
+        fingerprint?: string;
+        orgId: Id<"organizations">;
+      }>
     >;
   };
   analyst: {

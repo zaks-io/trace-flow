@@ -27,6 +27,8 @@ export interface FetchPipeOptions<T = unknown> {
   requireData?: boolean;
   /** Explicit Sentry scope for runtimes where request scopes are not globally active. */
   sentryScope?: Scope;
+  /** Optional abort signal to bound request duration. */
+  signal?: AbortSignal;
 }
 
 interface PipeResponse {
@@ -60,6 +62,7 @@ async function fetchOnce<T>(opts: FetchPipeOptions<T>): Promise<T[]> {
       method: post ? 'POST' : 'GET',
       headers: { Authorization: `Bearer ${opts.token}` },
       ...(post ? { body: params } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {}),
     });
     recordTinybirdResponse(span, response);
 

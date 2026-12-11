@@ -61,11 +61,11 @@ model {
 
       collectorTables = tables 'Collector control' {
         #agent-analytics
-        summary 'Collector Credentials by hashed secret, hashed browser sign-in codes, Agent Session owners and the compatibility policy'
+        summary 'Collector Credentials by hashed secret, hashed browser sign-in codes, Agent Session owners, snapshot cleanup sweep state and the compatibility policy'
         technology 'Convex tables'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
-          tables ['collectorCredentials', 'collectorLoginCodes', 'agentSessionOwners', 'collectorCompatibilityPolicy']
+          tables ['collectorCredentials', 'collectorLoginCodes', 'agentSessionOwners', 'agentSnapshotCleanupState', 'collectorCompatibilityPolicy']
         }
       }
 
@@ -196,6 +196,7 @@ model {
   traceflow.convex.adminConsole -> traceflow.convexDb.billingTables 'reads subscription health and force-activates subscriptions'
 
   traceflow.convex.snapshotCleanup -> traceflow.convexDb.identityTables 'lists organizations to clean and records each cleanup fingerprint'
+  traceflow.convex.snapshotCleanup -> traceflow.convexDb.collectorTables 'persists sweep cursor and atomic delete slot coordination state'
   traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'claims work and records completed steps so subsequent attempts resume safely' {
     navigateTo organizationDeletion
   }

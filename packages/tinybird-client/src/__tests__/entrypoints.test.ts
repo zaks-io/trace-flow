@@ -8,6 +8,7 @@ import * as agentDatasources from '../agentDatasources';
 import type {
   DeleteRowsOptions,
   FetchPipeOptions,
+  ListActiveDeleteJobsOptions,
   PipeParam,
   ReconcileRecoveryInput,
   RecoveryClassification,
@@ -43,6 +44,7 @@ import type {
 } from '../recovery';
 import type {
   DeleteRowsOptions as AdminDeleteRowsOptions,
+  ListActiveDeleteJobsOptions as AdminListActiveDeleteJobsOptions,
   RunAdminSqlOptions as AdminRunAdminSqlOptions,
 } from '../admin';
 
@@ -64,6 +66,8 @@ type _TypeCompatChecks = [
   AssertAssignable<RecoveryState, RecoveryEntryState>,
   AssertAssignable<ReplayDlqInput, RecoveryReplayDlqInput>,
   AssertAssignable<DeleteRowsOptions, AdminDeleteRowsOptions>,
+  AssertAssignable<ListActiveDeleteJobsOptions, AdminListActiveDeleteJobsOptions>,
+  AssertAssignable<AdminListActiveDeleteJobsOptions, ListActiveDeleteJobsOptions>,
   AssertAssignable<RunAdminSqlOptions, AdminRunAdminSqlOptions>,
 ];
 const typeCompatVerified: _TypeCompatChecks[number] = true;
@@ -97,6 +101,7 @@ describe('@trace-flow/tinybird-client entry points', () => {
     // Admin / deletion surface
     expect(root.runAdminSql).toBe(admin.runAdminSql);
     expect(root.runAdminSqlNoResult).toBe(admin.runAdminSqlNoResult);
+    expect(root.listActiveDeleteJobs).toBe(admin.listActiveDeleteJobs);
     expect(root.startDeleteRows).toBe(admin.startDeleteRows);
     expect(root.waitForDeleteRows).toBe(admin.waitForDeleteRows);
 
@@ -142,6 +147,7 @@ describe('@trace-flow/tinybird-client entry points', () => {
     expect('runAdminSql' in recovery).toBe(false);
 
     expect(Object.keys(admin).sort()).toEqual([
+      'listActiveDeleteJobs',
       'runAdminSql',
       'runAdminSqlNoResult',
       'startDeleteRows',
