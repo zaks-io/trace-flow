@@ -13,6 +13,7 @@ import * as Sentry from '@sentry/cloudflare';
 import { tracing } from 'cloudflare:workers';
 import { TRACE_FLOW_PROPAGATION_TARGETS } from '@trace-flow/utils/sentry-tracing';
 import { withNativeTrace } from '@trace-flow/utils/native-tracing';
+import { applySecurityHeaders } from '@trace-flow/utils/security-headers';
 import { normalizeTraceRequest } from '@trace-flow/utils/ingress-tracing';
 import { sentryTracesSampleRate } from '@trace-flow/utils';
 import { Hono } from 'hono';
@@ -23,6 +24,11 @@ import { handleOrganizationErasure } from './organization-erasure';
 export const app = new Hono<{ Bindings: AgentIngestEnv }>();
 
 app.use('*', (_c, next) => withNativeTrace(tracing, 'trace_flow.agent_ingest_request', next));
+
+app.use('*', async (c, next) => {
+  await next();
+  applySecurityHeaders(c.res.headers);
+});
 
 app.get('/healthz', (c) => c.json({ status: 'ok' }));
 
