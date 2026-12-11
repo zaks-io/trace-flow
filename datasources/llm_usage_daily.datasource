@@ -36,42 +36,10 @@ SCHEMA >
     `UsageMissingCount` AggregateFunction(sum, UInt64),
     `UniqueUsers` AggregateFunction(uniq, String)
 
-# Tinybird appends the live source to this SELECT. The new sorting key lets AggregatingMergeTree
-# merge the copied states across users while preserving buckets older than the facts retention.
+# Pin history across upstream llm_request_facts rebuilds; re-running the MV from facts would drop
+# buckets older than the facts retention.
 FORWARD_QUERY >
-    SELECT
-        BucketStart,
-        ApiKey,
-        Provider,
-        Model,
-        OperationName,
-        BaggageOperation,
-        StatusCode,
-        RequestCount,
-        InputTokens,
-        OutputTokens,
-        CacheReadInputTokens,
-        CacheCreationInputTokens,
-        ReasoningTokens,
-        UncachedInputTokens,
-        InputCostMicrodollars,
-        OutputCostMicrodollars,
-        CacheReadCostMicrodollars,
-        CacheCreationCostMicrodollars,
-        ReasoningCostMicrodollars,
-        PromptBaselineCostMicrodollars,
-        CacheImpactCostMicrodollars,
-        UpstreamCostMicrodollars,
-        TotalCostMicrodollars,
-        AvgDurationNano,
-        MaxDurationNano,
-        P95DurationNano,
-        UnclassifiedTokens,
-        UsageCompleteCount,
-        UsageInconsistentCount,
-        UsageUnclassifiedCount,
-        UsageMissingCount,
-        arrayReduce('uniqState', arrayFilter(id -> id != '', [BaggageUserId])) AS UniqueUsers
+    SELECT *
 
 ENGINE "AggregatingMergeTree"
 ENGINE_SORTING_KEY "ApiKey, BucketStart, Provider, Model, OperationName, BaggageOperation, StatusCode"

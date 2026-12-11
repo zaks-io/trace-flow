@@ -138,13 +138,11 @@ two years and five years respectively. Each bucket stores a mergeable distinct-u
 excludes empty user IDs. The operations leaderboard merges these states across buckets to estimate
 distinct users. Per-user breakdowns and baggage-user filters read scoped `llm_request_facts`.
 
-The cardinality migration projects each live rollup row's existing aggregate states and derives
-its distinct-user state from the old user ID. Tinybird's
-[forward-query backfill](https://www.tinybird.co/docs/forward/guides/evolve-data-source#materialized-data-sources)
-preserves buckets older than the request facts. The new sorting key lets
-`AggregatingMergeTree` compact states across users, and endpoint queries merge them even before
-compaction. After promotion, replace the one-time projection with `FORWARD_QUERY SELECT *` before
-the next upstream rewrite, so later backfills can copy from the new schema.
+The TRA-519 cardinality migration projected each live rollup row's existing aggregate states and
+derived its distinct-user state from the old user ID via Tinybird's
+[forward-query backfill](https://www.tinybird.co/docs/forward/guides/evolve-data-source#materialized-data-sources),
+preserving buckets older than the request facts. After promotion, all three rollups were restored
+to `FORWARD_QUERY SELECT *` so future upstream rewrites copy directly from the compacted schema.
 
 ### Span Attributes
 
