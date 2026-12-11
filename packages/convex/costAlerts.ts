@@ -61,10 +61,6 @@ type OrgContext = QueryCtx | MutationCtx;
 type CostAlert = Doc<'costAlerts'>;
 type CostAlertScope = NonNullable<CostAlert['scope']>;
 
-export function isOrgOwner(userId: Id<'users'>, ownerId: Id<'users'>): boolean {
-  return userId === ownerId;
-}
-
 function trimOptionalScopeValue(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   if (!trimmed) return undefined;

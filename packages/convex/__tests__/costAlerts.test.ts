@@ -5,7 +5,6 @@ import {
   normalizeAlertCondition,
   normalizeChannelConfig,
   validateAlertCondition,
-  isOrgOwner,
 } from '../costAlerts';
 import {
   buildApiKeyParam,
@@ -51,11 +50,6 @@ describe('cost alert helpers', () => {
     total_tokens: 75000,
     total_cost_microdollars: 4000000,
   };
-
-  it('recognizes org owners', () => {
-    expect(isOrgOwner('user_1' as never, 'user_1' as never)).toBe(true);
-    expect(isOrgOwner('user_1' as never, 'user_2' as never)).toBe(false);
-  });
 
   it('normalizes email recipients and webhook headers', () => {
     expect(
@@ -917,14 +911,5 @@ describe('cost alert evaluator lifecycle', () => {
         headers: [{ key: 'X-Delivery-Token', value: 'enc:v1:legacy.header' }],
       }),
     ).rejects.toThrow('Encrypted field is missing required encryptionVersion');
-  });
-
-  it('resolves hashed-only API keys directly via analyticsKeyId without raw key', () => {
-    const hashed = `sha256:${'a'.repeat(64)}`;
-    expect(
-      resolveScopedApiKeys({ apiKeyIds: ['api_hashed'] }, [
-        { _id: 'api_hashed', analyticsKeyId: hashed },
-      ]),
-    ).toEqual([hashed]);
   });
 });

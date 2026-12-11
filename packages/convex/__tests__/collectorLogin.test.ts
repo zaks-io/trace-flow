@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from '@trace-flow/utils';
 import { internal } from '../_generated/api';
 import type { Id } from '../_generated/dataModel';
+import { generateCollectorSecret } from '../collectorCredentials';
 import { s256Challenge } from '../httpRoutes/mcpPkce';
 import { initConvexTest } from './convexTest.setup';
 
@@ -58,6 +59,15 @@ function redeem(t: ReturnType<typeof initConvexTest>, code: string, verifier: st
 }
 
 describe('Collector sign-in codes', () => {
+  it('mints a tfc_-prefixed, url-safe secret', () => {
+    const secret = generateCollectorSecret();
+    expect(secret.startsWith('tfc_')).toBe(true);
+    // body is base64url: no +, /, or = padding
+    expect(secret.slice(4)).toMatch(/^[A-Za-z0-9_-]+$/);
+    // 32 random bytes → at least 40 base64url chars after the prefix
+    expect(secret.length).toBeGreaterThan(40);
+  });
+
   it('matches the RFC 7636 S256 example', async () => {
     expect(await s256Challenge(VERIFIER)).toBe('E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
   });
