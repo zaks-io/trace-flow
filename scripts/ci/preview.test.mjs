@@ -41,15 +41,17 @@ const apps = [
 
 test('resolves all eight workers to isolated runtime bindings at the reviewed SHA', async () => {
   expect(Object.keys(previewWorkers)).toEqual(apps);
-  const resolved = Object.fromEntries(
+  const fullResolved = Object.fromEntries(
     await Promise.all(
-      apps.map(async (app) => [
-        app,
-        resolveWorker(app, await readConfig(root, app), environment).env.preview,
-      ]),
+      apps.map(async (app) => [app, resolveWorker(app, await readConfig(root, app), environment)]),
     ),
   );
+  const resolved = Object.fromEntries(
+    Object.entries(fullResolved).map(([app, config]) => [app, config.env.preview]),
+  );
   for (const [app, config] of Object.entries(resolved)) {
+    const effectiveObservability = config.observability ?? fullResolved[app].observability;
+    expect(effectiveObservability?.redact_query_string).toBe(true);
     expect(config.name).toBe(previewWorkerName(app));
     expect(config.workers_dev).toBe(false);
     expect(config.preview_urls).toBe(false);

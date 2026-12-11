@@ -9,6 +9,9 @@ logpush = true
 [triggers]
 crons = ["*/5 * * * *"]
 
+[observability]
+redact_query_string = true
+
 [observability.traces]
 enabled = true
 destinations = ["axiom-traces"]

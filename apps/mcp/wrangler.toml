@@ -11,6 +11,9 @@ upload_source_maps = true
 
 logpush = true
 
+[observability]
+redact_query_string = true
+
 [observability.traces]
 enabled = true
 destinations = ["axiom-traces"]
@@ -58,6 +61,9 @@ CONNECT_BASE_URL = "https://connect.trace-flow.dev"
 TINYBIRD_API_URL = "https://api.us-west-2.aws.tinybird.co"
 SENTRY_ENVIRONMENT = "prod"
 AXIOM_DATASET = "cloudflare"
+
+[env.production.observability]
+redact_query_string = true
 
 [env.production.observability.traces]
 enabled = true

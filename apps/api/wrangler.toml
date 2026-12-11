@@ -11,6 +11,9 @@ upload_source_maps = true
 
 logpush = true
 
+[observability]
+redact_query_string = true
+
 [observability.traces]
 enabled = true
 destinations = ["axiom-traces"]
