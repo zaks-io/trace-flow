@@ -133,7 +133,7 @@ Call `describe_agent_analytics` first. It returns the allowed views, filter keys
 
 Then `query_agent_analytics` with a `view`:
 
-`summary` (KPI row) · `timeseries` (`group_by`, `granularity`) · `breakdown` (`dimension`, `order_by`) · `context_health` (context pressure vs `attention_threshold_tokens`, default 140000) · `tool_failures` (`min_events`) · `tool_deltas` (period over period) · `projects` (repo fingerprints for filtering) · `review_units` (PR/MR cost estimate, only when a transcript links exactly one same-repo review).
+`summary` (KPI row) · `timeseries` (`group_by`, `granularity`) · `breakdown` (`dimension`, `order_by`) · `context_health` (turn context is rounded down to 1,000 tokens before comparison with `attention_threshold_tokens`; the default of 140000 counts turns from 141000 tokens) · `tool_failures` (`min_events`) · `tool_deltas` (period over period) · `projects` (repo fingerprints for filtering) · `review_units` (PR/MR cost estimate, only when a transcript links exactly one same-repo review).
 
 Windows accept `hours`, or explicit `start_time`/`end_time` (ISO) or `start_time_ms`/`end_time_ms`.
 

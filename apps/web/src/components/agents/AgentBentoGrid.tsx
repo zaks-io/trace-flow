@@ -67,7 +67,6 @@ export function AgentBentoGrid({
   deltas,
   filterParams,
   timezone,
-  attentionThresholdTokens,
   windowDays,
   labelFor,
 }: {
@@ -101,7 +100,6 @@ export function AgentBentoGrid({
   deltas: ToolDeltaRow[];
   filterParams: Record<string, string | number>;
   timezone: string;
-  attentionThresholdTokens: number;
   windowDays: number;
   labelFor: (value: string) => string;
 }) {
@@ -141,9 +139,8 @@ export function AgentBentoGrid({
         contextHealth,
         notableTotal,
         failures,
-        attentionThresholdTokens,
       }),
-    [summary, contextHealth, notableTotal, failures, attentionThresholdTokens],
+    [summary, contextHealth, notableTotal, failures],
   );
 
   const tokensDelta = computeDelta(summary.total_tokens, summary.prior_total_tokens);

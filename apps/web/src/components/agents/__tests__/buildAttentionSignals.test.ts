@@ -110,7 +110,6 @@ const baseArgs = {
   contextHealth: contextRow(),
   notableTotal: notable(),
   failures: [] as FailureLeaderboardRow[],
-  attentionThresholdTokens: 140_000,
 };
 
 describe('buildAttentionSignals', () => {
@@ -167,7 +166,7 @@ describe('buildAttentionSignals', () => {
     });
     const signal = rising.find((s) => s.id === 'context-pressure');
     expect(signal).toBeDefined();
-    expect(signal?.label).toContain('30 turns');
+    expect(signal?.label).toContain('30 turns with at least 141,000 context tokens');
 
     const falling = buildAttentionSignals({
       ...baseArgs,
@@ -177,6 +176,20 @@ describe('buildAttentionSignals', () => {
       }),
     });
     expect(falling.some((s) => s.id === 'context-pressure')).toBe(false);
+  });
+
+  it('uses the first whole bin above a custom threshold for a single flagged turn', () => {
+    const signals = buildAttentionSignals({
+      ...baseArgs,
+      contextHealth: contextRow({
+        attention_threshold_tokens: 1_000_420,
+        calls_over_threshold: 1,
+        pct_calls_over_threshold: 1 / 3,
+      }),
+    });
+    expect(signals.find((s) => s.id === 'context-pressure')?.label).toBe(
+      '1 turn with at least 1,001,000 context tokens (33%)',
+    );
   });
 
   it('flags the worst failing tool and counts the rest', () => {

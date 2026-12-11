@@ -265,7 +265,7 @@ export function buildStaticContract(window: AgentWindow) {
       timeseries: 'Bucketed usage and tool-event metrics.',
       breakdown: 'Ranked usage by source, model, or repo.',
       context_health:
-        'Bounded context-floor and attention-pressure aggregates by source, model, or repo.',
+        'Context size and attention pressure by source, model, or repo. Each turn is rounded down to the nearest 1,000 context tokens before percentiles and threshold comparisons.',
       tool_failures: 'Tool failure leaderboard.',
       tool_deltas: 'Period-over-period tool usage movement.',
       projects: 'Repo/project fingerprints for filtering.',

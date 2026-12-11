@@ -351,7 +351,7 @@ model {
       agentViews = component 'Agent analytics dashboard' {
         #agent-analytics #gated
         summary '/app/agents: Agent Session usage, cost, tools, files and signals from published snapshots and scoped fact queries'
-        description '''See [[view:exploreAgentSessions]].'''
+        description '''Context metrics use the lower edge of each 1,000-token bin. The dashboard shows the first bin above the configured attention threshold. See [[view:exploreAgentSessions]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/agents 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/agent-analytics-query-engine.md 'Statistical query engine (proposal)'

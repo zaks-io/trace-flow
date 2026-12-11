@@ -284,7 +284,6 @@ export function AgentAnalytics() {
           deltas={deltas}
           filterParams={filterParams}
           timezone={timezone}
-          attentionThresholdTokens={attentionThresholdTokens}
           windowDays={windowDays}
           labelFor={labelFor}
         />
