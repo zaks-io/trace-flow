@@ -233,7 +233,7 @@ current published release; the old `/install.sh` web route is not used).
 When publishing a new release, tag a commit reachable from `main`, push the tag, then dispatch the workflow from `main`:
 
 ```sh
-git tag trace-flow-cli-v0.3.0
+git tag trace-flow-cli-v0.3.0 origin/main
 git push origin trace-flow-cli-v0.3.0
 gh workflow run cli-release.yml --ref main -f tag=trace-flow-cli-v0.3.0
 ```
