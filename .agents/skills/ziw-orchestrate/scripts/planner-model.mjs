@@ -1,20 +1,11 @@
-import { adaptLegacyPlannerInput } from "./legacy-planner-input.mjs";
 import { buildIssueCatalog } from "./issue-catalog.mjs";
 import { possibleIssueLinks } from "./delivery-identity.mjs";
 import { isLiveWorker } from "./worker-lifecycle.mjs";
+import { retiredPr } from "./pr-history.mjs";
 
 const array = (value) => (value == null ? [] : Array.isArray(value) ? value : [value]);
 const terminal = (record) => !isLiveWorker(record);
-const footprint = (record) =>
-  [
-    ...new Set([
-      ...array(record.footprint),
-      ...array(record.fileFootprint),
-      ...array(record.files),
-      ...array(record.paths),
-      ...array(record.packages),
-    ]),
-  ].sort();
+const footprint = (record) => [...new Set(array(record.footprint))].sort();
 
 const identityNames = new Map(
   [
@@ -39,66 +30,13 @@ export function assertIdentityFieldNames(value, path = "input") {
   }
 }
 
-function normalizePrMaps(state, prs, legacy, legacyFields) {
-  const aliases = new Map();
-  const register = (value, number) => {
-    if (value == null) return;
-    const alias = String(value);
-    const prior = aliases.get(alias);
-    aliases.set(alias, prior === false || (prior != null && prior !== number) ? false : number);
-  };
-  for (const pr of prs) {
-    for (const value of [
-      pr.number,
-      pr.url,
-      ...(legacy || legacyFields.size
-        ? [pr.headSha, pr.headRefName, ...array(pr.legacyPrAliases)]
-        : []),
-    ])
-      register(value, pr.number);
-  }
-  const result = { ...state };
-  for (const name of [
-    "reviewEvidenceByPr",
-    "reviewEvidence",
-    "hostedReviewByPr",
-    "reviewRequestsByPr",
-    "reviewRequestByPr",
-    "reviewDiffByPr",
-    "continuationByPr",
-  ]) {
-    if (state[name] == null) continue;
-    const mapped = {};
-    for (const [alias, evidence] of Object.entries(state[name])) {
-      const number = /^\d+$/.test(alias)
-        ? Number(alias)
-        : legacy || legacyFields.has(name)
-          ? aliases.get(alias)
-          : null;
-      if (!Number.isInteger(number) || number < 1)
-        throw new Error(`state/${name}: PR reference is unknown or ambiguous; supply PR number`);
-      if (mapped[number] && JSON.stringify(mapped[number]) !== JSON.stringify(evidence))
-        throw new Error(`state/${name}: contradictory evidence for one PR`);
-      mapped[number] = evidence;
-    }
-    result[name] = mapped;
-  }
-  return result;
-}
-
-export function normalizePlannerModel({
-  snapshot = {},
-  state = {},
-  legacyWorkerPaths = [],
-  legacyPrMapFields = [],
-} = {}) {
+export function normalizePlannerModel({ snapshot = {}, state = {} } = {}) {
   assertIdentityFieldNames(snapshot, "snapshot");
   assertIdentityFieldNames(state, "state");
-  const version = snapshot.v ?? 2;
-  if (![1, 2, 3].includes(version))
-    throw new Error("snapshot/v: unsupported identity contract version");
-  const legacy = version !== 3;
-  if (legacy) ({ snapshot, state } = adaptLegacyPlannerInput(snapshot, state));
+  if (snapshot.v !== 3)
+    throw new Error(
+      "snapshot/v: retired format; regenerate the snapshot with the current collector",
+    );
   const records = [];
   const collect = (values, path) =>
     array(values).forEach((record, index) => {
@@ -111,6 +49,11 @@ export function normalizePlannerModel({
   for (const name of ["tickets", "linearIssues", "activeLinearIssues", "startableTickets"])
     collect(state[name], `state/${name}`);
   const catalog = buildIssueCatalog(records);
+  const observedIssues = [
+    ...array(snapshot.linear?.issues ?? state.tickets ?? state.linearIssues),
+    ...array(snapshot.linear?.activeIssues),
+    ...array(snapshot.linear?.issueMetadata),
+  ];
   const diagnostics = [...array(snapshot.linear?.identityDiagnostics)];
   const normalize = (record, path, kind) => {
     const {
@@ -129,7 +72,7 @@ export function normalizePlannerModel({
       footprint: footprint(record),
       ...(kind === "issue"
         ? {
-            activeClaim: Boolean(record.activeClaim || record.claimed || record.delegated),
+            activeClaim: Boolean(record.activeClaim),
             blockedByRefs: [
               ...new Set(
                 array(record.blockedBy)
@@ -150,13 +93,11 @@ export function normalizePlannerModel({
     normalized.issueRefs = [...new Set(linked.map((reference) => reference.issueRef))];
     normalized.possibleIssueRefs = possibleIssueLinks(normalized, catalog);
     if (kind === "worker") {
-      const legacyWorker = legacy || legacyWorkerPaths.includes(path);
       const statuses = [record.state, record.status].filter((value) => value != null);
       const explicitlyLive = statuses.some((value) =>
         ["running", "active", "started"].includes(String(value).trim().toLowerCase()),
       );
       if (
-        !legacyWorker &&
         explicitlyLive &&
         (record.returned === true ||
           record.stopped === true ||
@@ -164,7 +105,7 @@ export function normalizePlannerModel({
       )
         throw new Error(`${path}: contradictory worker lifecycle; refresh provider status`);
       const live = !terminal(record) && record.occupiesWorkerSlot !== false;
-      if (!legacyWorker && live && !record.sessionId && !record.receiptId)
+      if (live && !record.sessionId && !record.receiptId)
         throw new Error(`${path}: live worker needs explicit sessionId or receiptId`);
       normalized.workerRef = record.sessionId
         ? `session:${record.sessionId}`
@@ -178,8 +119,13 @@ export function normalizePlannerModel({
       normalized.workerRef = record.sessionId
         ? `session:${record.sessionId}`
         : `receipt:${record.receiptId}`;
+    const relevantPr =
+      kind === "pr" &&
+      (!path.startsWith("state/") ||
+        array(snapshot.prs).some((pr) => pr.number === record.number) ||
+        !retiredPr(state, record.number, observedIssues));
     if (
-      ((kind === "worker" && !terminal(record)) || kind === "pr") &&
+      ((kind === "worker" && !terminal(record)) || relevantPr) &&
       resolved.unresolvedUuid &&
       catalog.hasPartialAliases
     )
@@ -189,7 +135,7 @@ export function normalizePlannerModel({
         issueUuid: resolved.issueUuid,
         blockingStarts: true,
       });
-    if (kind === "pr" && catalog.hasPartialAliases)
+    if (relevantPr && catalog.hasPartialAliases)
       for (const reference of linked.filter((reference) => reference.unresolvedUuid))
         diagnostics.push({
           code: "ISSUE_ALIAS_REQUIRED",
@@ -220,9 +166,11 @@ export function normalizePlannerModel({
     );
   delete linear.candidateIssues;
   const normalizedState = { ...state };
+  if (state.preparations != null)
+    normalizedState.preparations = map(state.preparations, "preparation", "state/preparations");
   for (const name of ["tickets", "linearIssues", "activeLinearIssues", "startableTickets"])
     if (state[name] != null) normalizedState[name] = map(state[name], "issue", `state/${name}`);
-  for (const name of ["dispatches", "ledgerDispatches", "activeWork", "workers"])
+  for (const name of ["dispatches"])
     if (state[name] != null) normalizedState[name] = map(state[name], "worker", `state/${name}`);
   for (const [name, kind] of [
     ["pullRequests", "pr"],
@@ -254,7 +202,7 @@ export function normalizePlannerModel({
     worktrees: map(snapshot.worktrees, "worktree", "snapshot/worktrees"),
   };
   const prs = [...normalizedSnapshot.prs, ...array(normalizedState.pullRequests)];
-  const workerNames = ["dispatches", "ledgerDispatches", "activeWork", "workers"];
+  const workerNames = ["dispatches"];
   for (const name of workerNames) {
     for (const [index, worker] of array(normalizedState[name]).entries()) {
       if (!worker.issueRef && worker.issueRefs.length === 0 && worker.prNumber != null) {
@@ -322,7 +270,7 @@ export function normalizePlannerModel({
   }
   return {
     snapshot: normalizedSnapshot,
-    state: normalizePrMaps(normalizedState, prs, legacy, new Set(legacyPrMapFields)),
+    state: normalizedState,
     diagnostics,
   };
 }
