@@ -496,7 +496,9 @@ views 'Security' {
       headers and caller network headers before forwarding the upstream request with its query
       string and header-based provider credentials. The Proxy removes query strings, fragments,
       and userinfo from `targetUrl` in R2 delivery envelopes, and the Proxy Consumer removes them
-      from `http.url` span attributes. Prefer header-based provider credentials. Captured proxy
+      from `http.url` span attributes. Do not pass provider credentials in URL query parameters
+      (Cloudflare native request traces and Workers Logs exported to Axiom still capture the
+      incoming request URL). Captured proxy
       bodies are pattern-redacted, encrypted per organization with
       AES-256-GCM from `BODY_ENCRYPTION_ROOT_KEY` inside the JSON delivery envelope and persisted to
       R2 before releasing terminal EOF (ordinary OTLP exports bypass pattern redaction).
