@@ -458,7 +458,7 @@ async function syncRemaining(ctx: ActionCtx, start: SyncPage): Promise<SyncCount
       async (kv) => {
         if (page.records.length) {
           const config = collector ? getCollectorCredsConfig() : getCloudflareConfig();
-          const write = kv.bulkWrite(config, writes).then(() => kv.bulkDelete(config, deletes));
+          const write = kv.reconcilePage(config, writes, deletes);
           await reconcileKvWrite(write, () =>
             collector
               ? scheduleCollectorCleanup(

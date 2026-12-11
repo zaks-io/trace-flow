@@ -176,7 +176,7 @@ views 'Scenarios' {
       | --- | --- | --- |
       | [[traceflow.proxy.deliverySweep]] | Proxy cron | Every 5 minutes in every environment. See [[view:staleDeliveryRecovery]] |
       | [[traceflow.proxyConsumer.healthMonitor]] | Proxy Consumer cron | Every 5 minutes in production, hourly in development and preview |
-      | [[traceflow.convex.kvSync]] | Convex cron and scheduler | Every 5 minutes, checks the OpenRouter fallback catalog and writes KV when changed or nearing TTL expiry. Separately, credential, subscription or pricing syncs retry transient failures at 30 s, 2 m, 6 m and 10 m plus jitter (honoring Retry-After) past the 5-minute API lockout |
+      | [[traceflow.convex.kvSync]] | Convex cron and scheduler | Every 5 minutes, checks the OpenRouter fallback catalog and writes KV when changed or nearing TTL expiry. Full reconciliation attempts bulk writes and removals independently on each page. Credential, subscription or pricing syncs retry transient failures at 30 s, 2 m, 6 m and 10 m plus jitter (honoring Retry-After) past the 5-minute API lockout |
       | [[traceflow.convex.costAlerts]] | Convex scheduler and cron | Hourly per enabled monitor; at :05 each hour, reschedules up to 50 overdue monitors; Sundays at 04:15 UTC, prunes cost alert deliveries older than 90 days |
       | [[traceflow.convex.collectorControl]] | Convex cron | Sundays at 04:30 UTC, prunes Agent Session ownership claims inactive for over 370 days |
       | [[traceflow.convex.snapshotCleanup]] | Convex cron | Hourly at :20 |

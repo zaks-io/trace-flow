@@ -131,38 +131,60 @@ describe('Cloudflare live KV sync', () => {
     });
   });
 
-  it('reports a pending full sync and reconciles revoked credentials on the scheduled retry', async () => {
-    vi.useFakeTimers();
-    const t = initConvexTest();
-    const tokenIdentifier = 'retry-admin';
-    await t.run(async (ctx) => {
-      const userId = await ctx.db.insert('users', {
-        tokenIdentifier,
-        email: 'retry@example.test',
-        enabled: true,
-        isAdmin: true,
+  it.each(['PUT', 'POST'])(
+    'reconciles mixed credentials independently when %s is throttled',
+    async (throttledMethod) => {
+      vi.useFakeTimers();
+      const t = initConvexTest();
+      const tokenIdentifier = 'retry-admin';
+      await t.run(async (ctx) => {
+        const userId = await ctx.db.insert('users', {
+          tokenIdentifier,
+          email: 'retry@example.test',
+          enabled: true,
+          isAdmin: true,
+        });
+        const orgId = await ctx.db.insert('organizations', { name: 'Org', ownerId: userId });
+        await ctx.db.patch(userId, { orgId });
+        for (const status of ['active', 'revoked'] as const) {
+          await ctx.db.insert('collectorCredentials', {
+            orgId,
+            userId,
+            hashedSecret: status,
+            collectorId: 'collector',
+            status,
+          });
+        }
       });
-      const orgId = await ctx.db.insert('organizations', { name: 'Org', ownerId: userId });
-      await ctx.db.insert('collectorCredentials', {
-        orgId,
-        userId,
-        hashedSecret: 'stale',
-        collectorId: 'collector',
-        status: 'revoked',
+      const kv = new Set(['collector:revoked']);
+      let throttled = false;
+      const mock = vi.mocked(fetch).mockImplementation(async (_url, init) => {
+        if (!throttled && init?.method === throttledMethod) {
+          throttled = true;
+          return new Response(null, { status: 429 });
+        }
+        const entries = JSON.parse(String(init?.body));
+        if (init?.method === 'POST') {
+          for (const key of entries) kv.delete(key);
+        } else {
+          for (const { key } of entries) kv.add(key);
+        }
+        return Response.json({ success: true, result: { successful_key_count: entries.length } });
       });
-    });
-    const mock = vi.mocked(fetch);
-    mock.mockResolvedValueOnce(new Response(null, { status: 429 }));
-    const admin = t.withIdentity({ tokenIdentifier });
-    await expect(admin.action(api.integrations.cloudflare.syncAll, {})).resolves.toEqual({
-      subSynced: 0,
-      collectorCredSynced: 0,
-      retryScheduled: true,
-    });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(mock).toHaveBeenCalledTimes(2);
-    expect(mock.mock.calls[1]?.[1]).toMatchObject({ method: 'POST', body: '["collector:stale"]' });
-  });
+      const admin = t.withIdentity({ tokenIdentifier });
+      await expect(admin.action(api.integrations.cloudflare.syncAll, {})).resolves.toEqual({
+        subSynced: 0,
+        collectorCredSynced: 0,
+        retryScheduled: true,
+      });
+      expect(kv).toEqual(
+        throttledMethod === 'PUT' ? new Set() : new Set(['collector:active', 'collector:revoked']),
+      );
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect(mock).toHaveBeenCalledTimes(4);
+      expect(kv).toEqual(new Set(['collector:active']));
+    },
+  );
 
   it('clears a Collector Credential revoked while a bulk write is in flight', async () => {
     vi.useFakeTimers();
