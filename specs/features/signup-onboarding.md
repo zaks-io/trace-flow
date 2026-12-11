@@ -113,38 +113,15 @@ export function OnboardingGuard({ children }: { children: React.ReactNode }) {
 
 ### 3. Onboarding Wizard Component
 
-**File**: `apps/web/src/components/OnboardingWizard.tsx`
+The proposed `OnboardingWizard` initializes its progress indicator from the saved status and
+renders one of the four steps above. Continue saves the next status before advancing. Skip
+saves `completed` and returns the user to the dashboard.
 
-```typescript
-export function OnboardingWizard({ initialStatus }) {
-  const [step, setStep] = useState(getInitialStep(initialStatus));
-  const updateStatus = useMutation(api.onboarding.updateOnboardingStatus);
-
-  const steps = [
-    { id: 'welcome', component: WelcomeStep },
-    { id: 'api-key', component: ApiKeyStep },
-    { id: 'first-request', component: FirstRequestStep },
-    { id: 'complete', component: CompleteStep },
-  ];
-
-  const CurrentStep = steps[step].component;
-
-  return (
-    <div className="onboarding-container">
-      <ProgressIndicator current={step} total={steps.length} />
-      <CurrentStep
-        onNext={() => {
-          updateStatus({ status: getStatusForStep(step + 1) });
-          setStep(step + 1);
-        }}
-        onSkip={() => {
-          updateStatus({ status: 'completed' });
-        }}
-      />
-    </div>
-  );
-}
-```
+The current [Usage component](../../apps/web/src/components/usage/Usage.tsx) renders
+[GettingStarted](../../apps/web/src/components/onboarding/GettingStarted.tsx) while waiting
+for the first trace. It passes the one-time secret as `apiKey`, the stored prefix as
+`existingKeyPrefix`, and the creation and trace-query state as `isPreparingApiKey`,
+`apiKeyError`, and `isWaitingForFirstTrace`.
 
 ### 4. Welcome Step
 
