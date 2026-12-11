@@ -311,7 +311,9 @@ views 'Security' {
       and calls both read APIs directly without ever holding a Tinybird JWT or R2 credentials. Both
       Workers recheck authorization with Convex on every request; Raw API\'s loader checks envelope
       and metadata org alignment and decrypts the R2 body, and the router enforces token org match
-      and retention before returning it. [[traceflow.mcp]] authenticates AI assistants via
+      and retention before returning it. The loader reports unreadable bodies with a fixed error
+      classification in structured logs and a generic marker in Sentry.
+      [[traceflow.mcp]] authenticates AI assistants via
       [[traceflow.convex.mcpConnect]] or API keys and obtains scoped Tinybird tokens without touching
       R2 or `TINYBIRD_ADMIN_TOKEN`. Back to [[view:securityBoundaries]].
     '''
