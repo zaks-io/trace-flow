@@ -107,12 +107,12 @@ model {
 
       legacyTables = tables 'Retired tables' {
         #legacy
-        summary 'Kept until an approved production cleanup. Nothing writes them; only organization deletion and cleanup migrations remove their rows'
+        summary 'Kept until an approved production cleanup. Nothing writes them; only organization deletion removes their rows'
         technology 'Convex tables'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/analystSandboxSchema.ts 'Sandbox run fields'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
-          tables ['alerts', 'analystSandboxRuns', 'analystSandboxRunEvents', 'mcpSessions']
+          tables ['analystSandboxRuns', 'analystSandboxRunEvents', 'mcpSessions']
         }
       }
 
@@ -134,7 +134,7 @@ model {
       alertTables -[references]-> identityTables 'cost monitor organizations and users who create or update alert settings'
       alertTables -[references]-> apiKeyTables 'costAlerts.apiKeyIds'
       engagementTables -[references]-> identityTables 'feedback.userId'
-      legacyTables -[references]-> identityTables 'retired alerts, sandbox runs and events, and MCP sessions retain user and org IDs'
+      legacyTables -[references]-> identityTables 'retired sandbox runs and events, and MCP sessions retain user and org IDs'
       legacyTables -[references]-> analystTables 'retired runs and events reference analyst threads'
     }
   }

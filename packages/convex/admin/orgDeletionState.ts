@@ -20,14 +20,30 @@ export const deleteCounts = v.object({
   addonPurchases: v.number(),
   membersRemoved: v.number(),
   invites: v.number(),
-  alerts: v.number(),
+  // Optional historical count kept for existing orgDeletions documents written before `alerts` was dropped.
+  alerts: v.optional(v.number()),
   mcpSessions: v.number(),
   mcpRefreshTokens: v.number(),
   analystUsage: v.number(),
   agentSessionOwners: v.number(),
 });
 
-export function emptyDeleteCounts(): Infer<typeof deleteCounts> {
+export const activeDeleteCountKeys = [
+  'apiKeys',
+  'collectorCredentials',
+  'usage',
+  'addonPurchases',
+  'membersRemoved',
+  'invites',
+  'mcpSessions',
+  'mcpRefreshTokens',
+  'analystUsage',
+  'agentSessionOwners',
+] as const;
+
+export type ActiveDeleteCountKey = (typeof activeDeleteCountKeys)[number];
+
+export function emptyDeleteCounts(): Record<ActiveDeleteCountKey, number> {
   return {
     apiKeys: 0,
     collectorCredentials: 0,
@@ -35,7 +51,6 @@ export function emptyDeleteCounts(): Infer<typeof deleteCounts> {
     addonPurchases: 0,
     membersRemoved: 0,
     invites: 0,
-    alerts: 0,
     mcpSessions: 0,
     mcpRefreshTokens: 0,
     analystUsage: 0,

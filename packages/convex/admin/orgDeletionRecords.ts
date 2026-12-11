@@ -4,6 +4,8 @@ import { internal } from '../_generated/api';
 import type { Id, TableNames } from '../_generated/dataModel';
 import { getSubscriptionByOrgId } from '../billing/currentPeriod';
 import {
+  activeDeleteCountKeys,
+  type ActiveDeleteCountKey,
   deleteCounts,
   deletionRunArgs,
   emptyDeleteCounts,
@@ -72,7 +74,7 @@ async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
   // Helper: delete up to remaining budget from a query
   async function deleteBatch<T extends { _id: Id<TableNames> }>(
     items: T[],
-    key: keyof typeof counts,
+    key: ActiveDeleteCountKey,
   ): Promise<boolean> {
     for (const item of items) {
       if (ops >= PAGE_SIZE) return true;
@@ -158,7 +160,7 @@ async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
   }
   if (ops >= PAGE_SIZE) return { counts, hasMore: true };
 
-  // Delete each active member's retired alerts, MCP sessions and refresh tokens, then mark it removed.
+  // Delete each active member's retired MCP sessions and refresh tokens, then mark it removed.
   // The status index finds only active members, so a member keeps that status until its rows are
   // gone, and the next batch returns to one whose rows outlast this batch's budget. These rows are
   // keyed by user alone, so a user who has already joined another organization keeps them.
@@ -171,12 +173,6 @@ async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
 
     const user = await ctx.db.get(member.userId);
     if (user?.orgId === undefined || user.orgId === orgId) {
-      const alerts = await ctx.db
-        .query('alerts')
-        .withIndex('by_user_id', (q) => q.eq('userId', member.userId))
-        .take(PAGE_SIZE - ops);
-      if (await deleteBatch(alerts, 'alerts')) return { counts, hasMore: true };
-
       const sessions = await ctx.db
         .query('mcpSessions')
         .withIndex('by_user_id', (q) => q.eq('userId', member.userId))
@@ -218,7 +214,7 @@ export const deleteOrgRecordsBatch = internalMutation({
 
     const { counts, hasMore } = await deleteOrgRecords(ctx, org._id);
     const convexDeleted = deletion.convexDeleted;
-    for (const key of Object.keys(counts) as (keyof typeof counts)[]) {
+    for (const key of activeDeleteCountKeys) {
       convexDeleted[key] += counts[key];
     }
     await ctx.db.patch(deletion._id, { convexDeleted });

@@ -56,10 +56,6 @@ export default defineSchema({
     currentPeriodEnd: v.number(),
     currentPeriodOverageSpentCents: v.number(),
     addonPurchaseCount: v.number(),
-    // Deprecated legacy Stripe customer copy retained temporarily in validator until
-    // `migrations/contractCleanup:clearSubscriptionStripeCustomerIds` clears prod rows.
-    // All runtime reads and writes use `organizations.stripeCustomerId`.
-    stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
     stripePlanItemId: v.optional(v.string()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
@@ -74,9 +70,6 @@ export default defineSchema({
     autoTopupPendingSince: v.optional(v.number()),
   })
     .index('by_org_id', ['orgId'])
-    // Retained temporarily alongside legacy `stripeCustomerId` solely for global cross-org
-    // conflict detection during `migrations/contractCleanup:clearSubscriptionStripeCustomerIds`.
-    .index('by_stripe_customer_id', ['stripeCustomerId'])
     .index('by_stripe_subscription_id', ['stripeSubscriptionId']),
 
   usage: defineTable({
@@ -150,21 +143,6 @@ export default defineSchema({
     .index('by_run_seq', ['runId', 'seq'])
     .index('by_thread_seq', ['analystThreadId', 'seq'])
     .index('by_org_id', ['orgId']),
-
-  // Keep retired table validator until approved production data cleanup via
-  // `migrations/contractCleanup:clearLegacyAlerts`. Writes are rejected in `alerts.ts`;
-  // organization deletion still removes any existing member rows.
-  alerts: defineTable({
-    name: v.string(),
-    field: v.string(),
-    operator: v.string(),
-    value: v.union(v.number(), v.string(), v.boolean()),
-    severity: v.string(),
-    enabled: v.boolean(),
-    userId: v.id('users'),
-    createdAt: v.number(),
-    updatedAt: v.number(),
-  }).index('by_user_id', ['userId']),
 
   costAlertChannels: defineTable({
     orgId: v.id('organizations'),

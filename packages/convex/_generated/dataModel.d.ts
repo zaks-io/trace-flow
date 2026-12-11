@@ -127,40 +127,6 @@ export type DataModel = {
     searchIndexes: {};
     vectorIndexes: {};
   };
-  alerts: {
-    document: {
-      createdAt: number;
-      enabled: boolean;
-      field: string;
-      name: string;
-      operator: string;
-      severity: string;
-      updatedAt: number;
-      userId: Id<"users">;
-      value: number | string | boolean;
-      _id: Id<"alerts">;
-      _creationTime: number;
-    };
-    fieldPaths:
-      | "_creationTime"
-      | "_id"
-      | "createdAt"
-      | "enabled"
-      | "field"
-      | "name"
-      | "operator"
-      | "severity"
-      | "updatedAt"
-      | "userId"
-      | "value";
-    indexes: {
-      by_id: ["_id"];
-      by_creation_time: ["_creationTime"];
-      by_user_id: ["userId", "_creationTime"];
-    };
-    searchIndexes: {};
-    vectorIndexes: {};
-  };
   analystSandboxRunEvents: {
     document: {
       analystThreadId: Id<"analystThreads">;
@@ -1157,7 +1123,7 @@ export type DataModel = {
       convexDeleted: {
         addonPurchases: number;
         agentSessionOwners: number;
-        alerts: number;
+        alerts?: number;
         analystUsage: number;
         apiKeys: number;
         collectorCredentials: number;
@@ -1268,7 +1234,6 @@ export type DataModel = {
       orgId: Id<"organizations">;
       overageCapCents?: number;
       status: "active" | "grace" | "suspended" | "canceled";
-      stripeCustomerId?: string;
       stripePlanItemId?: string;
       stripeSubscriptionId?: string;
       tier: "hobby" | "pro";
@@ -1292,7 +1257,6 @@ export type DataModel = {
       | "orgId"
       | "overageCapCents"
       | "status"
-      | "stripeCustomerId"
       | "stripePlanItemId"
       | "stripeSubscriptionId"
       | "tier";
@@ -1300,7 +1264,6 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_org_id: ["orgId", "_creationTime"];
-      by_stripe_customer_id: ["stripeCustomerId", "_creationTime"];
       by_stripe_subscription_id: ["stripeSubscriptionId", "_creationTime"];
     };
     searchIndexes: {};

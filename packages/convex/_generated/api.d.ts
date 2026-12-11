@@ -30,7 +30,7 @@ export declare const api: {
             convexDeleted: {
               addonPurchases: number;
               agentSessionOwners: number;
-              alerts: number;
+              alerts?: number;
               analystUsage: number;
               apiKeys: number;
               collectorCredentials: number;
@@ -60,7 +60,7 @@ export declare const api: {
             convexDeleted: {
               addonPurchases: number;
               agentSessionOwners: number;
-              alerts: number;
+              alerts?: number;
               analystUsage: number;
               apiKeys: number;
               collectorCredentials: number;
@@ -139,7 +139,7 @@ export declare const api: {
           convexDeleted: {
             addonPurchases: number;
             agentSessionOwners: number;
-            alerts: number;
+            alerts?: number;
             analystUsage: number;
             apiKeys: number;
             collectorCredentials: number;
@@ -377,55 +377,6 @@ export declare const api: {
       >;
     };
   };
-  alerts: {
-    create: FunctionReference<
-      "mutation",
-      "public",
-      {
-        field:
-          | "duration_ms"
-          | "tokens_per_second"
-          | "total_tokens"
-          | "prompt_tokens"
-          | "completion_tokens"
-          | "ttft_ms"
-          | "is_error"
-          | "http_status_code"
-          | "cost_total";
-        name: string;
-        operator: "gt" | "gte" | "lt" | "lte" | "eq" | "neq";
-        severity: "info" | "warning" | "error";
-        value: number | string | boolean;
-      },
-      null
-    >;
-    list: FunctionReference<"query", "public", {}, Array<any>>;
-    listEnabled: FunctionReference<"query", "public", {}, Array<any>>;
-    remove: FunctionReference<"mutation", "public", { id: Id<"alerts"> }, null>;
-    toggle: FunctionReference<"mutation", "public", { id: Id<"alerts"> }, null>;
-    update: FunctionReference<
-      "mutation",
-      "public",
-      {
-        field?:
-          | "duration_ms"
-          | "tokens_per_second"
-          | "total_tokens"
-          | "prompt_tokens"
-          | "completion_tokens"
-          | "ttft_ms"
-          | "is_error"
-          | "http_status_code"
-          | "cost_total";
-        id: Id<"alerts">;
-        name?: string;
-        operator?: "gt" | "gte" | "lt" | "lte" | "eq" | "neq";
-        severity?: "info" | "warning" | "error";
-        value?: number | string | boolean;
-      },
-      null
-    >;
-  };
   analyst: {
     conversationUsageSummary: FunctionReference<
       "query",
@@ -549,7 +500,6 @@ export declare const api: {
           orgId: Id<"organizations">;
           overageCapCents?: number;
           status: "active" | "grace" | "suspended" | "canceled";
-          stripeCustomerId?: string;
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
           tier: "hobby" | "pro";
@@ -915,7 +865,6 @@ export declare const api: {
             orgId: Id<"organizations">;
             overageCapCents?: number;
             status: "active" | "grace" | "suspended" | "canceled";
-            stripeCustomerId?: string;
             stripePlanItemId?: string;
             stripeSubscriptionId?: string;
             tier: "hobby" | "pro";
@@ -1349,7 +1298,7 @@ export declare const internal: {
           convexDeleted: {
             addonPurchases: number;
             agentSessionOwners: number;
-            alerts: number;
+            alerts?: number;
             analystUsage: number;
             apiKeys: number;
             collectorCredentials: number;
@@ -1464,7 +1413,7 @@ export declare const internal: {
           convexDeleted: {
             addonPurchases: number;
             agentSessionOwners: number;
-            alerts: number;
+            alerts?: number;
             analystUsage: number;
             apiKeys: number;
             collectorCredentials: number;
@@ -1506,7 +1455,7 @@ export declare const internal: {
           counts: {
             addonPurchases: number;
             agentSessionOwners: number;
-            alerts: number;
+            alerts?: number;
             analystUsage: number;
             apiKeys: number;
             collectorCredentials: number;
@@ -2433,7 +2382,6 @@ export declare const internal: {
           orgId: Id<"organizations">;
           overageCapCents?: number;
           status: "active" | "grace" | "suspended" | "canceled";
-          stripeCustomerId?: string;
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
           tier: "hobby" | "pro";
@@ -2460,7 +2408,6 @@ export declare const internal: {
           orgId: Id<"organizations">;
           overageCapCents?: number;
           status: "active" | "grace" | "suspended" | "canceled";
-          stripeCustomerId?: string;
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
           tier: "hobby" | "pro";
@@ -2869,7 +2816,6 @@ export declare const internal: {
           orgId: Id<"organizations">;
           overageCapCents?: number;
           status: "active" | "grace" | "suspended" | "canceled";
-          stripeCustomerId?: string;
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
           tier: "hobby" | "pro";
@@ -3151,46 +3097,6 @@ export declare const internal: {
     };
     backfillOrgs: {
       backfillOrgs: FunctionReference<"mutation", "internal", any, any>;
-    };
-    contractCleanup: {
-      clearLegacyAlerts: FunctionReference<
-        "mutation",
-        "internal",
-        {
-          batchSize?: number;
-          cursor?: string | null;
-          dryRun?: boolean;
-        },
-        {
-          continueCursor: string;
-          deleted: number;
-          dryRun: boolean;
-          isDone: boolean;
-          scanned: number;
-          wouldDelete: number;
-        }
-      >;
-      clearSubscriptionStripeCustomerIds: FunctionReference<
-        "mutation",
-        "internal",
-        {
-          batchSize?: number;
-          cursor?: string | null;
-          dryRun?: boolean;
-        },
-        {
-          backfilledOrgs: number;
-          conflicts: number;
-          continueCursor: string;
-          dryRun: boolean;
-          isDone: boolean;
-          patched: number;
-          scanned: number;
-          skipped: number;
-          wouldBackfillOrgs: number;
-          wouldPatch: number;
-        }
-      >;
     };
     removeCollectorCredentialExpiry: {
       removeCollectorCredentialExpiry: FunctionReference<
