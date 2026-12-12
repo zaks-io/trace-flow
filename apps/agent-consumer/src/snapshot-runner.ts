@@ -1,3 +1,4 @@
+import { axiomConfigFromEnv, createLogger, type Logger } from '@trace-flow/logging';
 import { captureSnapshotException, type SnapshotStage } from './snapshot-diagnostics';
 import { linkSnapshotProducers, traceSnapshotRpc } from './snapshot-tracing';
 import { SNAPSHOT_CAPACITY_NAME } from './snapshot-capacity';
@@ -21,6 +22,7 @@ import {
   snapshotJobStatus,
   SnapshotCopyStartRejectedError,
   startSnapshotCopy,
+  type SnapshotJobStatus,
   type SnapshotPlan,
 } from './snapshot-tinybird';
 
@@ -32,6 +34,8 @@ export type AgentSnapshotRunResult =
   | { status: 'continued'; generation: number; capturedDays: number; nextCopyIndex: number }
   | { status: 'complete'; generation: number; capturedDays: number; catchupQueued: boolean };
 
+type SnapshotCheckOutcome = SnapshotJobStatus | 'not_found' | 'unavailable' | 'lookup_failed';
+
 type SnapshotRunnerEnv = Pick<
   AgentConsumerEnv,
   | 'AGENT_DELIVERY_COORDINATOR'
@@ -40,13 +44,39 @@ type SnapshotRunnerEnv = Pick<
   | 'TINYBIRD_AGENT_SNAPSHOT_TOKEN'
   | 'TINYBIRD_AGENT_SNAPSHOT_JOBS_TOKEN'
   | 'TINYBIRD_HOST'
+  | 'AXIOM_TOKEN'
+  | 'AXIOM_DATASET'
+  | 'AXIOM_DOMAIN'
+  | 'SENTRY_ENVIRONMENT'
 >;
 
 export async function runAgentSnapshot(
   env: SnapshotRunnerEnv,
   orgId: string,
+  ctx?: Pick<ExecutionContext, 'waitUntil'>,
 ): Promise<AgentSnapshotRunResult> {
   assertSnapshotOrgId(orgId);
+  const logger = createLogger({
+    service: 'agent-consumer',
+    runtime: 'cloudflare-worker',
+    component: 'snapshot-runner',
+    axiom: axiomConfigFromEnv(env),
+    context: { data: { orgId, environment: env.SENTRY_ENVIRONMENT ?? 'development' } },
+  });
+  try {
+    return await executeAgentSnapshot(env, orgId, logger);
+  } finally {
+    const upload = logger.flush();
+    if (ctx) ctx.waitUntil(upload);
+    else await upload;
+  }
+}
+
+async function executeAgentSnapshot(
+  env: SnapshotRunnerEnv,
+  orgId: string,
+  logger: Logger,
+): Promise<AgentSnapshotRunResult> {
   const startedAt = Date.now();
   const hardDeadlineAt = startedAt + AGENT_SNAPSHOT_RUN_DEADLINE_MS;
   const workDeadlineAt = startedAt + AGENT_SNAPSHOT_WORK_DEADLINE_MS;
@@ -184,43 +214,65 @@ export async function runAgentSnapshot(
         recovery,
       });
       if (!check.ready) return await continueRun(progress);
+      const logCheck = (outcome: SnapshotCheckOutcome) => {
+        logger.info('agent_snapshot.check', {
+          generation: plan.generation,
+          copyIndex,
+          recovery,
+          status: outcome,
+          statusChecks: check.state.statusChecks,
+          recoveryChecks: check.state.recoveryChecks,
+        });
+      };
       let jobId = intent.jobId;
-      let status;
+      let status: SnapshotJobStatus;
       if (recovery) {
         stage = 'recover-copy-receipt';
-        const found = await beforeSnapshotDeadline(
-          () => discoverSnapshotCopy(env, orgId, intent),
-          workDeadlineAt,
-          'recover snapshot Copy receipt',
-        );
-        if (!found) return await continueRun(progress);
-        if (jobId && found.id !== jobId)
+        let found: { id: string; status: SnapshotJobStatus } | null;
+        try {
+          found = await beforeSnapshotDeadline(
+            () => discoverSnapshotCopy(env, orgId, intent),
+            workDeadlineAt,
+            'recover snapshot Copy receipt',
+          );
+        } catch (error) {
+          logCheck('lookup_failed');
+          throw error;
+        }
+        if (!found) {
+          logCheck('not_found');
+          return await continueRun(progress);
+        }
+        if (jobId && found.id !== jobId) {
+          logCheck('lookup_failed');
           throw new Error('Snapshot Copy recovery changed its job receipt');
+        }
         jobId = found.id;
         status = found.status;
+        logCheck(status);
         stage = 'attach-copy-receipt';
         await coordinator.attachSnapshotCopyJob({ ...key, jobId });
       } else {
         stage = 'read-copy-status';
-        status = await beforeSnapshotDeadline(
-          () => snapshotJobStatus(env, jobId!),
-          workDeadlineAt,
-          'read snapshot job',
-        );
-        if (status === null) {
+        let observed: SnapshotJobStatus | null;
+        try {
+          observed = await beforeSnapshotDeadline(
+            () => snapshotJobStatus(env, jobId!),
+            workDeadlineAt,
+            'read snapshot job',
+          );
+        } catch (error) {
+          logCheck('lookup_failed');
+          throw error;
+        }
+        if (observed === null) {
+          logCheck('unavailable');
           await coordinator.requireSnapshotRecovery({ generation: plan.generation, claimId });
           return await continueRun(progress);
         }
+        status = observed;
+        logCheck(status);
       }
-      console.info('agent_snapshot.check', {
-        orgId,
-        generation: plan.generation,
-        copyIndex,
-        recovery,
-        status,
-        statusChecks: check.state.statusChecks,
-        recoveryChecks: check.state.recoveryChecks,
-      });
       if (status !== 'done' && status !== 'error') return await continueRun(progress);
       if (!jobId) throw new Error('Terminal snapshot job has no receipt');
       stage = 'settle-copy';
@@ -300,14 +352,6 @@ export async function runAgentSnapshot(
   const final = await coordinator.getStats({});
   const catchupQueued = final.dirtyDays > final.incompleteDays;
   if (catchupQueued) await coordinator.scheduleSnapshotContinuation({ orgId });
-  const timing = await coordinator.getSnapshotSchedule({});
-  console.info('agent_snapshot.published', {
-    gateDurationMs: timing.startedAtMs === null ? null : Date.now() - timing.startedAtMs,
-    dirtyAgeMs: timing.dirtySinceMs === null ? null : Date.now() - timing.dirtySinceMs,
-    orgId,
-    generation: plan.generation,
-    capturedDays: plan.dirtyDays.length,
-  });
   return {
     status: 'complete',
     generation: plan.generation,

@@ -42,7 +42,7 @@ export {
   type SpanEventInput,
 } from './attributes/messages';
 
-export { createSpan, packEvents, type SpanBase, type SpanVariant } from './createSpan';
+export { createSpan, type SpanBase, type SpanVariant } from './createSpan';
 
 export {
   IMPORTED_EXECUTION,

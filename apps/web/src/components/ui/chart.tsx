@@ -267,4 +267,4 @@ function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key:
   return configLabelKey in config ? config[configLabelKey] : config[key];
 }
 
-export { ChartContainer, ChartTooltip, ChartTooltipContent, sortTooltipPayload };
+export { ChartContainer, ChartTooltip, ChartTooltipContent };

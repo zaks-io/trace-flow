@@ -450,4 +450,43 @@ describe('UsageTracker accounting in workerd', () => {
     await expect(t.check(-1)).rejects.toThrow('Invalid usage configuration');
     expect(await counters(t.stub)).toMatchObject({ subscription_units_used: 1 });
   });
+
+  it('tracks accepted provisional keys across SQL chunk boundaries without recording denied keys', async () => {
+    const t = tracker({ monthlyUnits: 120, addonUnits: 0 });
+    const acceptedKeys: string[] = [];
+    for (let i = 0; i < 65; i++) {
+      const key = `trace-deliveries/provisional-dev-chunk-${i}`;
+      const res = await t.stub.fetch('https://usage.internal/check', {
+        method: 'POST',
+        body: JSON.stringify({
+          orgId: t.orgId,
+          count: 1,
+          subscriptionConfig: t.config,
+          provisionalDeliveryKey: key,
+        }),
+      });
+      expect(await res.json()).toEqual({ allowed: true, provisionalAccepted: true });
+      acceptedKeys.push(key);
+    }
+
+    const deniedKey = 'trace-deliveries/provisional-dev-denied';
+    const deniedRes = await t.stub.fetch('https://usage.internal/check', {
+      method: 'POST',
+      body: JSON.stringify({
+        orgId: t.orgId,
+        count: 100,
+        subscriptionConfig: t.config,
+        provisionalDeliveryKey: deniedKey,
+      }),
+    });
+    expect(await deniedRes.json()).toMatchObject({ allowed: false });
+
+    const statusRes = await t.stub.fetch('https://usage.internal/provisional-status', {
+      method: 'POST',
+      body: JSON.stringify({ orgId: t.orgId, keys: [...acceptedKeys, deniedKey] }),
+    });
+    const statusBody = await statusRes.json<{ acceptedKeys: string[] }>();
+    expect(statusBody.acceptedKeys.sort()).toEqual([...acceptedKeys].sort());
+    expect(statusBody.acceptedKeys).not.toContain(deniedKey);
+  });
 });

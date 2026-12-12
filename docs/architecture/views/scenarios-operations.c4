@@ -71,7 +71,8 @@ views 'Scenarios' {
     }
     traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'claims the lease and fences new writes'
 
-    traceflow.convex.erasure -> traceflow.agentIngest.erasureRoute 'POST /internal/organization-erasure'
+    traceflow.convex.erasure -> traceflow.agentIngest.routes 'POST /internal/organization-erasure'
+    traceflow.agentIngest.routes -> traceflow.agentIngest.erasureRoute 'validates and runs the erasure'
     traceflow.agentIngest.erasureRoute -> traceflow.agentConsumer.ingestionRpc 'eraseOrganization over the service binding'
     traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.coordinator 'fences new deliveries and waits for writes and snapshot copies to settle'
     traceflow.agentConsumer.ingestionRpc -> traceflow.agentConsumer.deadLetters 'discards the organization\'s dead letters'
@@ -79,6 +80,7 @@ views 'Scenarios' {
     traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'confirms the agentIngestion step'
 
     traceflow.convex.erasure -> traceflow.convex.readGrants 'deleteOrgTraces'
+    traceflow.convex.readGrants -> traceflow.convex.apiKeys 'collects current and pending analytics key IDs for this organization'
     traceflow.convex.readGrants -> traceflow.tinybird.spans 'deletes span, filter and request rows for the organization\'s analytics key IDs'
     traceflow.convex.readGrants -> traceflow.tinybird.llmUsage 'deletes hourly, daily and monthly usage rows'
     traceflow.convex.readGrants -> traceflow.tinybird.agentFacts 'deletes agent fact versions, receipts and snapshots by organization'
@@ -87,7 +89,7 @@ views 'Scenarios' {
 
     loop 'until no organization records remain' {
       traceflow.convex.erasure -> traceflow.convexDb.alertTables 'deletes cost alert monitors and alerts'
-      traceflow.convex.erasure -> traceflow.convexDb.apiKeyTables 'deletes API keys'
+      traceflow.convex.erasure -> traceflow.convexDb.apiKeyTables 'deletes API keys and pending key erasure records'
       traceflow.convex.erasure -> traceflow.convexDb.collectorTables 'deletes Collector Credentials'
       traceflow.convex.erasure -> traceflow.convex.kvSync 'schedules each credential record\'s removal'
       traceflow.convex.kvSync -> traceflow.collectorCreds 'deletes collector:{sha256}'
@@ -175,8 +177,9 @@ views 'Scenarios' {
       | --- | --- | --- |
       | [[traceflow.proxy.deliverySweep]] | Proxy cron | Every 5 minutes in every environment. See [[view:staleDeliveryRecovery]] |
       | [[traceflow.proxyConsumer.healthMonitor]] | Proxy Consumer cron | Every 5 minutes in production, hourly in development and preview |
-      | [[traceflow.convex.kvSync]] | Convex cron and scheduler | Every 5 minutes, one attempt to publish the OpenRouter fallback catalog. Separately, a failed credential or subscription sync retries every 30 seconds, up to three times |
-      | [[traceflow.convex.costAlerts]] | Convex scheduler and cron | Hourly per enabled monitor; at :05 each hour, reschedules up to 50 overdue monitors |
+      | [[traceflow.convex.kvSync]] | Convex cron and scheduler | Every 5 minutes, checks the OpenRouter fallback catalog and writes KV when changed or nearing TTL expiry. Separately, credential, subscription or pricing syncs retry transient failures at 30 s, 2 m, 6 m and 10 m plus jitter (honoring Retry-After) past the 5-minute API lockout |
+      | [[traceflow.convex.costAlerts]] | Convex scheduler and cron | Hourly per enabled monitor; at :05 each hour, reschedules up to 50 overdue monitors; Sundays at 04:15 UTC, prunes cost alert deliveries older than 90 days |
+      | [[traceflow.convex.collectorControl]] | Convex cron | Sundays at 04:30 UTC, prunes Agent Session ownership claims inactive for over 370 days |
       | [[traceflow.convex.snapshotCleanup]] | Convex cron | Hourly at :20 |
       | [[traceflow.convex.pricingCatalog]] | Convex cron | Daily at 06:30 UTC from models.dev and 06:45 UTC from OpenRouter |
       | [[traceflow.convex.billing]] | Convex cron | Sundays at 04:00 UTC, prunes processed Stripe events older than 90 days |
@@ -196,6 +199,7 @@ views 'Scenarios' {
       traceflow.proxyConsumer.healthMonitor,
       traceflow.convex.kvSync,
       traceflow.convex.costAlerts,
+      traceflow.convex.collectorControl,
       traceflow.convex.snapshotCleanup,
       traceflow.convex.pricingCatalog,
       traceflow.convex.billing,

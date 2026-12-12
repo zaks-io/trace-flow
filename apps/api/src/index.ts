@@ -133,8 +133,11 @@ apiApp.get('/bodies/:requestId', async (c) => {
   }
 
   const authorization = await authorizeBodyAccess(c.env, bodyAccess);
-  if (authorization === 'unavailable') {
-    requestLogger.error('api.body_access_authorization_unavailable');
+  if (typeof authorization === 'object' && 'unavailable' in authorization) {
+    requestLogger.error('api.body_access_authorization_unavailable', undefined, {
+      reason: authorization.unavailable,
+      status: authorization.status,
+    });
     return c.json({ error: 'Authorization unavailable' }, 503, { 'Retry-After': '1' });
   }
   if (authorization === 'denied') {

@@ -17,6 +17,12 @@ import {
 } from '@trace-flow/mcp-core';
 import { getSigningKey } from './keys';
 import { s256Challenge } from '../httpRoutes/mcpPkce';
+import {
+  assertEncryptedFieldVersion,
+  encryptField,
+  FIELD_ENCRYPTION_PURPOSES,
+  FIELD_ENCRYPTION_VERSION,
+} from '../lib/fieldEncryption';
 
 const ACCESS_TOKEN_TTL_SECONDS = MCP_ACCESS_TOKEN_TTL_SECONDS;
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -71,6 +77,7 @@ interface RefreshTokenInsert {
   clientId: string;
   resource: string;
   auth0RefreshToken: string;
+  encryptionVersion: number;
   expiresAt: number;
 }
 
@@ -163,12 +170,10 @@ export const getRefreshToken = internalQuery({
     v.object({
       _id: v.id('mcpRefreshTokens'),
       _creationTime: v.number(),
-      tokenId: v.optional(v.string()),
       hashedTokenId: v.string(),
       userId: v.id('users'),
       clientId: v.optional(v.string()),
       resource: v.optional(v.string()),
-      auth0RefreshToken: v.string(),
       expiresAt: v.number(),
       rotatedAt: v.optional(v.number()),
       successorCount: v.optional(v.number()),
@@ -186,7 +191,12 @@ export const getRefreshToken = internalQuery({
       return null;
     }
 
-    return token;
+    const {
+      auth0RefreshToken: _auth0RefreshToken,
+      encryptionVersion: _encryptionVersion,
+      ...safeToken
+    } = token;
+    return safeToken;
   },
 });
 
@@ -210,6 +220,18 @@ export const rotateRefreshToken = internalMutation({
       return { error: 'invalid_grant', error_description: 'Invalid or expired refresh token' };
     }
 
+    if (
+      token.rotatedAt !== undefined &&
+      (token.successorCount ?? 1) >= REFRESH_TOKEN_MAX_SUCCESSORS
+    ) {
+      return { error: 'invalid_grant', error_description: 'Invalid or expired refresh token' };
+    }
+
+    const encryptedRefreshToken = assertEncryptedFieldVersion(
+      token.auth0RefreshToken,
+      token.encryptionVersion,
+    );
+
     if (token.rotatedAt === undefined) {
       const graceExpiresAt = Math.min(token.expiresAt, now + REFRESH_TOKEN_REUSE_GRACE_MS);
       await ctx.db.patch(token._id, {
@@ -219,11 +241,7 @@ export const rotateRefreshToken = internalMutation({
       });
       await scheduleRefreshTokenCleanup(ctx, token.hashedTokenId, graceExpiresAt);
     } else {
-      const successorCount = token.successorCount ?? 1;
-      if (successorCount >= REFRESH_TOKEN_MAX_SUCCESSORS) {
-        return { error: 'invalid_grant', error_description: 'Invalid or expired refresh token' };
-      }
-      await ctx.db.patch(token._id, { successorCount: successorCount + 1 });
+      await ctx.db.patch(token._id, { successorCount: (token.successorCount ?? 1) + 1 });
     }
 
     const tokenId = crypto.randomUUID();
@@ -234,7 +252,8 @@ export const rotateRefreshToken = internalMutation({
       userId: token.userId,
       clientId: args.clientId,
       resource: args.resource,
-      auth0RefreshToken: token.auth0RefreshToken,
+      auth0RefreshToken: encryptedRefreshToken,
+      encryptionVersion: FIELD_ENCRYPTION_VERSION,
       expiresAt: refreshTokenExpiresAt(),
     });
 
@@ -262,22 +281,28 @@ export const createAuthCode = internalMutation({
   returns: v.string(),
   handler: async (ctx, args): Promise<string> => {
     const code = crypto.randomUUID();
+    const codeHash = await sha256Hex(code);
     const expiresAt = Date.now() + AUTH_CODE_TTL_MS;
+    const encryptedRefreshToken = await encryptField(args.auth0RefreshToken, {
+      purpose: FIELD_ENCRYPTION_PURPOSES.mcpAuth0RefreshToken,
+      binding: String(args.userId),
+    });
 
     await ctx.db.insert('mcpAuthCodes', {
-      code,
+      codeHash,
       userId: args.userId,
       clientId: args.clientId,
       redirectUri: args.redirectUri,
       resource: args.resource,
       codeChallenge: args.codeChallenge,
       codeChallengeMethod: args.codeChallengeMethod,
-      auth0RefreshToken: args.auth0RefreshToken,
+      auth0RefreshToken: encryptedRefreshToken,
+      encryptionVersion: FIELD_ENCRYPTION_VERSION,
       expiresAt,
       used: false,
     });
 
-    await ctx.scheduler.runAt(expiresAt, internal.mcp.tokens.cleanupAuthCode, { code });
+    await ctx.scheduler.runAt(expiresAt, internal.mcp.tokens.cleanupAuthCode, { codeHash });
 
     return code;
   },
@@ -293,9 +318,10 @@ export const exchangeAuthCode = internalMutation({
   },
   returns: oauthGrantResultValidator,
   handler: async (ctx, args) => {
+    const codeHash = await sha256Hex(args.code);
     const authCode = await ctx.db
       .query('mcpAuthCodes')
-      .withIndex('by_code', (q) => q.eq('code', args.code))
+      .withIndex('by_code_hash', (q) => q.eq('codeHash', codeHash))
       .first();
 
     if (!authCode) {
@@ -330,6 +356,11 @@ export const exchangeAuthCode = internalMutation({
       return { error: 'invalid_grant', error_description: 'Code verifier mismatch' };
     }
 
+    const encryptedRefreshToken = assertEncryptedFieldVersion(
+      authCode.auth0RefreshToken,
+      authCode.encryptionVersion,
+    );
+
     // Mark code as used
     await ctx.db.patch(authCode._id, { used: true });
 
@@ -342,7 +373,8 @@ export const exchangeAuthCode = internalMutation({
       userId: authCode.userId,
       clientId: authCode.clientId,
       resource: authCode.resource,
-      auth0RefreshToken: authCode.auth0RefreshToken,
+      auth0RefreshToken: encryptedRefreshToken,
+      encryptionVersion: FIELD_ENCRYPTION_VERSION,
       expiresAt: refreshTokenExpiresAt(),
     });
 
@@ -369,12 +401,14 @@ export const cleanupRefreshToken = internalMutation({
 });
 
 export const cleanupAuthCode = internalMutation({
-  args: { code: v.string() },
+  args: {
+    codeHash: v.string(),
+  },
   returns: v.null(),
   handler: async (ctx, args): Promise<void> => {
     const authCode = await ctx.db
       .query('mcpAuthCodes')
-      .withIndex('by_code', (q) => q.eq('code', args.code))
+      .withIndex('by_code_hash', (q) => q.eq('codeHash', args.codeHash))
       .first();
 
     if (authCode) {

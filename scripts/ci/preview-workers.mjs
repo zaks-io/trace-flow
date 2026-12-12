@@ -180,7 +180,7 @@ export function checkWorker(app, config) {
     preview.vars,
     {
       SENTRY_ENVIRONMENT: 'preview',
-      ...(['agent-ingest', 'agent-consumer'].includes(app) ? {} : { AXIOM_DATASET: 'cloudflare' }),
+      AXIOM_DATASET: 'cloudflare',
       ...expected.vars,
     },
     'variables',
@@ -269,7 +269,17 @@ export function checkWorker(app, config) {
 
 export function resolveWorker(app, config, env = process.env) {
   const preview = structuredClone(checkWorker(app, config));
-  const inherited = Object.fromEntries(inheritedKeys.map((name) => [name, config[name]]));
+  const inherited = Object.fromEntries(
+    inheritedKeys.map((name) => [name, structuredClone(config[name])]),
+  );
+  // Trusted preview policy: enforce query-string redaction even when previewing older PR branches
+  // whose Wrangler configs predate `redact_query_string = true`.
+  if (inherited.observability && typeof inherited.observability === 'object') {
+    inherited.observability.redact_query_string = true;
+  }
+  if (preview.observability && typeof preview.observability === 'object') {
+    preview.observability.redact_query_string = true;
+  }
   const sha = env.PREVIEW_SHA;
   if (!/^[0-9a-f]{40}$/.test(sha ?? '')) throw new Error('Expected a full Preview commit SHA');
   preview.vars.PREVIEW_COMMIT_SHA = sha;

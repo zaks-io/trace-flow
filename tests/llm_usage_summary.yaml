@@ -25,20 +25,41 @@
 - name: mixed_hour_counts_proxy_only_hourly
   description: the same-hour imported execution is excluded, the proxy cost stamp does not classify proxy traffic, and unknown coverage stays null
   expected_http_status: 200
-  parameters: api_keys=key_cost_proxy&start_time_ns=1790812800000000000&end_time_ns=1790899200000000000&retention_days=3650
+  parameters: api_keys=sha256:d18399fc37cc1ba6a2c870dbd5f8cccaa118fa738eadcfd3c0590e10629e67fc&start_time_ns=1790812800000000000&end_time_ns=1790899200000000000&retention_days=3650
   expected_result: |
     {"request_count":1,"input_tokens":11,"uncached_input_tokens":11,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":1,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"cost_priced_count":0,"cost_partial_count":0,"cost_unpriced_count":0,"cost_priced_tokens":0,"cost_proxy_count":1,"total_cost_usd":0,"input_cost_usd":0,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":12,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"error_count":0,"cost_unassessed_count":0,"cost_coverage_ratio":null}
 
 - name: mixed_hour_counts_proxy_only_daily
   description: the same-hour imported execution is excluded from the daily rollup
   expected_http_status: 200
-  parameters: api_keys=key_cost_proxy&start_time_ns=1780272000000000000&end_time_ns=1790899200000000000&retention_days=3650
+  parameters: api_keys=sha256:d18399fc37cc1ba6a2c870dbd5f8cccaa118fa738eadcfd3c0590e10629e67fc&start_time_ns=1780272000000000000&end_time_ns=1790899200000000000&retention_days=3650
   expected_result: |
     {"request_count":1,"input_tokens":11,"uncached_input_tokens":11,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":1,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"cost_priced_count":0,"cost_partial_count":0,"cost_unpriced_count":0,"cost_priced_tokens":0,"cost_proxy_count":1,"total_cost_usd":0,"input_cost_usd":0,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":12,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"error_count":0,"cost_unassessed_count":0,"cost_coverage_ratio":null}
 
 - name: mixed_hour_counts_proxy_only_monthly
   description: the same-hour imported execution is excluded from the monthly rollup
   expected_http_status: 200
-  parameters: api_keys=key_cost_proxy&start_time_ns=1767225600000000000&end_time_ns=1790899200000000000&retention_days=3650
+  parameters: api_keys=sha256:d18399fc37cc1ba6a2c870dbd5f8cccaa118fa738eadcfd3c0590e10629e67fc&start_time_ns=1767225600000000000&end_time_ns=1790899200000000000&retention_days=3650
   expected_result: |
     {"request_count":1,"input_tokens":11,"uncached_input_tokens":11,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":1,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"cost_priced_count":0,"cost_partial_count":0,"cost_unpriced_count":0,"cost_priced_tokens":0,"cost_proxy_count":1,"total_cost_usd":0,"input_cost_usd":0,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":12,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"error_count":0,"cost_unassessed_count":0,"cost_coverage_ratio":null}
+
+- name: pro_reads_retained_rollup_history
+  description: A Pro window includes proxy usage 360 days ago and excludes rows older than 365 days
+  expected_http_status: 200
+  parameters: api_keys=llm-rollup-visibility-fixture&start_time_ns=1&retention_days=365
+  expected_result: |
+    {"request_count":6,"input_tokens":60,"uncached_input_tokens":60,"output_tokens":12,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":6,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"cost_priced_count":0,"cost_partial_count":0,"cost_unpriced_count":0,"cost_priced_tokens":0,"cost_proxy_count":6,"total_cost_usd":63,"input_cost_usd":63,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":72,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"error_count":0,"cost_unassessed_count":0,"cost_coverage_ratio":null}
+
+- name: hobby_matches_its_window_on_the_same_rollup
+  description: A wide Hobby query reads the same four recent proxy requests as a seven-day query
+  expected_http_status: 200
+  parameters: api_keys=llm-rollup-visibility-fixture&start_time_ns=1&retention_days=7
+  expected_result: |
+    {"request_count":4,"input_tokens":40,"uncached_input_tokens":40,"output_tokens":8,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":4,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"cost_priced_count":0,"cost_partial_count":0,"cost_unpriced_count":0,"cost_priced_tokens":0,"cost_proxy_count":4,"total_cost_usd":15,"input_cost_usd":15,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":48,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"error_count":0,"cost_unassessed_count":0,"cost_coverage_ratio":null}
+
+- name: baggage_user_filter_reads_recent_proxy_facts
+  description: A Pro user filter clamps to fact retention and excludes imported executions for the same user
+  expected_http_status: 200
+  parameters: api_keys=llm-rollup-visibility-fixture&start_time_ns=1&retention_days=365&baggage_user_id=u1
+  expected_result: |
+    {"request_count":2,"input_tokens":20,"uncached_input_tokens":20,"output_tokens":4,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":2,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"cost_priced_count":0,"cost_partial_count":0,"cost_unpriced_count":0,"cost_priced_tokens":0,"cost_proxy_count":2,"total_cost_usd":3,"input_cost_usd":3,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":24,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"error_count":0,"cost_unassessed_count":0,"cost_coverage_ratio":null}

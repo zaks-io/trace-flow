@@ -8,8 +8,10 @@
 // { issues: [...] } object, or a raw issue array.
 
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isMain, parseCli, runCli } from "./cli.mjs";
 import { linearDispatchScope, restrictLinearDag } from "./dispatch-scope.mjs";
+import { issueStateName, issueStateType } from "./linear-snapshot.mjs";
+import { riskLabelTier } from "./workflow-contract.mjs";
 
 const DEFAULT_DONE_STATES = ["done", "closed", "complete", "completed"];
 const DEFAULT_STARTABLE_STATES = ["todo"];
@@ -46,9 +48,6 @@ const compact = (values) => [
 ];
 
 const labelName = (label) => (typeof label === "string" ? label : label?.name);
-const issueStateName = (issue) =>
-  issue?.state?.name ?? issue?.state ?? issue?.status ?? issue?.workflowState;
-const issueStateType = (issue) => issue?.stateType ?? issue?.state?.type;
 const issueEstimate = (issue) =>
   issue?.estimate ??
   issue?.estimatePoints ??
@@ -66,14 +65,7 @@ const issueId = (issue) => {
 };
 const blockerRefs = (issue) => compact(toArray(issue?.blockedByRefs));
 
-const footprintRefs = (issue) =>
-  compact([
-    ...toArray(issue?.footprint),
-    ...toArray(issue?.fileFootprint),
-    ...toArray(issue?.files),
-    ...toArray(issue?.paths),
-    ...toArray(issue?.packages),
-  ]);
+const footprintRefs = (issue) => compact([...toArray(issue?.footprint)]);
 
 const requiredEstimateConfigValue = (config = {}) =>
   config.estimateRequired ??
@@ -116,6 +108,7 @@ const isDoneIssue = (issue, config = {}) => {
 const labelsOf = (issue) => toArray(issue?.labels).map((label) => normalize(labelName(label)));
 
 const readinessMatches = (issue, config = {}) => {
+  if (labelsOf(issue).some((label) => NON_IMPLEMENTATION_READY_LABELS.has(label))) return false;
   if (issue?.implementationReady || issue?.readyForImplementation) return true;
 
   const explicitLabels = [
@@ -221,7 +214,9 @@ const startableBlockers = (node) =>
     !node.startableState && "not in configured startable state",
     !node.ready && "missing readiness label",
     !node.startableKind && "not kind-slice",
+    node.startableKind && !node.riskAssessed && "missing risk label",
     node.requiresEstimate && !node.hasEstimate && "missing required estimate",
+    node.missingSections.length > 0 && "incomplete ticket body",
     node.activeClaim && "active claim exists",
     node.openPr && "open PR exists",
   ].filter(Boolean);
@@ -284,6 +279,7 @@ export function linearDagStart(issuesInput = [], config = {}) {
       requiresEstimate: requiresEstimate(config) && startableKind,
       labels: toArray(issue.labels).map(labelName).filter(Boolean),
       footprint: footprintRefs(issue),
+      missingSections: toArray(issue.missingSections),
       blockedBy,
       inScopeBlockedBy: compact(inScopeBlockedBy),
       externalBlockedBy: compact(externalBlockedBy),
@@ -293,6 +289,7 @@ export function linearDagStart(issuesInput = [], config = {}) {
       ready: readinessMatches(issue, config),
       startableState: startableStateMatches(issue, config),
       startableKind,
+      riskAssessed: riskLabelTier(issue.labels, config) !== null,
       activeClaim: hasActiveClaim(issue),
       openPr: hasOpenPr(issue),
       startable: false,
@@ -384,27 +381,21 @@ const readJson = (source, label) => {
 };
 
 const main = async () => {
-  const args = process.argv.slice(2);
-  const argValue = (flag) => {
-    const index = args.indexOf(flag);
-    return index >= 0 ? args[index + 1] : undefined;
-  };
-  const positional = args.filter(
-    (arg, index) => !arg.startsWith("--") && args[index - 1] !== "--config",
-  );
-
-  if (positional.length !== 1) {
-    console.error(`linear-dag-start: expected exactly one input\n${usage}`);
-    process.exit(1);
-  }
-
+  const parsed = parseCli(process.argv.slice(2), {
+    usage,
+    allowPositionals: true,
+    options: { config: { type: "string" } },
+  });
+  if (!parsed) return;
+  const { values, positionals: positional } = parsed;
+  if (positional.length !== 1) throw new Error(`expected exactly one input\n${usage}`);
   const input = readJson(positional[0], "input");
-  const config = { ...(input.config ?? {}), ...readJson(argValue("--config"), "--config") };
+  const config = { ...(input.config ?? {}), ...readJson(values.config, "--config") };
   const { normalizePlannerModel } = await import("./planner-model.mjs");
   const rawSnapshot =
     input.snapshot ??
     (Array.isArray(input) || input.issues || input.nodes
-      ? { v: input.v ?? 2, linear: { issues: extractLinearIssues(input) } }
+      ? { v: input.v ?? 3, linear: { issues: extractLinearIssues(input) } }
       : input);
   const model = normalizePlannerModel({
     snapshot: rawSnapshot,
@@ -431,9 +422,4 @@ const main = async () => {
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error) => {
-    console.error(`linear-dag-start: ${error.message}`);
-    process.exitCode = 1;
-  });
-}
+if (isMain(import.meta.url)) runCli("linear-dag-start", main);

@@ -17,12 +17,25 @@ import { retainedDayBounds } from './agent-delivery-coordinator-validation';
 import { beginSnapshotTiming } from './snapshot-checks';
 import { readSnapshotFailure } from './snapshot-failure';
 
+interface DrainExpiration {
+  observedAtMs: number;
+  drainDurationMs: number;
+}
+
+type LogDrainExpiration = (expiration: DrainExpiration) => void;
+
+function drainElapsedMs(gateExpiresAtMs: number, now: number): number {
+  // The drain lease is set once when the gate closes. Repeated requests leave it untouched.
+  return Math.max(0, now - (gateExpiresAtMs - MAX_AGENT_SNAPSHOT_LEASE_MS));
+}
+
 export function requestAgentSnapshot(
   storage: DurableObjectStorage,
   now: number,
+  logDrainExpiration: LogDrainExpiration,
 ): { status: 'draining'; activeDeliveries: number } | null {
   if (readSnapshotFailure(storage)) throw new Error('agent snapshot requires operator recovery');
-  recoverExpiredSnapshotGate(storage, now);
+  recoverExpiredSnapshotGate(storage, now, logDrainExpiration);
   storage.transactionSync(() => pruneRetainedDayMetadata(storage, now));
   return storage.transactionSync(() => {
     const state = readCoordinatorState(storage);
@@ -46,9 +59,10 @@ export function beginAgentSnapshot(
   storage: DurableObjectStorage,
   claimId: string,
   now: number,
+  logDrainExpiration: LogDrainExpiration,
 ): BeginAgentSnapshotResult | null {
   if (readSnapshotFailure(storage)) throw new Error('agent snapshot requires operator recovery');
-  recoverExpiredSnapshotGate(storage, now);
+  recoverExpiredSnapshotGate(storage, now, logDrainExpiration);
   storage.transactionSync(() => pruneRetainedDayMetadata(storage, now));
   const snapshot = storage.transactionSync(() => {
     const state = readCoordinatorState(storage);
@@ -83,7 +97,11 @@ export function beginAgentSnapshot(
       now + MAX_AGENT_SNAPSHOT_LEASE_MS,
     );
     createAgentSnapshotProgress(storage, generation, claimId, now);
-    beginSnapshotTiming(storage, generation, now);
+    const drainDurationMs =
+      state.gate_phase === 'draining' && state.gate_expires_at_ms !== null
+        ? drainElapsedMs(state.gate_expires_at_ms, now)
+        : 0;
+    beginSnapshotTiming(storage, generation, now, drainDurationMs);
     return { generation, dirtyDays };
   });
   if (snapshot === undefined)
@@ -95,8 +113,9 @@ export function assertAgentSnapshotActive(
   storage: DurableObjectStorage,
   generation: number,
   now: number,
+  logDrainExpiration: LogDrainExpiration,
 ): { generation: number; expiresAtMs: number } {
-  recoverExpiredSnapshotGate(storage, now);
+  recoverExpiredSnapshotGate(storage, now, logDrainExpiration);
   const state = readCoordinatorState(storage);
   if (
     state.gate_phase !== 'snapshot' ||
@@ -156,18 +175,23 @@ export function failAgentSnapshot(
   });
 }
 
-export function recoverExpiredSnapshotGate(storage: DurableObjectStorage, now: number): boolean {
-  return storage.transactionSync(() => {
+export function recoverExpiredSnapshotGate(
+  storage: DurableObjectStorage,
+  now: number,
+  logDrainExpiration?: LogDrainExpiration,
+): void {
+  const drainDurationMs = storage.transactionSync(() => {
     const state = readCoordinatorState(storage);
-    if (state.gate_phase === 'open') return false;
+    if (state.gate_phase === 'open') return null;
     if (state.gate_expires_at_ms === null) throw new Error('snapshot gate is missing its lease');
-    if (state.gate_phase === 'snapshot') return false;
-    if (now < state.gate_expires_at_ms) return false;
+    if (state.gate_phase === 'snapshot') return null;
+    if (now < state.gate_expires_at_ms) return null;
 
     storage.sql.exec('DELETE FROM snapshot_days');
     openSnapshotGate(storage);
-    return true;
+    return drainElapsedMs(state.gate_expires_at_ms, now);
   });
+  if (drainDurationMs !== null) logDrainExpiration?.({ observedAtMs: now, drainDurationMs });
 }
 
 function snapshotContainsExpiredDays(storage: DurableObjectStorage, now: number): boolean {

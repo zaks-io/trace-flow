@@ -31,7 +31,6 @@ export const subscriptionValidator = v.object({
   currentPeriodEnd: v.number(),
   currentPeriodOverageSpentCents: v.number(),
   addonPurchaseCount: v.number(),
-  stripeCustomerId: v.optional(v.string()),
   stripeSubscriptionId: v.optional(v.string()),
   stripePlanItemId: v.optional(v.string()),
   cancelAtPeriodEnd: v.optional(v.boolean()),
@@ -60,10 +59,23 @@ export const apiKeyValidator = v.object({
   permissions: v.optional(v.array(apiKeyPermissionValidator)),
   _id: v.id('apiKeys'),
   _creationTime: v.number(),
-  key: v.string(),
+  analyticsKeyId: v.string(),
+  keyPrefix: v.string(),
   expiresAt: v.number(),
-  userId: v.optional(v.id('users')),
-  orgId: v.optional(v.id('organizations')),
+  userId: v.id('users'),
+  orgId: v.id('organizations'),
+  name: v.optional(v.string()),
+});
+
+// User-facing API key view returned by `apiKeys.list` — never includes `analyticsKeyId`.
+export const apiKeyPublicValidator = v.object({
+  permissions: v.optional(v.array(apiKeyPermissionValidator)),
+  _id: v.id('apiKeys'),
+  _creationTime: v.number(),
+  keyPrefix: v.string(),
+  expiresAt: v.number(),
+  userId: v.id('users'),
+  orgId: v.id('organizations'),
   name: v.optional(v.string()),
 });
 
@@ -117,6 +129,7 @@ export const costAlertChannelValidator = v.object({
   name: v.string(),
   enabled: v.boolean(),
   config: costAlertChannelConfigValidator,
+  encryptionVersion: v.optional(v.number()),
   createdByUserId: v.id('users'),
   createdAt: v.number(),
   updatedAt: v.number(),

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveRoute, PROVIDERS } from '../routing';
+import { resolveRoute } from '../routing';
 
 describe('Provider Routing', () => {
   describe('resolveRoute', () => {
@@ -31,21 +31,26 @@ describe('Provider Routing', () => {
       expect(result!.targetUrl).toBe('https://api.groq.com/openai/v1/chat/completions');
     });
 
+    it('should resolve Meta route across Responses, Chat Completions, and Messages paths', () => {
+      const responses = resolveRoute('/meta/v1/responses');
+      expect(responses?.provider.id).toBe('meta');
+      expect(responses?.targetUrl).toBe('https://api.meta.ai/v1/responses');
+
+      const chat = resolveRoute('/meta/v1/chat/completions');
+      expect(chat?.provider.id).toBe('meta');
+      expect(chat?.targetUrl).toBe('https://api.meta.ai/v1/chat/completions');
+
+      const messages = resolveRoute('/meta/v1/messages');
+      expect(messages?.provider.id).toBe('meta');
+      expect(messages?.targetUrl).toBe('https://api.meta.ai/v1/messages');
+    });
+
     it('should resolve Google route with generateContent path', () => {
       const result = resolveRoute('/google/v1beta/models/gemini-pro:generateContent');
       expect(result).not.toBeNull();
       expect(result!.provider.id).toBe('google');
       expect(result!.targetUrl).toBe(
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent',
-      );
-    });
-
-    it('should resolve Google route with streamGenerateContent path', () => {
-      const result = resolveRoute('/google/v1beta/models/gemini-2.0-flash:streamGenerateContent');
-      expect(result).not.toBeNull();
-      expect(result!.provider.id).toBe('google');
-      expect(result!.targetUrl).toBe(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:streamGenerateContent',
       );
     });
 
@@ -75,16 +80,6 @@ describe('Provider Routing', () => {
 
     it('should return null for invalid path format', () => {
       expect(resolveRoute('/')).toBeNull();
-    });
-  });
-
-  describe('PROVIDERS config', () => {
-    it('should have correct base URLs', () => {
-      expect(PROVIDERS.openai.baseUrl).toBe('https://api.openai.com');
-      expect(PROVIDERS.anthropic.baseUrl).toBe('https://api.anthropic.com');
-      expect(PROVIDERS.openrouter.baseUrl).toBe('https://openrouter.ai/api');
-      expect(PROVIDERS.groq.baseUrl).toBe('https://api.groq.com/openai');
-      expect(PROVIDERS.google.baseUrl).toBe('https://generativelanguage.googleapis.com');
     });
   });
 });

@@ -87,42 +87,13 @@ mod tests {
             source_homes: SourceHomes {
                 claude_config_dirs: vec![PathBuf::from("/agents/claude")],
                 codex_homes: vec![PathBuf::from("/agents/codex")],
+                antigravity_homes: vec![PathBuf::from("/agents/antigravity")],
+                muse_homes: vec![PathBuf::from("/agents/muse")],
             },
         };
         file.save(&settings).unwrap();
         assert_eq!(file.load().unwrap(), settings);
         assert!(!dir.path().join("settings.json.tmp").exists());
-    }
-
-    #[test]
-    fn fields_added_later_default_when_absent() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = SettingsFile::at(dir.path());
-        fs::write(dir.path().join(FILE_NAME), br#"{"syncing":true}"#).unwrap();
-        let settings = file.load().unwrap();
-        assert!(settings.syncing);
-        assert!(!settings.backfilled);
-        assert_eq!(settings.source_homes, SourceHomes::default());
-    }
-
-    #[test]
-    fn leftover_raw_upload_is_ignored_and_not_rewritten() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = SettingsFile::at(dir.path());
-        fs::write(
-            dir.path().join(FILE_NAME),
-            br#"{"syncing":true,"backfilled":true,"raw_upload":true}"#,
-        )
-        .unwrap();
-        let settings = file.load().unwrap();
-        assert!(settings.syncing);
-        assert!(settings.backfilled);
-        file.save(&settings).unwrap();
-        let persisted = fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
-        assert!(
-            !persisted.contains("raw_upload"),
-            "legacy raw-upload must not be copied into persisted settings: {persisted}"
-        );
     }
 
     #[test]

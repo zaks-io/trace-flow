@@ -11,11 +11,11 @@ SQL >
         model,
         repo_fingerprint,
         session_pk,
-        toUInt64(input_tokens) + toUInt64(cache_read_tokens) + toUInt64(cache_creation_tokens) AS context_tokens,
+        intDiv(
+            toUInt64(input_tokens) + toUInt64(cache_read_tokens) + toUInt64(cache_creation_tokens),
+            1000
+        ) * 1000 AS context_tokens,
         countState() AS CallCount,
-        quantileExactState(0.5)(context_tokens) AS ContextP50,
-        quantileExactState(0.9)(context_tokens) AS ContextP90,
-        quantileExactState(0.95)(context_tokens) AS ContextP95,
         minState(turn_index) AS FirstTurnIndex,
         sumState(toUInt64(output_tokens)) AS OutputTokens,
         sumState(ifNull(cost_usd, 0.)) AS CostUsd,

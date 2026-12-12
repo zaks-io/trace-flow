@@ -1,0 +1,946 @@
+// Security boundaries: trust zones, secret isolation across Workers and Convex, credential
+// separation and encryption at rest. Node and edge text states what each surface holds and what it
+// is forbidden to touch.
+
+views 'Security' {
+
+  view securityBoundaries {
+    title 'Security boundaries'
+    description '''
+      Trust zones and secret isolation across Trace Flow, paired with the canonical
+      [security threat profile](https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md).
+      Convex is the sole holder of `TINYBIRD_ADMIN_TOKEN`, `MCP_JWT_PRIVATE_KEY` and
+      `CONVEX_FIELD_ENCRYPTION_KEY`, and no public read surface combines raw body decryption with
+      Tinybird query forwarding (ADR 0020). Source coding-agent transcripts never leave the user\'s
+      machine (ADR 0025).
+
+      Drill down by surface:
+      - [[view:readSideSecretBoundaries]] for the ADR 0020 read split (Web, Pipes API, Raw API, MCP)
+      - [[view:ingestSecurityBoundaries]] for Proxy, OTLP, Collector and Agent Ingest controls
+      - [[view:controlPlaneSecurityBoundaries]] for Auth0, webhooks, Analyst, erasure and CI/CD
+
+      Wrangler binds whole R2 buckets (`STORAGE`, `AGENT_DELIVERIES`); handlers restrict which key
+      prefixes they touch. In production, [[traceflow.agentConsumer]]\'s `BODY_ENCRYPTION_ROOT_KEY`
+      binding is provisioned from the separate `AGENT_DELIVERY_ENCRYPTION_ROOT_KEY` secret rather
+      than the proxy body root key. [[traceflow.web]] does not receive `BODY_ACCESS_JWT_SECRET`;
+      only [[traceflow.convex]] and [[traceflow.rawApi]] hold it.
+
+      | Surface | Tinybird admin | Tinybird data | Encryption root | R2 bucket (handler prefixes) | Collector KV | Shared / IdP secrets |
+      | --- | --- | --- | --- | --- | --- | --- |
+      | [[traceflow.convex]] | Sole holder | Mints scoped JWTs | `CONVEX_FIELD_ENCRYPTION_KEY` (DB fields) | — | Writes via API | `STRIPE_*`, `MCP_JWT_PRIVATE_KEY` (RS256), `MCP_JWT_SECRET` (HS256 state and consent), Worker shared secrets |
+      | [[traceflow.web]] | Forbidden | — | — | — | — | `AUTH0_SECRET`, `AUTH0_CLIENT_SECRET` (server-side) |
+      | [[traceflow.pipesApi]] | Forbidden | 60s scoped JWT | Forbidden | Forbidden | — | `PIPES_API_SHARED_SECRET` |
+      | [[traceflow.rawApi]] | Forbidden | Forbidden | Proxy body root (decrypt) | `STORAGE` (`bodies/*`) | — | `BODY_ACCESS_JWT_SECRET` |
+      | [[traceflow.mcp]] | Forbidden | Scoped JWT | — | — | — | `MCP_BACKEND_SHARED_SECRET`, `MCP_SESSION_SECRET` |
+      | [[traceflow.proxy]] | — | — | Proxy body root (encrypt) | `STORAGE` (`trace-deliveries/*`) | — | `USAGE_SYNC_SECRET` |
+      | [[traceflow.proxyConsumer]] | — | Span ingest | — | `STORAGE` (`trace-deliveries/*`, `bodies/*`) | — | — |
+      | [[traceflow.agentIngest]] | — | — | — | `AGENT_DELIVERIES` (`agent-deliveries/{orgId}/requests/*` manifests) | Read hash | `AGENT_INGEST_SHARED_SECRET` |
+      | [[traceflow.agentConsumer]] | — | Scoped agent tokens | `AGENT_DELIVERY_ENCRYPTION_ROOT_KEY` | `AGENT_DELIVERIES` (`agent-deliveries/{orgId}/*`, `agent-delivery-rows/*`) | — | — |
+
+      Automatic Sentry trace headers are blocked by `tracePropagationTargets` before LLM providers,
+      Tinybird and Convex; authenticated Convex routes receive minimal explicit trace context with no
+      customer baggage.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md 'Security threat profile'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries (archive sections superseded by ADR 0025)'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0025-remove-conversation-archive.md 'ADR 0025 · Removal of transcript archives'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/api-key-sanitization.md 'Earlier API key sanitization design (pre-sha256 cutover)'
+    link https://github.com/zaks-io/trace-flow/blob/main/AGENTS.md 'Regression rules'
+    order 1
+
+    group 'Untrusted callers and user machine' {
+      include
+        user with {
+          summary 'Browser gets Auth0 ID token from /api/token plus short-lived Pipe and Body grants; never Tinybird JWTs or R2 access'
+        }
+      include
+        clientApp with {
+          summary 'Sends Proxy API Keys and provider keys; never receives backend admin tokens'
+        }
+      include
+        otelExporter with {
+          summary 'Sends Proxy API Keys and OTLP/HTTP spans to POST /v1/traces; never uses Collector Credentials, and OTLP ingest never creates bodies/{requestId}'
+        }
+      include
+        mcpClient with {
+          summary 'Authenticates via OAuth 2.1 PKCE (RS256) or a Trace Flow API key'
+        }
+      include
+        traceflow.desktop with {
+          summary 'Parses transcripts locally; uploads redacted typed facts only. Defaults to OS store on macOS/Windows and owner-only file on Linux'
+          navigateTo ingestSecurityBoundaries
+        }
+      include
+        traceflow.cli with {
+          summary 'Parses transcripts locally; uploads redacted typed facts only. Owner-only file on Linux (optional keyring) or OS store'
+          navigateTo ingestSecurityBoundaries
+        }
+    }
+
+    group 'Public edge Workers (isolated by secret class)' {
+      include
+        traceflow.web with {
+          summary 'OpenNext Worker holds Auth0 secrets server-side; browser calls Convex and read APIs under one CSP'
+          navigateTo readSideSecretBoundaries
+        }
+      include
+        traceflow.pipesApi with {
+          summary 'Exchanges grants for 60s Tinybird JWTs. Never binds R2, body keys or Tinybird admin'
+          navigateTo readSideSecretBoundaries
+        }
+      include
+        traceflow.rawApi with {
+          summary 'Rechecks caller with Convex, decrypts R2 body, then router enforces org match and retention. Never forwards Pipes'
+          navigateTo readSideSecretBoundaries
+        }
+      include
+        traceflow.proxy with {
+          summary 'Persists R2 delivery envelope (body encrypted) before EOF; forwards provider key and strips Trace Flow key and trace headers'
+          navigateTo ingestSecurityBoundaries
+        }
+      include
+        traceflow.mcp with {
+          summary 'Verifies RS256 JWKS or API keys via Convex. Never binds R2, body keys or Tinybird admin'
+          navigateTo readSideSecretBoundaries
+        }
+      include
+        traceflow.agentIngest with {
+          summary 'Verifies SHA-256 Collector hashes in KV, re-redacts text and writes retry manifests. Rejects Proxy API Keys'
+          navigateTo ingestSecurityBoundaries
+        }
+    }
+
+    group 'Internal async consumers (no public HTTP)' {
+      include
+        traceflow.proxyConsumer with {
+          summary 'Queue, cron health check and recovery RPC. Copies opaque body ciphertext without the encryption key; writes spans'
+          navigateTo ingestSecurityBoundaries
+        }
+      include
+        traceflow.agentConsumer with {
+          summary 'RPC and queue-only. Encrypts transient fact envelopes with a separate delivery root key; uses scoped agent tokens'
+          navigateTo ingestSecurityBoundaries
+        }
+    }
+
+    group 'Control plane authority' {
+      include
+        traceflow.convex with {
+          summary 'Sole holder of TINYBIRD_ADMIN_TOKEN, MCP_JWT_PRIVATE_KEY and CONVEX_FIELD_ENCRYPTION_KEY. Holds Stripe, MCP_JWT_SECRET and Worker secrets'
+          navigateTo controlPlaneSecurityBoundaries
+        }
+    }
+
+    group 'Encrypted stores, data plane and upstreams' {
+      include
+        providers with {
+          summary 'Upstream LLM APIs. Receive caller provider credentials; Trace Flow keys and Sentry trace headers are stripped'
+        }
+      include
+        traceflow.storage with {
+          summary 'Whole bucket bound to Proxy, Proxy Consumer and Raw API. Delivery envelopes (plaintext message, encrypted body) and AES-256-GCM bodies'
+        }
+      include
+        traceflow.agentDeliveries with {
+          summary 'Whole bucket bound to Agent Ingest and Agent Consumer. JSON retry manifests plus encrypted fact envelopes; zero raw transcripts'
+        }
+      include
+        traceflow.tinybird with {
+          summary 'JWT scopes stamp sha256:<hex> api_keys, org_id and retention_days; LLM pipes filter api_keys and agent pipes filter org_id'
+        }
+      include
+        traceflow.collectorCreds with {
+          summary 'collector:{sha256} hashes with orgId, status and optional expiry; never plaintext secrets'
+        }
+      include
+        traceflow.apiKeysKv with {
+          summary 'sub:{orgId} billing tier and quota cache published by Convex'
+        }
+    }
+
+    // Show only trust-boundary crossings with their credential or encryption guarantee.
+    exclude * -> *
+
+    include
+      user -> traceflow.web with {
+        title 'Auth0 session cookie; /api/token returns ID token'
+      }
+    include
+      clientApp -> traceflow.proxy with {
+        title 'Proxy API Key + provider key'
+      }
+    include
+      otelExporter -> traceflow.proxy with {
+        title 'Proxy API Key; OTLP/HTTP spans (POST /v1/traces)'
+      }
+    include
+      traceflow.proxy -> providers with {
+        title 'forwards provider key; strips Trace Flow key and trace headers'
+      }
+    include
+      mcpClient -> traceflow.mcp with {
+        title 'OAuth 2.1 RS256 or API key'
+      }
+    include
+      mcpClient -> traceflow.convex with {
+        title 'OAuth 2.1 PKCE S256 (MCP Connect)'
+      }
+    include
+      traceflow.web -> traceflow.convex with {
+        title 'browser Convex client with Auth0 ID token; requests grants'
+      }
+    include
+      traceflow.web -> traceflow.pipesApi with {
+        title 'browser sends 5-minute Pipe Access Grant'
+      }
+    include
+      traceflow.web -> traceflow.rawApi with {
+        title 'browser sends request-scoped HS256 Body Access Token'
+      }
+    include
+      traceflow.desktop -> traceflow.agentIngest with {
+        title 'Collector secret; redacted facts'
+      }
+    include
+      traceflow.cli -> traceflow.agentIngest with {
+        title 'Collector secret; redacted facts'
+      }
+
+    include
+      traceflow.pipesApi -> traceflow.convex with {
+        title 'PIPES_API_SHARED_SECRET; mints 60s JWT'
+      }
+    include
+      traceflow.rawApi -> traceflow.convex with {
+        title 'BODY_ACCESS_JWT_SECRET; rechecks caller and retention'
+      }
+    include
+      traceflow.proxy -> traceflow.convex with {
+        title 'USAGE_SYNC_SECRET; authorizes key and syncs usage'
+      }
+    include
+      traceflow.mcp -> traceflow.convex with {
+        title 'MCP_BACKEND_SHARED_SECRET and JWKS'
+      }
+    include
+      traceflow.agentIngest -> traceflow.convex with {
+        title 'AGENT_INGEST_SHARED_SECRET; policy and claims'
+      }
+    include
+      traceflow.convex -> traceflow.agentIngest with {
+        title 'AGENT_INGEST_SHARED_SECRET; org erasure'
+      }
+
+    include
+      traceflow.agentIngest -> traceflow.agentConsumer with {
+        title 'Workers RPC (intake and org erasure)'
+      }
+
+    include
+      traceflow.proxy -> traceflow.storage with {
+        title 'persists delivery envelope (body AES-256-GCM encrypted) before EOF'
+      }
+    include
+      traceflow.proxyConsumer -> traceflow.storage with {
+        title 'copies opaque ciphertext to bodies/{requestId}'
+      }
+    include
+      traceflow.rawApi -> traceflow.storage with {
+        title 'reads and decrypts bodies/{requestId}'
+      }
+    include
+      traceflow.agentIngest -> traceflow.agentDeliveries with {
+        title 'reads and writes JSON retry manifests'
+      }
+    include
+      traceflow.agentConsumer -> traceflow.agentDeliveries with {
+        title 'writes and reads encrypted envelopes'
+      }
+
+    include
+      traceflow.pipesApi -> traceflow.tinybird with {
+        title '60s row-filtered Tinybird JWT'
+      }
+    include
+      traceflow.mcp -> traceflow.tinybird with {
+        title 'scoped Tinybird JWT'
+      }
+    include
+      traceflow.proxyConsumer -> traceflow.tinybird with {
+        title 'TINYBIRD_TOKEN (span ingest)'
+      }
+    include
+      traceflow.agentConsumer -> traceflow.tinybird with {
+        title 'scoped agent Tinybird tokens'
+      }
+    include
+      traceflow.convex -> traceflow.tinybird with {
+        title 'TINYBIRD_ADMIN_TOKEN (sole holder)'
+        color indigo
+      }
+
+    include
+      traceflow.convex -> traceflow.collectorCreds with {
+        title 'publishes collector:{sha256} hashes'
+      }
+    include
+      traceflow.agentIngest -> traceflow.collectorCreds with {
+        title 'verifies hashed Collector Credential'
+      }
+    include
+      traceflow.convex -> traceflow.apiKeysKv with {
+        title 'publishes sub:{orgId}'
+      }
+    include
+      traceflow.proxy -> traceflow.apiKeysKv with {
+        title 'reads subscription limits'
+      }
+
+    exclude traceflow
+    global predicate runtimeOnly
+  }
+
+  view readSideSecretBoundaries {
+    title 'Read-side secret boundaries'
+    description '''
+      Component-level view of ADR 0020. The OpenNext Web Worker holds Auth0 session and client
+      secrets server-side and does not receive `BODY_ACCESS_JWT_SECRET`. In a dashboard session, `/api/token` returns an Auth0 ID token to
+      the browser, which uses the Convex client directly to obtain a 5-minute Pipe Access Grant for
+      [[traceflow.pipesApi]] and a request-scoped HS256 Body Access Token for [[traceflow.rawApi]],
+      and calls both read APIs directly without ever holding a Tinybird JWT or R2 credentials. Both
+      Workers recheck authorization with Convex on every request; Raw API\'s loader checks envelope
+      and metadata org alignment and decrypts the R2 body, and the router enforces token org match
+      and retention before returning it. The loader reports unreadable bodies with a fixed error
+      classification in structured logs and a generic marker in Sentry.
+      [[traceflow.mcp]] authenticates AI assistants via
+      [[traceflow.convex.mcpConnect]] or API keys and obtains scoped Tinybird tokens without touching
+      R2 or `TINYBIRD_ADMIN_TOKEN`. Back to [[view:securityBoundaries]].
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md 'Security threat profile'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0020-read-side-secret-boundaries.md 'ADR 0020 · Read-side secret boundaries (archive sections superseded by ADR 0025)'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/api-key-sanitization.md 'Earlier API key sanitization design (pre-sha256 cutover)'
+    order 2
+
+    include user, mcpClient
+
+    include
+      traceflow.web with {
+        title 'Web (Worker holds Auth0 secrets; browser holds Auth0 ID token + grants)'
+      }
+    include
+      traceflow.web.workerEntry,
+      traceflow.web.convexClient,
+      traceflow.web.pipeClient,
+      traceflow.web.bodyClient
+
+    group 'Public read Workers (isolated by secret class)' {
+      include
+        traceflow.pipesApi with {
+          title 'Pipes API (no R2, body key or TB admin)'
+        }
+      include
+        traceflow.pipesApi.router,
+        traceflow.pipesApi.grantAuthorizer,
+        traceflow.pipesApi.tinybirdAdapter
+
+      include
+        traceflow.rawApi with {
+          title 'Raw API (no Tinybird forwarding or TB admin)'
+        }
+      include
+        traceflow.rawApi.router with {
+          summary 'Verifies token, rechecks caller with Convex, rate-limits, calls Body loader, then enforces token org match and retention cutoff (410)'
+        }
+      include
+        traceflow.rawApi.tokenVerifier,
+        traceflow.rawApi.authorizationClient,
+        traceflow.rawApi.bodyLoader
+
+      include
+        traceflow.mcp with {
+          title 'MCP server (no R2 or TB admin)'
+        }
+      include
+        traceflow.mcp.routes,
+        traceflow.mcp.authenticator,
+        traceflow.mcp.backendAdapter,
+        traceflow.mcp.rpcDispatcher
+    }
+
+    include
+      traceflow.convex with {
+        title 'Convex backend (sole TINYBIRD_ADMIN_TOKEN and MCP_JWT_PRIVATE_KEY holder)'
+      }
+    include
+      traceflow.convex.readGrants,
+      traceflow.convex.bodyAccess,
+      traceflow.convex.mcpConnect,
+      traceflow.convex.mcpBackend
+
+    group 'Isolated data stores' {
+      include traceflow.tinybird.endpoints, traceflow.tinybird.spans
+      include
+        traceflow.storage with {
+          summary 'AES-256-GCM bodies/{requestId} encrypted per (orgId, kid); whole bucket bound to Raw API on the read side'
+        }
+    }
+
+    exclude * -> *
+
+    include
+      user -> traceflow.web.workerEntry with {
+        title 'Auth0 session cookie; /api/token returns ID token'
+      }
+    include
+      traceflow.web.pipeClient -> traceflow.web.convexClient with {
+        title 'browser uses Auth0 ID token'
+      }
+    include
+      traceflow.web.bodyClient -> traceflow.web.convexClient with {
+        title 'browser uses Auth0 ID token'
+      }
+    include
+      traceflow.web.pipeClient -> traceflow.convex.readGrants with {
+        title 'browser requests 5m Pipe Access Grant'
+      }
+    include
+      traceflow.web.pipeClient -> traceflow.pipesApi.router with {
+        title 'browser sends Pipe Access Grant (pipes.trace-flow.dev)'
+      }
+    include
+      traceflow.pipesApi.router -> traceflow.pipesApi.grantAuthorizer
+    include
+      traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants with {
+        title 'PIPES_API_SHARED_SECRET -> 60s Tinybird JWT'
+      }
+    include
+      traceflow.pipesApi.router -> traceflow.pipesApi.tinybirdAdapter
+    include
+      traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints with {
+        title 'row-filtered Tinybird JWT'
+      }
+
+    include
+      traceflow.web.bodyClient -> traceflow.convex.bodyAccess with {
+        title 'browser requests Body Access Token'
+      }
+    include
+      traceflow.convex.bodyAccess -> traceflow.tinybird.spans with {
+        title 'TINYBIRD_ADMIN_TOKEN; verifies key ownership'
+        color indigo
+      }
+    include
+      traceflow.web.bodyClient -> traceflow.rawApi.router with {
+        title 'browser sends HS256 Body Access Token (raw.trace-flow.dev)'
+      }
+    include
+      traceflow.rawApi.router -> traceflow.rawApi.tokenVerifier
+    include
+      traceflow.rawApi.router -> traceflow.rawApi.authorizationClient
+    include
+      traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess with {
+        title 'BODY_ACCESS_JWT_SECRET; rechecks caller and retention'
+      }
+    include
+      traceflow.rawApi.router -> traceflow.rawApi.bodyLoader
+    include
+      traceflow.rawApi.bodyLoader -> traceflow.storage with {
+        title 'reads and decrypts bodies/{requestId} (verifies envelope/metadata org match)'
+      }
+
+    include
+      mcpClient -> traceflow.convex.mcpConnect with {
+        title 'OAuth 2.1 PKCE S256'
+      }
+    include
+      mcpClient -> traceflow.mcp.routes with {
+        title 'RS256 token or API key (mcp.trace-flow.dev)'
+      }
+    include
+      traceflow.mcp.routes -> traceflow.mcp.authenticator
+    include
+      traceflow.mcp.authenticator -> traceflow.convex.mcpConnect with {
+        title 'verifies RS256 via JWKS'
+      }
+    include
+      traceflow.mcp.authenticator -> traceflow.convex.mcpBackend with {
+        title 'authorizes API key bearer'
+      }
+    include
+      traceflow.mcp.routes -> traceflow.mcp.rpcDispatcher
+    include
+      traceflow.mcp.rpcDispatcher -> traceflow.mcp.backendAdapter
+    include
+      traceflow.mcp.backendAdapter -> traceflow.convex.mcpBackend with {
+        title 'MCP_BACKEND_SHARED_SECRET; requests scoped token'
+      }
+    include
+      traceflow.mcp.rpcDispatcher -> traceflow.tinybird.endpoints with {
+        title 'scoped Tinybird JWT'
+      }
+
+    exclude traceflow
+    global predicate runtimeOnly
+  }
+
+  view ingestSecurityBoundaries {
+    title 'Ingest and collector security boundaries'
+    description '''
+      Write-side and local-collector boundaries paired with sections 5.1 and 5.3 of the
+      [security threat profile](https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md).
+
+      **LLM Proxy and OTLP (`gateway.trace-flow.dev`):** Per-IP rate limiting runs before API-key
+      authorization so floods of bad keys are shed at the edge. Valid keys are authorized against
+      Convex (30-second isolate cache for grants only; denials are never cached), converted to
+      `sha256:` analytics identifiers, and stripped along with W3C/Sentry trace headers, hop-by-hop
+      headers and caller network headers before forwarding the upstream request with its query
+      string and header-based provider credentials. The Proxy removes query strings, fragments,
+      and userinfo from `targetUrl` in R2 delivery envelopes, the Proxy Consumer removes them from
+      `http.url` span attributes, and all runtime Workers set
+      `observability.redact_query_string = true` so Cloudflare Workers Observability traces and
+      Workers Logs exported to Axiom omit URL query strings. Do not pass provider credentials in
+      URL query parameters because other edge logging (such as Workers Trace Events Logpush),
+      client logs, and network intermediaries can still capture request URLs. Captured proxy
+      bodies are pattern-redacted, encrypted per organization with
+      AES-256-GCM from `BODY_ENCRYPTION_ROOT_KEY` inside the JSON delivery envelope and persisted to
+      R2 before releasing terminal EOF (ordinary OTLP exports bypass pattern redaction).
+      [[traceflow.proxyConsumer]] copies opaque ciphertext to `bodies/{requestId}` without holding
+      the body root key.
+
+      **Coding-agent Collector and Agent Ingest (`collector.trace-flow.dev`):** Source transcripts
+      stay on the user\'s machine (ADR 0025). Desktop starts paused behind a first-egress gate;
+      Collector Credentials live in the OS credential store (keychain on macOS/Windows, `0600` file
+      on Linux) and current clients sign in via PKCE with loopback or out-of-band redirects and a
+      dedicated `__Host-` consent cookie (a legacy non-PKCE loopback fallback remains for older
+      clients). [[traceflow.agentIngest]] verifies uncached `collector:{sha256}` hashes in KV
+      (newly minted credentials carry no automatic expiry; KV deletion on revoke is async, backed
+      synchronously by Convex session-claim checks), caps raw and inflated gzip payloads at 10 MiB,
+      re-redacts free text (`mask` + `drop`), enforces first-writer session ownership with Convex
+      and hands off over Workers RPC to [[traceflow.agentConsumer]], which encrypts staged fact
+      deliveries under the separate `AGENT_DELIVERY_ENCRYPTION_ROOT_KEY`. Back to
+      [[view:securityBoundaries]].
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md 'Security threat profile'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/analytics-credentials.md 'Analytics identifiers and API credentials'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0025-remove-conversation-archive.md 'ADR 0025 · Removal of transcript archives'
+    order 3
+
+    group 'Local machine and API callers' {
+      include
+        clientApp with {
+          summary 'Sends Proxy API Key + upstream provider key over HTTPS; may set X-Trace-Flow-Omit-Body: true'
+        }
+      include
+        otelExporter with {
+          summary 'Sends Proxy API Key + bounded OTLP/HTTP spans (10 MiB cap pre/post-decompression); no body objects'
+        }
+      include
+        codingAgents with {
+          summary 'Raw source transcripts remain on local disk only; never uploaded to Trace Flow'
+        }
+      include
+        traceflow.desktop with {
+          summary 'Starts paused (first-egress gate); parses locally, normalizes paths and uploads redacted typed facts'
+        }
+      include
+        traceflow.cli with {
+          summary 'Explicit sync or service install; parses locally and uploads redacted typed facts'
+        }
+      include
+        osCredentialStore with {
+          summary 'Stores Collector Credential in OS keychain (macOS/Windows) or 0600 file (Linux default)'
+        }
+    }
+
+    group 'Public ingest Workers' {
+      include
+        traceflow.proxy with {
+          summary 'IP/org rate limits, 10 MiB cap, strips Trace Flow/trace/IP headers, derives sha256 ID, encrypts body before EOF'
+        }
+      include
+        traceflow.agentIngest with {
+          summary 'Uncached collector:{sha256} KV lookup, 10 MiB raw+gzip cap, server re-redaction (mask+drop), session claims'
+        }
+    }
+
+    group 'Internal async consumers' {
+      include
+        traceflow.proxyConsumer with {
+          summary 'Copies opaque body ciphertext without the body root key; stages spans to Tinybird'
+        }
+      include
+        traceflow.agentConsumer with {
+          summary 'Encrypts staged fact deliveries under a separate delivery root key; uses scoped agent Tinybird tokens'
+        }
+    }
+
+    group 'Control-plane authorization' {
+      include
+        traceflow.convex.apiKeys with {
+          summary 'Authorizes Proxy API Keys over USAGE_SYNC_SECRET; enforces expiry and ingest permission'
+        }
+      include
+        traceflow.convex.collectorControl with {
+          summary 'PKCE + __Host- consent cookie sign-in, compatibility policy and first-writer session ownership'
+        }
+    }
+
+    group 'Encrypted stores, KV and upstreams' {
+      include
+        providers with {
+          summary 'Receive header-based provider keys only; Trace Flow keys, trace headers and client IPs are stripped'
+        }
+      include
+        traceflow.storage with {
+          summary 'trace-deliveries/* envelopes (JSON message, encrypted body) and AES-256-GCM bodies/{requestId}'
+        }
+      include
+        traceflow.agentDeliveries with {
+          summary 'JSON retry manifests plus separate-root AES-256-GCM fact envelopes; zero raw transcripts'
+        }
+      include
+        traceflow.collectorCreds with {
+          summary 'collector:{sha256} hashes with orgId, status and optional expiry; never plaintext secrets'
+        }
+      include
+        traceflow.tinybird with {
+          summary 'Receives sha256: analytics key IDs (never raw keys) and redacted typed agent facts'
+        }
+    }
+
+    exclude * -> *
+
+    include
+      clientApp -> traceflow.proxy with {
+        title 'Proxy API Key + provider key'
+      }
+    include
+      otelExporter -> traceflow.proxy with {
+        title 'Proxy API Key + OTLP spans'
+      }
+    include
+      traceflow.proxy -> traceflow.convex.apiKeys with {
+        title 'USAGE_SYNC_SECRET (30s grant-only cache)'
+      }
+    include
+      traceflow.proxy -> providers with {
+        title 'provider key only; strips Trace Flow/trace/IP headers'
+      }
+    include
+      traceflow.proxy -> traceflow.storage with {
+        title 'delivery envelope (body AES-256-GCM encrypted) before EOF'
+      }
+    include
+      traceflow.proxyConsumer -> traceflow.storage with {
+        title 'copies opaque ciphertext (no root key)'
+      }
+    include
+      traceflow.proxyConsumer -> traceflow.tinybird with {
+        title 'spans with sha256: key IDs'
+      }
+
+    include
+      traceflow.desktop -> codingAgents with {
+        title 'reads local transcripts (stays local)'
+      }
+    include
+      traceflow.cli -> codingAgents with {
+        title 'reads local transcripts (stays local)'
+      }
+    include
+      traceflow.desktop -> osCredentialStore with {
+        title 'stores Collector Credential'
+      }
+    include
+      traceflow.cli -> osCredentialStore with {
+        title 'stores Collector Credential'
+      }
+    include
+      traceflow.desktop -> traceflow.convex.collectorControl with {
+        title 'PKCE + loopback sign-in'
+      }
+    include
+      traceflow.cli -> traceflow.convex.collectorControl with {
+        title 'PKCE + loopback/OOB sign-in'
+      }
+    include
+      traceflow.desktop -> traceflow.agentIngest with {
+        title 'Collector secret + redacted facts'
+      }
+    include
+      traceflow.cli -> traceflow.agentIngest with {
+        title 'Collector secret + redacted facts'
+      }
+    include
+      traceflow.agentIngest -> traceflow.collectorCreds with {
+        title 'uncached collector:{sha256} lookup'
+      }
+    include
+      traceflow.agentIngest -> traceflow.convex.collectorControl with {
+        title 'AGENT_INGEST_SHARED_SECRET (policy + claims)'
+      }
+    include
+      traceflow.agentIngest -> traceflow.agentDeliveries with {
+        title 'writes retry manifests'
+      }
+    include
+      traceflow.agentIngest -> traceflow.agentConsumer with {
+        title 'Workers RPC (validated fact groups)'
+      }
+    include
+      traceflow.agentConsumer -> traceflow.agentDeliveries with {
+        title 'separate root key AES-256-GCM envelopes'
+      }
+    include
+      traceflow.agentConsumer -> traceflow.tinybird with {
+        title 'scoped agent tokens (no admin token)'
+      }
+
+    exclude traceflow
+    global predicate runtimeOnly
+  }
+
+  view controlPlaneSecurityBoundaries {
+    title 'Control-plane and external security boundaries'
+    description '''
+      Control-plane authorization, external ingress/egress, telemetry privacy and CI/CD boundaries
+      paired with sections 5.4 and 5.5 of the
+      [security threat profile](https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md).
+
+      Convex enforces enabled accounts, active organization membership and non-deleting org state
+      across queries, mutations, actions and Worker authorization routes. Removing a key or its owner
+      from the organization schedules Tinybird erasure immediately and after one hour. Separate
+      pending erasure records supply key IDs for organization deletion and grant no access.
+      Sensitive database fields
+      (`mcp.auth0RefreshToken`, `costAlertChannels.webhook.secret` and custom webhook headers) are
+      encrypted at rest under `CONVEX_FIELD_ENCRYPTION_KEY` (AES-256-GCM with purpose-bound AAD).
+      Outbound cost-alert webhooks pin connections to validated public IPs, refuse redirects, block
+      routing/auth headers, allow HTTPS or public HTTP, and sign payloads with
+      `X-Trace-Flow-Signature` when a signing secret is configured. Trace Flow Analyst runs inside
+      Convex with no external code-execution sandbox (ADR 0022), enforcing Pro entitlement and
+      read-only `@trace-flow/mcp-core` tools under the caller\'s live permissions. See
+      [[view:organizationDeletion]] for resumable erasure steps and [[view:deployPipeline]] for
+      CI, owner-dispatched Preview and protected `main` deploy ordering. Back to
+      [[view:securityBoundaries]].
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md 'Security threat profile'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/cost-alert-webhooks.md 'Webhook SSRF and header security'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0022-trace-flow-analyst-convex-runtime.md 'ADR 0022 · Analyst Convex runtime'
+    link https://github.com/zaks-io/trace-flow/blob/main/scripts/ci/workflow-permissions.test.mjs 'CI and preview secret boundary tests'
+    order 4
+
+    group 'Users and operators' {
+      include
+        user with {
+          summary 'Authenticates via Auth0; org owners manage members, keys, billing and alerts'
+        }
+      include
+        operator with {
+          summary 'Platform admin (`isAdmin`) for org erasure and health; merges to main and dispatches Previews'
+        }
+      include
+        traceflow.web with {
+          summary 'Auth0 session gate, per-identity sessionStorage cache, Clear-Site-Data on logout, CSP report-only'
+        }
+    }
+
+    include
+      traceflow.convex with {
+        title 'Convex control plane (sole admin, JWT and field-key holder)'
+      }
+    include
+      traceflow.convex.identity with {
+        summary 'Enforces enabled users, active membership, live orgs, org-owner and platform-admin checks'
+      }
+    include
+      traceflow.convex.adminConsole with {
+        summary 'Requires platform admin (`requireAdmin`)'
+      }
+    include
+      traceflow.convex.billing with {
+        summary 'Verifies Stripe webhook signatures and deduplicates event IDs'
+      }
+    include
+      traceflow.convex.costAlerts with {
+        summary 'Encrypts secrets/headers at rest; DNS-pins public IPs, blocks redirects, optional HMAC signing'
+      }
+    include
+      traceflow.convex.analyst with {
+        summary 'Pro-only, creator-private threads, Convex-only runtime (no sandbox), read-only allowlisted tools'
+      }
+    include
+      traceflow.convex.erasure with {
+        summary 'Resumable leased erasure across Agent Ingest, Tinybird, Convex, KV, Stripe and Analyst'
+        navigateTo organizationDeletion
+      }
+    include
+      traceflow.convex.readGrants with {
+        summary 'Holds TINYBIRD_ADMIN_TOKEN; mints row-filtered JWTs and runs org/key deletes'
+      }
+    include
+      traceflow.convex.kvSync with {
+        summary 'Publishes and revokes collector:{sha256} hashes and sub:{orgId} snapshots'
+      }
+
+    group 'External ingress, egress and delivery' {
+      include
+        auth0 with {
+          summary 'OIDC identity provider; ID tokens verified by Convex'
+        }
+      include
+        stripe with {
+          summary 'Signed billing webhooks (`stripe-signature`); subscription cancellation on erasure'
+        }
+      include
+        alertReceiver with {
+          summary 'Untrusted customer URL; public-IP pinned HTTP/HTTPS, no redirects, optional HMAC signature'
+        }
+      include
+        providers.openrouter with {
+          summary 'Receives Analyst prompts/tool outputs for Pro users only'
+        }
+      include
+        resend with {
+          summary 'Transactional invite, waitlist and cost-alert emails'
+        }
+      include
+        github with {
+          summary 'Fork/Dependabot CI has no deploy secrets; same-repo PRs run Tinybird --check; owner-only Preview; prod on main'
+          navigateTo deployPipeline
+        }
+      include
+        sentry with {
+          summary 'sentryRequestPrivacy() scrubs bodies/headers/queries/cookies; no customer baggage'
+          navigateTo traceCorrelation
+        }
+      include
+        axiom with {
+          summary 'Structured logs and Worker traces; no raw customer bodies or credentials'
+        }
+    }
+
+    group 'Data and ingest targets' {
+      include traceflow.tinybird
+      include traceflow.agentIngest
+      include traceflow.collectorCreds
+    }
+
+    exclude * -> *
+
+    include
+      user -> traceflow.web with {
+        title 'Auth0 session cookie'
+      }
+    include
+      operator -> traceflow.web with {
+        title 'Admin session'
+      }
+    include
+      operator -> github with {
+        title 'merges to main; dispatches Preview (optional SHA pin)'
+        navigateTo deployPipeline
+      }
+    include
+      github -> traceflow.agentIngest with {
+        title 'deploys and verifies health with environment-scoped secrets'
+        navigateTo deployPipeline
+      }
+    include
+      traceflow.web -> traceflow.convex.identity with {
+        title 'Auth0 ID token'
+      }
+    include
+      traceflow.web -> traceflow.convex.adminConsole with {
+        title 'admin-gated queries'
+      }
+    include
+      traceflow.web -> traceflow.convex.erasure with {
+        title 'admin-confirmed org deletion'
+        navigateTo organizationDeletion
+      }
+    include
+      traceflow.web -> traceflow.convex.costAlerts with {
+        title 'org-scoped alert config'
+      }
+    include
+      traceflow.web -> traceflow.convex.analyst with {
+        title 'Pro-gated private threads'
+        navigateTo analystQuestion
+      }
+    include
+      traceflow.web -> traceflow.convex.billing with {
+        title 'checkout and portal'
+      }
+    include
+      traceflow.convex.identity -> auth0 with {
+        title 'verifies OIDC ID tokens'
+      }
+    include
+      stripe -> traceflow.convex.billing with {
+        title 'POST /stripe/webhook (verified signature)'
+      }
+    include
+      traceflow.convex.billing -> stripe with {
+        title 'Stripe SDK (HTTPS)'
+      }
+    include
+      traceflow.convex.costAlerts -> alertReceiver with {
+        title 'public-IP pinned HTTP/HTTPS, no redirects, optional HMAC'
+      }
+    include
+      traceflow.convex.costAlerts -> resend with {
+        title 'cost alert email'
+      }
+    include
+      traceflow.convex.analyst -> traceflow.convex.identity with {
+        title 'checks active membership and Pro entitlement'
+      }
+    include
+      traceflow.convex.analyst -> traceflow.convex.readGrants with {
+        title 'mints row-filtered Tinybird JWTs for read-only tools'
+      }
+    include
+      traceflow.convex.analyst -> providers.openrouter with {
+        title 'Pro Analyst completions'
+      }
+    include
+      traceflow.convex.erasure -> traceflow.agentIngest with {
+        title 'AGENT_INGEST_SHARED_SECRET (org erasure)'
+      }
+    include
+      traceflow.convex.erasure -> traceflow.convex.readGrants with {
+        title 'deletes org rows and traces for current keys and pending erasures'
+      }
+    include
+      traceflow.convex.erasure -> traceflow.convex.kvSync with {
+        title 'removes collector:{sha256} hashes'
+      }
+    include
+      traceflow.convex.erasure -> stripe with {
+        title 'cancels subscription'
+      }
+    include
+      traceflow.convex.readGrants -> traceflow.tinybird with {
+        title 'TINYBIRD_ADMIN_TOKEN (sole holder)'
+        color indigo
+      }
+    include
+      traceflow.convex.kvSync -> traceflow.collectorCreds with {
+        title 'publishes/revokes hashed credentials'
+      }
+    include
+      traceflow.convex -> sentry with {
+        title 'scrubbed errors and traces'
+      }
+    include
+      traceflow.convex -> axiom with {
+        title 'sanitized structured logs'
+      }
+
+    exclude traceflow
+    global predicate runtimeOnly
+  }
+}

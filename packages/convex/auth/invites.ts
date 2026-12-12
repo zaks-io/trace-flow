@@ -21,8 +21,7 @@ export const createInvite = mutation({
 
     const existing = await ctx.db
       .query('invites')
-      .withIndex('by_email', (q) => q.eq('email', email))
-      .filter((q) => q.eq(q.field('status'), 'pending'))
+      .withIndex('by_email_status', (q) => q.eq('email', email).eq('status', 'pending'))
       .first();
 
     if (existing) {
@@ -59,8 +58,7 @@ export const createOrgInvite = mutation({
     const email = normalizeEmail(args.email);
     const existing = await ctx.db
       .query('invites')
-      .withIndex('by_email', (q) => q.eq('email', email))
-      .filter((q) => q.eq(q.field('status'), 'pending'))
+      .withIndex('by_email_status', (q) => q.eq('email', email).eq('status', 'pending'))
       .first();
 
     if (existing) {

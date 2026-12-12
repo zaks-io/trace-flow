@@ -25,11 +25,20 @@ beforeEach(() => {
   vi.stubEnv('CLOUDFLARE_PRICING_KV_NAMESPACE_ID', 'test-namespace');
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === OPENROUTER_MODELS_URL) {
         return Response.json({ data: [alias, jev] });
       }
-      return new Response('');
+      if (String(input).endsWith('/bulk')) {
+        return Response.json({
+          success: true,
+          result: {
+            successful_key_count: JSON.parse(String(init?.body)).length,
+            unsuccessful_keys: [],
+          },
+        });
+      }
+      return new Response(null, { status: init?.method === 'GET' ? 404 : 200 });
     }),
   );
 });
@@ -55,17 +64,18 @@ describe('OpenRouter catalog refresh', () => {
     expect(rows.every((row) => row.promptCostPerMillion === 42_000)).toBe(true);
     expect(rows.every((row) => row.completionCostPerMillion === 0)).toBe(true);
     const writes = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT');
-    expect(writes).toHaveLength(3);
-    for (const [url, init] of writes) {
-      expect(new URL(String(url)).searchParams.get('expiration_ttl')).toBe(
-        String(OPENROUTER_PRICING_TTL_SECONDS),
-      );
-      expect(JSON.parse(init!.body as string)).toMatchObject({
-        promptCostPerMillion: 42_000,
-        completionCostPerMillion: 0,
-        source: 'openrouter',
-      });
-    }
+    expect(writes).toHaveLength(1);
+    const [url, init] = writes[0]!;
+    expect(new URL(String(url)).pathname).toMatch(/\/bulk$/);
+    expect(JSON.parse(String(init?.body))).toEqual(
+      expect.arrayContaining(
+        [jev.id, jev.canonical_slug, alias.id].map((model) => ({
+          key: `pricing:openrouter:${model}`,
+          value: expect.stringContaining('"promptCostPerMillion":42000'),
+          expiration_ttl: OPENROUTER_PRICING_TTL_SECONDS,
+        })),
+      ),
+    );
   });
 
   it('publishes fallback prices in one write and preserves them on an empty refresh', async () => {
@@ -80,11 +90,36 @@ describe('OpenRouter catalog refresh', () => {
     });
     vi.mocked(fetch)
       .mockClear()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(Response.json({ data: [] }));
     await expect(
       t.action(internal.billing.pricingSync.publishOpenRouterCatalog, {}),
     ).rejects.toThrow('no valid prices');
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
+  });
+
+  it('skips identical rates in a reordered catalog and renews before expiry', async () => {
+    const t = initConvexTest();
+    await t.action(internal.billing.pricingSync.publishOpenRouterCatalog, {});
+    const put = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PUT');
+    expect(put).toBeDefined();
+    const publication = String(put?.[1]?.body);
+
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    vi.mocked(fetch)
+      .mockClear()
+      .mockResolvedValueOnce(new Response(publication))
+      .mockResolvedValueOnce(Response.json({ data: [jev, alias] }));
+    await t.action(internal.billing.pricingSync.publishOpenRouterCatalog, {});
+    expect(vi.mocked(fetch).mock.calls.map(([, init]) => init?.method)).toEqual(['GET', undefined]);
+
+    vi.setSystemTime(Date.now() + 23 * 60 * 60_000);
+    vi.mocked(fetch).mockClear().mockResolvedValueOnce(new Response(publication));
+    await t.action(internal.billing.pricingSync.publishOpenRouterCatalog, {});
+    const renewal = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PUT');
+    expect(new URL(String(renewal?.[0])).searchParams.get('expiration_ttl')).toBe(
+      String(OPENROUTER_PRICING_TTL_SECONDS),
+    );
   });
 
   it('can deploy readers during an upstream outage when a prior publication exists', async () => {
@@ -93,6 +128,18 @@ describe('OpenRouter catalog refresh', () => {
     await t.action(internal.billing.pricingSync.publishOpenRouterCatalog, { onlyIfMissing: true });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(vi.mocked(fetch).mock.calls[0]![1]?.method).toBe('GET');
+  });
+
+  it('fails the deployment seed if the catalog is missing and the write is throttled', async () => {
+    const t = initConvexTest();
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ data: [jev] }))
+      .mockResolvedValueOnce(new Response(null, { status: 429 }));
+    await expect(
+      t.action(internal.billing.pricingSync.publishOpenRouterCatalog, { onlyIfMissing: true }),
+    ).rejects.toThrow('HTTP 429');
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it('preserves manual native rates when an importer attempts a concurrent replacement', async () => {
@@ -120,7 +167,7 @@ describe('OpenRouter catalog refresh', () => {
     ).toMatchObject({ ...pricing, source: 'manual' });
   });
 
-  it('preserves a manual override during refresh', async () => {
+  it('preserves a manual override during refresh, republishing existing manual content once if unconfirmed', async () => {
     const t = initConvexTest();
     await t.mutation(internal.billing.modelPricing.upsertInternal, {
       provider: 'openrouter',
@@ -131,18 +178,38 @@ describe('OpenRouter catalog refresh', () => {
     });
     await t.action(internal.billing.modelPricing.importFromOpenRouterInternal, {});
     await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const manualRow = await t.query(internal.billing.modelPricing.getInternal, {
+      provider: 'openrouter',
+      model: alias.id,
+    });
+    expect(manualRow).toMatchObject({
+      promptCostPerMillion: 21_000,
+      source: 'manual',
+      kvPublishedUpdatedAt: manualRow?.updatedAt,
+    });
+    const batch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PUT');
+    const entries = JSON.parse(String(batch?.[1]?.body)) as {
+      key: string;
+      value: string;
+      expiration_ttl?: number;
+    }[];
+    const manualEntry = entries.find((entry) => entry.key === `pricing:openrouter:${alias.id}`);
+    expect(manualEntry).toBeDefined();
+    expect(manualEntry?.expiration_ttl).toBeUndefined();
+    expect(JSON.parse(manualEntry!.value)).toMatchObject({
+      promptCostPerMillion: 21_000,
+      completionCostPerMillion: 0,
+      source: 'manual',
+    });
+
+    // Once confirmed, subsequent catalog refreshes (even OpenRouter TTL renewals) must not rewrite the manual override.
+    vi.mocked(fetch).mockClear();
+    vi.setSystemTime(Date.now() + 22 * 60 * 60_000);
+    await t.action(internal.billing.modelPricing.importFromOpenRouterInternal, {});
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const renewalBatch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PUT');
     expect(
-      await t.query(internal.billing.modelPricing.getInternal, {
-        provider: 'openrouter',
-        model: alias.id,
-      }),
-    ).toMatchObject({ promptCostPerMillion: 21_000, source: 'manual' });
-    const aliasWrites = vi
-      .mocked(fetch)
-      .mock.calls.filter(
-        ([url, init]) =>
-          init?.method === 'PUT' && decodeURIComponent(String(url)).includes(alias.id),
-      );
-    expect(aliasWrites).toHaveLength(0);
+      JSON.parse(String(renewalBatch?.[1]?.body)).map((entry: { key: string }) => entry.key),
+    ).not.toContain(`pricing:openrouter:${alias.id}`);
   });
 });

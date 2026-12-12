@@ -1,5 +1,10 @@
 import type { Context } from 'hono';
-import { axiomConfigFromEnv, createWorkerLogger, type Logger } from '@trace-flow/logging';
+import {
+  axiomConfigFromEnv,
+  createLogger,
+  createWorkerLogger,
+  type Logger,
+} from '@trace-flow/logging';
 import { currentSentryTraceContext } from '@trace-flow/utils/sentry-tracing';
 import {
   BodySizeLimitError,
@@ -60,29 +65,52 @@ const decoder = new TextDecoder();
  * before returning, and the logger is flushed in `finally` so nothing is lost on an early return.
  */
 export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Promise<Response> {
+  const axiom = axiomConfigFromEnv(c.env);
   const logger = createWorkerLogger({
     service: 'agent-ingest',
     request: c.req.raw,
-    axiom: axiomConfigFromEnv(c.env),
+    axiom,
     context: { component: 'ingest' },
   });
 
+  // The upload rollup identifies the authenticated tenant independently of request baggage.
+  const uploadLogger = createLogger({
+    service: 'agent-ingest',
+    runtime: 'cloudflare-worker',
+    axiom,
+    context: { route: '/v1/ingest', method: 'POST' },
+  });
+  let orgId: string | undefined;
+  const logOutcome = (status: number, reason: string) => {
+    uploadLogger.child({ orgId }).info('agent_ingest.upload_complete', {
+      status,
+      reason,
+      environment: c.env.SENTRY_ENVIRONMENT ?? 'development',
+    });
+  };
+  const complete = (response: Response, reason: string): Response => {
+    logOutcome(response.status, reason);
+    return response;
+  };
+
   try {
     const auth = await authenticateCollector(c.env, c.req.header(COLLECTOR_SECRET_HEADER), logger);
-    if (!auth.ok) return c.json({ error: 'unauthorized', reason: auth.reason }, 401);
+    if (!auth.ok)
+      return complete(c.json({ error: 'unauthorized', reason: auth.reason }, 401), 'unauthorized');
     const { credential } = auth;
+    orgId = credential.orgId;
 
     const { success } = await c.env.AGENT_INGEST_LIMITER.limit({ key: credential.orgId });
     if (!success) {
       logger.warn('agent_ingest.rate_limited', { org_id: credential.orgId });
-      return c.json({ error: 'rate_limited' }, 429);
+      return complete(c.json({ error: 'rate_limited' }, 429), 'rate_limited');
     }
 
     // Cheap pre-check: reject on the declared Content-Length before buffering the body.
     const declaredLength = Number(c.req.header('content-length'));
     if (Number.isFinite(declaredLength) && declaredLength > MAX_INGEST_BYTES) {
       logger.warn('agent_ingest.payload_too_large', { bytes: declaredLength, source: 'header' });
-      return c.json({ error: 'payload_too_large' }, 413);
+      return complete(c.json({ error: 'payload_too_large' }, 413), 'payload_too_large');
     }
 
     let buf: ArrayBuffer;
@@ -91,7 +119,7 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
     } catch (err) {
       if (err instanceof BodySizeLimitError) {
         logger.warn('agent_ingest.payload_too_large', { bytes: err.receivedBytes });
-        return c.json({ error: 'payload_too_large' }, 413);
+        return complete(c.json({ error: 'payload_too_large' }, 413), 'payload_too_large');
       }
       throw err;
     }
@@ -107,11 +135,11 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
           bytes: inflated.inflatedBytes,
           encoding: 'gzip',
         });
-        return c.json({ error: 'payload_too_large' }, 413);
+        return complete(c.json({ error: 'payload_too_large' }, 413), 'payload_too_large');
       }
       if (!inflated.ok) {
         logger.warn('agent_ingest.invalid_gzip', { bytes: buf.byteLength });
-        return c.json({ error: 'invalid_envelope' }, 400);
+        return complete(c.json({ error: 'invalid_envelope' }, 400), 'invalid_envelope');
       }
       bodyText = decoder.decode(inflated.bytes);
     } else {
@@ -123,29 +151,33 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
       parsedEnvelope = JSON.parse(bodyText) as unknown;
     } catch {
       logger.warn('agent_ingest.invalid_json');
-      return c.json({ error: 'invalid_envelope' }, 400);
+      return complete(c.json({ error: 'invalid_envelope' }, 400), 'invalid_envelope');
     }
     const shapeError = validateEnvelopeShape(parsedEnvelope);
     if (shapeError) {
       logger.warn('agent_ingest.invalid_envelope');
-      return c.json({ error: 'invalid_envelope' }, 400);
+      return complete(c.json({ error: 'invalid_envelope' }, 400), 'invalid_envelope');
     }
     const envelope = parsedEnvelope as AgentIngestEnvelope;
     const { batch, facts } = envelope;
 
     const policy = await getCompatibilityPolicy(c.env, logger, c.req.url);
-    if (!policy.ok) return c.json({ error: 'policy_unavailable' }, 503);
+    if (!policy.ok)
+      return complete(c.json({ error: 'policy_unavailable' }, 503), 'policy_unavailable');
     const compat = checkCompatibility(policy.policy, batch.desktop_version, batch.parser_version);
     if (!compat.ok) {
       logger.warn('agent_ingest.upgrade_required', { detail: compat.detail });
-      return c.json(
-        {
-          error: 'upgrade_required',
-          detail: compat.detail,
-          min_desktop_version: policy.policy.minDesktopVersion,
-          min_parser_version: policy.policy.minParserVersion,
-        },
-        426,
+      return complete(
+        c.json(
+          {
+            error: 'upgrade_required',
+            detail: compat.detail,
+            min_desktop_version: policy.policy.minDesktopVersion,
+            min_parser_version: policy.policy.minParserVersion,
+          },
+          426,
+        ),
+        'upgrade_required',
       );
     }
 
@@ -160,16 +192,16 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
     } catch (err) {
       if (err instanceof FutureAgentFactTimestampError) {
         logger.warn('agent_ingest.future_fact_timestamp', { category: err.category });
-        return c.json({ error: 'invalid_envelope' }, 400);
+        return complete(c.json({ error: 'invalid_envelope' }, 400), 'invalid_envelope');
       }
       throw err;
     }
     const retainedFacts = retained.facts;
     const excludedByRetention = retained.excludedByRetention;
     if (isEmpty(retainedFacts)) {
-      return c.json(
-        { accepted: true, sessions: 0, excluded_by_retention: excludedByRetention },
-        202,
+      return complete(
+        c.json({ accepted: true, sessions: 0, excluded_by_retention: excludedByRetention }, 202),
+        excludedByRetention > 0 ? 'excluded_by_retention' : 'accepted',
       );
     }
 
@@ -191,14 +223,17 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
           });
         }
         // Names only sessions the Collector sent so it can isolate them instead of retrying forever.
-        return c.json(
-          {
-            error: 'invalid_envelope',
-            reason: 'fact_identity_conflict',
-            category: err.category,
-            vendor_session_ids: err.vendorSessionIds,
-          },
-          400,
+        return complete(
+          c.json(
+            {
+              error: 'invalid_envelope',
+              reason: 'fact_identity_conflict',
+              category: err.category,
+              vendor_session_ids: err.vendorSessionIds,
+            },
+            400,
+          ),
+          'invalid_envelope',
         );
       }
       throw err;
@@ -237,13 +272,13 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
           bytes: err.factBytes,
           max_bytes: err.maxBytes,
         });
-        return c.json({ error: 'payload_too_large' }, 413);
+        return complete(c.json({ error: 'payload_too_large' }, 413), 'payload_too_large');
       }
       if (err instanceof QueueMessageContractError) {
         logger.error('agent_ingest.queue_contract_invalid', undefined, {
           field: err.field,
         });
-        return c.json({ error: 'internal_error' }, 500);
+        return complete(c.json({ error: 'internal_error' }, 500), 'internal_error');
       }
       throw err;
     }
@@ -253,11 +288,11 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
     // registration. Checking first avoids writing ownership claims for a batch that cannot land.
     try {
       if (!(await c.env.AGENT_CONSUMER.canAcceptDeliveries(credential.orgId))) {
-        return admissionClosedResponse(c, logger, credential.orgId);
+        return complete(admissionClosedResponse(c, logger, credential.orgId), 'admission_closed');
       }
     } catch (err) {
       logger.error('agent_ingest.delivery_admission_failed', err);
-      return c.json({ error: 'enqueue_failed' }, 503);
+      return complete(c.json({ error: 'enqueue_failed' }, 503), 'admission_unavailable');
     }
 
     let claims;
@@ -272,10 +307,13 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
     } catch (err) {
       if (err instanceof CollectorBatchConflictError) {
         logger.warn('agent_ingest.batch_identity_conflict', { org_id: credential.orgId });
-        return c.json({ error: 'batch_identity_conflict' }, 409);
+        return complete(
+          c.json({ error: 'batch_identity_conflict' }, 409),
+          'batch_identity_conflict',
+        );
       }
       logger.error('agent_ingest.request_manifest_failed', err);
-      return c.json({ error: 'enqueue_failed' }, 503);
+      return complete(c.json({ error: 'enqueue_failed' }, 503), 'manifest_unavailable');
     }
     try {
       claims = await claimSessions(
@@ -291,10 +329,10 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
       );
     } catch (err) {
       if (err instanceof ConvexUnreachableError) {
-        return c.json({ error: 'session_claim_unavailable' }, 503);
+        return complete(c.json({ error: 'session_claim_unavailable' }, 503), 'claim_unavailable');
       }
       logger.error('agent_ingest.claim_unexpected_error', err);
-      return c.json({ error: 'internal_error' }, 500);
+      return complete(c.json({ error: 'internal_error' }, 500), 'internal_error');
     }
 
     const conflicted = new Set(
@@ -304,14 +342,17 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
     const ownedSessions = sessionPks.length - conflicted.size;
     if (isEmpty(owned)) {
       logger.info('agent_ingest.all_sessions_conflict', { sessions: sessionPks.length });
-      return c.json(
-        {
-          accepted: true,
-          sessions: 0,
-          skipped_conflict: conflicted.size,
-          excluded_by_retention: excludedByRetention,
-        },
-        202,
+      return complete(
+        c.json(
+          {
+            accepted: true,
+            sessions: 0,
+            skipped_conflict: conflicted.size,
+            excluded_by_retention: excludedByRetention,
+          },
+          202,
+        ),
+        'all_sessions_conflict',
       );
     }
 
@@ -325,12 +366,13 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
       for (let offset = 0; offset < messages.length; offset += AGENT_DELIVERY_GROUP_SIZE) {
         const group = messages.slice(offset, offset + AGENT_DELIVERY_GROUP_SIZE);
         const accepted = await c.env.AGENT_CONSUMER.acceptDeliveries(group);
-        if (accepted === false) return admissionClosedResponse(c, logger, credential.orgId);
+        if (accepted === false)
+          return complete(admissionClosedResponse(c, logger, credential.orgId), 'admission_closed');
         if (accepted !== true) throw new Error('Invalid delivery acceptance response');
       }
     } catch (err) {
       logger.error('agent_ingest.delivery_publish_failed', err, { messages: messages.length });
-      return c.json({ error: 'enqueue_failed' }, 503);
+      return complete(c.json({ error: 'enqueue_failed' }, 503), 'publish_failed');
     }
 
     logger.info('agent_ingest.accepted', {
@@ -339,16 +381,23 @@ export async function handleIngest(c: Context<{ Bindings: AgentIngestEnv }>): Pr
       skipped_conflict: conflicted.size,
       excluded_by_retention: excludedByRetention,
     });
-    return c.json(
-      {
-        accepted: true,
-        sessions: ownedSessions,
-        skipped_conflict: conflicted.size,
-        excluded_by_retention: excludedByRetention,
-      },
-      202,
+    return complete(
+      c.json(
+        {
+          accepted: true,
+          sessions: ownedSessions,
+          skipped_conflict: conflicted.size,
+          excluded_by_retention: excludedByRetention,
+        },
+        202,
+      ),
+      'accepted',
     );
+  } catch (error) {
+    logOutcome(500, 'internal_error');
+    throw error;
   } finally {
+    c.executionCtx.waitUntil(uploadLogger.flush());
     await logger.flush();
   }
 }
@@ -425,11 +474,33 @@ function isEmpty(facts: AgentIngestQueueFacts | AgentIngestEnvelope['facts']): b
   );
 }
 
-/** Re-runs the redaction backstop over the only free-text fields, capping excerpts to their column. */
+/** Re-runs the redaction backstop over free-text and command-classification fields, capping excerpts. */
 function reRedact(facts: AgentIngestEnvelope['facts']): void {
   for (const t of facts.tool_events) {
     const cmd = redactField(t.command_excerpt);
     t.command_excerpt = capExcerpt(cmd.value, MAX_COMMAND_EXCERPT);
+
+    // Structural command columns are derived from shell input. Always re-redact them to count
+    // direct secret hits, and clear all three whenever `command_excerpt` is empty (whether the
+    // collector already dropped a credential-bearing command or ingest just dropped it) so no
+    // split password fragment (e.g. `PGPASSWORD="fixture` / `phrase"`) can survive.
+    const sameFamilyAndProgram = t.command_family === t.command_program;
+    const cmdProgram = redactField(t.command_program);
+    const cmdFamily = sameFamilyAndProgram ? cmdProgram : redactField(t.command_family);
+    const cmdSubcommand = redactField(t.command_subcommand);
+    const structuralDropped =
+      cmdProgram.dropped + (sameFamilyAndProgram ? 0 : cmdFamily.dropped) + cmdSubcommand.dropped;
+
+    if (t.command_excerpt === '') {
+      t.command_program = '';
+      t.command_family = '';
+      t.command_subcommand = '';
+    } else {
+      t.command_program = cmdProgram.dropped > 0 ? '' : cmdProgram.value;
+      t.command_family = cmdFamily.dropped > 0 ? '' : cmdFamily.value;
+      t.command_subcommand = cmdSubcommand.dropped > 0 ? '' : cmdSubcommand.value;
+    }
+
     const errExcerpt = redactField(t.error_excerpt);
     t.error_excerpt = capExcerpt(errExcerpt.value, MAX_ERROR_EXCERPT);
     let remaining = Math.max(
@@ -449,6 +520,7 @@ function reRedact(facts: AgentIngestEnvelope['facts']): void {
     );
     t.dropped_sensitive =
       (t.dropped_sensitive ?? 0) +
+      structuralDropped +
       cmd.dropped +
       errExcerpt.dropped +
       navigationPath.dropped +

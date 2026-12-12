@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createSpan, packEvents, SPAN_KIND, STATUS_CODE, type SpanBase } from '../index';
+import { createSpan, SPAN_KIND, STATUS_CODE, type SpanBase } from '../index';
 
 const base: SpanBase = {
   traceId: 'trace-123',
@@ -9,18 +9,6 @@ const base: SpanBase = {
   retentionExpiresAt: 2_000_000,
   serviceName: 'llm-observability',
 };
-
-describe('packEvents', () => {
-  it('repacks ms events into parallel ns arrays with JSON-stringified attributes', () => {
-    const result = packEvents([
-      { timestampMs: 100, name: 'tool_call.start', attributes: { a: '1' } },
-      { timestampMs: 200, name: 'tool_call.end', attributes: { a: '2' } },
-    ]);
-    expect(result.Timestamp).toEqual([100_000_000, 200_000_000]);
-    expect(result.Name).toEqual(['tool_call.start', 'tool_call.end']);
-    expect(result.Attributes).toEqual([JSON.stringify({ a: '1' }), JSON.stringify({ a: '2' })]);
-  });
-});
 
 describe('createSpan', () => {
   it('produces a 22-field TinybirdTrace with sensible defaults', () => {

@@ -11,6 +11,9 @@ upload_source_maps = true
 
 logpush = true
 
+[observability]
+redact_query_string = true
+
 [observability.traces]
 enabled = true
 destinations = ["axiom-traces"]
@@ -24,10 +27,11 @@ head_sampling_rate = 1
 [version_metadata]
 binding = "CF_VERSION_METADATA"
 
-# CONVEX_SITE_URL is injected by deployment workflows.
+# Production and Preview set their own CONVEX_SITE_URL; env sections do not inherit [vars].
 # Secrets: AXIOM_TOKEN, BODY_ENCRYPTION_ROOT_KEY, BODY_ACCESS_JWT_SECRET
 
 [vars]
+CONVEX_SITE_URL = "https://hardy-iguana-812.convex.site"
 SENTRY_ENVIRONMENT = "development"
 AXIOM_DATASET = "cloudflare"
 BODY_ENCRYPTION_KEY_ID = "v1"

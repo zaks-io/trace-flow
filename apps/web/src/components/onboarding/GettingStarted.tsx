@@ -6,10 +6,12 @@ import { Bot, BookOpen, CheckCircle2, ExternalLink, Loader2, PlayCircle } from '
 import { CopyCodeButton } from '@/components/docs/CopyCodeButton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { formatApiKeyPrefix } from '@/hooks/useDefaultApiKey.shared';
 import { ApiKeyQuickStart } from './ApiKeyQuickStart';
 
 type GettingStartedProps = {
   apiKey: string | null;
+  existingKeyPrefix?: string | null;
   isPreparingApiKey: boolean;
   apiKeyError: string | null;
   isWaitingForFirstTrace: boolean;
@@ -96,6 +98,7 @@ function ActionCard({
 
 export function GettingStarted({
   apiKey,
+  existingKeyPrefix = null,
   isPreparingApiKey,
   apiKeyError,
   isWaitingForFirstTrace,
@@ -146,7 +149,24 @@ export function GettingStarted({
         </div>
       </section>
 
-      <ApiKeyQuickStart apiKey={apiKey} statusMessage={statusMessage} />
+      {!apiKey && existingKeyPrefix ? (
+        <Card className="border-primary/20 bg-card/80">
+          <CardHeader>
+            <CardTitle>Your API key is ready</CardTitle>
+            <CardDescription>
+              Your default key (<code>{formatApiKeyPrefix(existingKeyPrefix)}</code>) was shown once
+              when created. If you did not save it, create a new key in API key management.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button asChild variant="outline">
+              <Link href="/app/api-keys">Manage API keys</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <ApiKeyQuickStart apiKey={apiKey} statusMessage={statusMessage} />
+      )}
 
       <div className="grid gap-6 xl:grid-cols-2">
         <ActionCard

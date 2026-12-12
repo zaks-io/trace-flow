@@ -1,3 +1,9 @@
+import {
+  AGENT_SOURCES,
+  DEFAULT_ATTENTION_THRESHOLD_TOKENS,
+  MAX_ATTENTION_THRESHOLD_TOKENS,
+  MIN_ATTENTION_THRESHOLD_TOKENS,
+} from '@trace-flow/types';
 import type { ToolCallResult } from '../protocol';
 
 const DEFAULT_AGENT_HOURS = 168;
@@ -8,8 +14,6 @@ const DEFAULT_AGENT_TIMESERIES_LIMIT = 50;
 const MAX_AGENT_TIMESERIES_LIMIT = 50;
 const DEFAULT_AGENT_DISCOVERY_LIMIT = 25;
 const MAX_AGENT_DISCOVERY_LIMIT = 50;
-const DEFAULT_ATTENTION_THRESHOLD_TOKENS = 140_000;
-const MAX_ATTENTION_THRESHOLD_TOKENS = 2_000_000;
 
 export const AGENT_VIEWS = {
   summary: 'agent_usage_summary',
@@ -37,7 +41,7 @@ const REVIEW_UNIT_ORDER_VALUES = [
   'message_count',
   'recent',
 ] as const;
-const SOURCE_VALUES = ['claude', 'codex', 'cursor'] as const;
+const SOURCE_VALUES = AGENT_SOURCES;
 
 type AgentView = keyof typeof AGENT_VIEWS;
 type Row = Record<string, unknown>;
@@ -104,10 +108,10 @@ function enumParam<T extends string>(
   return allowed.includes(value as T) ? (value as T) : fallback;
 }
 
-function clampNumber(value: number | undefined, fallback: number, max: number): number {
+function clampNumber(value: number | undefined, fallback: number, max: number, min = 1): number {
   const candidate = value ?? fallback;
   const finite = Number.isFinite(candidate) ? candidate : fallback;
-  return Math.max(1, Math.min(Math.floor(finite), max));
+  return Math.max(min, Math.min(Math.floor(finite), max));
 }
 
 function nonNegativeNumber(value: number | undefined): number {
@@ -117,7 +121,12 @@ function nonNegativeNumber(value: number | undefined): number {
 }
 
 function attentionThreshold(value: number | undefined): number {
-  return clampNumber(value, DEFAULT_ATTENTION_THRESHOLD_TOKENS, MAX_ATTENTION_THRESHOLD_TOKENS);
+  return clampNumber(
+    value,
+    DEFAULT_ATTENTION_THRESHOLD_TOKENS,
+    MAX_ATTENTION_THRESHOLD_TOKENS,
+    MIN_ATTENTION_THRESHOLD_TOKENS,
+  );
 }
 
 function parseTimeParam(
@@ -256,7 +265,7 @@ export function buildStaticContract(window: AgentWindow) {
       timeseries: 'Bucketed usage and tool-event metrics.',
       breakdown: 'Ranked usage by source, model, or repo.',
       context_health:
-        'Bounded context-floor and attention-pressure aggregates by source, model, or repo.',
+        'Context size and attention pressure by source, model, or repo. Each turn is rounded down to the nearest 1,000 context tokens before percentiles and threshold comparisons.',
       tool_failures: 'Tool failure leaderboard.',
       tool_deltas: 'Period-over-period tool usage movement.',
       projects: 'Repo/project fingerprints for filtering.',

@@ -56,8 +56,6 @@ export default defineSchema({
     currentPeriodEnd: v.number(),
     currentPeriodOverageSpentCents: v.number(),
     addonPurchaseCount: v.number(),
-    // Stripe ownership (org-scoped, not set until checkout)
-    stripeCustomerId: v.optional(v.string()),
     stripeSubscriptionId: v.optional(v.string()),
     stripePlanItemId: v.optional(v.string()),
     cancelAtPeriodEnd: v.optional(v.boolean()),
@@ -72,8 +70,7 @@ export default defineSchema({
     autoTopupPendingSince: v.optional(v.number()),
   })
     .index('by_org_id', ['orgId'])
-    .index('by_stripe_subscription_id', ['stripeSubscriptionId'])
-    .index('by_stripe_customer_id', ['stripeCustomerId']),
+    .index('by_stripe_subscription_id', ['stripeSubscriptionId']),
 
   usage: defineTable({
     orgId: v.id('organizations'),
@@ -85,15 +82,23 @@ export default defineSchema({
 
   apiKeys: defineTable({
     permissions: v.optional(v.array(apiKeyPermissionValidator)),
-    key: v.string(),
+    analyticsKeyId: v.string(),
+    keyPrefix: v.string(),
     expiresAt: v.number(),
-    userId: v.optional(v.id('users')),
-    orgId: v.optional(v.id('organizations')),
+    userId: v.id('users'),
+    orgId: v.id('organizations'),
     name: v.optional(v.string()),
   })
-    .index('by_key', ['key'])
+    .index('by_analytics_key_id', ['analyticsKeyId'])
     .index('by_user_id', ['userId'])
     .index('by_org_id', ['orgId']),
+
+  apiKeyErasures: defineTable({
+    orgId: v.id('organizations'),
+    analyticsKeyId: v.string(),
+    createdAt: v.number(),
+    secondPassAt: v.number(),
+  }).index('by_org_id', ['orgId']),
 
   modelPricing: defineTable(modelPricingFields)
     .index('by_provider', ['provider'])
@@ -146,18 +151,6 @@ export default defineSchema({
     .index('by_thread_seq', ['analystThreadId', 'seq'])
     .index('by_org_id', ['orgId']),
 
-  alerts: defineTable({
-    name: v.string(),
-    field: v.string(),
-    operator: v.string(),
-    value: v.union(v.number(), v.string(), v.boolean()),
-    severity: v.string(),
-    enabled: v.boolean(),
-    userId: v.id('users'),
-    createdAt: v.number(),
-    updatedAt: v.number(),
-  }).index('by_user_id', ['userId']),
-
   costAlertChannels: defineTable({
     orgId: v.id('organizations'),
     name: v.string(),
@@ -181,6 +174,7 @@ export default defineSchema({
         ),
       }),
     ),
+    encryptionVersion: v.optional(v.number()),
     createdByUserId: v.id('users'),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -285,6 +279,7 @@ export default defineSchema({
   })
     .index('by_org_id', ['orgId'])
     .index('by_org_id_attempted_at', ['orgId', 'attemptedAt'])
+    .index('by_attempted_at', ['attemptedAt'])
     .index('by_alert_id', ['costAlertId'])
     .index('by_channel_id', ['channelId'])
     .index('by_idempotency_key', ['idempotencyKey']),
@@ -310,12 +305,12 @@ export default defineSchema({
     .index('by_user_id', ['userId']),
 
   mcpRefreshTokens: defineTable({
-    tokenId: v.optional(v.string()),
     hashedTokenId: v.string(),
     userId: v.id('users'),
     clientId: v.optional(v.string()),
     resource: v.optional(v.string()),
     auth0RefreshToken: v.string(),
+    encryptionVersion: v.number(),
     expiresAt: v.number(),
     rotatedAt: v.optional(v.number()),
     successorCount: v.optional(v.number()),
@@ -330,7 +325,7 @@ export default defineSchema({
   }).index('by_client_id', ['clientId']),
 
   mcpAuthCodes: defineTable({
-    code: v.string(),
+    codeHash: v.string(),
     userId: v.id('users'),
     clientId: v.optional(v.string()),
     redirectUri: v.string(),
@@ -338,9 +333,10 @@ export default defineSchema({
     codeChallenge: v.optional(v.string()),
     codeChallengeMethod: v.optional(v.string()),
     auth0RefreshToken: v.string(),
+    encryptionVersion: v.number(),
     expiresAt: v.number(),
     used: v.boolean(),
-  }).index('by_code', ['code']),
+  }).index('by_code_hash', ['codeHash']),
 
   invites: defineTable({
     email: v.string(),
@@ -352,6 +348,7 @@ export default defineSchema({
     expiresAt: v.number(),
   })
     .index('by_email', ['email'])
+    .index('by_email_status', ['email', 'status'])
     .index('by_token', ['token'])
     .index('by_status', ['status'])
     .index('by_org_id_status', ['orgId', 'status']),
@@ -367,6 +364,7 @@ export default defineSchema({
   })
     .index('by_org_id', ['orgId'])
     .index('by_user_id', ['userId'])
+    .index('by_user_org', ['userId', 'orgId'])
     .index('by_org_id_status', ['orgId', 'status']),
 
   addonPurchases: defineTable({
@@ -392,7 +390,7 @@ export default defineSchema({
     error: v.optional(v.string()),
   })
     .index('by_event_id', ['eventId'])
-    .index('by_status', ['status']),
+    .index('by_status_processed_at', ['status', 'processedAt']),
 
   waitlist: defineTable({
     email: v.string(),
@@ -407,7 +405,7 @@ export default defineSchema({
   feedback: defineTable({
     userId: v.id('users'),
     message: v.string(),
-  }),
+  }).index('by_user_id', ['userId']),
 
   // Hidden desktop Collector Credentials. Separate from user-facing `apiKeys`:
   // never shown on the API Keys page, never an `api_keys` JWT fixed_param, and
@@ -440,17 +438,40 @@ export default defineSchema({
   }).index('by_code_hash', ['codeHash']),
 
   // First-writer ownership claim for an Agent Session. The first accepted upload
-  // of `OrgId + session_pk` claims it for that `UserId`; a later upload of the
-  // same transcript under a different user is a permanent `session_owner_conflict`,
-  // not an overwrite. Keeps `UserId` out of Tinybird row identity while pinning
-  // ingestion ownership. `by_org_session` is the OCC first-writer guard.
+  // of `OrgId + session_pk` claims it for that `UserId`; while retained, a later
+  // upload of the same transcript under a different user is a `session_owner_conflict`,
+  // not an overwrite. Active owner uploads refresh `lastSeenAt` (at most daily),
+  // and weekly cleanup prunes claims inactive for over 370 days (past Tinybird's
+  // 365-day fact TTL). `by_org_session` is the OCC first-writer guard.
   agentSessionOwners: defineTable({
     orgId: v.id('organizations'),
     sessionPk: v.string(),
     userId: v.id('users'),
     collectorId: v.string(),
     claimedAt: v.number(),
-  }).index('by_org_session', ['orgId', 'sessionPk']),
+    lastSeenAt: v.optional(v.number()),
+  })
+    .index('by_org_session', ['orgId', 'sessionPk'])
+    .index('by_last_seen_at', ['lastSeenAt']),
+
+  // Singleton coordination state for hourly Agent snapshot cleanup sweeps so
+  // multi-page sweeps past 300+ organizations never overlap ClickHouse DELETE
+  // mutations across hourly cron ticks and can resume after interrupted pages.
+  agentSnapshotCleanupState: defineTable({
+    key: v.literal('singleton'),
+    cursor: v.optional(v.string()),
+    activeBatchSchedulerId: v.optional(v.id('_scheduled_functions')),
+    nextPageSchedulerId: v.optional(v.id('_scheduled_functions')),
+    pendingDeleteJobId: v.optional(v.string()),
+    pendingDeleteOwner: v.optional(v.string()),
+    pendingDeleteDatasource: v.optional(v.string()),
+    pendingDeleteStatus: v.optional(
+      v.union(v.literal('submitting'), v.literal('running'), v.literal('uncertain')),
+    ),
+    pendingDeleteStartedAt: v.optional(v.number()),
+    pendingDeleteLeaseExpiresAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  }).index('by_key', ['key']),
 
   // Worker-side compatibility policy, owned in Convex (not env vars) so minimum
   // versions and the emergency denylist change without a Worker deploy. The

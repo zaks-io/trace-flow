@@ -76,9 +76,16 @@ describe('respond', () => {
     expect(res.headers.get('x-request-id')).toBe('r1');
   });
 
-  it('applies security headers', () => {
-    const res = respondTo({ record: true, reason: 'ok' });
+  it('applies security headers and overwrites weaker upstream frame policies', () => {
+    const res = respondTo(
+      { record: true, reason: 'ok' },
+      { status: 200, statusText: 'OK', headers: { 'x-frame-options': 'SAMEORIGIN' } },
+    );
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(res.headers.get('Strict-Transport-Security')).toBe(
+      'max-age=63072000; includeSubDomains; preload',
+    );
+    expect(res.headers.get('X-Frame-Options')).toBe('DENY');
   });
 
   it('removes Content-Length while a recorded response is durability-gated', () => {

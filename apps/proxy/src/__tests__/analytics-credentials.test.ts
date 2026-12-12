@@ -158,7 +158,9 @@ describe('analytics credential boundary', () => {
       expect(response.status).toBe(200);
       expect(put).toHaveBeenCalledTimes(1);
       const [deliveryKey, storedValue] = put.mock.calls[0]!;
-      expect(deliveryKey).toMatch(/^trace-deliveries\/dev-/);
+      expect(deliveryKey).toMatch(
+        kind === 'otlp' ? /^trace-deliveries\/provisional-dev-/ : /^trace-deliveries\/dev-/,
+      );
       const envelope = JSON.parse(storedValue);
       const identifier = await analyticsKeyId(credential);
       expect(envelope.message.apiKey).toBe(identifier);

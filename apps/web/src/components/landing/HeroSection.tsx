@@ -59,8 +59,8 @@ export function HeroSection({ isWaitlistMode }: HeroSectionProps) {
           </h1>
 
           <p className="delay-300 animate-hero-fade mt-6 max-w-xl text-pretty text-lg leading-8 text-muted-foreground">
-            See estimated spend, tokens, and failures from Claude Code, Codex, and Cursor sessions
-            alongside your SDK requests.
+            See estimated spend, tokens, and failures from Claude Code, Codex, Cursor, Antigravity,
+            and Muse Code sessions alongside your SDK requests.
           </p>
 
           <div className="delay-450 animate-hero-fade mt-8 flex flex-wrap items-center gap-x-6 gap-y-4">

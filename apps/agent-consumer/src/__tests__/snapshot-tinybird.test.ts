@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchPipe, insertRows } from '@trace-flow/tinybird-client';
-import type * as TinybirdClient from '@trace-flow/tinybird-client';
+import { fetchPipe } from '@trace-flow/tinybird-client/read';
+import type * as TinybirdRead from '@trace-flow/tinybird-client/read';
+import { insertRows } from '@trace-flow/tinybird-client/ingest';
+import type * as TinybirdIngest from '@trace-flow/tinybird-client/ingest';
 import {
   discoverSnapshotCopy,
   publishSnapshotManifest,
@@ -11,9 +13,13 @@ import {
   type SnapshotTinybirdEnv,
 } from '../snapshot-tinybird';
 
-vi.mock('@trace-flow/tinybird-client', async (importOriginal) => ({
-  ...(await importOriginal<typeof TinybirdClient>()),
+vi.mock('@trace-flow/tinybird-client/read', async (importOriginal) => ({
+  ...(await importOriginal<typeof TinybirdRead>()),
   fetchPipe: vi.fn(),
+}));
+
+vi.mock('@trace-flow/tinybird-client/ingest', async (importOriginal) => ({
+  ...(await importOriginal<typeof TinybirdIngest>()),
   insertRows: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -128,26 +134,11 @@ describe('snapshot Tinybird transport', () => {
     expect(fetchPipe).not.toHaveBeenCalled();
   });
 
-  it('returns null only when the job is absent', async () => {
+  it('returns null only when the job is absent and rejects other HTTP errors without provider body', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
     await expect(snapshotJobStatus(env, 'job-123')).resolves.toBeNull();
 
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(new Response('secret details', { status: 403 })),
-    );
-    await expect(snapshotJobStatus(env, 'job-123')).rejects.toThrow('HTTP 403');
-
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(new Response('secret details', { status: 502 })),
-    );
-    await expect(snapshotJobStatus(env, 'job-123')).rejects.toThrow('HTTP 502');
-  });
-
-  it.each([401, 429, 503])(
-    'preserves HTTP %s job-status failures without retaining the provider body',
-    async (status) => {
+    for (const status of [403, 503]) {
       vi.stubGlobal(
         'fetch',
         vi.fn().mockResolvedValue(new Response('private provider body', { status })),
@@ -157,8 +148,8 @@ describe('snapshot Tinybird transport', () => {
         status,
         message: `Snapshot job lookup failed: HTTP ${status}`,
       });
-    },
-  );
+    }
+  });
 
   it.each([
     ['cancelled', 'error'],

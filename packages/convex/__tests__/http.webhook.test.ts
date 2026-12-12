@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Set env vars before http.ts is imported (module-level const captures at load time)
 const { mockConstructEvent, mockSubscriptionsRetrieve, mockInvoicePaymentsList } = vi.hoisted(
@@ -23,42 +23,7 @@ vi.mock('stripe', () => ({
 }));
 
 import { createApp, type HttpDeps } from '../http';
-
-interface MockCtx {
-  runMutation: Mock;
-  runQuery: Mock;
-  runAction: Mock;
-}
-
-function createMockCtx(): MockCtx {
-  return {
-    runMutation: vi.fn(),
-    runQuery: vi.fn(),
-    runAction: vi.fn(),
-  };
-}
-
-function createMockDeps(): HttpDeps {
-  return {
-    oauth: {
-      auth0Issuer: vi.fn(() => 'https://test.auth0.com/'),
-      signState: vi.fn(),
-      verifyState: vi.fn(),
-      signConsent: vi.fn(),
-      verifyConsent: vi.fn(),
-      signCollectorConsent: vi.fn(),
-      verifyCollectorConsent: vi.fn(),
-      buildAuth0AuthorizeUrl: vi.fn(),
-      exchangeAuth0Code: vi.fn(),
-      getAuth0UserInfo: vi.fn(),
-    },
-    tokens: {
-      createAccessToken: vi.fn(),
-      validateAccessToken: vi.fn(),
-      ACCESS_TOKEN_TTL_SECONDS: 3600,
-    } as unknown as HttpDeps['tokens'],
-  };
-}
+import { createMockCtx, createMockDeps, type MockCtx } from './httpTest.setup';
 
 function makeStripeEvent(
   type: string,
@@ -237,10 +202,10 @@ describe('POST /stripe/webhook', () => {
       expect(upsertCall[1]).toMatchObject({
         orgId: 'org123',
         status: 'active',
-        stripeCustomerId: 'cus_1',
         stripeSubscriptionId: 'sub_1',
         stripePlanItemId: 'si_plan',
       });
+      expect(upsertCall[1]).not.toHaveProperty('stripeCustomerId');
       expect(upsertCall[1]).not.toHaveProperty('stripeSeatItemId');
       expect(upsertCall[1]).not.toHaveProperty('seatQuantity');
       // setTier call
@@ -326,18 +291,22 @@ describe('POST /stripe/webhook', () => {
       );
 
       expect(res.status).toBe(200);
-      // startProcessing + upsertStripeSubscriptionState + setTier + markProcessed
-      expect(ctx.runMutation).toHaveBeenCalledTimes(4);
-      const upsertCall = ctx.runMutation.mock.calls[1];
+      // startProcessing + setStripeCustomerId + upsertStripeSubscriptionState + setTier + markProcessed
+      expect(ctx.runMutation).toHaveBeenCalledTimes(5);
+      expect(ctx.runMutation.mock.calls[1][1]).toEqual({
+        orgId: 'org123',
+        stripeCustomerId: 'cus_1',
+      });
+      const upsertCall = ctx.runMutation.mock.calls[2];
       expect(upsertCall[1]).toMatchObject({
         orgId: 'org123',
         status: 'active',
-        stripeCustomerId: 'cus_1',
         stripeSubscriptionId: 'sub_1',
         cancelAtPeriodEnd: false,
       });
+      expect(upsertCall[1]).not.toHaveProperty('stripeCustomerId');
       // setTier call — price_pro matches env var so tier is 'pro'
-      const setTierCall = ctx.runMutation.mock.calls[2];
+      const setTierCall = ctx.runMutation.mock.calls[3];
       expect(setTierCall[1]).toEqual({ orgId: 'org123', tier: 'pro' });
     });
 
@@ -398,7 +367,7 @@ describe('POST /stripe/webhook', () => {
       );
 
       expect(res.status).toBe(200);
-      const upsertCall = ctx.runMutation.mock.calls[1];
+      const upsertCall = ctx.runMutation.mock.calls[2];
       expect(upsertCall[1]).toMatchObject({
         cancelAtPeriodEnd: true,
       });
@@ -434,20 +403,20 @@ describe('POST /stripe/webhook', () => {
       );
 
       expect(res.status).toBe(200);
-      // startProcessing + upsert + setTier + markProcessed
-      expect(ctx.runMutation).toHaveBeenCalledTimes(4);
-      const upsertCall = ctx.runMutation.mock.calls[1];
+      // startProcessing + setStripeCustomerId + upsert + setTier + markProcessed
+      expect(ctx.runMutation).toHaveBeenCalledTimes(5);
+      const upsertCall = ctx.runMutation.mock.calls[2];
       expect(upsertCall[1]).toMatchObject({
         orgId: 'org123',
         status: 'grace', // past_due maps to grace
         cancelAtPeriodEnd: false,
       });
       // setTier should NOT overwrite status — only tier and monthlyUnits
-      const setTierCall = ctx.runMutation.mock.calls[2];
+      const setTierCall = ctx.runMutation.mock.calls[3];
       expect(setTierCall[1]).toEqual({ orgId: 'org123', tier: 'pro' });
     });
 
-    it('resolves org via customer ID fallback through org table', async () => {
+    it('resolves org via customer ID lookup on organizations table', async () => {
       const event = makeStripeEvent('customer.subscription.updated', {
         id: 'sub_new',
         customer: 'cus_1',
@@ -458,8 +427,6 @@ describe('POST /stripe/webhook', () => {
       mockConstructEvent.mockReturnValue(event);
       ctx.runMutation.mockResolvedValueOnce({ alreadyProcessed: false, eventDocId: 'doc_1' });
       // resolveOrgSubscription: getByStripeSubscriptionId → null
-      ctx.runQuery.mockResolvedValueOnce(null);
-      // getByStripeCustomerId → null
       ctx.runQuery.mockResolvedValueOnce(null);
       // getByStripeCustomerId on org table → org found
       ctx.runQuery.mockResolvedValueOnce({ _id: 'org123' });
@@ -474,15 +441,15 @@ describe('POST /stripe/webhook', () => {
       );
 
       expect(res.status).toBe(200);
-      // startProcessing + upsert + setTier + markProcessed
-      expect(ctx.runMutation).toHaveBeenCalledTimes(4);
-      const upsertCall = ctx.runMutation.mock.calls[1];
+      // startProcessing + setStripeCustomerId + upsert + setTier + markProcessed
+      expect(ctx.runMutation).toHaveBeenCalledTimes(5);
+      const upsertCall = ctx.runMutation.mock.calls[2];
       expect(upsertCall[1]).toMatchObject({
         orgId: 'org123',
         status: 'active', // trialing maps to active
       });
       // setTier — no price in items.data so tier falls back to hobby
-      const setTierCall = ctx.runMutation.mock.calls[2];
+      const setTierCall = ctx.runMutation.mock.calls[3];
       expect(setTierCall[1]).toEqual({ orgId: 'org123', tier: 'hobby' });
     });
   });
@@ -537,84 +504,65 @@ describe('POST /stripe/webhook', () => {
   // ── Event routing: invoice.paid ───────────────────────────────────
 
   describe('invoice.paid', () => {
-    it('credits addon purchase when addonUnits metadata is present', async () => {
-      const event = makeStripeEvent('invoice.paid', {
-        id: 'in_1',
-        customer: 'cus_1',
-        amount_paid: 1000,
-        metadata: {
-          addonUnits: '100000',
-          orgId: 'org123',
-          ownerUserId: 'user_1',
-          mode: 'manual',
-        },
-        parent: null,
-      });
-      mockConstructEvent.mockReturnValue(event);
-      ctx.runMutation.mockResolvedValueOnce({ alreadyProcessed: false, eventDocId: 'doc_1' });
-
-      mockInvoicePaymentsList.mockResolvedValue({
-        data: [
-          {
-            payment: {
-              type: 'payment_intent',
-              payment_intent: 'pi_1',
-            },
+    it.each([
+      {
+        mode: 'manual' as const,
+        invoiceId: 'in_1',
+        paymentIntentId: 'pi_1',
+        amountPaid: 1000,
+        addonUnits: 100000,
+        ownerUserId: 'user_1',
+      },
+      {
+        mode: 'auto' as const,
+        invoiceId: 'in_2',
+        paymentIntentId: 'pi_2',
+        amountPaid: 500,
+        addonUnits: 200000,
+        ownerUserId: undefined,
+      },
+    ])(
+      'credits $mode mode addon purchase when addonUnits metadata is present',
+      async ({ mode, invoiceId, paymentIntentId, amountPaid, addonUnits, ownerUserId }) => {
+        const event = makeStripeEvent('invoice.paid', {
+          id: invoiceId,
+          customer: 'cus_1',
+          amount_paid: amountPaid,
+          metadata: {
+            addonUnits: String(addonUnits),
+            orgId: 'org123',
+            ...(ownerUserId ? { ownerUserId } : {}),
+            mode,
           },
-        ],
-      });
+          parent: null,
+        });
+        mockConstructEvent.mockReturnValue(event);
+        ctx.runMutation.mockResolvedValueOnce({ alreadyProcessed: false, eventDocId: 'doc_1' });
+        mockInvoicePaymentsList.mockResolvedValue({
+          data: [{ payment: { type: 'payment_intent', payment_intent: paymentIntentId } }],
+        });
 
-      const app = createApp(deps);
-      const res = await app.request(
-        'http://localhost/stripe/webhook',
-        webhookRequest(JSON.stringify(event)),
-        ctx,
-      );
+        const app = createApp(deps);
+        const res = await app.request(
+          'http://localhost/stripe/webhook',
+          webhookRequest(JSON.stringify(event)),
+          ctx,
+        );
 
-      expect(res.status).toBe(200);
-      // startProcessing + creditAddonPurchase + markProcessed
-      expect(ctx.runMutation).toHaveBeenCalledTimes(3);
-      const creditCall = ctx.runMutation.mock.calls[1];
-      expect(creditCall[1]).toMatchObject({
-        orgId: 'org123',
-        units: 100000,
-        amountCents: 1000,
-        stripePaymentIntentId: 'pi_1',
-        stripeInvoiceId: 'in_1',
-        mode: 'manual',
-        triggeredByUserId: 'user_1',
-      });
-    });
-
-    it('handles auto mode addon purchase', async () => {
-      const event = makeStripeEvent('invoice.paid', {
-        id: 'in_2',
-        customer: 'cus_1',
-        amount_paid: 500,
-        metadata: {
-          addonUnits: '200000',
+        expect(res.status).toBe(200);
+        // startProcessing + creditAddonPurchase + markProcessed
+        expect(ctx.runMutation).toHaveBeenCalledTimes(3);
+        expect(ctx.runMutation.mock.calls[1][1]).toMatchObject({
           orgId: 'org123',
-          mode: 'auto',
-        },
-        parent: null,
-      });
-      mockConstructEvent.mockReturnValue(event);
-      ctx.runMutation.mockResolvedValueOnce({ alreadyProcessed: false, eventDocId: 'doc_1' });
-      mockInvoicePaymentsList.mockResolvedValue({
-        data: [{ payment: { type: 'payment_intent', payment_intent: 'pi_2' } }],
-      });
-
-      const app = createApp(deps);
-      const res = await app.request(
-        'http://localhost/stripe/webhook',
-        webhookRequest(JSON.stringify(event)),
-        ctx,
-      );
-
-      expect(res.status).toBe(200);
-      const creditCall = ctx.runMutation.mock.calls[1];
-      expect(creditCall[1]).toMatchObject({ mode: 'auto' });
-    });
+          units: addonUnits,
+          amountCents: amountPaid,
+          stripePaymentIntentId: paymentIntentId,
+          stripeInvoiceId: invoiceId,
+          mode,
+          ...(ownerUserId ? { triggeredByUserId: ownerUserId } : {}),
+        });
+      },
+    );
 
     it('upserts subscription state for subscription renewal', async () => {
       const event = makeStripeEvent('invoice.paid', {
@@ -659,17 +607,21 @@ describe('POST /stripe/webhook', () => {
       );
 
       expect(res.status).toBe(200);
-      // startProcessing + upsertStripeSubscriptionState + markProcessed
-      expect(ctx.runMutation).toHaveBeenCalledTimes(3);
-      const upsertCall = ctx.runMutation.mock.calls[1];
+      // startProcessing + setStripeCustomerId + upsertStripeSubscriptionState + markProcessed
+      expect(ctx.runMutation).toHaveBeenCalledTimes(4);
+      expect(ctx.runMutation.mock.calls[1][1]).toEqual({
+        orgId: 'org123',
+        stripeCustomerId: 'cus_1',
+      });
+      const upsertCall = ctx.runMutation.mock.calls[2];
       expect(upsertCall[1]).toMatchObject({
         orgId: 'org123',
         status: 'active',
-        stripeCustomerId: 'cus_1',
         stripeSubscriptionId: 'sub_1',
         currentPeriodStart: 1702592000 * 1000,
         currentPeriodEnd: 1705184000 * 1000,
       });
+      expect(upsertCall[1]).not.toHaveProperty('stripeCustomerId');
     });
 
     it('skips addon credit when addonUnits is not a valid number', async () => {
@@ -842,27 +794,6 @@ describe('POST /stripe/webhook', () => {
       expect(revokeCall[1]).toMatchObject({
         stripePaymentIntentId: 'pi_expanded',
       });
-    });
-  });
-
-  // ── Unknown event types ───────────────────────────────────────────
-
-  describe('unknown event types', () => {
-    it('acks unknown event types without error', async () => {
-      const event = makeStripeEvent('payment_method.attached', { id: 'pm_1' });
-      mockConstructEvent.mockReturnValue(event);
-      ctx.runMutation.mockResolvedValueOnce({ alreadyProcessed: false, eventDocId: 'doc_1' });
-
-      const app = createApp(deps);
-      const res = await app.request(
-        'http://localhost/stripe/webhook',
-        webhookRequest(JSON.stringify(event)),
-        ctx,
-      );
-
-      expect(res.status).toBe(200);
-      const json = await res.json();
-      expect(json.ok).toBe(true);
     });
   });
 

@@ -107,6 +107,8 @@ export const AGENT_SOURCES = [
   'claude',
   'codex',
   'cursor',
+  'antigravity',
+  'muse',
 ] as const satisfies readonly AgentSource[];
 export const TOKEN_COVERAGES = [
   'full',

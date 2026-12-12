@@ -142,6 +142,7 @@ subscriptions, and Tinybird JWT signing. Required environment values include:
 - `AGENT_INGEST_SHARED_SECRET` for the ingest control-plane endpoints
 - `OPENROUTER_API_KEY` for Analyst model calls
 - `BODY_ACCESS_JWT_SECRET` for short-lived Body Object access tokens shared with the Raw API Worker
+- `CONVEX_FIELD_ENCRYPTION_KEY` encrypts stored OAuth refresh tokens and webhook channel secrets and headers. Configure a separate base64-encoded 32-byte root key in each Convex environment before its first encrypted write. Retain the same key for subsequent deployments so existing values can be decrypted.
 
 Use `convex dev` for local/dev control-plane work. Do not run `convex deploy` or production secret
 changes without explicit approval.

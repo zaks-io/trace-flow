@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fetchPipe } from '@trace-flow/tinybird-client';
-import type * as TinybirdClient from '@trace-flow/tinybird-client';
+import { fetchPipe } from '@trace-flow/tinybird-client/read';
+import type * as TinybirdRead from '@trace-flow/tinybird-client/read';
 import type { AgentConsumerEnv } from '../context';
 import { AGENT_DEAD_LETTERS_INSTANCE_NAME } from '../dead-letters';
 import { eraseAgentOrganization } from '../organization-erasure';
 
-vi.mock('@trace-flow/tinybird-client', async (importOriginal) => ({
-  ...(await importOriginal<typeof TinybirdClient>()),
+vi.mock('@trace-flow/tinybird-client/read', async (importOriginal) => ({
+  ...(await importOriginal<typeof TinybirdRead>()),
   fetchPipe: vi.fn(),
 }));
 

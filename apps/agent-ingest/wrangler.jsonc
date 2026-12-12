@@ -11,6 +11,7 @@
   "compatibility_flags": ["nodejs_compat", "no_nodejs_compat_v2"],
   "upload_source_maps": true,
   "observability": {
+    "redact_query_string": true,
     "traces": {
       "enabled": true,
       "destinations": ["axiom-traces"],
@@ -24,9 +25,11 @@
   },
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
+    "CONVEX_SITE_URL": "https://hardy-iguana-812.convex.site",
     "SENTRY_ENVIRONMENT": "development",
+    "AXIOM_DATASET": "cloudflare",
   },
-  // CONVEX_SITE_URL is injected by deploy workflows from the Convex deployment output.
+  // Production and Preview set their own CONVEX_SITE_URL; env sections do not inherit vars.
   // Secrets (set via `wrangler secret` / CI, never committed):
   //   AGENT_INGEST_SHARED_SECRET, SENTRY_DSN
   //
@@ -72,6 +75,7 @@
       "preview_urls": false,
       "routes": [{ "pattern": "collector.preview.trace-flow.dev", "custom_domain": true }],
       "observability": {
+        "redact_query_string": true,
         "traces": {
           "enabled": true,
           "destinations": ["axiom-traces"],
@@ -86,6 +90,7 @@
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": {
         "SENTRY_ENVIRONMENT": "preview",
+        "AXIOM_DATASET": "cloudflare",
       },
       "kv_namespaces": [{ "binding": "COLLECTOR_CREDS", "id": "422b54e456c7446ea5ba4f9ef9a8c84e" }],
       "r2_buckets": [
@@ -110,6 +115,7 @@
       "name": "trace-flow-agent-ingest",
       "workers_dev": false,
       "observability": {
+        "redact_query_string": true,
         "traces": {
           "enabled": true,
           "destinations": ["axiom-traces"],
@@ -124,6 +130,7 @@
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": {
         "SENTRY_ENVIRONMENT": "prod",
+        "AXIOM_DATASET": "cloudflare",
       },
       "routes": [{ "pattern": "collector.trace-flow.dev/*", "zone_name": "trace-flow.dev" }],
       "kv_namespaces": [{ "binding": "COLLECTOR_CREDS", "id": "67241ef9190a4f9d9ac520a347bd44b9" }],

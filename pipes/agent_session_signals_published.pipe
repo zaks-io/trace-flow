@@ -2,24 +2,70 @@ DESCRIPTION >
     Published snapshot rows for one organization. Each manifest commit atomically switches
     every linked correction day, and the greatest committed generation wins per day.
 
-NODE published
+NODE signal_manifest
 SQL >
     %
-    SELECT s.*
+    SELECT SnapshotDay, max(SnapshotGeneration) AS SnapshotGeneration
+    FROM agent_snapshot_manifest
+    ARRAY JOIN SnapshotDays AS SnapshotDay
+    WHERE OrgId = {{ String(org_id, '') }}
+      AND SnapshotDay >= if(
+          toMonth(today()) = 2 AND toDayOfMonth(today()) = 29,
+          toDate(concat(toString(toYear(today()) - 1), '-03-01')),
+          addYears(today(), -1)
+      )
+      AND SnapshotDay <= today()
+    GROUP BY SnapshotDay
+
+NODE signal_candidates
+SQL >
+    %
+    WITH
+        {{ Int64(start_time_ms, 0) }} AS start_ms_raw,
+        {{ Int64(end_time_ms, 0) }} AS end_ms_raw,
+        if(end_ms_raw = 0, toUnixTimestamp64Milli(toDateTime64(now(), 3)), end_ms_raw) AS end_ms_candidate,
+        if(start_ms_raw = 0, end_ms_candidate - 7 * 24 * 60 * 60 * 1000, start_ms_raw) AS start_ms_candidate,
+        least(start_ms_candidate, end_ms_candidate) AS start_ms,
+        greatest(start_ms_candidate, end_ms_candidate) AS end_ms,
+        fromUnixTimestamp64Milli(start_ms) AS start_dt,
+        fromUnixTimestamp64Milli(end_ms) AS end_dt,
+        toDate(greatest(start_dt, now() - toIntervalDay({{ Int32(retention_days, 7) }}))) AS start_date,
+        toDate(fromUnixTimestamp64Milli(greatest(start_ms, end_ms - 1))) AS end_date
+    SELECT
+        s.repo_fingerprint AS repo_fingerprint,
+        s.session_pk AS session_pk
     FROM agent_session_signals_snapshots AS s FINAL
     INNER JOIN (
-        SELECT SnapshotDay, max(SnapshotGeneration) AS SnapshotGeneration
-        FROM agent_snapshot_manifest
-        ARRAY JOIN SnapshotDays AS SnapshotDay
-        WHERE OrgId = {{ String(org_id, '') }}
-          AND SnapshotDay >= if(
-              toMonth(today()) = 2 AND toDayOfMonth(today()) = 29,
-              toDate(concat(toString(toYear(today()) - 1), '-03-01')),
-              addYears(today(), -1)
-          )
-          AND SnapshotDay <= today()
-        GROUP BY SnapshotDay
+        SELECT SnapshotDay, SnapshotGeneration
+        FROM signal_manifest
+        WHERE SnapshotDay BETWEEN start_date AND end_date
     ) AS m
       ON s.SnapshotDay = m.SnapshotDay
       AND s.SnapshotGeneration = m.SnapshotGeneration
-    WHERE s.OrgId = {{ String(org_id, '') }}
+    PREWHERE s.OrgId = {{ String(org_id, '') }}
+        AND s.SnapshotDay BETWEEN start_date AND end_date
+        {% if defined(repos) %}
+        AND has(arrayFilter(x -> x != '', arrayMap(x -> trim(x), splitByChar(',', {{ String(repos) }}))), repo_fingerprint)
+        {% else %}
+            {% if defined(repo_fingerprint) %}
+            AND repo_fingerprint = {{ String(repo_fingerprint) }}
+            {% else %}
+            AND 0
+            {% end %}
+        {% end %}
+    GROUP BY repo_fingerprint, session_pk
+    HAVING maxMerge(LastEventAt) >= start_dt
+        AND maxMerge(LastEventAt) >= now() - toIntervalDay({{ Int32(retention_days, 7) }})
+        AND maxMerge(LastEventAt) < end_dt
+
+NODE published
+SQL >
+    %
+    -- Full retained history is required to score candidates and reject sessions active after end_dt.
+    SELECT s.*
+    FROM agent_session_signals_snapshots AS s FINAL
+    INNER JOIN signal_manifest AS m
+      ON s.SnapshotDay = m.SnapshotDay
+      AND s.SnapshotGeneration = m.SnapshotGeneration
+    PREWHERE s.OrgId = {{ String(org_id, '') }}
+        AND (s.repo_fingerprint, s.session_pk) IN (SELECT repo_fingerprint, session_pk FROM signal_candidates)

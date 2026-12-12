@@ -12,7 +12,9 @@ SQL >
         if(end_ns_raw = 0, toUnixTimestamp64Nano(toDateTime64(now(), 9)), end_ns_raw) AS end_ns,
         toDateTime(start_ns / 1000000000) AS start_dt,
         toDateTime(end_ns / 1000000000) AS end_dt,
-        dateDiff('day', start_dt, end_dt) AS range_days
+        dateDiff('day', start_dt, end_dt) AS range_days,
+        greatest(start_dt, now() - toIntervalDay({{ Int32(retention_days, 7) }})) AS visible_start,
+        toStartOfMonth(end_dt) AS end_month
     SELECT
         provider,
         countMerge(RequestCount) AS request_count,
@@ -41,6 +43,58 @@ SQL >
         maxMerge(MaxDurationNano) / 1000000 AS max_duration_ms,
         quantileMerge(0.95)(P95DurationNano) / 1000000 AS p95_duration_ms
     FROM (
+        {% if defined(baggage_user_id) %}
+        SELECT
+            Provider AS provider,
+            countState() AS RequestCount,
+            sumState(toUInt64(InputTokens)) AS InputTokens,
+            sumState(toUInt64(UncachedInputTokens)) AS UncachedInputTokens,
+            sumState(toUInt64(OutputTokens)) AS OutputTokens,
+            sumState(toUInt64(CacheReadInputTokens)) AS CacheReadInputTokens,
+            sumState(toUInt64(CacheCreationInputTokens)) AS CacheCreationInputTokens,
+            sumState(toUInt64(ReasoningTokens)) AS ReasoningTokens,
+            sumState(toUInt64(UnclassifiedTokens)) AS UnclassifiedTokens,
+            sumState(toUInt64(UsageQuality = 'complete')) AS UsageCompleteCount,
+            sumState(toUInt64(UsageQuality = 'inconsistent')) AS UsageInconsistentCount,
+            sumState(toUInt64(UsageQuality = 'unclassified')) AS UsageUnclassifiedCount,
+            sumState(toUInt64(UsageMissing)) AS UsageMissingCount,
+            sumState(toUInt64(TotalCostMicrodollars)) AS TotalCostMicrodollars,
+            sumState(toUInt64(InputCostMicrodollars)) AS InputCostMicrodollars,
+            sumState(toUInt64(OutputCostMicrodollars)) AS OutputCostMicrodollars,
+            sumState(toUInt64(CacheReadCostMicrodollars)) AS CacheReadCostMicrodollars,
+            sumState(toUInt64(CacheCreationCostMicrodollars)) AS CacheCreationCostMicrodollars,
+            sumState(toUInt64(ReasoningCostMicrodollars)) AS ReasoningCostMicrodollars,
+            sumState(toUInt64(PromptBaselineCostMicrodollars)) AS PromptBaselineCostMicrodollars,
+            sumState(CacheImpactCostMicrodollars) AS CacheImpactCostMicrodollars,
+            sumState(toUInt64(UpstreamCostMicrodollars)) AS UpstreamCostMicrodollars,
+            avgState(DurationNano) AS AvgDurationNano,
+            maxState(DurationNano) AS MaxDurationNano,
+            quantileState(0.95)(DurationNano) AS P95DurationNano
+        FROM llm_request_facts
+        WHERE Source = 'proxy'
+            AND ReceivedAt >= start_ns
+            AND ReceivedAt <= end_ns
+            AND ReceivedAt >= toUnixTimestamp64Nano(toDateTime64(now() - toIntervalDay(least({{ Int32(retention_days, 7) }}, 30)), 9))
+            AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
+            AND BaggageUserId = {{ String(baggage_user_id) }}
+            AND Provider != ''
+            {% if defined(model) %}
+            AND Model = {{ String(model) }}
+            {% end %}
+            {% if defined(operation_name) %}
+            AND OperationName = {{ String(operation_name) }}
+            {% end %}
+            {% if defined(baggage_operation) %}
+            AND BaggageOperation = {{ String(baggage_operation) }}
+            {% end %}
+            {% if defined(status) %}
+            AND StatusCode = {{ String(status) }}
+            {% end %}
+            {% if defined(api_key_filter) %}
+            AND ApiKey = {{ String(api_key_filter) }}
+            {% end %}
+        GROUP BY provider
+        {% else %}
         SELECT
             Provider AS provider,
             RequestCount,
@@ -69,13 +123,10 @@ SQL >
             P95DurationNano
         FROM llm_usage_hourly
         WHERE range_days <= 30
-            AND BucketStart >= start_dt
+            AND start_dt >= now() - INTERVAL 90 DAY
+            AND BucketStart >= visible_start
             AND BucketStart <= end_dt
-            AND (
-                ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
-                OR has(arrayMap(key_identifier -> if(match(key_identifier, '^sha256:[0-9a-f]{64}$'), key_identifier, concat('sha256:', lower(hex(SHA256(key_identifier))))), splitByChar(',', {{ String(api_keys, '') }})), if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))))
-            )
-            AND BucketStart >= now() - toIntervalDay({{ Int32(retention_days, 7) }})
+            AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
             AND Provider != ''
             {% if defined(model) %}
             AND Model = {{ String(model) }}
@@ -90,10 +141,7 @@ SQL >
             AND StatusCode = {{ String(status) }}
             {% end %}
             {% if defined(api_key_filter) %}
-            AND (
-                ApiKey = {{ String(api_key_filter) }}
-                OR if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))) = if(match({{ String(api_key_filter) }}, '^sha256:[0-9a-f]{64}$'), {{ String(api_key_filter) }}, concat('sha256:', lower(hex(SHA256({{ String(api_key_filter) }})))))
-            )
+            AND ApiKey = {{ String(api_key_filter) }}
             {% end %}
         UNION ALL
         SELECT
@@ -123,15 +171,13 @@ SQL >
             MaxDurationNano,
             P95DurationNano
         FROM llm_usage_daily
-        WHERE range_days > 30
-            AND range_days <= 180
-            AND BucketStart >= start_dt
+        WHERE (
+            (range_days <= 180 AND (range_days > 30 OR start_dt < now() - INTERVAL 90 DAY))
+            OR (range_days > 180 AND (toStartOfMonth(BucketStart) < visible_start OR BucketStart >= end_month))
+        )
+            AND BucketStart >= visible_start
             AND BucketStart <= end_dt
-            AND (
-                ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
-                OR has(arrayMap(key_identifier -> if(match(key_identifier, '^sha256:[0-9a-f]{64}$'), key_identifier, concat('sha256:', lower(hex(SHA256(key_identifier))))), splitByChar(',', {{ String(api_keys, '') }})), if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))))
-            )
-            AND BucketStart >= now() - toIntervalDay({{ Int32(retention_days, 7) }})
+            AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
             AND Provider != ''
             {% if defined(model) %}
             AND Model = {{ String(model) }}
@@ -146,10 +192,7 @@ SQL >
             AND StatusCode = {{ String(status) }}
             {% end %}
             {% if defined(api_key_filter) %}
-            AND (
-                ApiKey = {{ String(api_key_filter) }}
-                OR if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))) = if(match({{ String(api_key_filter) }}, '^sha256:[0-9a-f]{64}$'), {{ String(api_key_filter) }}, concat('sha256:', lower(hex(SHA256({{ String(api_key_filter) }})))))
-            )
+            AND ApiKey = {{ String(api_key_filter) }}
             {% end %}
         UNION ALL
         SELECT
@@ -180,13 +223,9 @@ SQL >
             P95DurationNano
         FROM llm_usage_monthly
         WHERE range_days > 180
-            AND BucketStart >= start_dt
-            AND BucketStart <= end_dt
-            AND (
-                ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
-                OR has(arrayMap(key_identifier -> if(match(key_identifier, '^sha256:[0-9a-f]{64}$'), key_identifier, concat('sha256:', lower(hex(SHA256(key_identifier))))), splitByChar(',', {{ String(api_keys, '') }})), if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))))
-            )
-            AND BucketStart >= now() - toIntervalDay({{ Int32(retention_days, 7) }})
+            AND BucketStart >= visible_start
+            AND BucketStart < end_month
+            AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
             AND Provider != ''
             {% if defined(model) %}
             AND Model = {{ String(model) }}
@@ -201,11 +240,9 @@ SQL >
             AND StatusCode = {{ String(status) }}
             {% end %}
             {% if defined(api_key_filter) %}
-            AND (
-                ApiKey = {{ String(api_key_filter) }}
-                OR if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))) = if(match({{ String(api_key_filter) }}, '^sha256:[0-9a-f]{64}$'), {{ String(api_key_filter) }}, concat('sha256:', lower(hex(SHA256({{ String(api_key_filter) }})))))
-            )
+            AND ApiKey = {{ String(api_key_filter) }}
             {% end %}
+        {% end %}
     )
     GROUP BY provider
     ORDER BY total_cost_usd DESC

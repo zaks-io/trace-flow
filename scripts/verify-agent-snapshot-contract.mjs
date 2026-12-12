@@ -38,6 +38,13 @@ const endpointFiles = [
   'agent_usage_summary',
   'agent_usage_timeseries',
 ];
+const datePrunedServing = new Set([
+  'agent_session_signals',
+  'agent_tool_usage_daily',
+  'agent_tool_usage_hourly',
+  'agent_usage_daily',
+  'agent_usage_hourly',
+]);
 const failures = [];
 const read = (path) => readFileSync(path, 'utf8');
 const requireMatch = (path, pattern, message) => {
@@ -123,6 +130,30 @@ for (const name of serving) {
     published,
     new RegExp(`FROM ${name}_snapshots AS s FINAL`),
     'published reads must dedupe retries',
+  );
+  if (datePrunedServing.has(name)) {
+    requireMatch(
+      published,
+      /PREWHERE s\.OrgId = [^\n]+\n\s+AND s\.SnapshotDay BETWEEN /,
+      'windowed snapshot scans must prune the tenant and snapshot-day sorting key before FINAL',
+    );
+  }
+}
+
+const contextSnapshots = read('datasources/agent_context_call_buckets_hourly_snapshots.datasource');
+if (/ContextP(?:50|90|95)/.test(contextSnapshots)) {
+  failures.push('context snapshots must store weighted bins without redundant quantile states');
+}
+if (
+  /primary_pull_request_url/.test(
+    read('datasources/agent_session_summaries_snapshots.datasource'),
+  ) ||
+  /agent_pull_request_fact_versions/.test(
+    read('copies/repair_agent_session_summaries_snapshots.pipe'),
+  )
+) {
+  failures.push(
+    'session summaries must derive activity from messages, tool events, and file events',
   );
 }
 

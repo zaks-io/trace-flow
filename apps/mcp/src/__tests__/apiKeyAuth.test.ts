@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SELF, env } from 'cloudflare:test';
+import { getTraceFlowToolDefinitions } from '@trace-flow/mcp-core';
 import { authorizeMcpApiKey, MCP_AUTHORIZATION_TTL_MS } from '../apiKeyAuth';
 
 let KEY: string;
@@ -56,7 +57,9 @@ describe('MCP API key authentication', () => {
     expect(sessionId).toBeTruthy();
     const listed = await rpc('tools/list', undefined, sessionId!);
     expect(listed.status).toBe(200);
-    expect(await listed.json()).toMatchObject({ result: { tools: expect.any(Array) } });
+    const listedBody: { result: { tools: unknown[]; resultType?: string } } = await listed.json();
+    expect(listedBody.result.tools).toEqual(getTraceFlowToolDefinitions('mcp'));
+    expect(listedBody.result.resultType).toBeUndefined();
     const called = await rpc('tools/call', { name: 'list_api_keys', arguments: {} }, sessionId!);
     expect(called.status).toBe(200);
     const body: { result: { content: { text: string }[] } } = await called.json();
@@ -147,13 +150,16 @@ describe('MCP API key authentication', () => {
 
   it('rate-limits DELETE before any API key lookup', async () => {
     const ip = '203.0.113.72';
-    for (let i = 0; i < 120; i++) await env.MCP_LIMITER.limit({ key: ip });
+    // The simulated limiter counts in wall-clock windows, so exhausting it for real
+    // fails whenever the run crosses a window boundary.
+    const limitSpy = vi.spyOn(env.MCP_LIMITER, 'limit').mockResolvedValue({ success: false });
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const res = await SELF.fetch('http://localhost/mcp', {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${KEY}`, 'cf-connecting-ip': ip },
     });
     expect(res.status).toBe(429);
+    expect(limitSpy).toHaveBeenCalledExactlyOnceWith({ key: ip });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

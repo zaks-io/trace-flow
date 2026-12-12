@@ -6,12 +6,16 @@ export type ApiKeyLike = {
   _id: unknown;
   _creationTime: number;
   expiresAt: number;
-  key: string;
+  keyPrefix: string;
   name?: string;
   permissions?: readonly ApiKeyPermission[];
 };
 
-export function isApiKeyActive(apiKey: Pick<ApiKeyLike, 'expiresAt'>, now = Date.now()): boolean {
+export function formatApiKeyPrefix(keyPrefix: string): string {
+  return keyPrefix ? `${keyPrefix}••••••••` : '••••••••';
+}
+
+function isApiKeyActive(apiKey: Pick<ApiKeyLike, 'expiresAt'>, now = Date.now()): boolean {
   return apiKey.expiresAt > now;
 }
 
@@ -33,4 +37,23 @@ export function getPrimaryApiKey<T extends ApiKeyLike>(apiKeys: readonly T[]): T
     (apiKey) => isApiKeyActive(apiKey) && hasApiKeyPermission(apiKey, 'ingest'),
   );
   return sortedKeys.find((apiKey) => apiKey.name === DEFAULT_API_KEY_NAME) ?? sortedKeys[0] ?? null;
+}
+
+/**
+ * Only auto-mint a default API key on the Usage route when the GettingStarted view
+ * is confirmed to stay visible; otherwise the one-time secret would be minted and
+ * discarded unseen while UsageAnalytics renders.
+ */
+export function shouldAutoCreateDefaultApiKeyOnUsage(state: {
+  hasUser: boolean;
+  onboardingCompleted: boolean;
+  firstTraceResolved: boolean;
+  tinybirdHasTraces: boolean;
+}): boolean {
+  return (
+    state.hasUser &&
+    !state.onboardingCompleted &&
+    state.firstTraceResolved &&
+    !state.tinybirdHasTraces
+  );
 }

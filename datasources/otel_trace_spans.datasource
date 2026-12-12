@@ -13,7 +13,7 @@ SCHEMA >
     `Duration` Int64 `json:$.Duration`,
     `StatusCode` LowCardinality(String) `json:$.StatusCode`,
     `StatusMessage` String `json:$.StatusMessage`,
-    `ApiKey` LowCardinality(String) `json:$.ApiKey`,
+    `ApiKey` LowCardinality(String) `json:$.ApiKey` CODEC(ZSTD(1)),
     `Events.Timestamp` Array(Int64) DEFAULT [] `json:$.Events.Timestamp[:]`,
     `Events.Name` Array(String) DEFAULT [] `json:$.Events.Name[:]`,
     `Events.Attributes` Array(String) DEFAULT [] `json:$.Events.Attributes[:]`,

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use collector_contracts::AgentSource;
 use collector_sync::{
     assemble_snapshot, read_transcript_file, resident_bytes, select_changed, uncompressed_path,
-    walk_transcripts, CodexLineage, CursorStore, CursorStoreError, DiscoveredFile, GitRemoteCache,
-    ImportWindow, SyncUnit, DISCOVERY_INCOMPLETE,
+    walk_transcripts_for, CodexLineage, CursorStore, CursorStoreError, DiscoveredFile,
+    GitRemoteCache, ImportWindow, SyncUnit, DISCOVERY_INCOMPLETE,
 };
 
 use crate::sync::SourceReport;
@@ -32,7 +32,7 @@ impl FactSources {
         let mut skipped_errors = 0usize;
         let mut files = Vec::new();
         for root in roots {
-            let walk = walk_transcripts(root);
+            let walk = walk_transcripts_for(root, source);
             skipped_errors += walk.skipped_errors;
             files.extend(walk.files);
         }
@@ -172,7 +172,7 @@ fn needs_upgrade(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use collector_sync::{head_hash, FileCursor};
+    use collector_sync::{head_hash, walk_transcripts, FileCursor};
     use serde_json::json;
 
     #[test]

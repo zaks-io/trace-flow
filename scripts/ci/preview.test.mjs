@@ -11,6 +11,7 @@ import {
   resolveWorker,
 } from './preview-workers.mjs';
 import {
+  RETIRED_PREVIEW_WEB_SECRETS,
   checkPreviewCloudflare,
   checkPreviewConvex,
   checkPreviewTinybird,
@@ -40,15 +41,17 @@ const apps = [
 
 test('resolves all eight workers to isolated runtime bindings at the reviewed SHA', async () => {
   expect(Object.keys(previewWorkers)).toEqual(apps);
-  const resolved = Object.fromEntries(
+  const fullResolved = Object.fromEntries(
     await Promise.all(
-      apps.map(async (app) => [
-        app,
-        resolveWorker(app, await readConfig(root, app), environment).env.preview,
-      ]),
+      apps.map(async (app) => [app, resolveWorker(app, await readConfig(root, app), environment)]),
     ),
   );
+  const resolved = Object.fromEntries(
+    Object.entries(fullResolved).map(([app, config]) => [app, config.env.preview]),
+  );
   for (const [app, config] of Object.entries(resolved)) {
+    const effectiveObservability = config.observability ?? fullResolved[app].observability;
+    expect(effectiveObservability?.redact_query_string).toBe(true);
     expect(config.name).toBe(previewWorkerName(app));
     expect(config.workers_dev).toBe(false);
     expect(config.preview_urls).toBe(false);
@@ -70,6 +73,24 @@ test('resolves all eight workers to isolated runtime bindings at the reviewed SH
   expect(resolved.proxy.r2_buckets).toEqual(resolved.api.r2_buckets);
   expect(resolved.mcp.vars.CONNECT_BASE_URL).toBe('https://test-preview-123.convex.site');
   expect(resolved.proxy.vars.CONVEX_SITE_URL).toBe(resolved.mcp.vars.CONNECT_BASE_URL);
+});
+
+test('enforces observability.redact_query_string even when previewing older PR configs', async () => {
+  const legacyProxy = structuredClone(await readConfig(root, 'proxy'));
+  delete legacyProxy.observability.redact_query_string;
+
+  const resolvedProxy = resolveWorker('proxy', legacyProxy, environment);
+  expect(resolvedProxy.observability.redact_query_string).toBe(true);
+  expect(legacyProxy.observability.redact_query_string).toBeUndefined();
+
+  const legacyIngest = structuredClone(await readConfig(root, 'agent-ingest'));
+  legacyIngest.observability.redact_query_string = false;
+  delete legacyIngest.env.preview.observability.redact_query_string;
+
+  const resolvedIngest = resolveWorker('agent-ingest', legacyIngest, environment);
+  expect(resolvedIngest.observability.redact_query_string).toBe(true);
+  expect(resolvedIngest.env.preview.observability.redact_query_string).toBe(true);
+  expect(legacyIngest.observability.redact_query_string).toBe(false);
 });
 
 test('rejects accidental bindings and arbitrary deployment targets before Wrangler runs', async () => {
@@ -226,6 +247,82 @@ test('fails verification if any worker serves an older version or a different co
   await expect(checkPreviewVersions(receipts, environment.PREVIEW_SHA, get)).rejects.toThrow(
     'not serving the version from this run',
   );
+
+  deployments.deployments[0].versions[0].version_id = version_id;
+  const getWithBodySecret = (targetWorker) => async (path) => {
+    if (path.endsWith('/deployments')) return deployments;
+    const isTarget = path.includes(`/workers/scripts/${targetWorker}/versions/`);
+    return {
+      resources: {
+        bindings: [
+          { type: 'plain_text', name: 'PREVIEW_COMMIT_SHA', text: environment.PREVIEW_SHA },
+          ...(isTarget ? [{ type: 'secret_text', name: 'BODY_ACCESS_JWT_SECRET' }] : []),
+        ],
+      },
+    };
+  };
+  await expect(
+    checkPreviewVersions(
+      receipts,
+      environment.PREVIEW_SHA,
+      getWithBodySecret(previewWorkerName('api')),
+    ),
+  ).resolves.toBeUndefined();
+  expect(RETIRED_PREVIEW_WEB_SECRETS).toEqual(['BODY_ACCESS_JWT_SECRET']);
+  await expect(
+    checkPreviewVersions(
+      receipts,
+      environment.PREVIEW_SHA,
+      getWithBodySecret(previewWorkerName('web')),
+    ),
+  ).rejects.toThrow(
+    'must not bind BODY_ACCESS_JWT_SECRET; remove the stale binding per docs/adr/0020-read-side-secret-boundaries.md',
+  );
+});
+
+test('checks the persistent Convex field key before configuring Preview', () => {
+  const run = (names) =>
+    Bun.spawnSync({
+      cmd: [
+        'bash',
+        '-ec',
+        `bun() {
+           case "$*" in
+             '--no-env-file x convex env list --names-only --env-file /dev/null') echo "$MOCK_NAMES" ;;
+             *'env set'*) echo write >&2; cat >/dev/null ;;
+             '--no-env-file -e '*) echo fixture-namespace ;;
+             *) return 1 ;;
+           esac
+         }
+         export -f bun
+         export PREVIEW_SHA="$(git rev-parse HEAD)"
+         exec bash scripts/ci/deploy-preview-convex.sh configure`,
+      ],
+      cwd: root,
+      env: {
+        PATH: process.env.PATH,
+        NEXT_PUBLIC_CONVEX_URL: environment.PREVIEW_CONVEX_URL,
+        PREVIEW_CONVEX_URL: environment.PREVIEW_CONVEX_URL,
+        MOCK_NAMES: names,
+        ...Object.fromEntries(
+          (
+            'AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET BODY_ACCESS_JWT_SECRET PIPES_API_SHARED_SECRET ' +
+            'USAGE_SYNC_SECRET AGENT_INGEST_SHARED_SECRET SENTRY_DSN MCP_JWT_SECRET MCP_JWT_PUBLIC_KEY ' +
+            'MCP_JWT_PRIVATE_KEY MCP_BACKEND_SHARED_SECRET SPLITCH_API_KEY OPENROUTER_API_KEY PREVIEW_CONVEX_KV_TOKEN ' +
+            'PREVIEW_CLOUDFLARE_ANALYTICS_TOKEN TB_TOKEN CLOUDFLARE_ACCOUNT_ID PREVIEW_API_KEYS_NAMESPACE_ID ' +
+            'PREVIEW_MODEL_PRICING_NAMESPACE_ID TB_HOST PREVIEW_TINYBIRD_WORKSPACE_ID'
+          )
+            .split(' ')
+            .map((name) => [name, 'fixture']),
+        ),
+      },
+    });
+
+  const missing = run('SENTRY_DSN');
+  expect(missing.exitCode).toBe(1);
+  expect(missing.stderr.toString()).toContain('CONVEX_FIELD_ENCRYPTION_KEY');
+  expect(missing.stderr.toString()).not.toContain('write');
+  expect(run('SENTRY_DSN\nCONVEX_FIELD_ENCRYPTION_KEY').exitCode).toBe(0);
 });
 
 test('deploys both consumers before publishers and fails without advancing after an error', () => {
@@ -243,6 +340,14 @@ test('deploys both consumers before publishers and fails without advancing after
           'if [[ "$1" == "x" ]]; then',
           '  app="$(basename "$PWD")"',
           '  printf "%s %s\\n" "$app" "$*" >> "$MOCK_LOG"',
+          '  prev=""',
+          '  for arg in "$@"; do',
+          '    if [[ "$prev" == "--secrets-file" && -f "$arg" ]]; then',
+          '      keys="$(cut -d= -f1 "$arg" | paste -sd, -)"',
+          '      printf "%s %s\\n" "$app" "$keys" >> "$MOCK_SECRET_KEYS"',
+          '    fi',
+          '    prev="$arg"',
+          '  done',
           '  [[ "$app" != "$MOCK_FAIL_APP" ]]',
           'fi',
           '',
@@ -268,6 +373,7 @@ test('deploys both consumers before publishers and fails without advancing after
     ];
     const script = join(root, 'scripts/ci/deploy-preview-workers.sh');
     const log = join(scratch, 'commands');
+    const secretKeysLog = join(scratch, 'secret-keys');
     const head = Bun.spawnSync({ cmd: ['git', 'rev-parse', 'HEAD'], cwd: root })
       .stdout.toString()
       .trim();
@@ -276,6 +382,7 @@ test('deploys both consumers before publishers and fails without advancing after
       PREVIEW_POLICY: join(root, 'scripts/ci'),
       RUNNER_TEMP: scratch,
       MOCK_LOG: log,
+      MOCK_SECRET_KEYS: secretKeysLog,
       MOCK_REAL_BUN: process.execPath,
       PREVIEW_SHA: head,
       ...Object.fromEntries(secrets.map((name) => [name, 'test-placeholder'])),
@@ -293,9 +400,30 @@ test('deploys both consumers before publishers and fails without advancing after
     expect(sent.map((line) => line.split(' ')[0])).toEqual(apps);
     for (const line of sent)
       expect(line).toContain('deploy --env preview --config .wrangler/preview.json');
-    expect(sent.at(-1)).toContain('opennextjs-cloudflare');
+    expect(sent.at(-1)).toContain('opennextjs-cloudflare deploy');
+
+    const provisionedSecretKeys = Object.fromEntries(
+      readFileSync(secretKeysLog, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => {
+          const [app, keys = ''] = line.split(' ');
+          return [app, keys.split(',').filter(Boolean)];
+        }),
+    );
+    expect(provisionedSecretKeys.web).toEqual([
+      'SENTRY_DSN',
+      'AUTH0_DOMAIN',
+      'AUTH0_CLIENT_ID',
+      'AUTH0_CLIENT_SECRET',
+      'AUTH0_SECRET',
+    ]);
+    expect(provisionedSecretKeys.web).not.toContain('BODY_ACCESS_JWT_SECRET');
+    expect(provisionedSecretKeys.api).toContain('BODY_ACCESS_JWT_SECRET');
+    expect(provisionedSecretKeys['pipes-api']).not.toContain('BODY_ACCESS_JWT_SECRET');
 
     writeFileSync(log, '');
+    writeFileSync(secretKeysLog, '');
     expect(run('agent-consumer').exitCode).not.toBe(0);
     expect(commands().map((line) => line.split(' ')[0])).toEqual([
       'proxy-consumer',

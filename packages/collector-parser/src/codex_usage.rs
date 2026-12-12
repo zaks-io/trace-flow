@@ -8,9 +8,9 @@
 // Trace Flow owns the contract, IDs, pricing, redaction, and storage around this code.
 
 //! Codex token-usage reading. [`last_token_usage`] turns a `token_count` payload's
-//! `info.last_token_usage` into a [`CodexTurnUsage`]; [`cumulative_total`] exposes the running
-//! `info.total_token_usage.total_tokens` used as a dedup key. `codex_turns` composes both into per-turn
-//! usage; summing `total_token_usage` itself is the ~331x trap and is never done.
+//! `info.last_token_usage` into a [`CodexTurnUsage`]; [`cumulative_usage`] reads the running
+//! `info.total_token_usage` snapshot that `codex_turns` diffs across turns. Summing
+//! `total_token_usage` itself is the ~331x trap and is never done.
 
 use serde_json::Value;
 
@@ -59,18 +59,6 @@ pub(crate) fn last_token_usage(payload: &Value) -> Option<CodexTurnUsage> {
         reasoning_tokens: field_i64(usage, "reasoning_output_tokens"),
         total_tokens: total,
     })
-}
-
-/// The running cumulative `info.total_token_usage.total_tokens`. Retained for the trap-guard test that
-/// asserts summing this cumulative field across events explodes past the real total; production now
-/// diffs full [`CumulativeUsage`] snapshots via [`cumulative_usage`] instead.
-#[cfg(test)]
-pub(crate) fn cumulative_total(payload: &Value) -> Option<i64> {
-    payload
-        .get("info")?
-        .get("total_token_usage")?
-        .get("total_tokens")?
-        .as_i64()
 }
 
 /// A `token_count` event's cumulative `info.total_token_usage` snapshot — the running session totals.
@@ -216,11 +204,5 @@ mod tests {
         assert_eq!(usage.cache_read_tokens, 250);
         assert_eq!(usage.output_tokens, 40);
         assert_eq!(usage.total_tokens, 290); // 0 + 250 + 40, consistent with the stored components
-    }
-
-    #[test]
-    fn cumulative_total_reads_the_running_total() {
-        let payload = token_count_payload((1, 0, 1, 0, 2), 12_345);
-        assert_eq!(cumulative_total(&payload), Some(12_345));
     }
 }

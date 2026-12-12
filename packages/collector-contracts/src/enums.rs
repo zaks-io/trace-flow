@@ -9,6 +9,8 @@ pub enum AgentSource {
     Claude,
     Codex,
     Cursor,
+    Antigravity,
+    Muse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

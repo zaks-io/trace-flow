@@ -64,6 +64,7 @@ export type DataModel = {
     document: {
       claimedAt: number;
       collectorId: string;
+      lastSeenAt?: number;
       orgId: Id<"organizations">;
       sessionPk: string;
       userId: Id<"users">;
@@ -75,47 +76,53 @@ export type DataModel = {
       | "_id"
       | "claimedAt"
       | "collectorId"
+      | "lastSeenAt"
       | "orgId"
       | "sessionPk"
       | "userId";
     indexes: {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
+      by_last_seen_at: ["lastSeenAt", "_creationTime"];
       by_org_session: ["orgId", "sessionPk", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};
   };
-  alerts: {
+  agentSnapshotCleanupState: {
     document: {
-      createdAt: number;
-      enabled: boolean;
-      field: string;
-      name: string;
-      operator: string;
-      severity: string;
+      activeBatchSchedulerId?: Id<"_scheduled_functions">;
+      cursor?: string;
+      key: "singleton";
+      nextPageSchedulerId?: Id<"_scheduled_functions">;
+      pendingDeleteDatasource?: string;
+      pendingDeleteJobId?: string;
+      pendingDeleteLeaseExpiresAt?: number;
+      pendingDeleteOwner?: string;
+      pendingDeleteStartedAt?: number;
+      pendingDeleteStatus?: "submitting" | "running" | "uncertain";
       updatedAt: number;
-      userId: Id<"users">;
-      value: number | string | boolean;
-      _id: Id<"alerts">;
+      _id: Id<"agentSnapshotCleanupState">;
       _creationTime: number;
     };
     fieldPaths:
       | "_creationTime"
       | "_id"
-      | "createdAt"
-      | "enabled"
-      | "field"
-      | "name"
-      | "operator"
-      | "severity"
-      | "updatedAt"
-      | "userId"
-      | "value";
+      | "activeBatchSchedulerId"
+      | "cursor"
+      | "key"
+      | "nextPageSchedulerId"
+      | "pendingDeleteDatasource"
+      | "pendingDeleteJobId"
+      | "pendingDeleteLeaseExpiresAt"
+      | "pendingDeleteOwner"
+      | "pendingDeleteStartedAt"
+      | "pendingDeleteStatus"
+      | "updatedAt";
     indexes: {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
-      by_user_id: ["userId", "_creationTime"];
+      by_key: ["key", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};
@@ -352,22 +359,48 @@ export type DataModel = {
     searchIndexes: {};
     vectorIndexes: {};
   };
+  apiKeyErasures: {
+    document: {
+      analyticsKeyId: string;
+      createdAt: number;
+      orgId: Id<"organizations">;
+      secondPassAt: number;
+      _id: Id<"apiKeyErasures">;
+      _creationTime: number;
+    };
+    fieldPaths:
+      | "_creationTime"
+      | "_id"
+      | "analyticsKeyId"
+      | "createdAt"
+      | "orgId"
+      | "secondPassAt";
+    indexes: {
+      by_id: ["_id"];
+      by_creation_time: ["_creationTime"];
+      by_org_id: ["orgId", "_creationTime"];
+    };
+    searchIndexes: {};
+    vectorIndexes: {};
+  };
   apiKeys: {
     document: {
+      analyticsKeyId: string;
       expiresAt: number;
-      key: string;
+      keyPrefix: string;
       name?: string;
-      orgId?: Id<"organizations">;
+      orgId: Id<"organizations">;
       permissions?: Array<"ingest" | "mcp:read">;
-      userId?: Id<"users">;
+      userId: Id<"users">;
       _id: Id<"apiKeys">;
       _creationTime: number;
     };
     fieldPaths:
       | "_creationTime"
       | "_id"
+      | "analyticsKeyId"
       | "expiresAt"
-      | "key"
+      | "keyPrefix"
       | "name"
       | "orgId"
       | "permissions"
@@ -375,7 +408,7 @@ export type DataModel = {
     indexes: {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
-      by_key: ["key", "_creationTime"];
+      by_analytics_key_id: ["analyticsKeyId", "_creationTime"];
       by_org_id: ["orgId", "_creationTime"];
       by_user_id: ["userId", "_creationTime"];
     };
@@ -483,6 +516,7 @@ export type DataModel = {
       createdAt: number;
       createdByUserId: Id<"users">;
       enabled: boolean;
+      encryptionVersion?: number;
       name: string;
       orgId: Id<"organizations">;
       updatedAt: number;
@@ -501,6 +535,7 @@ export type DataModel = {
       | "createdAt"
       | "createdByUserId"
       | "enabled"
+      | "encryptionVersion"
       | "name"
       | "orgId"
       | "updatedAt";
@@ -544,6 +579,7 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_alert_id: ["costAlertId", "_creationTime"];
+      by_attempted_at: ["attemptedAt", "_creationTime"];
       by_channel_id: ["channelId", "_creationTime"];
       by_idempotency_key: ["idempotencyKey", "_creationTime"];
       by_org_id: ["orgId", "_creationTime"];
@@ -717,6 +753,7 @@ export type DataModel = {
     indexes: {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
+      by_user_id: ["userId", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};
@@ -747,6 +784,7 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_email: ["email", "_creationTime"];
+      by_email_status: ["email", "status", "_creationTime"];
       by_org_id_status: ["orgId", "status", "_creationTime"];
       by_status: ["status", "_creationTime"];
       by_token: ["token", "_creationTime"];
@@ -758,9 +796,10 @@ export type DataModel = {
     document: {
       auth0RefreshToken: string;
       clientId?: string;
-      code: string;
       codeChallenge?: string;
       codeChallengeMethod?: string;
+      codeHash: string;
+      encryptionVersion: number;
       expiresAt: number;
       redirectUri: string;
       resource?: string;
@@ -774,9 +813,10 @@ export type DataModel = {
       | "_id"
       | "auth0RefreshToken"
       | "clientId"
-      | "code"
       | "codeChallenge"
       | "codeChallengeMethod"
+      | "codeHash"
+      | "encryptionVersion"
       | "expiresAt"
       | "redirectUri"
       | "resource"
@@ -785,7 +825,7 @@ export type DataModel = {
     indexes: {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
-      by_code: ["code", "_creationTime"];
+      by_code_hash: ["codeHash", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};
@@ -812,12 +852,12 @@ export type DataModel = {
     document: {
       auth0RefreshToken: string;
       clientId?: string;
+      encryptionVersion: number;
       expiresAt: number;
       hashedTokenId: string;
       resource?: string;
       rotatedAt?: number;
       successorCount?: number;
-      tokenId?: string;
       userId: Id<"users">;
       _id: Id<"mcpRefreshTokens">;
       _creationTime: number;
@@ -827,12 +867,12 @@ export type DataModel = {
       | "_id"
       | "auth0RefreshToken"
       | "clientId"
+      | "encryptionVersion"
       | "expiresAt"
       | "hashedTokenId"
       | "resource"
       | "rotatedAt"
       | "successorCount"
-      | "tokenId"
       | "userId";
     indexes: {
       by_id: ["_id"];
@@ -885,6 +925,8 @@ export type DataModel = {
         reasoningCostPerMillion?: number;
         thresholdTokens: number;
       };
+      kvPublicationGeneration?: number;
+      kvPublishedUpdatedAt?: number;
       model: string;
       promptCostPerMillion: number;
       provider: string;
@@ -965,6 +1007,8 @@ export type DataModel = {
       | "contextTier.promptCostPerMillion"
       | "contextTier.reasoningCostPerMillion"
       | "contextTier.thresholdTokens"
+      | "kvPublicationGeneration"
+      | "kvPublishedUpdatedAt"
       | "model"
       | "promptCostPerMillion"
       | "provider"
@@ -1057,6 +1101,7 @@ export type DataModel = {
       by_org_id: ["orgId", "_creationTime"];
       by_org_id_status: ["orgId", "status", "_creationTime"];
       by_user_id: ["userId", "_creationTime"];
+      by_user_org: ["userId", "orgId", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};
@@ -1102,7 +1147,7 @@ export type DataModel = {
       convexDeleted: {
         addonPurchases: number;
         agentSessionOwners: number;
-        alerts: number;
+        alerts?: number;
         analystUsage: number;
         apiKeys: number;
         collectorCredentials: number;
@@ -1192,7 +1237,7 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_event_id: ["eventId", "_creationTime"];
-      by_status: ["status", "_creationTime"];
+      by_status_processed_at: ["status", "processedAt", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};
@@ -1213,7 +1258,6 @@ export type DataModel = {
       orgId: Id<"organizations">;
       overageCapCents?: number;
       status: "active" | "grace" | "suspended" | "canceled";
-      stripeCustomerId?: string;
       stripePlanItemId?: string;
       stripeSubscriptionId?: string;
       tier: "hobby" | "pro";
@@ -1237,7 +1281,6 @@ export type DataModel = {
       | "orgId"
       | "overageCapCents"
       | "status"
-      | "stripeCustomerId"
       | "stripePlanItemId"
       | "stripeSubscriptionId"
       | "tier";
@@ -1245,7 +1288,6 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_org_id: ["orgId", "_creationTime"];
-      by_stripe_customer_id: ["stripeCustomerId", "_creationTime"];
       by_stripe_subscription_id: ["stripeSubscriptionId", "_creationTime"];
     };
     searchIndexes: {};

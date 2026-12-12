@@ -1,37 +1,10 @@
-import type { AgentIngestQueueFacts } from '@trace-flow/types';
-
-type QueueFactCategory = keyof AgentIngestQueueFacts;
-
-/**
- * `identity` names the row's natural-key column. `position` names a field that only feeds that key
- * when `sourceId` is null (see `ids.ts`); once the vendor id supplied the key, the position is just
- * where the Collector saw the row, so it cannot make two rows with one identity disagree.
- */
-interface IdentityRule {
-  identity: string;
-  position?: { field: string; sourceId: string };
-}
-
-const IDENTITY_RULES = {
-  messages: {
-    identity: 'message_pk',
-    position: { field: 'turn_index', sourceId: 'vendor_message_id' },
-  },
-  tool_events: {
-    identity: 'tool_use_pk',
-    position: { field: 'source_block_index', sourceId: 'tool_use_id' },
-  },
-  file_events: { identity: 'file_event_pk' },
-  capability_snapshots: {
-    identity: 'capability_snapshot_pk',
-    position: { field: 'stable_turn_index', sourceId: 'source_snapshot_id' },
-  },
-  pull_request_links: {
-    identity: 'pull_request_link_pk',
-    position: { field: 'stable_turn_index', sourceId: 'source_event_id' },
-  },
-  review_unit_attributions: { identity: 'review_unit_attribution_pk' },
-} as const satisfies Record<QueueFactCategory, IdentityRule>;
+import {
+  AGENT_FACT_IDENTITY_METADATA,
+  AGENT_QUEUE_FACT_CATEGORIES,
+  type AgentFactIdentityMetadata,
+  type AgentIngestQueueFacts,
+  type AgentQueueFactCategory,
+} from '@trace-flow/types';
 
 export interface FactIdentityConflict {
   vendorSessionId: string;
@@ -41,7 +14,7 @@ export interface FactIdentityConflict {
 
 export class AgentFactIdentityConflictError extends Error {
   constructor(
-    readonly category: QueueFactCategory,
+    readonly category: AgentQueueFactCategory,
     readonly conflicts: FactIdentityConflict[],
   ) {
     super(`Agent ${category} contains conflicting values for one identity`);
@@ -60,12 +33,11 @@ export class AgentFactIdentityConflictError extends Error {
  * Code re-appends the conversation tail after `compact_boundary` with the original ids.
  */
 export function normalizeAgentFactIdentities(facts: AgentIngestQueueFacts): AgentIngestQueueFacts {
-  const normalized: Partial<Record<QueueFactCategory, unknown[]>> = {};
-  for (const [category, rule] of Object.entries(IDENTITY_RULES) as [
-    QueueFactCategory,
-    IdentityRule,
-  ][]) {
-    const { accepted, conflicts } = collapseFacts(facts[category] as unknown[], rule);
+  const normalized: Partial<Record<AgentQueueFactCategory, unknown[]>> = {};
+  for (const category of AGENT_QUEUE_FACT_CATEGORIES) {
+    const rule = AGENT_FACT_IDENTITY_METADATA[category];
+    const rows = (facts[category] ?? []) as unknown[];
+    const { accepted, conflicts } = collapseFacts(rows, rule);
     if (conflicts.length > 0) throw new AgentFactIdentityConflictError(category, conflicts);
     normalized[category] = accepted;
   }
@@ -74,7 +46,7 @@ export function normalizeAgentFactIdentities(facts: AgentIngestQueueFacts): Agen
 
 function collapseFacts(
   rows: unknown[],
-  rule: IdentityRule,
+  rule: AgentFactIdentityMetadata,
 ): { accepted: unknown[]; conflicts: FactIdentityConflict[] } {
   const accepted: unknown[] = [];
   const slotByIdentity = new Map<string, number>();
@@ -85,7 +57,7 @@ function collapseFacts(
       continue;
     }
     const value = row as Record<string, unknown>;
-    const identityPk = value[rule.identity];
+    const identityPk = value[rule.identityField];
     if (typeof value.session_pk !== 'string' || typeof identityPk !== 'string') {
       accepted.push(row);
       continue;
@@ -109,18 +81,18 @@ function collapseFacts(
   return { accepted, conflicts };
 }
 
-function excludesPosition(row: Record<string, unknown>, rule: IdentityRule): boolean {
+function excludesPosition(row: Record<string, unknown>, rule: AgentFactIdentityMetadata): boolean {
   // Mirrors the `??` fallback in `ids.ts`: any non-null source id, even '', owns the identity.
   return rule.position !== undefined && row[rule.position.sourceId] != null;
 }
 
-function comparable(row: Record<string, unknown>, rule: IdentityRule): string {
+function comparable(row: Record<string, unknown>, rule: AgentFactIdentityMetadata): string {
   if (!excludesPosition(row, rule)) return canonicalJson(row);
   const { [rule.position!.field]: _position, ...rest } = row;
   return canonicalJson(rest);
 }
 
-function positionOf(row: Record<string, unknown>, rule: IdentityRule): number {
+function positionOf(row: Record<string, unknown>, rule: AgentFactIdentityMetadata): number {
   const position = rule.position ? row[rule.position.field] : undefined;
   return typeof position === 'number' ? position : Number.POSITIVE_INFINITY;
 }

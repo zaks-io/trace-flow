@@ -1,4 +1,4 @@
-import { AGENT_SNAPSHOT_TARGETS } from '@trace-flow/tinybird-client';
+import { AGENT_SNAPSHOT_TARGETS } from '@trace-flow/tinybird-client/agent-datasources';
 import {
   AGENT_SNAPSHOT_COPY_ATTEMPT_MULTIPLIER,
   MAX_AGENT_SNAPSHOT_COPY_DAYS,

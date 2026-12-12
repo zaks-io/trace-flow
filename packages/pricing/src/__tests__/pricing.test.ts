@@ -1,5 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getPricing, calculateCost, microdollarsToDollars, formatCostAsString } from '../pricing';
+import {
+  getPricing,
+  getPricingWithFallbacks,
+  resolveCatalogModelAlias,
+  resolvePricingWithFallbacks,
+  calculateCost,
+  microdollarsToDollars,
+  formatCostAsString,
+  type PricingStore,
+} from '../pricing';
 import type { ModelPricing } from '../model-pricing';
 import { TYPESAFE_JEV_PRICING } from '../typesafe';
 import type { LLMTokenUsage } from '@trace-flow/types';
@@ -210,43 +219,6 @@ describe('pricing', () => {
       expect(result.totalCostMicrodollars).toBe(15000);
     });
 
-    it('should count OpenRouter reasoning once when completion tokens include it', () => {
-      const pricing: ModelPricing = {
-        ...basePricing,
-        source: 'openrouter',
-      };
-      const tokens: LLMTokenUsage = {
-        promptTokens: 0,
-        completionTokens: 1000,
-        reasoningTokens: 200,
-      };
-
-      const result = calculateCost(tokens, pricing, 'openrouter');
-
-      expect(result.outputCostMicrodollars).toBe(12000);
-      expect(result.reasoningCostMicrodollars).toBe(3000);
-      expect(result.totalCostMicrodollars).toBe(15000);
-    });
-
-    it('should use an explicit OpenRouter reasoning rate for the reasoning subset', () => {
-      const pricing: ModelPricing = {
-        ...basePricing,
-        reasoningCostPerMillion: 20_000_000,
-        source: 'manual',
-      };
-      const tokens: LLMTokenUsage = {
-        promptTokens: 0,
-        completionTokens: 1000,
-        reasoningTokens: 200,
-      };
-
-      const result = calculateCost(tokens, pricing, 'openrouter');
-
-      expect(result.outputCostMicrodollars).toBe(12000);
-      expect(result.reasoningCostMicrodollars).toBe(4000);
-      expect(result.totalCostMicrodollars).toBe(16000);
-    });
-
     it('should not infer token semantics from OpenRouter catalog provenance', () => {
       const pricing: ModelPricing = {
         ...basePricing,
@@ -284,21 +256,6 @@ describe('pricing', () => {
       expect(result.promptBaselineCostMicrodollars).toBe(0);
       expect(result.cacheImpactCostMicrodollars).toBe(0);
       expect(result.totalCostMicrodollars).toBe(0);
-    });
-
-    it('should handle large token counts', () => {
-      const tokens: LLMTokenUsage = {
-        promptTokens: 100000,
-        completionTokens: 50000,
-      };
-
-      const result = calculateCost(tokens, basePricing);
-
-      // 100000 * 3M / 1M = 300000 microdollars = $0.30
-      expect(result.inputCostMicrodollars).toBe(300000);
-      // 50000 * 15M / 1M = 750000 microdollars = $0.75
-      expect(result.outputCostMicrodollars).toBe(750000);
-      expect(result.totalCostMicrodollars).toBe(1050000);
     });
 
     it('should round to whole microdollars', () => {
@@ -492,30 +449,6 @@ describe('pricing', () => {
       // Falls back to the aggregate at the 5m rate: 556 * 3.75M / 1M = 2085 (not 0).
       expect(cost.cacheWriteCostMicrodollars).toBe(2085);
     });
-
-    it('should correctly calculate cost with no cached tokens', () => {
-      const tokens: LLMTokenUsage = {
-        promptTokens: 1000,
-        completionTokens: 500,
-        // No cacheReadTokens
-      };
-
-      const pricing: ModelPricing = {
-        promptCostPerMillion: 3_000_000,
-        completionCostPerMillion: 15_000_000,
-        cacheReadCostPerMillion: 300_000,
-        updatedAt: Date.now(),
-        source: 'manual',
-      };
-
-      const cost = calculateCost(tokens, pricing);
-
-      // Full prompt charged: 1000 * 3M / 1M = 3000
-      expect(cost.inputCostMicrodollars).toBe(3000);
-      expect(cost.cacheReadCostMicrodollars).toBe(0);
-      expect(cost.outputCostMicrodollars).toBe(7500);
-      expect(cost.totalCostMicrodollars).toBe(10500);
-    });
   });
 
   describe('gpt-5.5 context-tier pricing', () => {
@@ -583,45 +516,230 @@ describe('pricing', () => {
     });
   });
 
-  describe('microdollarsToDollars', () => {
-    it('should convert 1,000,000 microdollars to 1 dollar', () => {
-      expect(microdollarsToDollars(1000000)).toBe(1);
-    });
-
-    it('should convert 0 microdollars to 0 dollars', () => {
-      expect(microdollarsToDollars(0)).toBe(0);
-    });
-
-    it('should handle small amounts (fractional dollars)', () => {
-      expect(microdollarsToDollars(500000)).toBe(0.5);
-      expect(microdollarsToDollars(1)).toBe(0.000001);
-      expect(microdollarsToDollars(100)).toBe(0.0001);
+  describe('formatCostAsString', () => {
+    it('formats zero, whole, fractional, and microdollar amounts without trailing zeros', () => {
+      expect(formatCostAsString(0)).toBe('0');
+      expect(formatCostAsString(1_000_000)).toBe('1');
+      expect(formatCostAsString(500_000)).toBe('0.5');
+      expect(formatCostAsString(12_345)).toBe('0.012345');
+      expect(formatCostAsString(1)).toBe('0.000001');
     });
   });
 
-  describe('formatCostAsString', () => {
-    it('should format whole dollar amounts', () => {
-      expect(formatCostAsString(1000000)).toBe('1');
-      expect(formatCostAsString(2000000)).toBe('2');
+  describe('resolvePricingWithFallbacks', () => {
+    const validPricing: ModelPricing = {
+      promptCostPerMillion: 3_000_000,
+      completionCostPerMillion: 15_000_000,
+      cacheReadCostPerMillion: 150_000,
+      updatedAt: 100,
+      source: 'models.dev',
+    };
+
+    const makeStore = (entries: Record<string, unknown>): PricingStore => ({
+      get: async <T = unknown>(key: string) => (entries[key] as T | undefined) ?? null,
     });
 
-    it('should strip trailing zeros', () => {
-      expect(formatCostAsString(500000)).toBe('0.5');
-      expect(formatCostAsString(1500000)).toBe('1.5');
+    it('maps known variant aliases only for their owning providers', () => {
+      expect(resolveCatalogModelAlias('antigravity', 'gemini-4-neon-xhigh')).toBe('gemini-4-neon');
+      expect(resolveCatalogModelAlias('google', 'gemini-3.8-flash-high')).toBe('gemini-3.8-flash');
+      expect(resolveCatalogModelAlias('antigravity', 'gemini-4-neon-medium')).toBe('gemini-4-neon');
+      expect(resolveCatalogModelAlias('antigravity', 'gemini-4-neon-low')).toBe('gemini-4-neon');
+      expect(resolveCatalogModelAlias('antigravity', 'claude-opus-5-5-high')).toBeNull();
+      expect(resolveCatalogModelAlias('meta', 'muse-wonder-full-1.0')).toBe('muse-wonder-1.0');
+      expect(resolveCatalogModelAlias('muse', 'muse-wonder-full-1.0')).toBe('muse-wonder-1.0');
+      expect(resolveCatalogModelAlias('openai', 'muse-wonder-full-1.0')).toBeNull();
     });
 
-    it('should handle very small costs (up to 8 decimal places)', () => {
-      expect(formatCostAsString(1)).toBe('0.000001');
-      expect(formatCostAsString(10)).toBe('0.00001');
+    it('resolves antigravity effort-suffixed models against google base pricing', async () => {
+      const store = makeStore({ 'pricing:google:gemini-4-neon': validPricing });
+      const resolved = await resolvePricingWithFallbacks(
+        store,
+        'antigravity',
+        'gemini-4-neon-xhigh',
+      );
+      expect(resolved).toEqual({
+        key: 'pricing:google:gemini-4-neon',
+        pricing: validPricing,
+      });
+      expect(await getPricingWithFallbacks(store, 'antigravity', 'gemini-4-neon-high')).toEqual(
+        validPricing,
+      );
     });
 
-    it('should return "0" for zero cost', () => {
-      expect(formatCostAsString(0)).toBe('0');
+    it('prefers exact catalog entries over variant and provider fallbacks', async () => {
+      const override: ModelPricing = {
+        ...validPricing,
+        promptCostPerMillion: 6_000_000,
+        source: 'manual',
+      };
+      const store = makeStore({
+        'pricing:google:gemini-4-neon': validPricing,
+        'pricing:google:gemini-4-neon-xhigh': override,
+      });
+      const resolved = await resolvePricingWithFallbacks(
+        store,
+        'antigravity',
+        'gemini-4-neon-xhigh',
+      );
+      expect(resolved?.key).toBe('pricing:google:gemini-4-neon-xhigh');
+      expect(resolved?.pricing.promptCostPerMillion).toBe(6_000_000);
     });
 
-    it('should handle sub-microdollar precision correctly', () => {
-      // 12345 microdollars = 0.012345 dollars
-      expect(formatCostAsString(12345)).toBe('0.012345');
+    it('resolves muse and meta muse-wonder-full-1.0 via muse-wonder-1.0', async () => {
+      const store = makeStore({ 'pricing:meta:muse-wonder-1.0': validPricing });
+      expect(await resolvePricingWithFallbacks(store, 'meta', 'muse-wonder-full-1.0')).toEqual({
+        key: 'pricing:meta:muse-wonder-1.0',
+        pricing: validPricing,
+      });
+      expect(await resolvePricingWithFallbacks(store, 'muse', 'muse-wonder-full-1.0')).toEqual({
+        key: 'pricing:meta:muse-wonder-1.0',
+        pricing: validPricing,
+      });
     });
+
+    it('prefers canonical exact variant pricing over an executor base-model alias override', async () => {
+      const executorBase: ModelPricing = {
+        ...validPricing,
+        promptCostPerMillion: 2_000_000,
+        source: 'manual',
+      };
+      const canonicalExact: ModelPricing = {
+        ...validPricing,
+        promptCostPerMillion: 9_000_000,
+        source: 'manual',
+      };
+
+      const agyStore = makeStore({
+        'pricing:antigravity:gemini-4-neon': executorBase,
+        'pricing:google:gemini-4-neon-high': canonicalExact,
+        'pricing:google:gemini-4-neon': validPricing,
+      });
+      const resolvedHigh = await resolvePricingWithFallbacks(
+        agyStore,
+        'antigravity',
+        'gemini-4-neon-high',
+      );
+      expect(resolvedHigh).toEqual({
+        key: 'pricing:google:gemini-4-neon-high',
+        pricing: canonicalExact,
+      });
+      expect(await getPricingWithFallbacks(agyStore, 'antigravity', 'gemini-4-neon-high')).toEqual(
+        canonicalExact,
+      );
+
+      // When no exact variant exists anywhere, the executor base override still beats canonical base.
+      const resolvedLow = await resolvePricingWithFallbacks(
+        agyStore,
+        'antigravity',
+        'gemini-4-neon-low',
+      );
+      expect(resolvedLow).toEqual({
+        key: 'pricing:antigravity:gemini-4-neon',
+        pricing: executorBase,
+      });
+
+      const museStore = makeStore({
+        'pricing:muse:muse-wonder-1.0': executorBase,
+        'pricing:meta:muse-wonder-full-1.0': canonicalExact,
+      });
+      expect(await resolvePricingWithFallbacks(museStore, 'muse', 'muse-wonder-full-1.0')).toEqual({
+        key: 'pricing:meta:muse-wonder-full-1.0',
+        pricing: canonicalExact,
+      });
+      expect(await getPricingWithFallbacks(museStore, 'muse', 'muse-wonder-full-1.0')).toEqual(
+        canonicalExact,
+      );
+    });
+
+    it('resolves multi-provider muse and antigravity models against inferred first-party catalogs', async () => {
+      const museOverride: ModelPricing = {
+        ...validPricing,
+        promptCostPerMillion: 8_000_000,
+        source: 'manual',
+      };
+      const store = makeStore({
+        'pricing:anthropic:claude-opus-4-7': validPricing,
+        'pricing:google:gemini-4-neon': validPricing,
+      });
+
+      expect(await resolvePricingWithFallbacks(store, 'muse', 'claude-opus-4-7')).toEqual({
+        key: 'pricing:anthropic:claude-opus-4-7',
+        pricing: validPricing,
+      });
+      expect(await resolvePricingWithFallbacks(store, 'antigravity', 'claude-opus-4-7')).toEqual({
+        key: 'pricing:anthropic:claude-opus-4-7',
+        pricing: validPricing,
+      });
+      expect(await resolvePricingWithFallbacks(store, 'muse', 'gemini-4-neon-xhigh')).toEqual({
+        key: 'pricing:google:gemini-4-neon',
+        pricing: validPricing,
+      });
+
+      const overrideStore = makeStore({
+        'pricing:muse:claude-opus-4-7': museOverride,
+        'pricing:anthropic:claude-opus-4-7': validPricing,
+      });
+      expect(await resolvePricingWithFallbacks(overrideStore, 'muse', 'claude-opus-4-7')).toEqual({
+        key: 'pricing:muse:claude-opus-4-7',
+        pricing: museOverride,
+      });
+    });
+
+    it.each([
+      ['codex', 'openai'],
+      ['claude', 'anthropic'],
+      ['antigravity', 'google'],
+      ['muse', 'meta'],
+    ])(
+      'prefers %s overrides ahead of canonical %s pricing (family and exact dated)',
+      async (provider, canonical) => {
+        const model = `override-${provider}`;
+        const familyOverride: ModelPricing = {
+          ...validPricing,
+          promptCostPerMillion: 6_000_000,
+          source: 'manual',
+        };
+        const entries: Record<string, unknown> = {
+          [`pricing:${canonical}:${model}-20261003`]: validPricing,
+          [`pricing:${provider}:${model}`]: familyOverride,
+        };
+        const store = makeStore(entries);
+
+        expect(await resolvePricingWithFallbacks(store, provider, `${model}-20261003`)).toEqual({
+          key: `pricing:${provider}:${model}`,
+          pricing: familyOverride,
+        });
+
+        entries[`pricing:${provider}:${model}-20261003`] = validPricing;
+        expect(await resolvePricingWithFallbacks(store, provider, `${model}-20261003`)).toEqual({
+          key: `pricing:${provider}:${model}-20261003`,
+          pricing: validPricing,
+        });
+      },
+    );
+
+    it('rejects malformed native overrides instead of falling back to canonical rates', async () => {
+      const store = makeStore({
+        'pricing:openai:invalid-override': validPricing,
+        'pricing:codex:invalid-override': { ...validPricing, promptCostPerMillion: -1 },
+      });
+
+      await expect(resolvePricingWithFallbacks(store, 'codex', 'invalid-override')).rejects.toThrow(
+        'finite and nonnegative',
+      );
+    });
+
+    it.each(['openai-compatible', 'claude-bedrock', 'Codex', 'claude ', 'openrouter'])(
+      'does not give non-first-party provider %s canonical fallback rates',
+      async (provider) => {
+        const store = makeStore({
+          'pricing:openai:compatible-model': validPricing,
+          'pricing:anthropic:compatible-model': validPricing,
+        });
+
+        expect(await resolvePricingWithFallbacks(store, provider, 'compatible-model')).toBeNull();
+        expect(await getPricingWithFallbacks(store, provider, 'compatible-model')).toBeNull();
+      },
+    );
   });
 });

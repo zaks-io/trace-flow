@@ -2,18 +2,10 @@ import type { ChartConfig } from '@/components/ui/chart';
 import { TOKEN_TYPE_SERIES } from '@/components/shared/tokenTypes';
 
 /** Canonical agent sources (the static Source filter options). */
-export const AGENT_SOURCES = ['claude', 'codex', 'cursor'] as const;
+export const AGENT_SOURCES = ['claude', 'codex', 'cursor', 'antigravity', 'muse'] as const;
 
 /** Hero-chart metric switcher. Cost is the default and is always an estimate. */
 export type AgentMetric = 'cost' | 'tokens' | 'messages' | 'sessions' | 'tool-events';
-
-export const AGENT_METRICS: AgentMetric[] = [
-  'cost',
-  'tokens',
-  'messages',
-  'sessions',
-  'tool-events',
-];
 
 /** In-chart split dimension. Tool Events carry no model, so model is usage-only. */
 export type AgentGroupBy = 'none' | 'source' | 'model' | 'repo';
@@ -85,7 +77,7 @@ export interface AgentContextHealthRow {
   prior_session_count: number;
   first_call_context_p50: number;
   prior_first_call_context_p50: number;
-  /** Per-TURN context percentiles (true weighted quantiles), NOT per-conversation. */
+  /** Per-turn context percentiles weighted by call count in each 1,000-token bin. */
   context_p10: number;
   prior_context_p10: number;
   context_p50: number;
@@ -96,7 +88,7 @@ export interface AgentContextHealthRow {
   prior_context_p95: number;
   context_max: number;
   prior_context_max: number;
-  /** Count of individual turns whose context exceeded the threshold (the 140K signal). */
+  /** Count of turns whose context, rounded down to 1,000 tokens, exceeded the threshold. */
   calls_over_threshold: number;
   prior_calls_over_threshold: number;
   pct_calls_over_threshold: number;

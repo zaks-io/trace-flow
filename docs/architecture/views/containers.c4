@@ -33,19 +33,23 @@ views 'Containers' {
   view llmCapturePath of traceflow {
     title 'LLM capture path'
     description '''
-      A client calls an LLM provider through the [[traceflow.proxy|Proxy]]. The Proxy streams the
-      response back, persists a Trace Delivery Envelope in R2 before terminal EOF, then queues a
-      reference. The [[traceflow.proxyConsumer|Proxy Consumer]] copies the Body Object, batches
-      spans in Trace Shards and writes them to Tinybird.
+      A client calls an LLM provider through the [[traceflow.proxy|Proxy]], or any
+      [[otelExporter|OpenTelemetry exporter]] sends OTLP/HTTP traces to the Proxy\'s generic
+      `POST /v1/traces` endpoint. For recorded requests and exports, the Proxy persists a Trace
+      Delivery Envelope in R2 before terminal EOF (or before returning 200 with
+      `X-Trace-Flow-Recording: true` on recorded OTLP exports), then queues a reference. The
+      [[traceflow.proxyConsumer|Proxy Consumer]] copies any Body Object, batches spans in Trace
+      Shards and writes them to Tinybird.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/components/proxy.md 'Proxy spec'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/components/consumer.md 'Proxy Consumer spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/public/docs/opentelemetry.md 'OpenTelemetry guide'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0007-queue-based-processing.md 'ADR 0007 · Asynchronous capture'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0011-proxy-transaction-module.md 'ADR 0011 · Proxy transaction and pipeline'
     order 2
 
-    include clientApp, providers, proxy, proxyConsumer, requestQueue, storage, apiKeysKv, modelPricing, workersAnalytics, tinybird, convex
+    include clientApp, otelExporter, providers, proxy, proxyConsumer, requestQueue, storage, apiKeysKv, modelPricing, workersAnalytics, tinybird, convex
     global predicate runtimeOnly
   }
 
@@ -56,19 +60,40 @@ views 'Containers' {
       The Collector parses coding-agent transcripts on the user\'s machine and uploads redacted
       typed facts. [[traceflow.agentIngest|Agent Ingest]] stages encrypted deliveries and the
       [[traceflow.agentConsumer|Agent Consumer]] writes versioned facts and publishes snapshots.
-      Not production-ready until the Agent Conversation Analytics roadmap gates close.
+      Separately, any [[otelExporter|OpenTelemetry exporter]] can send spans to the
+      [[traceflow.proxy|Proxy]]\'s generic `POST /v1/traces` endpoint with an org API Key; select
+      Proxy to follow [[view:llmCapturePath]] into Tinybird `otel_*` tables (separate from
+      `agent_*` facts). Not production-ready until the Agent Conversation Analytics roadmap gates
+      close.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/README.md 'Agent Conversation Analytics guide'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/ROADMAP.md 'Production readiness gates'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0012-agent-conversation-analytics.md 'ADR 0012 · Agent conversation analytics'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/CHANGELOG.md 'Agent analytics progress log'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/public/docs/opentelemetry.md 'OpenTelemetry guide'
     order 3
 
     group 'User machine' {
       include codingAgents, desktop, cli, collectorState, osCredentialStore
     }
-    include user, agentIngest, agentConsumer, collectorCreds, agentDeliveries, agentQueue, snapshotQueue, modelPricing, convex, tinybird
+    include
+      user,
+      otelExporter,
+      agentIngest,
+      agentConsumer,
+      collectorCreds,
+      agentDeliveries,
+      agentQueue,
+      snapshotQueue,
+      modelPricing,
+      convex,
+      tinybird
+    include
+      proxy with {
+        summary 'Generic POST /v1/traces OTLP endpoint (select to open LLM capture path for envelope storage, queue and Tinybird handoff)'
+        navigateTo llmCapturePath
+      }
     global predicate runtimeOnly
   }
 

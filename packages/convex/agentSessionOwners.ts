@@ -1,3 +1,4 @@
+import { internal } from './_generated/api';
 import { internalMutation } from './_generated/server';
 import { v } from 'convex/values';
 import type { Id } from './_generated/dataModel';
@@ -6,6 +7,14 @@ import { isLiveOrganization } from './auth/userHelpers';
 // First-writer ownership for an Agent Session within an Organization. The claim
 // exists only to protect ingestion ownership and dedupe — it is not a sharing or
 // reassignment model. `UserId` stays out of Tinybird row identity.
+
+// Refresh lastSeenAt at most once per day per session to avoid write amplification and OCC
+// conflicts across concurrent Collector batches while keeping active long-lived sessions alive.
+const LAST_SEEN_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+// Retain session ownership past the 1-year (366-day leap year) Tinybird agent fact TTL.
+export const SESSION_OWNER_RETENTION_MS = 370 * 24 * 60 * 60 * 1000;
+const CLEANUP_BATCH_SIZE = 500;
 
 export const claimStatusValidator = v.union(
   v.literal('claimed'),
@@ -78,18 +87,70 @@ export const claimSessionsBatch = internalMutation({
           userId: args.userId,
           collectorId: args.collectorId,
           claimedAt: now,
+          lastSeenAt: now,
         });
         results.push({ sessionPk, status: 'claimed', ownerUserId: args.userId });
         continue;
       }
 
+      const status = decideClaim(existing.userId, args.userId);
+      if (
+        status === 'owned' &&
+        (existing.lastSeenAt === undefined ||
+          now - existing.lastSeenAt >= LAST_SEEN_REFRESH_INTERVAL_MS)
+      ) {
+        await ctx.db.patch(existing._id, { lastSeenAt: now });
+      }
+
       results.push({
         sessionPk,
-        status: decideClaim(existing.userId, args.userId),
+        status,
         ownerUserId: existing.userId,
       });
     }
 
     return results;
+  },
+});
+
+export const cleanupStaleOwners = internalMutation({
+  args: {},
+  returns: v.object({ deleted: v.number(), backfilled: v.number() }),
+  handler: async (ctx) => {
+    const now = Date.now();
+    const cutoff = now - SESSION_OWNER_RETENTION_MS;
+    let backfilled = 0;
+    let deleted = 0;
+
+    // 1. Stamp pre-rollout rows (lastSeenAt === undefined) with `now` rather than deleting by
+    // claimedAt: a session claimed earlier may have uploaded facts right up to rollout, so
+    // claimedAt cannot guarantee its 365-day Tinybird facts have expired.
+    const legacyRows = await ctx.db
+      .query('agentSessionOwners')
+      .withIndex('by_last_seen_at', (q) => q.eq('lastSeenAt', undefined))
+      .take(CLEANUP_BATCH_SIZE);
+    for (const row of legacyRows) {
+      await ctx.db.patch(row._id, { lastSeenAt: now });
+      backfilled++;
+    }
+
+    // 2. Delete stamped rows inactive past retention (numbers sort after undefined).
+    const remaining = CLEANUP_BATCH_SIZE - backfilled;
+    if (remaining > 0) {
+      const staleStamped = await ctx.db
+        .query('agentSessionOwners')
+        .withIndex('by_last_seen_at', (q) => q.gte('lastSeenAt', 0).lt('lastSeenAt', cutoff))
+        .take(remaining);
+      for (const row of staleStamped) {
+        await ctx.db.delete(row._id);
+        deleted++;
+      }
+    }
+
+    if (backfilled + deleted === CLEANUP_BATCH_SIZE) {
+      await ctx.scheduler.runAfter(0, internal.agentSessionOwners.cleanupStaleOwners, {});
+    }
+
+    return { deleted, backfilled };
   },
 });

@@ -276,6 +276,76 @@ describe('Queue Handler Integration', () => {
     expect(await env.STORAGE.get(failedKey)).toBeNull();
   });
 
+  it('stages accepted provisional OTLP envelopes, retries only a failed delete, and never stages a discarded one', async () => {
+    env.NUM_SHARDS = 97;
+    const apiKey = `otlp-provisional-handoff-${crypto.randomUUID()}`;
+    const acceptedKeys = [
+      buildTraceDeliveryKey('provisional-dev-handoff-1'),
+      buildTraceDeliveryKey('provisional-dev-handoff-2'),
+    ];
+    for (const [index, key] of acceptedKeys.entries()) {
+      const trace = createMockTrace(`provisional-trace-${index}`);
+      const envelope: TraceDeliveryEnvelope = {
+        version: 1,
+        message: {
+          type: 'otlp',
+          apiKey,
+          traces: [trace],
+          receivedAt: trace.ReceivedAt,
+        },
+      };
+      await env.STORAGE.put(key, JSON.stringify(envelope), {
+        customMetadata: { provisional: '1', orgId: 'org-provisional' },
+      });
+    }
+    const discardedKey = buildTraceDeliveryKey('provisional-dev-discarded');
+
+    const deleteSpy = vi.spyOn(env.STORAGE, 'delete');
+    deleteSpy.mockRejectedValueOnce(new Error('provisional delete failed'));
+    const outcomes = new Map<string, string>();
+    const makeMsg = (key: string) => ({
+      id: key,
+      timestamp: new Date(),
+      body: { type: 'delivery', key } satisfies TraceDeliveryMessage,
+      attempts: 0,
+      ack: () => outcomes.set(key, 'ack'),
+      retry: () => outcomes.set(key, 'retry'),
+    });
+    const batchOf = (keys: string[]) =>
+      ({
+        queue: 'trace-flow-requests-dev',
+        messages: keys.map(makeMsg),
+        metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+        retryAll: () => undefined,
+        ackAll: () => undefined,
+      }) as unknown as MessageBatch<TraceDeliveryMessage>;
+
+    await worker.queue(batchOf([...acceptedKeys, discardedKey]), env, createExecutionContext());
+
+    const failedKey = deleteSpy.mock.calls[0]![0] as string;
+    const succeededKey = acceptedKeys.find((key) => key !== failedKey)!;
+    expect(outcomes.get(failedKey)).toBe('retry');
+    expect(outcomes.get(succeededKey)).toBe('ack');
+    expect(outcomes.get(discardedKey)).toBe('ack');
+    expect(await env.STORAGE.get(failedKey)).not.toBeNull();
+    expect(await env.STORAGE.get(succeededKey)).toBeNull();
+
+    // Retry only the failed provisional delivery; staged spans deduplicate cleanly.
+    deleteSpy.mockRestore();
+    await worker.queue(batchOf([failedKey]), env, createExecutionContext());
+    expect(outcomes.get(failedKey)).toBe('ack');
+    expect(await env.STORAGE.get(failedKey)).toBeNull();
+
+    const shardId = calculateShardId(apiKey, 97);
+    const stub = env.TRACE_BATCHER.get(env.TRACE_BATCHER.idFromName(`batcher-${shardId}`));
+    const stagedForRun: string[] = await runInDurableObject(stub, (_instance, state) =>
+      [...state.storage.sql.exec<{ data: string }>('SELECT data FROM traces')]
+        .map((row) => (JSON.parse(row.data) as { TraceId: string }).TraceId)
+        .filter((traceId) => traceId.startsWith('provisional-trace-')),
+    );
+    expect(stagedForRun.sort()).toEqual(['provisional-trace-0', 'provisional-trace-1']);
+  });
+
   it('leaves an explicit DLQ replay blocked when its envelope is missing', async () => {
     env.NUM_SHARDS = 1000;
     const batcher = env.TRACE_BATCHER.get(env.TRACE_BATCHER.idFromName('batcher-999'));
@@ -423,40 +493,6 @@ describe('Queue Handler Integration', () => {
     expect(pages.flatMap((page) => page.records)).toEqual([
       expect.objectContaining({ kind: 'dlq', state: 'blocked', classification: 'dead_letter' }),
     ]);
-  });
-
-  it('should distribute messages across shards by API key', async () => {
-    const messages = Array.from({ length: 20 }, (_, i) => {
-      const message = createMockQueueMessage(`test-${i}`, `api-key-${i}`);
-      return {
-        id: String(i),
-        timestamp: new Date(),
-        body: message,
-        attempts: 0,
-        ack: () => {
-          /* noop */
-        },
-        retry: () => {
-          /* noop */
-        },
-      };
-    });
-
-    const batch: MessageBatch<QueueMessage> = {
-      queue: 'test-queue',
-      messages,
-      metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
-      retryAll: () => {
-        /* noop */
-      },
-      ackAll: () => {
-        /* noop */
-      },
-    };
-
-    await worker.queue(batch, env, createExecutionContext());
-
-    expect(batch.messages.length).toBe(20);
   });
 
   it('should not write health metrics during queue processing', async () => {
@@ -617,40 +653,6 @@ describe('Queue Handler Integration', () => {
     expect(ackCalled.value).toBe(false);
   });
 
-  it('should ack messages after successful processing', async () => {
-    const message = createMockQueueMessage('test-ack', 'api-key-ack');
-    const ackCalled = { value: false };
-
-    const mockMessage: Message<QueueMessage> = {
-      id: '1',
-      timestamp: new Date(),
-      body: message,
-      attempts: 0,
-      ack: () => {
-        ackCalled.value = true;
-      },
-      retry: () => {
-        /* noop */
-      },
-    };
-
-    const batch: MessageBatch<QueueMessage> = {
-      queue: 'test-queue',
-      messages: [mockMessage],
-      metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
-      retryAll: () => {
-        /* noop */
-      },
-      ackAll: () => {
-        /* noop */
-      },
-    };
-
-    await worker.queue(batch, env, createExecutionContext());
-
-    expect(ackCalled.value).toBe(true);
-  });
-
   it('should ack duplicate messages for the same request', async () => {
     const message = createMockQueueMessage('test-dup', 'api-key-dup');
     const ackCalled = { first: false, second: false };
@@ -748,186 +750,6 @@ describe('Queue Handler Integration', () => {
 
     expect(retryCalled.value).toBe(true);
     expect(ackCalled.value).toBe(false);
-  });
-
-  it('should process batch of messages from same API key to same shard', async () => {
-    const sameApiKey = 'api-key-same';
-    const messages = Array.from({ length: 5 }, (_, i) => {
-      const message = createMockQueueMessage(`test-same-${i}`, sameApiKey);
-      return {
-        id: String(i),
-        timestamp: new Date(),
-        body: message,
-        attempts: 0,
-        ack: () => {
-          /* noop */
-        },
-        retry: () => {
-          /* noop */
-        },
-      };
-    });
-
-    const batch: MessageBatch<QueueMessage> = {
-      queue: 'test-queue',
-      messages,
-      metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
-      retryAll: () => {
-        /* noop */
-      },
-      ackAll: () => {
-        /* noop */
-      },
-    };
-
-    await worker.queue(batch, env, createExecutionContext());
-
-    expect(batch.messages.length).toBe(5);
-  });
-
-  it('should handle empty batch gracefully', async () => {
-    const batch: MessageBatch<QueueMessage> = {
-      queue: 'test-queue',
-      messages: [],
-      metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
-      retryAll: () => {
-        /* noop */
-      },
-      ackAll: () => {
-        /* noop */
-      },
-    };
-
-    await worker.queue(batch, env, createExecutionContext());
-  });
-
-  it('should handle messages with SSE timing data', async () => {
-    const message = createMockQueueMessage('test-sse', 'api-key-sse');
-    message.sseStreamData = {
-      messages: [
-        {
-          messageStart: 1150,
-          messageStop: 1480,
-          events: [
-            { type: 'message_start', timestamp: 1150, data: '{}' },
-            { type: 'content_block_delta', timestamp: 1250, data: '{}' },
-            { type: 'message_stop', timestamp: 1480, data: '{}' },
-          ],
-        },
-      ],
-    };
-
-    const ackCalled = { value: false };
-
-    const mockMessage: Message<QueueMessage> = {
-      id: '1',
-      timestamp: new Date(),
-      body: message,
-      attempts: 0,
-      ack: () => {
-        ackCalled.value = true;
-      },
-      retry: () => {
-        /* noop */
-      },
-    };
-
-    const batch: MessageBatch<QueueMessage> = {
-      queue: 'test-queue',
-      messages: [mockMessage],
-      metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
-      retryAll: () => {
-        /* noop */
-      },
-      ackAll: () => {
-        /* noop */
-      },
-    };
-
-    await worker.queue(batch, env, createExecutionContext());
-
-    expect(ackCalled.value).toBe(true);
-  });
-
-  it('should handle messages with token usage data', async () => {
-    const message = createMockQueueMessage('test-tokens', 'api-key-tokens');
-    message.tokens = {
-      promptTokens: 100,
-      completionTokens: 50,
-      totalTokens: 150,
-    };
-
-    const ackCalled = { value: false };
-
-    const mockMessage: Message<QueueMessage> = {
-      id: '1',
-      timestamp: new Date(),
-      body: message,
-      attempts: 0,
-      ack: () => {
-        ackCalled.value = true;
-      },
-      retry: () => {
-        /* noop */
-      },
-    };
-
-    const batch: MessageBatch<QueueMessage> = {
-      queue: 'test-queue',
-      messages: [mockMessage],
-      metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
-      retryAll: () => {
-        /* noop */
-      },
-      ackAll: () => {
-        /* noop */
-      },
-    };
-
-    await worker.queue(batch, env, createExecutionContext());
-
-    expect(ackCalled.value).toBe(true);
-  });
-
-  it('should handle messages with error data', async () => {
-    const message = createMockQueueMessage('test-error', 'api-key-error');
-    message.error = {
-      type: 'invalid_request_error',
-      message: 'Invalid API key',
-      code: 'invalid_api_key',
-    };
-    message.response.status = 401;
-
-    const ackCalled = { value: false };
-
-    const mockMessage: Message<QueueMessage> = {
-      id: '1',
-      timestamp: new Date(),
-      body: message,
-      attempts: 0,
-      ack: () => {
-        ackCalled.value = true;
-      },
-      retry: () => {
-        /* noop */
-      },
-    };
-
-    const batch: MessageBatch<QueueMessage> = {
-      queue: 'test-queue',
-      messages: [mockMessage],
-      metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
-      retryAll: () => {
-        /* noop */
-      },
-      ackAll: () => {
-        /* noop */
-      },
-    };
-
-    await worker.queue(batch, env, createExecutionContext());
-
-    expect(ackCalled.value).toBe(true);
   });
 });
 

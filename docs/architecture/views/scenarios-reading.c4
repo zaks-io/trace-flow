@@ -22,7 +22,9 @@ views 'Scenarios' {
     traceflow.web.pipeClient <- traceflow.convex.readGrants 'Pipe Access Grant'
     traceflow.web.pipeClient -> traceflow.pipesApi.router 'GET /v0/pipes/{pipe}.json with the grant'
     traceflow.pipesApi.router -> traceflow.pipesApi.grantAuthorizer 'exchanges the grant'
-    traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants 'POST /worker/authorize-pipes-query'
+    traceflow.pipesApi.grantAuthorizer -> traceflow.convex.readGrants 'POST /worker/authorize-pipes-query' {
+      notes 'Bounded by a 5-second timeout. If Convex is unreachable or times out, Pipes API fails closed with 503 and Retry-After 1 before checking the response cache.'
+    }
     traceflow.pipesApi.grantAuthorizer <- traceflow.convex.readGrants 'Tinybird JWT fixed to org, API Keys and the tier visibility window'
     alt {
       when 'live poll with after_received_at or since_timestamp' {
@@ -62,7 +64,9 @@ views 'Scenarios' {
     traceflow.web.bodyClient -> traceflow.rawApi.router 'GET /bodies/{requestId}'
     traceflow.rawApi.router -> traceflow.rawApi.tokenVerifier 'verifies signature, audience, scope and requestId'
     traceflow.rawApi.router -> traceflow.rawApi.authorizationClient 'rechecks access'
-    traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'POST /worker/authorize-body-access'
+    traceflow.rawApi.authorizationClient -> traceflow.convex.bodyAccess 'POST /worker/authorize-body-access' {
+      notes 'Bounded by a 5-second timeout. If Convex is unreachable or times out, Raw API fails closed with 503 and Retry-After 1 without reading R2.'
+    }
     traceflow.rawApi.authorizationClient <- traceflow.convex.bodyAccess 'authorized with current retention days'
     traceflow.rawApi.router -> traceflow.rawApi.bodyLoader 'loads the Body Object'
     traceflow.rawApi.bodyLoader -> traceflow.storage 'reads and decrypts bodies/{requestId}'
@@ -78,6 +82,7 @@ views 'Scenarios' {
 
   dynamic view exploreUsage {
     title 'Reading data / Inspect LLM spend and operations'
+    description 'Pro rollup reads reach back 365 days. Per-user operation breakdowns and baggage user filters read request facts with the 30-day Pro window. Both paths use 7-day visibility on Hobby.'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/features/llm-usage-reporting.md 'Separate usage page (proposal)'
     order 3
     variant sequence
@@ -87,13 +92,18 @@ views 'Scenarios' {
       navigateTo dashboardQuery
     }
     traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints 'calls the requested endpoint on cache miss'
-    traceflow.tinybird.endpoints -> traceflow.tinybird.llmUsage 'reads scoped usage facts and rollups'
+    traceflow.tinybird.endpoints -> traceflow.tinybird.llmUsage 'reads scoped rollups or request facts when the query needs individual requests'
     traceflow.web.usageViews <- traceflow.web.pipeClient 'renders totals, time series and breakdowns'
   }
 
   dynamic view exploreAgentSessions {
     #gated
     title 'Reading data / Inspect agent sessions, cost and signals'
+    description '''
+      Usage, tools, and runaway candidate discovery read a bounded set of snapshot days. Session
+      summaries and runaway scoring merge the retained activity for each session before applying
+      the last-event window.
+    '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0021-agent-analytics-statistical-methods.md 'ADR 0021 · Statistical methods catalog'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/signal-catalog.md 'Signal definitions'

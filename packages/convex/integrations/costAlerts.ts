@@ -12,8 +12,9 @@ import type { Id } from '../_generated/dataModel';
 import { RETENTION_DAYS } from '@trace-flow/types';
 import { fetchPipe as fetchPipeShared } from '../tinybirdTracing';
 import { sendCostAlertWebhookNotification } from './costAlertWebhookDelivery';
+import { sanitizeCostAlertDeliveryError } from '../costAlertWebhookSecurity';
 import { isLiveOrganization } from '../auth/userHelpers';
-import { analyticsKeyId } from '@trace-flow/utils';
+import { decryptField, FIELD_ENCRYPTION_PURPOSES } from '../lib/fieldEncryption';
 
 const EMAIL_FROM = process.env.EMAIL_FROM ?? 'Trace Flow <noreply@updates.trace-flow.dev>';
 const APP_URL = process.env.APP_URL ?? process.env.APP_BASE_URL ?? 'http://localhost:3000';
@@ -615,22 +616,62 @@ async function sendEmailNotification(
   });
 }
 
-export async function resolveScopedApiKeys(
+export function resolveScopedApiKeys(
   alert: {
     apiKeyIds?: string[];
   },
-  apiKeys: { _id: string; key: string }[],
-): Promise<string[]> {
-  let selectedKeys: string[];
-  if (alert.apiKeyIds?.length) {
-    selectedKeys = alert.apiKeyIds
-      .map((apiKeyId) => apiKeys.find((apiKey) => apiKey._id === apiKeyId)?.key)
-      .filter((apiKey): apiKey is string => Boolean(apiKey));
-  } else {
-    selectedKeys = apiKeys.map((apiKey) => apiKey.key);
-  }
+  apiKeys: { _id: string; analyticsKeyId: string }[],
+): string[] {
+  const selected = alert.apiKeyIds?.length
+    ? alert.apiKeyIds
+        .map((apiKeyId) => apiKeys.find((apiKey) => apiKey._id === apiKeyId))
+        .filter((apiKey): apiKey is { _id: string; analyticsKeyId: string } => Boolean(apiKey))
+    : apiKeys;
 
-  return Promise.all(selectedKeys.map((apiKey) => analyticsKeyId(apiKey)));
+  return selected.map((apiKey) => apiKey.analyticsKeyId);
+}
+
+export async function decryptWebhookConfig(
+  orgId: Id<'organizations'>,
+  config: {
+    type: 'webhook';
+    url: string;
+    secret?: string;
+    headers?: { key: string; value: string }[];
+  },
+  encryptionVersion?: number,
+) {
+  const secret = config.secret
+    ? await decryptField(
+        config.secret,
+        {
+          purpose: FIELD_ENCRYPTION_PURPOSES.webhookSecret,
+          binding: String(orgId),
+        },
+        encryptionVersion,
+      )
+    : undefined;
+  const headers = config.headers
+    ? await Promise.all(
+        config.headers.map(async (header) => ({
+          key: header.key,
+          value: await decryptField(
+            header.value,
+            {
+              purpose: FIELD_ENCRYPTION_PURPOSES.webhookHeader,
+              binding: `${orgId}:${header.key.toLowerCase()}`,
+            },
+            encryptionVersion,
+          ),
+        })),
+      )
+    : undefined;
+
+  return {
+    ...config,
+    secret,
+    headers,
+  };
 }
 
 async function deliverEvent(args: {
@@ -645,6 +686,7 @@ async function deliverEvent(args: {
   channel: {
     _id: Id<'costAlertChannels'>;
     name: string;
+    encryptionVersion?: number;
     config:
       | { type: 'email'; recipients: string[] }
       | {
@@ -715,7 +757,12 @@ async function deliverEvent(args: {
         `${APP_URL}/app/alerts`,
       );
     } else {
-      await sendCostAlertWebhookNotification(channel.config, payload, idempotencyKey);
+      const decryptedConfig = await decryptWebhookConfig(
+        orgId,
+        channel.config,
+        channel.encryptionVersion,
+      );
+      await sendCostAlertWebhookNotification(decryptedConfig, payload, idempotencyKey);
     }
 
     await ctx.runMutation(internal.costAlerts.recordDelivery, {
@@ -730,7 +777,8 @@ async function deliverEvent(args: {
       deliveredAt: Date.now(),
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown delivery failure';
+    const rawMessage = error instanceof Error ? error.message : 'Unknown delivery failure';
+    const message = sanitizeCostAlertDeliveryError(rawMessage) ?? 'Unknown delivery failure';
     await ctx.runMutation(internal.costAlerts.recordDelivery, {
       orgId,
       costAlertId: alertId,
@@ -784,13 +832,13 @@ export const evaluateOrg = internalAction({
 
     for (const alert of enabledAlerts) {
       try {
-        const scopedKeys = await resolveScopedApiKeys(
+        const scopedKeys = resolveScopedApiKeys(
           {
             apiKeyIds: alert.apiKeyIds?.map((apiKeyId) => String(apiKeyId)),
           },
           runtime.apiKeys.map((apiKey) => ({
             _id: String(apiKey._id),
-            key: apiKey.key,
+            analyticsKeyId: apiKey.analyticsKeyId,
           })),
         );
 
@@ -835,9 +883,11 @@ export const evaluateOrg = internalAction({
                   details: evaluation.details,
                 });
               } catch (error) {
-                deliveryErrors.push(
-                  `${channel.name}: ${error instanceof Error ? error.message : 'Unknown delivery failure'}`,
-                );
+                const rawMessage =
+                  error instanceof Error ? error.message : 'Unknown delivery failure';
+                const safeMessage =
+                  sanitizeCostAlertDeliveryError(rawMessage) ?? 'Unknown delivery failure';
+                deliveryErrors.push(`${channel.name}: ${safeMessage}`);
               }
             }
           }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { appRouterPath, appRouterRoutes, routeHandlerMethods } from './app-router-routes';
-import { honoRoutes } from './hono-routes';
-import { importedValue } from './http-routes';
+import { appRouterPath, appRouterRoutes, routeHandlerMethods } from '../scan/app-router-routes';
+import { honoRoutes } from '../scan/hono-routes';
+import { importedValue } from '../scan/http-routes';
 
 describe('honoRoutes', () => {
   it('reads routes registered on a Hono app the file creates', () => {

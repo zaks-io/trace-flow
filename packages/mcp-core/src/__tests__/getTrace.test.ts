@@ -23,31 +23,17 @@ describe('parseSpanRow', () => {
     }),
   };
 
-  it('parses basic span fields', () => {
-    const result = parseSpanRow(baseRow);
-    expect(result.span_id).toBe('span123');
-    expect(result.name).toBe('gen_ai.request');
-    expect(result.status).toBe('ok');
-    expect(result.duration_ms).toBe(150);
-  });
-
-  it('parses parent span ID', () => {
-    const result = parseSpanRow(baseRow);
-    expect(result.parent_span_id).toBe('parent123');
-  });
-
-  it('parses provider and model from attributes', () => {
-    const result = parseSpanRow(baseRow);
-    expect(result.provider).toBe('openai');
-    expect(result.model).toBe('gpt-4');
-  });
-
-  it('parses tokens (zero values stripped)', () => {
-    const result = parseSpanRow(baseRow);
-    expect(result.tokens).toEqual({
-      prompt: 100,
-      completion: 50,
-      total: 150,
+  it('parses span fields, provider/model, tokens (zero stripped), and costs', () => {
+    expect(parseSpanRow(baseRow)).toMatchObject({
+      span_id: 'span123',
+      parent_span_id: 'parent123',
+      name: 'gen_ai.request',
+      status: 'ok',
+      duration_ms: 150,
+      provider: 'openai',
+      model: 'gpt-4',
+      tokens: { prompt: 100, completion: 50, total: 150 },
+      cost_usd: { input: 0.001, output: 0.002, total: 0.003 },
     });
   });
 
@@ -100,24 +86,9 @@ describe('parseSpanRow', () => {
     expect(output).not.toHaveProperty('usage_quality');
   });
 
-  it('parses costs', () => {
-    const result = parseSpanRow(baseRow);
-    expect(result.cost_usd).toEqual({
-      input: 0.001,
-      output: 0.002,
-      total: 0.003,
-    });
-  });
-
-  it('returns undefined tokens when no token data', () => {
-    const row = { ...baseRow, SpanAttributes: '{}' };
-    const result = parseSpanRow(row);
+  it('omits tokens and cost when attributes are empty', () => {
+    const result = parseSpanRow({ ...baseRow, SpanAttributes: '{}' });
     expect(result.tokens).toBeUndefined();
-  });
-
-  it('returns undefined cost when no cost data', () => {
-    const row = { ...baseRow, SpanAttributes: '{}' };
-    const result = parseSpanRow(row);
     expect(result.cost_usd).toBeUndefined();
   });
 
@@ -235,71 +206,46 @@ describe('buildOutputSpan', () => {
     expect(result.baggage).toBeUndefined();
   });
 
-  it('includes parent when expanded', () => {
-    const result = buildOutputSpan(span, new Set(['parent']));
-    expect(result.parent_span_id).toBe('parent123');
-  });
-
-  it('includes status_message when expanded', () => {
-    const result = buildOutputSpan(span, new Set(['status_message']));
-    expect(result.status_message).toBe('Success');
-  });
-
-  it('includes provider when expanded', () => {
-    const result = buildOutputSpan(span, new Set(['provider']));
-    expect(result.provider).toBe('openai');
-  });
-
-  it('includes model when expanded', () => {
-    const result = buildOutputSpan(span, new Set(['model']));
-    expect(result.model).toBe('gpt-4');
-  });
-
-  it('includes url when expanded', () => {
-    const result = buildOutputSpan(span, new Set(['url']));
-    expect(result.target_url).toBe('https://api.openai.com');
-  });
-
-  it('includes http status when expanded', () => {
-    const result = buildOutputSpan(span, new Set(['http']));
-    expect(result.http_status).toBe('200');
-  });
-
-  it('includes tokens when expanded (zero values stripped)', () => {
-    const result = buildOutputSpan(span, new Set(['tokens']));
-    expect(result.tokens).toEqual({
-      prompt: 10,
-      completion: 5,
-      total: 15,
+  it('includes requested expanded fields while excluding unrequested ones', () => {
+    expect(
+      buildOutputSpan(
+        span,
+        new Set([
+          'parent',
+          'status_message',
+          'provider',
+          'model',
+          'url',
+          'http',
+          'tokens',
+          'costs',
+          'ttft',
+          'baggage',
+        ]),
+      ),
+    ).toMatchObject({
+      parent_span_id: 'parent123',
+      status_message: 'Success',
+      provider: 'openai',
+      model: 'gpt-4',
+      target_url: 'https://api.openai.com',
+      http_status: '200',
+      tokens: { prompt: 10, completion: 5, total: 15 },
+      cost_usd: { input: 0.001, output: 0.002, total: 0.003 },
+      time_to_first_token_ms: 50,
+      baggage: { userId: 'user123' },
     });
-  });
 
-  it('includes costs when expanded', () => {
-    const result = buildOutputSpan(span, new Set(['costs']));
-    expect(result.cost_usd).toEqual({ input: 0.001, output: 0.002, total: 0.003 });
-  });
+    const partial = buildOutputSpan(span, new Set(['provider', 'model', 'tokens']));
+    expect(partial.provider).toBe('openai');
+    expect(partial.model).toBe('gpt-4');
+    expect(partial.tokens).toBeDefined();
+    expect(partial.cost_usd).toBeUndefined();
 
-  it('includes ttft when expanded', () => {
-    const result = buildOutputSpan(span, new Set(['ttft']));
-    expect(result.time_to_first_token_ms).toBe(50);
-  });
-
-  it('includes zero ttft when expanded', () => {
-    const result = buildOutputSpan({ ...span, time_to_first_token_ms: 0 }, new Set(['ttft']));
-    expect(result.time_to_first_token_ms).toBe(0);
-  });
-
-  it('includes baggage when expanded', () => {
-    const result = buildOutputSpan(span, new Set(['baggage']));
-    expect(result.baggage).toEqual({ userId: 'user123' });
-  });
-
-  it('includes multiple expanded fields', () => {
-    const result = buildOutputSpan(span, new Set(['provider', 'model', 'tokens']));
-    expect(result.provider).toBe('openai');
-    expect(result.model).toBe('gpt-4');
-    expect(result.tokens).toBeDefined();
-    expect(result.cost_usd).toBeUndefined();
+    expect(
+      buildOutputSpan({ ...span, time_to_first_token_ms: 0 }, new Set(['ttft']))
+        .time_to_first_token_ms,
+    ).toBe(0);
   });
 
   it('does not include optional fields when value is undefined', () => {

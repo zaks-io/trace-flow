@@ -7,10 +7,14 @@ on:
       - '.github/workflows/desktop-release.yml'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'package.json'
-      - 'bun.lock'
       - 'packages/collector-*/**'
       - 'apps/desktop/**'
+      - '!packages/collector-*/tests/**'
+      - '!packages/collector-*/**/tests/**'
+      - '!packages/collector-*/**/tests.rs'
+      - '!packages/collector-*/**/*_tests.rs'
+      - '!packages/collector-*/**/*_test.rs'
+      - '!apps/desktop/**/*.md'
   workflow_dispatch:
     inputs:
       platform:
@@ -41,14 +45,14 @@ env:
 jobs:
   setup:
     name: Resolve matrix
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       include: ${{ steps.matrix.outputs.include }}
       platform: ${{ steps.platform.outputs.platform }}
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -70,8 +74,8 @@ jobs:
           PLATFORM: ${{ steps.platform.outputs.platform }}
         run: |
           set -euo pipefail
-          macos='{"name":"macos","runner":"blacksmith-6vcpu-macos-latest","target":"aarch64-apple-darwin"}'
-          windows='{"name":"windows","runner":"blacksmith-4vcpu-windows-2025","target":"x86_64-pc-windows-msvc"}'
+          macos='{"name":"macos","runner":"macos-latest","target":"aarch64-apple-darwin"}'
+          windows='{"name":"windows","runner":"windows-latest","target":"x86_64-pc-windows-msvc"}'
           case "$PLATFORM" in
             macos) include="[$macos]" ;;
             windows) include="[$windows]" ;;
@@ -109,7 +113,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.setup.outputs.include) }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           lfs: true
@@ -126,8 +130,9 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Cache Rust
-        uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          prefix-key: v1-rust
           workspaces: . -> target
 
       - name: Import Apple Developer certificate
@@ -248,7 +253,7 @@ jobs:
 
       - name: Upload artifacts (macOS)
         if: matrix.name == 'macos'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: traceflow-desktop-macos-arm64
           path: |
@@ -260,7 +265,7 @@ jobs:
 
       - name: Upload artifacts (Windows)
         if: matrix.name == 'windows'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: traceflow-desktop-windows-x64
           path: |
@@ -274,19 +279,19 @@ jobs:
     name: Publish to R2
     needs: [setup, build]
     if: needs.setup.outputs.platform == 'both' && github.ref == 'refs/heads/main'
-    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: Production
     env:
       RELEASE_NOTES: ${{ inputs.release_notes }}
       VERSION: ${{ needs.setup.outputs.version }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
 
@@ -297,13 +302,13 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Download macOS artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: traceflow-desktop-macos-arm64
           path: artifacts/macos
 
       - name: Download Windows artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: traceflow-desktop-windows-x64
           path: artifacts/windows

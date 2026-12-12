@@ -16,7 +16,7 @@ vi.mock('@trace-flow/tinybird-client', () => ({
   TinybirdQueryError: class TinybirdQueryError extends Error {},
 }));
 
-import { bodyAccessRateLimitKey, buildBodyAccessOwnershipSql, issueToken } from '../bodyAccess';
+import { buildBodyAccessOwnershipSql, issueToken } from '../bodyAccess';
 import { sqlStringLiteral } from '../tinybirdSql';
 
 const VALID_API_KEY = '11111111-1111-1111-1111-111111111111';
@@ -32,7 +32,7 @@ function makeIssueTokenCtx() {
         userId: 'user_123',
         orgId: 'org_123',
       })
-      .mockResolvedValueOnce([{ key: VALID_API_KEY }]),
+      .mockResolvedValueOnce([{ analyticsKeyId: VALID_ANALYTICS_KEY_ID }]),
   };
 }
 
@@ -61,13 +61,6 @@ describe('body access token helpers', () => {
     ).toContain(`AND JSONExtractString(SpanAttributes, 'gen_ai.request_id') = ${literal}\nLIMIT 1`);
   });
 
-  it('rate-limits body token minting per user, not per request id', () => {
-    const userId = 'user_123';
-
-    expect(bodyAccessRateLimitKey(userId)).toBe(userId);
-    expect(bodyAccessRateLimitKey(userId)).not.toContain('req_');
-  });
-
   it('builds an ownership query scoped to sanitized API keys and request id', () => {
     const sql = buildBodyAccessOwnershipSql({
       requestId: "req_'quoted",
@@ -75,12 +68,11 @@ describe('body access token helpers', () => {
     });
 
     expect(sql).toContain('FROM otel_trace_spans');
-    expect(sql).toContain(
-      `if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))) IN ('sha256:${'1'.repeat(64)}','sha256:${'2'.repeat(64)}')`,
-    );
+    expect(sql).toContain(`ApiKey IN ('sha256:${'1'.repeat(64)}','sha256:${'2'.repeat(64)}')`);
     expect(sql).toContain(
       "JSONExtractString(SpanAttributes, 'gen_ai.request_id') = 'req_''quoted'",
     );
+    expect(sql).toMatch(/\nFORMAT JSON$/);
     expect(sql).not.toContain('not-a-valid-key');
   });
 

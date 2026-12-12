@@ -1,0 +1,6 @@
+[workspace]
+members = ["apps/desktop/src-tauri", "packages/*"]
+
+[workspace.dependencies]
+shared-core = { package = "core-crate", path = "packages/core" }
+registry-only = "1"

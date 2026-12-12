@@ -72,6 +72,9 @@ sync with `packages/otel-conventions`.
 
 - `specs/README.md` is the index for architecture, components, features,
   integrations, security, and cost docs.
+- `specs/security/threat-model.md` is the canonical security threat profile (assets,
+  adversaries, trust boundaries, non-goals, and CI security guardrails), tied directly
+  to the `Security` views in `docs/architecture/views/security.c4`.
 - `docs/architecture/` is the LikeC4 architecture map: containers, components,
   cross-service calls, scenarios and environments. CI checks that every app and package has an
   element and that source links resolve; calls and bindings are maintained by hand. Run
@@ -85,11 +88,15 @@ sync with `packages/otel-conventions`.
 
 ## Agent And Workflow Files
 
-- `AGENTS.md` is the top-level agent instruction file.
+- `AGENTS.md` is the top-level agent instruction file; subsystem-specific rules
+  live in directory-scoped `AGENTS.md` files (`apps/web/AGENTS.md`,
+  `apps/desktop/AGENTS.md`), each with a sibling `CLAUDE.md` containing `@AGENTS.md`.
 - `CLAUDE.md` contains `@AGENTS.md` so Claude Code imports the same instructions.
-- `docs/agents/` contains repo workflow, Linear, triage, domain, and runtime
-  handoff docs.
-- `.agents/skills/` is the canonical repo-local skill directory.
+- `docs/agents/` contains repo workflow, Linear, triage, domain, instruction-maintenance
+  (`maintaining-instructions.md`), and runtime handoff docs.
+- `.agents/skills/` is the canonical repo-local skill directory; `skills.config.yaml`
+  and `skills-lock.json` configure `vercel-labs/skills` to maintain `.claude/skills/`
+  symlinks for Claude Code.
 - `.codex/` contains Codex project configuration and hooks.
 - `.cursor/` contains Cursor editor rules and worktree setup. The background environment bootstrap
   was removed because its image lacked Docker and Compose.

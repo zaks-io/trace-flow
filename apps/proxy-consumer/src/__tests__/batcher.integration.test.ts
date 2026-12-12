@@ -10,7 +10,8 @@ import {
   TRACE_BATCHER_MAX_JITTER_MS,
 } from '../batcher';
 import { createImportedMockTrace, createMockTrace } from './fixtures';
-import { TinybirdInsertError, TinybirdRecoveryStore } from '@trace-flow/tinybird-client';
+import { TinybirdInsertError } from '@trace-flow/tinybird-client/ingest';
+import { TinybirdRecoveryStore } from '@trace-flow/tinybird-client/recovery';
 import { analyticsKeyId } from '@trace-flow/utils';
 import { CLI_PROXY, IMPORTED_EXECUTION, TRACE_FLOW } from '@trace-flow/otel-conventions';
 import { insertIntoTinybirdWithRetry } from '../tinybird';

@@ -1,19 +1,21 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { LikeC4 } from 'likec4';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { convexTables, crossGroupReferences } from './convex-schema';
-import { declaredRoutes } from './http-routes';
-import { repoProgram } from './repo-program';
+import { type ComputedModel, projectDir } from '../generate/hand-written';
+import { containerKinds, repoPath, sourcePaths, workspaceOwnerKinds } from '../generate/ownership';
+import { convexTables, crossGroupReferences } from '../scan/convex-schema';
+import { declaredRoutes } from '../scan/http-routes';
+import { repoProgram } from '../scan/repo-program';
 import {
   filesCreatingTables,
   isSource,
   repoRoot,
   sqliteTablesIn,
   workspaceDirectories,
-} from './source-scan';
-import { durableObjectBindings, runtimeWorkerConfigs } from './wrangler-config';
+} from '../scan/source-scan';
+import { tinybirdDatasources } from '../scan/tinybird-pipes';
+import { durableObjectBindings, runtimeWorkerConfigs } from '../scan/wrangler-config';
 import {
   checkRuntimeDestinations,
   modelRuntimeEdges,
@@ -23,16 +25,8 @@ import {
 // These rules keep the architecture map honest as the repository changes: a new app, package or
 // table needs an element, a moved file breaks its link, and nothing deployable goes undocumented.
 
-const projectDir = fileURLToPath(new URL('..', import.meta.url));
 const sourcePrefix = 'https://github.com/zaks-io/trace-flow/';
-const sourceLink = /^https:\/\/github\.com\/zaks-io\/trace-flow\/(?:tree|blob)\/main\/([^?#]+)/;
 
-const containerKinds = new Set(['worker', 'webapp', 'backend', 'localApp']);
-// packages/convex is the Convex backend; every other package is a library.
-const ownerKinds: Record<string, Set<string>> = {
-  apps: containerKinds,
-  packages: new Set(['library', 'backend']),
-};
 const storeKinds = new Set(['queue', 'bucket', 'keyValue', 'database']);
 const describedKinds = new Set([
   ...containerKinds,
@@ -43,7 +37,6 @@ const describedKinds = new Set([
   'rateLimiter',
 ]);
 
-type ComputedModel = Awaited<ReturnType<LikeC4['computedModel']>>;
 let model: ComputedModel;
 
 beforeAll(async () => {
@@ -92,10 +85,8 @@ function indexRows(viewId: string): Array<{ path: string; governs: string[]; vie
   const refs = (cell: string) => [...cell.matchAll(reference)].map(([, ref]) => ref!.trim());
   return (model.view(viewId).description.md ?? '').split('\n').flatMap((line) => {
     const [, url, governs, views] = indexRow.exec(line.trim()) ?? [];
-    const path = url && sourceLink.exec(url)?.[1];
-    return path
-      ? [{ path: decodeURIComponent(path), governs: refs(governs!), views: refs(views!) }]
-      : [];
+    const path = url && repoPath(url);
+    return path ? [{ path, governs: refs(governs!), views: refs(views!) }] : [];
   });
 }
 
@@ -111,10 +102,8 @@ function allLinkedElements(): Linked[] {
 function linkedPaths(elements: Linked[]): Array<{ element: string; kind: string; path: string }> {
   return elements.flatMap((element) =>
     element.links.flatMap((link) => {
-      const path = sourceLink.exec(link.url)?.[1];
-      return path
-        ? [{ element: element.id, kind: element.kind, path: decodeURIComponent(path) }]
-        : [];
+      const path = repoPath(link.url);
+      return path ? [{ element: element.id, kind: element.kind, path }] : [];
     }),
   );
 }
@@ -124,12 +113,6 @@ function metadataList(
   key: string,
 ): string[] {
   return [element.getMetadata(key) ?? []].flat();
-}
-
-function tinybirdDatasources(): string[] {
-  return readdirSync(join(repoRoot, 'datasources'))
-    .filter((file) => file.endsWith('.datasource'))
-    .map((file) => file.replace(/\.datasource$/, ''));
 }
 
 // Limits views and the consumer Workers each must show with every queue they consume. Listed
@@ -165,15 +148,17 @@ function tableGroupListing(store: string): string[] {
 describe('architecture model', () => {
   it('maps every app and package directory to exactly one element of the expected kind', () => {
     const owners = new Map<string, Map<string, string>>();
-    for (const { element, kind, path } of linkedPaths(logicalElements())) {
-      owners.set(path, (owners.get(path) ?? new Map()).set(element, kind));
+    for (const element of model.elements()) {
+      for (const path of sourcePaths(element)) {
+        owners.set(path, (owners.get(path) ?? new Map()).set(element.id, element.kind));
+      }
     }
 
     const directories = workspaceDirectories();
     const unmapped = directories.filter((dir) => !owners.has(dir));
     const shared = directories.filter((dir) => (owners.get(dir)?.size ?? 0) > 1);
     const wrongKind = directories.flatMap((dir) => {
-      const allowed = ownerKinds[dir.split('/')[0]!]!;
+      const allowed = workspaceOwnerKinds(dir);
       return [...(owners.get(dir) ?? [])]
         .filter(([, kind]) => !allowed.has(kind))
         .map(([element, kind]) => `${dir}: ${element} is a ${kind}`);
@@ -514,7 +499,7 @@ describe('architecture model', () => {
         .filter((link) => link.url.startsWith(sourcePrefix))
         .map((link) => ({ element: element.id, url: link.url })),
     );
-    const malformed = repoLinks.filter(({ url }) => !sourceLink.test(url));
+    const malformed = repoLinks.filter(({ url }) => !repoPath(url));
     const missing = linkedPaths(allLinkedElements()).filter(
       ({ path }) => !existsSync(join(repoRoot, path)),
     );

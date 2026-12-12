@@ -4,7 +4,6 @@
 // Spans are scoped by API-key analytics id and agent facts by OrgId, so the
 // fixtures' placeholder owners must be replaced before the dashboard shows them.
 // Run through `scripts/dev/local-stack.sh seed [email]`; seeding twice adds rows again.
-import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { localStackAccount } from './local-stack-convex.mjs';
@@ -20,7 +19,7 @@ const FACT_TIME_FIELDS = ['EventAt', 'IngestedAt', 'VendorStartedAt', 'DecidedAt
 const NEWEST_ROW_AGE_MS = 60 * 60 * 1000;
 
 const { user, apiKeys } = localStackAccount(email);
-const analyticsKey = `sha256:${createHash('sha256').update(apiKeys[0].key).digest('hex')}`;
+const analyticsKey = apiKeys[0].analyticsKeyId || fail('org API key is missing analyticsKeyId');
 
 const fixturesDir = join(root, 'fixtures');
 const fixtures = readdirSync(fixturesDir)

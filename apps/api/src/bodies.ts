@@ -5,7 +5,7 @@ import {
   type StoredBodiesPayload,
 } from '@trace-flow/types';
 import type { Logger } from '@trace-flow/logging';
-import { decryptStoredBodyPayload } from '@trace-flow/utils';
+import { assertBodyEncryptionRootKey, decryptStoredBodyPayload } from '@trace-flow/utils';
 import { captureException } from '@sentry/cloudflare';
 
 const MS_PER_DAY = 86_400_000;
@@ -22,9 +22,29 @@ export function isBodyVisible(uploaded: Date, retentionDays: number, now = Date.
   return uploaded.getTime() + retentionDays * MS_PER_DAY > now;
 }
 
+type StoredBodyErrorReason =
+  | 'not_object'
+  | 'missing_org_metadata'
+  | 'org_mismatch'
+  | 'root_key_missing'
+  | 'invalid_root_key'
+  | 'invalid_json'
+  | 'decryption_failed'
+  | 'read_failed';
+
+class StoredBodyReadError extends Error {
+  constructor(
+    readonly reason: StoredBodyErrorReason,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'StoredBodyReadError';
+  }
+}
+
 function parseStoredBodiesRecord(parsed: unknown, logger: Logger): StoredBodiesPayload {
   if (!isStoredBodiesRecord(parsed)) {
-    throw new Error('Stored body payload must be an object');
+    throw new StoredBodyReadError('not_object', 'Stored body payload must be an object');
   }
 
   let requestBody: string | null;
@@ -78,15 +98,27 @@ async function parsePossiblyEncryptedStoredBodiesPayload(
   }
 
   if (!orgId) {
-    throw new Error('Encrypted stored body missing org metadata');
+    throw new StoredBodyReadError(
+      'missing_org_metadata',
+      'Encrypted stored body missing org metadata',
+    );
   }
 
   if (parsed.orgId !== orgId) {
-    throw new Error('Encrypted stored body org does not match object metadata');
+    throw new StoredBodyReadError(
+      'org_mismatch',
+      'Encrypted stored body org does not match object metadata',
+    );
   }
 
   if (!encryption?.rootKeyBase64) {
-    throw new Error('Body encryption root key is not configured');
+    throw new StoredBodyReadError('root_key_missing', 'Body encryption root key is not configured');
+  }
+
+  try {
+    assertBodyEncryptionRootKey(encryption.rootKeyBase64);
+  } catch {
+    throw new StoredBodyReadError('invalid_root_key', 'Body encryption root key is invalid');
   }
 
   const decrypted = await decryptStoredBodyPayload(parsed, {
@@ -103,6 +135,22 @@ interface StoredBodiesResult {
   payload: StoredBodiesPayload;
   orgId?: string;
   uploaded: Date;
+}
+
+function classifyStoredBodyError(error: unknown): {
+  errorName: 'StoredBodyReadError' | 'SyntaxError' | 'DOMException' | 'Error';
+  reason: StoredBodyErrorReason;
+} {
+  if (error instanceof StoredBodyReadError) {
+    return { errorName: 'StoredBodyReadError', reason: error.reason };
+  }
+  if (error instanceof SyntaxError) {
+    return { errorName: 'SyntaxError', reason: 'invalid_json' };
+  }
+  if (error instanceof DOMException) {
+    return { errorName: 'DOMException', reason: 'decryption_failed' };
+  }
+  return { errorName: 'Error', reason: 'read_failed' };
 }
 
 export async function getStoredBodies(
@@ -132,12 +180,15 @@ export async function getStoredBodies(
       uploaded: combinedObject.uploaded,
     };
   } catch (error) {
-    logger.error('api.stored_bodies_parse_failed', error, {
+    const { errorName, reason } = classifyStoredBodyError(error);
+    // JSON and decryption exceptions can contain stored customer content.
+    logger.error('api.stored_bodies_parse_failed', undefined, {
       requestId,
+      errorName,
+      reason,
     });
-    // JSON/decryption errors may contain stored customer content, so report a safe marker.
     captureException(new Error('Stored body payload could not be read'), {
-      tags: { operation: 'api.stored_bodies_parse' },
+      tags: { operation: 'api.stored_bodies_parse', reason },
       extra: { requestId },
     });
     return null;

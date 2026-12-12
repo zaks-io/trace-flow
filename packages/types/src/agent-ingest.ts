@@ -24,7 +24,7 @@
 
 import type { SentryTraceContext } from './sentry';
 
-export type AgentSource = 'claude' | 'codex' | 'cursor';
+export type AgentSource = 'claude' | 'codex' | 'cursor' | 'antigravity' | 'muse';
 
 /** Token coverage for the row's source data (ADR "Data model" → coverage columns). */
 export type TokenCoverage = 'full' | 'partial' | 'missing';

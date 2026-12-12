@@ -121,27 +121,33 @@ Common attributes are extracted into the materialized view for indexed access.
 
 ### Materialized View: `otel_genai_spans`
 
-Defined in `datasources/otel_genai_spans.datasource`:
+[The GenAI span materialization](../../materializations/materialize_otel_genai_spans.pipe)
+indexes spans whose source is `proxy` or `imported_execution`. Dashboard lists filter on typed
+`Source`, `Provider`, `Model` and `BaggageOperation`. Raw trace detail, including child spans,
+events and links, comes from `otel_trace_spans`.
 
-```
-DESCRIPTION >
-    Materialized view with extracted GenAI semantic convention attributes.
-    Provides indexed columns for efficient filtering on operation, provider, and model.
+`llm_request_facts` provides typed request metrics to the MCP list and summary pipes. It also feeds
+`trace_filter_options`, which groups API key, provider, model, status and operation dimensions by
+ingestion month and expires them 35 days after they were last seen.
 
-SCHEMA >
-    // ... all columns from otel_trace_spans, plus:
-    `OperationName` LowCardinality(String),
-    `Provider` LowCardinality(String),
-    `Model` LowCardinality(String)
+### LLM Usage Rollups
 
-ENGINE_SORTING_KEY "ReceivedAt, ApiKey, OperationName, TraceId, SpanId"
-```
+The hourly, daily and monthly `llm_usage_*` tables aggregate proxy request facts by bucket,
+API key, provider, model, operation name, baggage operation and status. They retain 90 days,
+two years and five years respectively. Each bucket stores a mergeable distinct-user state that
+excludes empty user IDs. The operations leaderboard merges these states across buckets to estimate
+distinct users. Per-user breakdowns and baggage-user filters read scoped `llm_request_facts`.
 
-The materialized view:
-
-- Extracts common GenAI attributes into indexed columns
-- Provides efficient filtering by operation, provider, and model
-- Uses different sorting key optimized for GenAI queries
+The TRA-519 cardinality migration projected each live rollup row's existing aggregate states and
+derived its distinct-user state from the old user ID via Tinybird's
+[forward-query backfill](https://www.tinybird.co/docs/forward/guides/evolve-data-source#materialized-data-sources),
+preserving buckets older than the request facts. After promotion on production and Dev, all three
+rollups were restored to `FORWARD_QUERY SELECT *` so future upstream rewrites copy directly from
+the compacted schema. Any retained pre-TRA-519 workspace (such as a preserved `local-stack.sh`
+volume or `trace_flow_preview`) must deploy `d10163f1` once before deploying the restored
+`SELECT *` to preserve rollup history, or recreate the local stack with
+`scripts/dev/local-stack.sh down --purge` followed by `scripts/dev/local-stack.sh up` (which
+deletes all local stack data).
 
 ### Span Attributes
 
@@ -208,6 +214,7 @@ read models include:
 | `agent_usage_hourly_snapshots` / `agent_usage_daily_snapshots`           | time bucket by org/source/repo/model        | Cost, token, cache, message, and session trends   |
 | `agent_tool_usage_hourly_snapshots` / `agent_tool_usage_daily_snapshots` | time bucket by org/source/repo/tool         | Tool mix and failure-rate trends                  |
 | `agent_repositories_snapshots`                                           | one normalized repo identity per event date | Repo lookup and filter support                    |
+| `agent_context_call_buckets_hourly_snapshots`                            | hour, session, dimensions, and context bin  | Weighted context percentiles and overage          |
 
 ADR 0019 adds the next derived signal layer (`agent_session_signals`, file-attention signals, repo rollups, and daily baselines). Product endpoints should read bounded serving models instead of broad raw fact scans.
 
@@ -217,7 +224,16 @@ ADR 0019 adds the next derived signal layer (`agent_session_signals`, file-atten
 - The organization coordinator assigns accepted delivery revisions. Later revisions replace the same
   natural fact identity; event-date corrections tombstone the previous date.
 - Canonical snapshot reads apply `FINAL` within the organization and captured dates. Product reads
-  select the latest published snapshot generation per date.
+  select the latest published snapshot generation per date. Usage and tool reads prune snapshot
+  days to the date ranges needed for current, prior, or baseline values. Runaway scoring prunes
+  candidate discovery to the selected days, then aggregates retained history for those sessions.
+- Session summaries merge messages, tool events, and file events across all retained days before
+  filtering by the last event. Review-unit decisions follow the retained evidence window because
+  PR links can precede or follow the activity used in a session summary.
+- Context copies round input and cache tokens down to the nearest 1,000 before grouping calls.
+  Reads apply the same bins after deduplicating retained snapshots so older exact keys preserve
+  their call weights. Tinybird's forward queries preserve the original replacement keys during
+  [schema migration](https://www.tinybird.co/docs/forward/guides/evolve-data-source).
 - `AGENT_DEAD_LETTERS` preserves dead letters in the shared `__dlq__` instance. Recovery uses only
   shardId `"__dlq__"`; `retire-dead-letter` resolves records while retaining their payloads. The
   retirement migration deletes the old fact-ledger class and all its storage.
@@ -300,23 +316,12 @@ Pricing data is used by the Proxy Consumer and Agent Consumer to calculate costs
 
 Pricing is synced to a KV namespace for fast lookup during queue processing.
 
-### Alerts Table
+### Cost Alert Tables
 
-```typescript
-alerts: defineTable({
-  name: v.string(),
-  field: v.string(), // e.g., "latency", "error_rate"
-  operator: v.string(), // e.g., ">", "<", "=="
-  value: v.union(v.number(), v.string(), v.boolean()),
-  severity: v.string(),
-  enabled: v.boolean(),
-  userId: v.id('users'),
-  createdAt: v.number(),
-  updatedAt: v.number(),
-}).index('by_user_id', ['userId']);
-```
-
-Alert definitions stored for future alerting implementation.
+Organization-scoped cost alerts live in `costAlerts`, `costAlertChannels`, `costAlertMonitors`,
+`costAlertStates`, and `costAlertDeliveries` in `packages/convex/schema.ts`. The legacy user-scoped
+`alerts` table was emptied in production and removed from `packages/convex/schema.ts` in `TRA-518`
+(deleting the empty physical table in the Convex dashboard is a separate step).
 
 ### MCP Tables
 
@@ -372,7 +377,9 @@ API keys connect the two databases:
 ```typescript
 // packages/convex/integrations/tinybird.ts
 export function visibilityDaysForPipe(resource: string, tier: SubscriptionTier): number {
-  return resource.startsWith('agent_') ? AGENT_VISIBILITY_DAYS[tier] : RETENTION_DAYS[tier];
+  if (resource.startsWith('agent_')) return AGENT_VISIBILITY_DAYS[tier];
+  if (LLM_ROLLUP_PIPES.has(resource)) return LLM_ROLLUP_VISIBILITY_DAYS[tier];
+  return RETENTION_DAYS[tier];
 }
 
 export function withRowSecurityParams(
@@ -393,9 +400,10 @@ export function withRowSecurityParams(
 
 The sentinels `__NO_KEYS__` and `__NO_ORG__` keep an empty value from matching rows when a caller
 has no API keys or organization. `retention_days` caps reads at the Subscription Tier's Visibility
-Window for the data the pipe reads: proxy pipes get the Span retention (Hobby 7 days, Pro 30), and
-`agent_*` pipes get the agent window (Hobby 7 days, Pro 366, covering the one-calendar-year agent fact TTL). Convex derives
-both from the organization's tier; neither the Web nor the MCP worker can choose the value.
+Window for the data the pipe reads. Hobby gets 7 days across all three data classes. Pro gets 30 days
+on raw span and request fact pipes, 365 days on rollup-backed LLM usage pipes, and 366 days on
+`agent_*` pipes to cover the one-calendar-year agent fact TTL. User-filtered branches of rollup
+pipes cap their fact scans at 30 days. Convex derives the window from the organization's tier.
 
 Agent pipes also receive `org_id` as a fixed parameter. Agent rows are scoped by organization rather than by user-facing API key because Collector Credentials are not API keys and never appear in API-key filters.
 
@@ -493,7 +501,7 @@ Agent dashboard and MCP surfaces should prefer serving tables and bounded pipes 
    deletion. Both deletions remove rows through the Datasources API by analytics key ID
 
 Removing an API key deletes its rows from every API key datasource, including
-`trace_filter_options`, which has no TTL. It runs when the key is removed and again an hour later,
+`trace_filter_options`. The deletion runs when the key is removed and again an hour later,
 after spans the Proxy had already accepted have landed. Organization deletion does the same for
 the keys the organization still has. A span that reaches Tinybird after the last pass, replayed
 from the Proxy Consumer's dead-letter queue or flushed late by a TraceBatcher that could not reach

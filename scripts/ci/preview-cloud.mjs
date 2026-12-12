@@ -12,6 +12,7 @@ import {
 const CLOUDFLARE_API = 'https://api.cloudflare.com/client/v4';
 const TINYBIRD_WORKSPACE = 'trace_flow_preview';
 const FOUR_DAYS_SECONDS = 4 * 24 * 60 * 60;
+export const RETIRED_PREVIEW_WEB_SECRETS = ['BODY_ACCESS_JWT_SECRET'];
 const namespaceVariables = {
   PREVIEW_API_KEYS_NAMESPACE_ID: 'trace-flow-api-keys-preview',
   PREVIEW_MODEL_PRICING_NAMESPACE_ID: 'trace-flow-model-pricing-preview',
@@ -147,6 +148,15 @@ export async function checkPreviewVersions(receipts, sha, get) {
     const marker = version.resources?.bindings?.find(({ name }) => name === 'PREVIEW_COMMIT_SHA');
     if (marker?.type !== 'plain_text' || marker.text !== sha) {
       throw new Error(`Preview Worker ${name} is missing this run's commit SHA`);
+    }
+    if (app === 'web') {
+      for (const retired of RETIRED_PREVIEW_WEB_SECRETS) {
+        if (version.resources?.bindings?.some(({ name }) => name === retired)) {
+          throw new Error(
+            `Preview Worker ${name} must not bind ${retired}; remove the stale binding per docs/adr/0020-read-side-secret-boundaries.md`,
+          );
+        }
+      }
     }
   }
 }

@@ -1,4 +1,4 @@
-import { fetchPipe } from '@trace-flow/tinybird-client';
+import { fetchPipe } from '@trace-flow/tinybird-client/read';
 import { agentAnalyticsDayBounds } from '@trace-flow/utils';
 import { CATEGORIES, factIngestedAtMs, type Category } from './facts';
 

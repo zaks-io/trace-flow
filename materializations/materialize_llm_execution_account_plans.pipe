@@ -3,6 +3,7 @@ DESCRIPTION >
 
 NODE extract
 SQL >
+    WITH JSONExtract(SpanAttributes, 'Tuple(`gen_ai.system` String, `cliproxyapi.account.coverage` String, `cliproxyapi.account.ref` String, `cliproxyapi.account.plan` String, `trace_flow.source` String)') AS attributes
     SELECT
         ReceivedAt,
         Timestamp,
@@ -10,15 +11,15 @@ SQL >
         -- Must match AccountKey in materialize_llm_execution_accounts so plans join their account.
         concat(
             lower(JSONExtractString(ResourceAttributes, 'cliproxyapi.installation.id')), '/',
-            JSONExtractString(SpanAttributes, 'gen_ai.system'), '/',
-            JSONExtractString(SpanAttributes, 'cliproxyapi.account.coverage'), '/',
-            JSONExtractString(SpanAttributes, 'cliproxyapi.account.ref')
+            getSubcolumn(attributes, 'gen_ai.system'), '/',
+            getSubcolumn(attributes, 'cliproxyapi.account.coverage'), '/',
+            getSubcolumn(attributes, 'cliproxyapi.account.ref')
         ) AS AccountKey,
-        JSONExtractString(SpanAttributes, 'cliproxyapi.account.plan') AS Plan,
+        getSubcolumn(attributes, 'cliproxyapi.account.plan') AS Plan,
         RetentionExpiresAt
     FROM otel_trace_spans
-    WHERE JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution'
-        AND JSONExtractString(SpanAttributes, 'cliproxyapi.account.plan') != ''
+    WHERE getSubcolumn(attributes, 'trace_flow.source') = 'imported_execution'
+        AND getSubcolumn(attributes, 'cliproxyapi.account.plan') != ''
 
 TYPE MATERIALIZED
 DATASOURCE llm_execution_account_plans

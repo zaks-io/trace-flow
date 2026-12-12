@@ -16,9 +16,11 @@ model {
     description '''
       Open [[view:containers|all containers]] or one product path: [[view:llmCapturePath]],
       [[view:agentAnalyticsPath]] or [[view:readPath]]. See where data lives in [[view:dataStores]],
-      check [[view:scheduledWork|scheduled work]], or find a Worker in [[view:production|production]].
+      review [[view:securityBoundaries|security boundaries]], check [[view:scheduledWork|scheduled work]],
+      or find a Worker in [[view:production|production]].
     '''
     link https://github.com/zaks-io/trace-flow 'Repository'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md 'Security threat profile'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md 'System architecture spec'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/README.md 'Spec index'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0003-naming-conventions.md 'ADR 0003 · Resource naming'
@@ -28,11 +30,17 @@ model {
   }
 
   clientApp = external 'Customer LLM application' {
-    summary 'Code or SDK that sends LLM Requests through the Trace Flow gateway with an org API Key'
+    summary 'Code or SDK that sends LLM Requests or OpenTelemetry traces through the Trace Flow gateway with an org API Key'
+  }
+
+  otelExporter = external 'OpenTelemetry exporter' {
+    summary 'Any OpenTelemetry client, collector or local proxy exporting OTLP/HTTP spans to the generic POST /v1/traces endpoint with an org API Key'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/web/public/docs/opentelemetry.md 'OpenTelemetry guide'
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI v2 execution contract'
   }
 
   codingAgents = external 'Local coding agents' {
-    summary 'Claude Code, Codex and Cursor writing session transcripts on the user\'s machine'
+    summary 'Claude Code, Codex, Cursor, Antigravity and Muse Code writing session transcripts on the user\'s machine'
 
     claudeCode = external 'Claude Code' {
       summary 'JSONL transcripts under ~/.claude/projects and any CLAUDE_CONFIG_DIR'
@@ -43,6 +51,12 @@ model {
     cursor = external 'Cursor' {
       summary 'cursorDiskKV rows in User/globalStorage/state.vscdb, read from a read-only SQLite snapshot on macOS'
     }
+    antigravity = external 'Antigravity' {
+      summary 'Compact transcript.jsonl files under ~/.gemini/antigravity*/brain and any ANTIGRAVITY_APP_DATA_DIR, enriched from conversation_summaries.db'
+    }
+    muse = external 'Muse Code' {
+      summary 'Versioned session.jsonl files under ~/.muse/share/muse/sessions, ~/.local/share/muse/sessions and any MUSE_DATA_DIR'
+    }
   }
 
   mcpClient = external 'MCP client' {
@@ -50,7 +64,7 @@ model {
   }
 
   providers = external 'LLM providers' {
-    summary 'Upstream model APIs the Proxy forwards to under /openai, /anthropic, /google, /openrouter, /groq and /typesafe. Their API keys pass through untouched'
+    summary 'Upstream model APIs the Proxy forwards to under /openai, /anthropic, /google, /meta, /openrouter, /groq and /typesafe. Their API keys pass through untouched'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/providers.md 'Provider integration spec'
 
     openai = external 'OpenAI' {
@@ -67,6 +81,9 @@ model {
       style {
         icon tech:google-gemini
       }
+    }
+    meta = external 'Meta AI' {
+      summary 'OpenAI Responses, OpenAI Chat Completions and Anthropic Messages endpoints on api.meta.ai'
     }
     openrouter = external 'OpenRouter'
     groq = external 'Groq'

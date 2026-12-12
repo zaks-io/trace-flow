@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
 import { getFunctionName } from 'convex/server';
-import { analyticsKeyId } from '@trace-flow/utils';
 
 const authMocks = vi.hoisted(() => ({
   requireAuthenticated: vi.fn(),
@@ -10,22 +9,17 @@ const authMocks = vi.hoisted(() => ({
     Promise.resolve(user?.orgId ? { user, orgId: user.orgId } : null),
   ),
   requireActiveOrganizationMembership: vi.fn(),
-  requireEnabledActionUser: vi.fn(),
 }));
 
 vi.mock('../auth/auth', () => ({
   requireAuthenticated: authMocks.requireAuthenticated,
 }));
 
-vi.mock('../auth/users', () => ({
+vi.mock('../auth/userHelpers', () => ({
   getCurrentEnabledUser: authMocks.getCurrentEnabledUser,
   requireEnabledUser: authMocks.requireEnabledUser,
   getActiveOrganizationMembership: authMocks.getActiveOrganizationMembership,
   requireActiveOrganizationMembership: authMocks.requireActiveOrganizationMembership,
-}));
-
-vi.mock('../auth/actionUser', () => ({
-  requireEnabledActionUser: authMocks.requireEnabledActionUser,
 }));
 
 import {
@@ -33,7 +27,6 @@ import {
   canAccessApiKey,
   list,
   listAnalytics,
-  listForUser,
   remove,
   update,
 } from '../apiKeys';
@@ -53,10 +46,13 @@ function makeUser(overrides: Record<string, unknown> = {}) {
   };
 }
 
+const SAMPLE_ANALYTICS_KEY_ID = `sha256:${'a'.repeat(64)}`;
+
 function makeApiKey(overrides: Record<string, unknown> = {}) {
   return {
     _id: 'key_id' as any,
-    key: 'uuid-key-value',
+    analyticsKeyId: SAMPLE_ANALYTICS_KEY_ID,
+    keyPrefix: 'uuid-key',
     expiresAt: Date.now() + 86400000,
     userId: 'user_id' as any,
     orgId: 'org_id' as any,
@@ -99,13 +95,7 @@ function makeCtx() {
 // ---------------------------------------------------------------------------
 
 describe('apiKeys.list handler logic', () => {
-  it('returns empty array when user not found', () => {
-    const user = null;
-    const result = !user ? [] : 'would-query';
-    expect(result).toEqual([]);
-  });
-
-  it("returns only the current user's keys", async () => {
+  it("returns only the current user's keys without exposing plaintext key or hash", async () => {
     const user = makeUser();
     const ownKey = makeApiKey();
     const peerKey = makeApiKey({ _id: 'peer_key', userId: 'peer_user' });
@@ -121,35 +111,31 @@ describe('apiKeys.list handler logic', () => {
         _handler: (context: unknown, args: Record<string, never>) => Promise<unknown[]>;
       }
     )._handler(ctx, {});
-    expect(result).toEqual([ownKey]);
-  });
-
-  it('queries by userId when user has no orgId', () => {
-    const user = makeUser({ orgId: undefined });
-    const keys = [makeApiKey({ orgId: undefined })];
-    const ctx = makeCtx();
-    ctx.db.query = vi.fn().mockReturnValue({
-      withIndex: vi.fn().mockReturnThis(),
-      collect: vi.fn().mockResolvedValue(keys),
-    });
-
-    // Simulate: if user.orgId use by_org_id, else use by_user_id
-    const indexName = user.orgId ? 'by_org_id' : 'by_user_id';
-    expect(indexName).toBe('by_user_id');
+    expect(result).toEqual([
+      {
+        _id: ownKey._id,
+        expiresAt: ownKey.expiresAt,
+        userId: ownKey.userId,
+        orgId: ownKey.orgId,
+        name: ownKey.name,
+        keyPrefix: 'uuid-key',
+      },
+    ]);
+    expect(result[0]).not.toHaveProperty('key');
+    expect(result[0]).not.toHaveProperty('analyticsKeyId');
   });
 });
 
 describe('apiKeys.listAnalytics', () => {
   it('returns canonical identifiers and names without credentials', async () => {
-    const orgKey = makeApiKey({
-      _id: 'org_key',
-      key: 'org-secret',
+    const firstKey = makeApiKey({
+      _id: 'org_key_1',
+      analyticsKeyId: 'sha256:2f627f99a5328b27cad5cfba45e374b198a82b8f7e9e94649db6e37322b398e1',
       name: 'Production',
     });
-    const userKey = makeApiKey({
-      _id: 'user_key',
-      key: 'user-secret',
-      orgId: undefined,
+    const secondKey = makeApiKey({
+      _id: 'org_key_2',
+      analyticsKeyId: 'sha256:fa32968772a8ee3fbd6f842644e210e8d27d27ac97742fe7f1910778fc3fa21d',
       name: undefined,
     });
     authMocks.getCurrentEnabledUser.mockResolvedValue(makeUser());
@@ -157,10 +143,8 @@ describe('apiKeys.listAnalytics', () => {
     const ctx = {
       db: {
         query: vi.fn(() => ({
-          withIndex: vi.fn((indexName: string) => ({
-            collect: vi
-              .fn()
-              .mockResolvedValue(indexName === 'by_org_id' ? [orgKey] : [orgKey, userKey]),
+          withIndex: vi.fn(() => ({
+            collect: vi.fn().mockResolvedValue([firstKey, secondKey]),
           })),
         })),
       },
@@ -174,88 +158,34 @@ describe('apiKeys.listAnalytics', () => {
 
     expect(result).toEqual([
       {
-        _id: 'org_key',
+        _id: 'org_key_1',
         name: 'Production',
         identifier: 'sha256:2f627f99a5328b27cad5cfba45e374b198a82b8f7e9e94649db6e37322b398e1',
       },
       {
-        _id: 'user_key',
+        _id: 'org_key_2',
         name: undefined,
         identifier: 'sha256:fa32968772a8ee3fbd6f842644e210e8d27d27ac97742fe7f1910778fc3fa21d',
       },
     ]);
-    expect(JSON.stringify(result)).not.toContain('org-secret');
-    expect(JSON.stringify(result)).not.toContain('user-secret');
   });
 });
 
 describe('apiKeys resource authorization', () => {
-  it('allows only the creating user to obtain a key', () => {
-    expect(canAccessApiKey(makeUser(), makeApiKey())).toBe(true);
-    expect(
-      canAccessApiKey(
-        makeUser({ _id: 'org_member' }),
-        makeApiKey({ userId: undefined, orgId: 'org_id' }),
-      ),
-    ).toBe(false);
-  });
-
-  it('keeps user-owned key management scoped to the creator', () => {
+  it('allows only the creator within the same organization to access a key', () => {
     const key = makeApiKey();
     expect(canAccessApiKey(makeUser(), key)).toBe(true);
     expect(canAccessApiKey(makeUser({ _id: 'org_member' }), key)).toBe(false);
-    expect(canAccessApiKey(makeUser({ _id: 'org_member' }), key)).toBe(false);
-  });
-
-  it('does not expose ownerless legacy organization keys', () => {
     expect(canAccessApiKey(makeUser(), makeApiKey({ userId: undefined }))).toBe(false);
-    expect(canAccessApiKey(makeUser(), makeApiKey({ userId: undefined }))).toBe(false);
-  });
-
-  it('does not let a creator retain an organization key after changing organizations', () => {
-    const user = makeUser({ orgId: 'new_org' });
-    const key = makeApiKey({ userId: 'user_id', orgId: 'old_org' });
-    expect(canAccessApiKey(user, key)).toBe(false);
-    expect(canAccessApiKey(user, key)).toBe(false);
-  });
-
-  it('denies mismatched and unscoped keys even when userId is absent', () => {
+    expect(canAccessApiKey(makeUser({ orgId: 'new_org' }), makeApiKey({ orgId: 'old_org' }))).toBe(
+      false,
+    );
     expect(
       canAccessApiKey(
         makeUser({ _id: 'other_user', orgId: 'other_org' }),
         makeApiKey({ userId: undefined, orgId: 'org_id' }),
       ),
     ).toBe(false);
-    expect(
-      canAccessApiKey(
-        makeUser({ _id: 'other_user', orgId: undefined }),
-        makeApiKey({ userId: undefined, orgId: undefined }),
-      ),
-    ).toBe(false);
-  });
-
-  it('excludes keys from a former organization in the MCP lookup', async () => {
-    const user = makeUser({ orgId: 'new_org' });
-    const currentOrgKey = makeApiKey({ _id: 'current', userId: undefined, orgId: 'new_org' });
-    const formerOrgKey = makeApiKey({ _id: 'former', userId: user._id, orgId: 'old_org' });
-    const ctx = makeCtx();
-    ctx.db.get = vi.fn().mockResolvedValue(user);
-    ctx.db.query = vi
-      .fn()
-      .mockReturnValueOnce({
-        withIndex: vi.fn().mockReturnValue({ collect: vi.fn().mockResolvedValue([currentOrgKey]) }),
-      })
-      .mockReturnValueOnce({
-        withIndex: vi.fn().mockReturnValue({ collect: vi.fn().mockResolvedValue([formerOrgKey]) }),
-      });
-
-    const result = await (
-      listForUser as unknown as {
-        _handler: (context: unknown, args: { userId: string }) => Promise<unknown[]>;
-      }
-    )._handler(ctx, { userId: user._id });
-
-    expect(result).toEqual([currentOrgKey]);
   });
 
   it('rejects cross-tenant update and removal in the public handlers', async () => {
@@ -289,101 +219,10 @@ describe('apiKeys resource authorization', () => {
 });
 
 // ---------------------------------------------------------------------------
-// create handler logic
-// ---------------------------------------------------------------------------
-
-describe('apiKeys.create handler logic', () => {
-  it('inserts api key with user and org ids', async () => {
-    const user = makeUser();
-    const ctx = makeCtx();
-    const expiresAt = Date.now() + 86400000;
-
-    // crypto.randomUUID() returns a UUID string
-    const key = 'mock-uuid-1234';
-    await ctx.db.insert('apiKeys', {
-      key,
-      expiresAt,
-      userId: user._id,
-      orgId: user.orgId,
-      name: 'Test Key',
-    });
-
-    expect(ctx._dbInsert).toHaveBeenCalledWith(
-      'apiKeys',
-      expect.objectContaining({
-        key,
-        expiresAt,
-        userId: 'user_id',
-        orgId: 'org_id',
-      }),
-    );
-  });
-});
-
-// ---------------------------------------------------------------------------
-// update handler logic
-// ---------------------------------------------------------------------------
-
-describe('apiKeys.update handler logic', () => {
-  it('throws when api key not found', async () => {
-    const ctx = makeCtx();
-    ctx.db.get = vi.fn().mockResolvedValue(null);
-
-    const apiKey = await ctx.db.get('key_id');
-    expect(() => {
-      if (!apiKey) throw new Error('API key not found');
-    }).toThrow('API key not found');
-  });
-
-  it('throws when user does not own the key', () => {
-    const user = makeUser({ _id: 'other_user' });
-    const apiKey = makeApiKey({ userId: 'user_id', orgId: undefined });
-
-    expect(() => {
-      if (!canAccessApiKey(user, apiKey)) {
-        throw new Error('You do not have permission to edit this API key');
-      }
-    }).toThrow('You do not have permission to edit this API key');
-  });
-
-  it('patches name when user owns the key', async () => {
-    const user = makeUser();
-    const apiKey = makeApiKey({ userId: user._id });
-    const ctx = makeCtx();
-    ctx.db.get = vi.fn().mockResolvedValue(apiKey);
-
-    if (!canAccessApiKey(user, apiKey)) throw new Error('no permission');
-    await ctx.db.patch(apiKey._id, { name: 'Updated Name' });
-
-    expect(ctx._dbPatch).toHaveBeenCalledWith('key_id', { name: 'Updated Name' });
-  });
-
-  it('rejects update when a legacy organization key has no owner', async () => {
-    const user = makeUser();
-    const apiKey = makeApiKey({ userId: undefined });
-    const ctx = makeCtx();
-    ctx.db.get = vi.fn().mockResolvedValue(apiKey);
-
-    expect(canAccessApiKey(user, apiKey)).toBe(false);
-    expect(ctx._dbPatch).not.toHaveBeenCalled();
-  });
-});
-
-// ---------------------------------------------------------------------------
 // remove handler logic
 // ---------------------------------------------------------------------------
 
 describe('apiKeys.remove handler logic', () => {
-  it('throws when api key not found', async () => {
-    const ctx = makeCtx();
-    ctx.db.get = vi.fn().mockResolvedValue(null);
-
-    const apiKey = await ctx.db.get('key_id');
-    expect(() => {
-      if (!apiKey) throw new Error('API key not found');
-    }).toThrow('API key not found');
-  });
-
   const removeHandler = (
     remove as unknown as {
       _handler: (context: unknown, args: { id: string }) => Promise<unknown>;
@@ -401,6 +240,7 @@ describe('apiKeys.remove handler logic', () => {
       'You do not have permission to delete this API key',
     );
     expect(ctx._dbDelete).not.toHaveBeenCalled();
+    expect(ctx._dbInsert).not.toHaveBeenCalled();
     expect(ctx._schedulerRunAfter).not.toHaveBeenCalled();
   });
 
@@ -414,7 +254,13 @@ describe('apiKeys.remove handler logic', () => {
     await removeHandler(ctx, { id: apiKey._id });
 
     expect(ctx._dbDelete).toHaveBeenCalledWith('key_id');
-    const erasure = { analyticsKeyId: await analyticsKeyId(apiKey.key) };
+    expect(ctx._dbInsert).toHaveBeenCalledWith('apiKeyErasures', {
+      orgId: user.orgId,
+      analyticsKeyId: apiKey.analyticsKeyId,
+      createdAt: expect.any(Number),
+      secondPassAt: expect.any(Number),
+    });
+    const erasure = { analyticsKeyId: apiKey.analyticsKeyId, erasureId: 'new_key_id' };
     expect(
       ctx._schedulerRunAfter.mock.calls.map(([delay, fn, args]) => [
         delay,
@@ -422,19 +268,12 @@ describe('apiKeys.remove handler logic', () => {
         args,
       ]),
     ).toEqual([
-      [0, 'integrations/tinybird:deleteApiKeyTraces', erasure],
-      [API_KEY_ERASURE_SECOND_PASS_MS, 'integrations/tinybird:deleteApiKeyTraces', erasure],
+      [0, 'integrations/tinybird:deleteApiKeyTraces', { ...erasure, pass: 'initial' }],
+      [
+        API_KEY_ERASURE_SECOND_PASS_MS,
+        'integrations/tinybird:deleteApiKeyTraces',
+        { ...erasure, pass: 'final' },
+      ],
     ]);
-  });
-
-  it('deletes the owned key', async () => {
-    const user = makeUser();
-    const apiKey = makeApiKey({ userId: user._id });
-    const ctx = makeCtx();
-    ctx.db.get = vi.fn().mockResolvedValue(apiKey);
-
-    if (!canAccessApiKey(user, apiKey)) throw new Error('no permission');
-    await ctx.db.delete(apiKey._id);
-    expect(ctx._dbDelete).toHaveBeenCalledWith('key_id');
   });
 });

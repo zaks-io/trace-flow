@@ -12,6 +12,7 @@ ENGINE "MergeTree"
 ENGINE_SORTING_KEY "OrgId, SnapshotGeneration"
 ENGINE_PARTITION_KEY "toYYYYMM(PublishedAt)"
 ENGINE_TTL "toDateTime(PublishedAt) + toIntervalYear(1) + toIntervalDay(1)"
+ENGINE_SETTINGS "ttl_only_drop_parts=1"
 
 TOKEN "agent_snapshot_worker" APPEND
 TOKEN trace_flow_agent_snapshot_worker APPEND

@@ -3,7 +3,7 @@ import {
   type FetchPipeOptions,
   type PipeParam,
   TinybirdAuthError,
-} from '@trace-flow/tinybird-client';
+} from '@trace-flow/tinybird-client/read';
 
 interface TokenEntry {
   token: string;

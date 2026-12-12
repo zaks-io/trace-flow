@@ -230,8 +230,8 @@ export function AgentAnalytics() {
               {hasFilters ? 'No agent activity for these filters' : 'No collector activity yet'}
             </p>
             <p className="max-w-md text-sm text-muted-foreground">
-              Agent sessions appear here after Trace Flow Desktop syncs Claude Code, Codex CLI, or
-              macOS Cursor activity for this time range.
+              Agent sessions appear here after Trace Flow syncs Claude Code, Codex CLI, Antigravity,
+              Muse Code, or macOS Cursor activity for this time range.
             </p>
           </div>
           {!hasFilters ? (
@@ -284,7 +284,6 @@ export function AgentAnalytics() {
           deltas={deltas}
           filterParams={filterParams}
           timezone={timezone}
-          attentionThresholdTokens={attentionThresholdTokens}
           windowDays={windowDays}
           labelFor={labelFor}
         />

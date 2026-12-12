@@ -6,9 +6,11 @@
 //   node linear-graphql.mjs setup [--store <path>] [--service <name>] [--account <prefix>]
 //   node linear-graphql.mjs query --query-file query.graphql [--variables-file vars.json]
 //   node linear-graphql.mjs query < request.json
+//   node linear-graphql.mjs issue <ID...> [--comments]
+//   node linear-graphql.mjs issues [--team <KEY>] [--state <name>] [--label <name>] [--project <name>] [--include-terminal] [--with-description] [--limit <N>] [--after <cursor>] [--all]
 
 import { execFileSync } from "node:child_process";
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -22,7 +24,8 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
-import { pathToFileURL } from "node:url";
+import { isMain, parseCli, runCli } from "./cli.mjs";
+import { fetchAdHocIssues, fetchIssuesList } from "./linear-batch.mjs";
 
 export const LINEAR_GRAPHQL_ENDPOINT = "https://api.linear.app/graphql";
 export const DEFAULT_KEYCHAIN_SERVICE = "zaks-io-skills.linear";
@@ -39,12 +42,9 @@ const usage = `Usage:
   node linear-graphql.mjs setup [--store <path>] [--service <name>] [--account <prefix>]
   node linear-graphql.mjs query [--query <graphql>] [--query-file <path>] [--variables <json>] [--variables-file <path>]
   node linear-graphql.mjs query < {"query":"query { viewer { id } }","variables":{}}
+  node linear-graphql.mjs issue <ID...> [--comments]
+  node linear-graphql.mjs issues [--team <KEY>] [--state <name>] [--label <name>] [--project <name>] [--include-terminal] [--with-description] [--limit <N>] [--after <cursor>] [--all]
 `;
-
-const argValue = (args, flag) => {
-  const i = args.indexOf(flag);
-  return i >= 0 ? args[i + 1] : undefined;
-};
 
 const fail = (message) => {
   console.error(`linear-graphql: ${message}`);
@@ -279,10 +279,30 @@ export function readStoredLinearApiKey(options = {}) {
   return decryptLinearApiKeyBlob(blob, key);
 }
 
-export async function linearGraphqlRequest(options = {}) {
+export function resolveLinearEndpoint(options = {}) {
   const env = options.env ?? process.env;
+  return options.endpoint ?? (env.LINEAR_API_URL || LINEAR_GRAPHQL_ENDPOINT);
+}
+
+// Non-secret fingerprint that isolates disk caches when credentials change on
+// the same endpoint and team selector, without triggering macOS Keychain reads.
+export function linearCredentialScope(options = {}) {
+  const env = options.env ?? process.env;
+  const apiKey = options.apiKey ?? env.LINEAR_API_KEY;
+  if (apiKey) {
+    return `key:${createHash("sha256").update("ziw-linear-key\0").update(apiKey).digest("hex").slice(0, 16)}`;
+  }
+  const storePath = options.storePath ?? DEFAULT_STORE_PATH;
+  if (existsSync(storePath)) {
+    return `store:${createHash("sha256").update("ziw-linear-store\0").update(readFileSync(storePath)).digest("hex").slice(0, 16)}`;
+  }
+  if (options.endpoint ?? env.LINEAR_API_URL) return "endpoint-auth";
+  return "none";
+}
+
+export async function linearGraphqlRequest(options = {}) {
   const apiKey = options.apiKey ?? readStoredLinearApiKey(options);
-  const endpoint = options.endpoint ?? (env.LINEAR_API_URL || LINEAR_GRAPHQL_ENDPOINT);
+  const endpoint = resolveLinearEndpoint(options);
   const response = await (options.fetchImpl ?? fetch)(endpoint, {
     method: "POST",
     headers: {
@@ -308,18 +328,13 @@ export async function linearGraphqlRequest(options = {}) {
   return body;
 }
 
-async function readGraphqlInput(args) {
+// Options come from parseArgs, so attached forms such as -qQUERY and --query=QUERY count.
+async function readGraphqlInput(values) {
   const query =
-    argValue(args, "--query") ??
-    argValue(args, "-q") ??
-    (argValue(args, "--query-file")
-      ? readFileSync(argValue(args, "--query-file"), "utf8")
-      : undefined);
+    values.query ?? (values["query-file"] ? readFileSync(values["query-file"], "utf8") : undefined);
   const variablesText =
-    argValue(args, "--variables") ??
-    (argValue(args, "--variables-file")
-      ? readFileSync(argValue(args, "--variables-file"), "utf8")
-      : undefined);
+    values.variables ??
+    (values["variables-file"] ? readFileSync(values["variables-file"], "utf8") : undefined);
 
   if (query) {
     return {
@@ -340,50 +355,116 @@ async function readGraphqlInput(args) {
   return { query: input, variables: variablesText ? parseJson(variablesText, "variables") : {} };
 }
 
-async function setup(args) {
+async function setup(values) {
   assertMacOS();
   const apiKey = await readApiKeyForSetup();
   if (!apiKey.trim()) throw new Error("empty Linear API key");
 
-  const storePath = argValue(args, "--store") ?? DEFAULT_STORE_PATH;
-  const service = argValue(args, "--service") ?? DEFAULT_KEYCHAIN_SERVICE;
-  const account = argValue(args, "--account") ?? DEFAULT_KEYCHAIN_ACCOUNT;
+  const storePath = values.store ?? DEFAULT_STORE_PATH;
+  const service = values.service ?? DEFAULT_KEYCHAIN_SERVICE;
+  const account = values.account ?? DEFAULT_KEYCHAIN_ACCOUNT;
   process.stderr.write("Encrypting Linear API key and storing decrypt key in macOS Keychain...\n");
   replaceLinearApiKeyStore(apiKey.trim(), { storePath, service, account });
 
   process.stderr.write(`Stored encrypted Linear API key at ${storePath}\n`);
 }
 
-async function query(args) {
-  const request = await readGraphqlInput(args);
+async function query(values) {
+  const request = await readGraphqlInput(values);
   const body = await linearGraphqlRequest({
     ...request,
-    storePath: argValue(args, "--store") ?? DEFAULT_STORE_PATH,
-    service: argValue(args, "--service") ?? DEFAULT_KEYCHAIN_SERVICE,
-    account: argValue(args, "--account") ?? DEFAULT_KEYCHAIN_ACCOUNT,
+    storePath: values.store ?? DEFAULT_STORE_PATH,
+    service: values.service ?? DEFAULT_KEYCHAIN_SERVICE,
+    account: values.account ?? DEFAULT_KEYCHAIN_ACCOUNT,
   });
   process.stdout.write(`${JSON.stringify(body, null, 2)}\n`);
 }
 
+function makeBoundRequest(values) {
+  return (input) =>
+    linearGraphqlRequest({
+      ...input,
+      storePath: values.store ?? DEFAULT_STORE_PATH,
+      service: values.service ?? DEFAULT_KEYCHAIN_SERVICE,
+      account: values.account ?? DEFAULT_KEYCHAIN_ACCOUNT,
+    });
+}
+
+async function issueCommand(values, ids) {
+  const result = await fetchAdHocIssues(makeBoundRequest(values), ids, {
+    includeComments: Boolean(values.comments),
+  });
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+}
+
+async function issuesCommand(values) {
+  const all = Boolean(values.all);
+  const limit = values.limit == null ? (all ? 100 : 50) : Number(values.limit);
+  const result = await fetchIssuesList(makeBoundRequest(values), {
+    team: values.team,
+    states: values.state ?? [],
+    labels: values.label ?? [],
+    project: values.project,
+    includeTerminal: Boolean(values["include-terminal"]),
+    withDescription: Boolean(values["with-description"]),
+    limit,
+    after: values.after,
+    all,
+  });
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+}
+
 async function main() {
   const cliArgs = process.argv.slice(2);
-  if (cliArgs[0] === "--help" || cliArgs[0] === "-h") {
-    process.stdout.write(usage);
-    return;
-  }
-  const command = cliArgs[0] && !cliArgs[0].startsWith("-") ? cliArgs.shift() : "query";
-  const args = cliArgs;
+  const parsed = parseCli(cliArgs, {
+    usage,
+    allowPositionals: true,
+    options: {
+      ...Object.fromEntries(
+        [
+          "store",
+          "service",
+          "account",
+          "query-file",
+          "variables",
+          "variables-file",
+          "team",
+          "project",
+          "limit",
+          "after",
+        ].map((name) => [name, { type: "string" }]),
+      ),
+      ...Object.fromEntries(
+        ["state", "label"].map((name) => [name, { type: "string", multiple: true }]),
+      ),
+      ...Object.fromEntries(
+        ["comments", "include-terminal", "with-description", "all"].map((name) => [
+          name,
+          { type: "boolean" },
+        ]),
+      ),
+      query: { type: "string", short: "q" },
+    },
+  });
+  if (!parsed) return;
+  const command = cliArgs[0] && !cliArgs[0].startsWith("-") ? cliArgs[0] : "query";
   if (command === "setup") {
-    await setup(args);
+    await setup(parsed.values);
     return;
   }
   if (command === "query") {
-    await query(args);
+    await query(parsed.values);
+    return;
+  }
+  if (command === "issue") {
+    await issueCommand(parsed.values, parsed.positionals.slice(1));
+    return;
+  }
+  if (command === "issues") {
+    await issuesCommand(parsed.values);
     return;
   }
   fail(`unknown command: ${command}\n${usage}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error) => fail(error.message));
-}
+if (isMain(import.meta.url)) await runCli("linear-graphql", main);

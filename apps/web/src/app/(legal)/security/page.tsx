@@ -38,7 +38,7 @@ export default function SecurityPage() {
         </p>
         <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Security</h1>
         <p className="font-mono text-[11px] text-muted-foreground/50">
-          Effective September 4, 2026
+          Effective December 11, 2026
         </p>
       </header>
 
@@ -57,7 +57,16 @@ export default function SecurityPage() {
           <p>
             You remain responsible for what you send through the proxy. The controls below reduce
             blast radius and stop common categories of sensitive data from being persisted, but they
-            are not a substitute for treating prompt content as sensitive in your own systems.
+            are not a substitute for treating prompt content as sensitive in your own systems. For
+            the full threat profile, trust boundaries, non-goals, and architectural limits, see our{' '}
+            <ExternalLink href="https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md">
+              Security Threat Profile
+            </ExternalLink>{' '}
+            and interactive{' '}
+            <ExternalLink href="https://specs.trace-flow.dev/view/securityBoundaries/">
+              Security Boundaries
+            </ExternalLink>{' '}
+            diagrams.
           </p>
         </Section>
 
@@ -74,7 +83,9 @@ export default function SecurityPage() {
             Each ciphertext is bound to its owning organization and storage location: a body cannot
             be decrypted outside the context it was written in. Rotating the root encryption key
             requires keeping the previous root available until older body objects expire or are
-            re-encrypted.
+            re-encrypted. Sensitive control-plane fields in Convex (cost-alert webhook secrets,
+            custom webhook headers, and MCP Auth0 refresh tokens) are separately encrypted at rest
+            with AES-256-GCM using a Convex-only field encryption key.
           </p>
         </Section>
 
@@ -82,7 +93,8 @@ export default function SecurityPage() {
           <p>
             Every proxy, API, and dashboard route is served over HTTPS with TLS terminated at the
             Cloudflare edge. There is no plaintext fallback. Traffic between our workers and
-            downstream providers (OpenAI, Anthropic, Google, Groq, OpenRouter) is also HTTPS.
+            downstream providers (OpenAI, Anthropic, Google, Meta, OpenRouter, Groq, and TypeSafe)
+            is also HTTPS.
           </p>
         </Section>
 
@@ -111,10 +123,11 @@ export default function SecurityPage() {
         <Section number={5} title="Opting out of body storage">
           <p>
             For requests that you know contain sensitive content, set the header{' '}
-            <Code>X-Trace-Flow-Omit-Body: true</Code>. The proxy will skip R2 storage entirely for
-            that request. Usage metadata (model, token counts, latency, cost, provider) is still
-            recorded so dashboards and billing continue to work, but no request or response content
-            is persisted.
+            <Code>X-Trace-Flow-Omit-Body: true</Code>. The proxy will omit the encrypted request and
+            response body payload so no <Code>bodies/&#123;requestId&#125;</Code> object is written
+            to R2. Recorded requests still write a transient delivery envelope carrying usage
+            metadata (model, token counts, latency, cost, provider) and, on upstream errors,
+            pattern-redacted error details so dashboards and billing continue to work.
           </p>
         </Section>
 
@@ -146,10 +159,13 @@ export default function SecurityPage() {
               mutating data.
             </li>
             <li>
-              Tinybird queries from the dashboard use short-lived (10-minute) JWTs signed by Convex,
-              scoped per user with <Code>fixed_params.api_keys</Code> and{' '}
-              <Code>fixed_params.org_id</Code> so a user only sees their organization&apos;s data.
-              The Tinybird admin token never leaves the Convex environment.
+              The dashboard never receives a Tinybird JWT or R2 credentials. Convex issues a
+              short-lived (5-minute) Pipe Access Grant that Pipes API exchanges with Convex for a
+              60-second Tinybird JWT scoped with <Code>fixed_params.api_keys</Code> (SHA-256
+              analytics identifiers), <Code>fixed_params.org_id</Code>, and{' '}
+              <Code>fixed_params.retention_days</Code>. Raw body reads use a 60-second
+              request-scoped Body Access Token that Raw API rechecks with Convex before decrypting
+              from R2. The Tinybird admin token never leaves the Convex environment.
             </li>
           </ul>
         </Section>
@@ -168,20 +184,25 @@ export default function SecurityPage() {
           </p>
           <p>
             The <Code>X-Trace-Flow-Api-Key</Code> header is stripped from the request before it is
-            forwarded upstream. Your provider API keys (<Code>Authorization</Code>,{' '}
+            forwarded upstream. Header-based provider API keys (<Code>Authorization</Code>,{' '}
             <Code>x-api-key</Code>) pass through to authenticate with the upstream LLM provider and
             are not written to Trace Flow&apos;s application database, analytics tables, or stored
-            request and response bodies.
+            request and response bodies. The proxy forwards query strings to the provider, removes
+            query strings, fragments, and URL credentials from recorded trace URLs, and configures
+            Cloudflare Workers Observability to redact query strings from Workers traces and Workers
+            Logs exported to Axiom. Do not pass provider keys in URL query strings, because other
+            edge logging (such as Workers Trace Events Logpush where configured), client logs, and
+            network intermediaries can still capture request URLs.
           </p>
         </Section>
 
         <Section number={9} title="Data retention">
           <p>
             Body retention is tier-based: Hobby and Pro plans have different access windows. When
-            Raw API is asked for a body that falls outside the caller&apos;s current retention
-            window, it returns HTTP 410 with{' '}
-            <Code>Bodies expired under current retention policy</Code>, regardless of whether the
-            underlying R2 object is still present.
+            Raw API is asked for a body that is still present in R2 past the caller&apos;s current
+            retention window, it returns HTTP 410 with{' '}
+            <Code>Bodies expired under current retention policy</Code>; once the underlying R2
+            object is absent (such as after bucket lifecycle expiry), it returns HTTP 404.
           </p>
           <p>
             Account deletion windows and your rights to export or delete data are documented in the{' '}

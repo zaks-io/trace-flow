@@ -234,11 +234,10 @@ model {
         }
       }
 
-      credentialGate = component 'Credential and rate gate' {
-        summary 'Hashes X-Trace-Flow-Collector-Secret, looks it up in COLLECTOR_CREDS, then the handler applies the per-org AGENT_INGEST_LIMITER once authentication succeeds'
-        technology 'Workers KV, rate limiting binding'
+      credentialGate = component 'Credential gate' {
+        summary 'Hashes X-Trace-Flow-Collector-Secret and looks it up in COLLECTOR_CREDS'
+        technology 'Workers KV'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/auth.ts 'Source'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Rate limit check'
       }
 
       agentIngestLimiter = rateLimiter 'AGENT_INGEST_LIMITER' {
@@ -252,7 +251,7 @@ model {
       }
 
       intake = component 'Envelope intake' {
-        summary 'Bounds declared, streamed and inflated sizes, parses JSON and validates the envelope and client versions'
+        summary 'Checks rate and size limits, parses the envelope and coordinates delivery admission and submission'
         technology 'TypeScript'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/handler.ts 'Source'
       }
@@ -272,16 +271,16 @@ model {
       }
 
       ownership = component 'Session ownership client' {
-        summary 'Claims OrgId and session_pk first-writer ownership in Convex and drops conflicting sessions'
+        summary 'Claims OrgId and session_pk first-writer ownership in Convex and reports conflicts'
         technology 'HTTPS, shared secret'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/ownership.ts 'Source'
       }
 
       stager = component 'Delivery submission' {
-        summary 'Splits facts into queue-sized messages, checks admission, records the retry manifest before session claims, then submits bounded delivery groups to Agent Consumer'
-        technology 'R2, Workers RPC'
+        summary 'Splits facts into queue-sized messages and records the retry manifest before session claims'
+        technology 'TypeScript, R2'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/chunker.ts 'Queue message chunking'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/retry-request.ts 'Retry manifest'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/retry-request.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/__tests__/handler-retries.test.ts 'Upload retry contract'
       }
 
@@ -291,13 +290,16 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/organization-erasure.ts 'Source'
       }
 
-      routes.ingest -> credentialGate 'authenticates uploads' {
+      routes.ingest -> intake 'hands the upload to the handler' {
         navigateTo agentUpload
       }
-      credentialGate -> agentIngestLimiter 'checks the organization once per upload' {
+      intake -> credentialGate 'authenticates uploads' {
         navigateTo agentUpload
       }
-      credentialGate -> intake 'passes authenticated uploads' {
+      intake -> agentIngestLimiter 'checks the organization once per upload' {
+        navigateTo agentUpload
+      }
+      intake -> stager 'chunks facts and records the retry manifest' {
         navigateTo agentUpload
       }
       intake -> policy 'checks client versions' {
@@ -306,10 +308,7 @@ model {
       intake -> normalizer 'passes valid envelopes' {
         navigateTo agentUpload
       }
-      normalizer -> ownership 'claims sessions' {
-        navigateTo agentUpload
-      }
-      ownership -> stager 'passes owned sessions' {
+      intake -> ownership 'claims sessions' {
         navigateTo agentUpload
       }
       routes.erasure -> erasureRoute 'validates and runs the erasure' {
@@ -342,6 +341,7 @@ model {
       recoveryRpc = component 'TraceRecovery entrypoint' {
         summary 'listRecovery and reconcileRecovery (retire-dead-letter) for the __dlq__ shard, plus inspectDeliveryStatus and resumeSnapshot per organization'
         technology 'WorkerEntrypoint RPC'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/index.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/tinybird-client/src/recovery.ts 'Recovery contract'
       }
 
@@ -364,7 +364,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-ingestion-erasure.ts 'SQLite schema'
         metadata {
           sqliteTables ['coordinator_state', 'active_deliveries', 'active_delivery_days', 'dirty_days', 'dirty_day_links', 'incomplete_days', 'snapshot_days', 'snapshot_producer_traces', 'snapshot_progress', 'snapshot_timing', 'snapshot_checks', 'snapshot_failure', 'snapshot_copy_intents', 'agent_ingestion_erasure']
-          storageKeys ['snapshot_org_id', 'snapshot_dirty_since_ms', 'snapshot_wake_at_ms', 'snapshot_recovery_reason']
+          storageKeys ['snapshot_org_id', 'snapshot_dirty_since_ms', 'snapshot_wake_at_ms', 'snapshot_recovery_reason', 'snapshot_drain_timing']
         }
       }
 
@@ -414,7 +414,8 @@ model {
       queueRouter -[rpc]-> deadLetters 'preserves dead letters' {
         navigateTo deadLetterRecovery
       }
-      ingestionRpc -[rpc]-> coordinator 'checks admission' {
+      ingestionRpc -[rpc]-> coordinator 'checks admission and fences deliveries during erasure' {
+        description 'During [[view:organizationDeletion|organization erasure]], waits for writes and snapshot copies to settle.'
         navigateTo agentUpload
       }
       ingestionRpc -[rpc]-> delivery 'registers deliveries and reads receipts' {
@@ -435,13 +436,13 @@ model {
       snapshotRunner -[rpc]-> capacity 'acquires and releases a slot' {
         navigateTo agentSnapshotPublish
       }
+      capacity -[rpc]-> coordinator 'verifies active generation and reaps terminal slots inside its concurrency lock' {
+        navigateTo agentSnapshotPublish
+      }
       recoveryRpc -[rpc]-> deadLetters 'lists and retires dead letters' {
         navigateTo deadLetterRecovery
       }
       recoveryRpc -[rpc]-> coordinator 'inspects delivery status and resumes snapshots'
-      ingestionRpc -[rpc]-> coordinator 'fences new deliveries and waits for writes and snapshot copies to settle during erasure' {
-        navigateTo organizationDeletion
-      }
       ingestionRpc -[rpc]-> deadLetters 'discards the organization\'s dead letters during erasure' {
         navigateTo organizationDeletion
       }
@@ -464,11 +465,15 @@ model {
   }
   traceflow.desktop.engine -> codingAgents.codex 'reads local JSONL rollouts'
   traceflow.desktop.engine -> codingAgents.cursor 'reads a SQLite snapshot on macOS'
+  traceflow.desktop.engine -> codingAgents.antigravity 'reads compact transcript.jsonl sessions'
+  traceflow.desktop.engine -> codingAgents.muse 'reads local session.jsonl streams'
   traceflow.cli.watch -> codingAgents.claudeCode 'scans configured Claude Code inputs'
   traceflow.cli.watch -> codingAgents.codex 'scans configured Codex inputs' {
     navigateTo cliSync
   }
   traceflow.cli.watch -> codingAgents.cursor 'reads supported Cursor inputs on macOS'
+  traceflow.cli.watch -> codingAgents.antigravity 'scans configured Antigravity inputs'
+  traceflow.cli.watch -> codingAgents.muse 'scans configured Muse Code inputs'
   traceflow.desktop.engine -> traceflow.collectorState 'reads and advances cursors after 2xx' {
     navigateTo collectorSignIn
   }
@@ -553,15 +558,13 @@ model {
   traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes retry manifests' {
     navigateTo agentUpload
   }
-  traceflow.agentIngest.stager -[rpc]-> traceflow.agentConsumer.ingestionRpc 'checks admission and submits validated groups' {
+  traceflow.agentIngest.intake -[rpc]-> traceflow.agentConsumer.ingestionRpc 'checks admission and submits validated groups' {
     technology 'Service binding AGENT_CONSUMER'
     navigateTo agentUpload
   }
-  traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'stages encrypted envelopes' {
+  traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'stages encrypted envelopes and deletes organization objects during erasure' {
+    description '[[view:organizationDeletion|Organization erasure]] deletes agent-deliveries/{orgId}/ and agent-delivery-rows/{orgId}/.'
     navigateTo agentUpload
-  }
-  traceflow.agentConsumer.ingestionRpc -> traceflow.agentDeliveries 'deletes agent-deliveries/{orgId}/ and agent-delivery-rows/{orgId}/ during erasure' {
-    navigateTo organizationDeletion
   }
 
   traceflow.agentConsumer.ingestionRpc -[async]-> traceflow.agentQueue 'sends registered delivery references' {

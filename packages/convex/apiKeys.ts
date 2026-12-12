@@ -1,29 +1,64 @@
-import { mutation, query, internalQuery, type QueryCtx } from './_generated/server';
-import { v } from 'convex/values';
+import {
+  action,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+  type MutationCtx,
+  type QueryCtx,
+} from './_generated/server';
+import { ConvexError, v } from 'convex/values';
 import { internal } from './_generated/api';
 import { requireAuthenticated } from './auth/auth';
 import {
   getActiveOrganizationMembership,
   getCurrentEnabledUser,
   requireActiveOrganizationMembership,
-} from './auth/users';
-import { apiKeyValidator } from './validators';
+} from './auth/userHelpers';
+import { apiKeyPublicValidator, apiKeyValidator } from './validators';
 import { apiKeyPermissionValidator, type ApiKeyPermission } from './apiKeyPermissions';
 import { rateLimiter } from './rateLimits';
 import { analyticsKeyId } from '@trace-flow/utils';
-import type { Doc } from './_generated/dataModel';
+import { deriveApiKeyPrefix } from './lib/apiKeyHelpers';
+import type { Doc, Id } from './_generated/dataModel';
 
 // Removing a key erases its analytics. The Proxy honors a key's grant for 30 seconds and the
 // trace batcher flushes stale spans within an hour, so a second pass erases spans that were
 // still in flight when the key was removed.
 export const API_KEY_ERASURE_SECOND_PASS_MS = 60 * 60_000;
 
+export async function scheduleApiKeyErasure(
+  ctx: MutationCtx,
+  { orgId, analyticsKeyId }: Pick<Doc<'apiKeys'>, 'orgId' | 'analyticsKeyId'>,
+) {
+  const createdAt = Date.now();
+  const erasureId = await ctx.db.insert('apiKeyErasures', {
+    orgId,
+    analyticsKeyId,
+    createdAt,
+    secondPassAt: createdAt + API_KEY_ERASURE_SECOND_PASS_MS,
+  });
+  const erase = internal.integrations.tinybird.deleteApiKeyTraces;
+  await ctx.scheduler.runAfter(0, erase, { analyticsKeyId, erasureId, pass: 'initial' });
+  await ctx.scheduler.runAfter(API_KEY_ERASURE_SECOND_PASS_MS, erase, {
+    analyticsKeyId,
+    erasureId,
+    pass: 'final',
+  });
+}
+
+export { deriveApiKeyPrefix };
+
+export function toPublicApiKey(apiKey: Doc<'apiKeys'>) {
+  const { analyticsKeyId: _analyticsKeyId, ...rest } = apiKey;
+  return rest;
+}
+
 export function canAccessApiKey(
   user: Pick<Doc<'users'>, '_id' | 'orgId'>,
   apiKey: Pick<Doc<'apiKeys'>, 'userId' | 'orgId'>,
 ): boolean {
-  if (apiKey.userId !== user._id) return false;
-  return !apiKey.orgId || apiKey.orgId === user.orgId;
+  return apiKey.userId === user._id && apiKey.orgId === user.orgId;
 }
 
 async function listAccessibleKeys(ctx: QueryCtx) {
@@ -45,26 +80,19 @@ async function listAnalyticsKeys(ctx: QueryCtx) {
   const active = await getActiveOrganizationMembership(ctx, user);
   if (!active) return [];
 
-  const [orgKeys, userKeys] = await Promise.all([
-    ctx.db
-      .query('apiKeys')
-      .withIndex('by_org_id', (q) => q.eq('orgId', active.orgId))
-      .collect(),
-    ctx.db
-      .query('apiKeys')
-      .withIndex('by_user_id', (q) => q.eq('userId', user._id))
-      .collect(),
-  ]);
-  const seen = new Set(orgKeys.map((key) => key._id));
-  return [...orgKeys, ...userKeys.filter((key) => !seen.has(key._id) && !key.orgId)];
+  return await ctx.db
+    .query('apiKeys')
+    .withIndex('by_org_id', (q) => q.eq('orgId', active.orgId))
+    .collect();
 }
 
 export const list = query({
   args: {},
-  returns: v.array(apiKeyValidator),
+  returns: v.array(apiKeyPublicValidator),
   handler: async (ctx) => {
     await requireAuthenticated(ctx);
-    return listAccessibleKeys(ctx);
+    const keys = await listAccessibleKeys(ctx);
+    return keys.map(toPublicApiKey);
   },
 });
 
@@ -80,18 +108,18 @@ export const listAnalytics = query({
   handler: async (ctx) => {
     await requireAuthenticated(ctx);
     const apiKeys = await listAnalyticsKeys(ctx);
-    return Promise.all(
-      apiKeys.map(async (apiKey) => ({
-        _id: apiKey._id,
-        name: apiKey.name,
-        identifier: await analyticsKeyId(apiKey.key),
-      })),
-    );
+    return apiKeys.map((apiKey) => ({
+      _id: apiKey._id,
+      name: apiKey.name,
+      identifier: apiKey.analyticsKeyId,
+    }));
   },
 });
 
-export const create = mutation({
+export const insertHashedKey = internalMutation({
   args: {
+    analyticsKeyId: v.string(),
+    keyPrefix: v.string(),
     permissions: v.optional(v.array(apiKeyPermissionValidator)),
     expiresAt: v.number(),
     name: v.optional(v.string()),
@@ -104,20 +132,56 @@ export const create = mutation({
     await rateLimiter.limit(ctx, 'createApiKey', { key: user._id, throws: true });
 
     const permissions = [...new Set<ApiKeyPermission>(args.permissions ?? ['ingest'])];
-    if (permissions.length === 0) throw new Error('Choose at least one API key permission');
+    if (permissions.length === 0) {
+      throw new ConvexError('Choose at least one API key permission');
+    }
 
-    const key = crypto.randomUUID();
-
-    const id = await ctx.db.insert('apiKeys', {
+    return await ctx.db.insert('apiKeys', {
       permissions,
-      key,
+      analyticsKeyId: args.analyticsKeyId,
+      keyPrefix: args.keyPrefix,
       expiresAt: args.expiresAt,
       userId: user._id,
       orgId,
       name: args.name,
     });
+  },
+});
 
-    return id;
+export const createKey = action({
+  args: {
+    permissions: v.optional(v.array(apiKeyPermissionValidator)),
+    expiresAt: v.number(),
+    name: v.optional(v.string()),
+  },
+  returns: v.object({
+    id: v.id('apiKeys'),
+    key: v.string(),
+    keyPrefix: v.string(),
+  }),
+  handler: async (ctx, args): Promise<{ id: Id<'apiKeys'>; key: string; keyPrefix: string }> => {
+    await requireAuthenticated(ctx);
+
+    const permissions = [...new Set<ApiKeyPermission>(args.permissions ?? ['ingest'])];
+    if (permissions.length === 0) {
+      throw new ConvexError('Choose at least one API key permission');
+    }
+
+    // Mint and hash the secret inside an action so Convex never records the plaintext
+    // bearer key in client mutation retry metadata (`_session_requests`).
+    const key = crypto.randomUUID();
+    const hashedId = await analyticsKeyId(key);
+    const keyPrefix = deriveApiKeyPrefix(key);
+
+    const id = await ctx.runMutation(internal.apiKeys.insertHashedKey, {
+      analyticsKeyId: hashedId,
+      keyPrefix,
+      permissions,
+      expiresAt: args.expiresAt,
+      name: args.name,
+    });
+
+    return { id, key, keyPrefix };
   },
 });
 
@@ -166,13 +230,7 @@ export const remove = mutation({
     }
 
     await ctx.db.delete(args.id);
-    const erasure = { analyticsKeyId: await analyticsKeyId(apiKey.key) };
-    await ctx.scheduler.runAfter(0, internal.integrations.tinybird.deleteApiKeyTraces, erasure);
-    await ctx.scheduler.runAfter(
-      API_KEY_ERASURE_SECOND_PASS_MS,
-      internal.integrations.tinybird.deleteApiKeyTraces,
-      erasure,
-    );
+    await scheduleApiKeyErasure(ctx, apiKey);
     return null;
   },
 });
@@ -183,29 +241,13 @@ export const listForUser = internalQuery({
   returns: v.array(apiKeyValidator),
   handler: async (ctx, args) => {
     const user = await ctx.db.get(args.userId);
-    if (!user || !(await getActiveOrganizationMembership(ctx, user))) return [];
+    const active = user ? await getActiveOrganizationMembership(ctx, user) : null;
+    if (!active) return [];
 
-    const orgId = user.orgId;
-    if (orgId) {
-      const [orgKeys, userKeys] = await Promise.all([
-        ctx.db
-          .query('apiKeys')
-          .withIndex('by_org_id', (q) => q.eq('orgId', orgId))
-          .collect(),
-        ctx.db
-          .query('apiKeys')
-          .withIndex('by_user_id', (q) => q.eq('userId', args.userId))
-          .collect(),
-      ]);
-      const seen = new Set(orgKeys.map((key) => key._id));
-      return [...orgKeys, ...userKeys.filter((key) => !seen.has(key._id) && !key.orgId)];
-    }
-
-    const userKeys = await ctx.db
+    return await ctx.db
       .query('apiKeys')
-      .withIndex('by_user_id', (q) => q.eq('userId', args.userId))
+      .withIndex('by_org_id', (q) => q.eq('orgId', active.orgId))
       .collect();
-    return userKeys.filter((key) => canAccessApiKey(user, key));
   },
 });
 
@@ -218,5 +260,26 @@ export const listByOrgId = internalQuery({
       .query('apiKeys')
       .withIndex('by_org_id', (q) => q.eq('orgId', args.orgId))
       .collect();
+  },
+});
+
+export const listPendingErasuresByOrgId = internalQuery({
+  args: { orgId: v.id('organizations') },
+  returns: v.array(v.string()),
+  handler: async (ctx, { orgId }) => {
+    const pending = await ctx.db
+      .query('apiKeyErasures')
+      .withIndex('by_org_id', (q) => q.eq('orgId', orgId))
+      .collect();
+    return pending.map((row) => row.analyticsKeyId);
+  },
+});
+
+export const completeApiKeyErasure = internalMutation({
+  args: { erasureId: v.id('apiKeyErasures') },
+  returns: v.null(),
+  handler: async (ctx, { erasureId }) => {
+    if (await ctx.db.get(erasureId)) await ctx.db.delete(erasureId);
+    return null;
   },
 });

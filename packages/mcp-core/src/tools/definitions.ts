@@ -1,3 +1,9 @@
+import {
+  AGENT_SOURCES,
+  DEFAULT_ATTENTION_THRESHOLD_TOKENS,
+  MAX_ATTENTION_THRESHOLD_TOKENS,
+  MIN_ATTENTION_THRESHOLD_TOKENS,
+} from '@trace-flow/types';
 import type { ToolDefinition } from '../protocol';
 import {
   DEFAULT_ANALYTICS_HOURS,
@@ -65,7 +71,7 @@ const AGENT_FILTERS_PROPERTY = {
   properties: {
     sources: {
       type: 'array',
-      items: { type: 'string', enum: ['claude', 'codex', 'cursor'] },
+      items: { type: 'string', enum: [...AGENT_SOURCES] },
       description: 'Agent sources to include.',
     },
     models: {
@@ -128,8 +134,8 @@ function analyticsProperties(options: { includeModel?: boolean; limitSubject?: s
   } as const;
 }
 
-export const TOOL_DEFINITIONS: ToolDefinition[] = [
-  {
+export const TOOL_DEFINITIONS_BY_NAME = {
+  list_api_keys: {
     name: 'list_api_keys',
     description:
       'List available API keys. Returns key names and IDs (not raw values). Use the returned IDs with api_key_ids on other tools to filter traces to a specific app.',
@@ -138,7 +144,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       properties: {},
     },
   },
-  {
+  list_traces: {
     name: 'list_traces',
     description: `List recent LLM trace rows with optional filtering by provider, model, or status. Rows are span/model-call level, so a single trace_id may appear more than once. Each row status is ok, error, or unset (no status was recorded). Use this for row-level inspection; for cost, latency, or token totals prefer the aggregate tools (get_usage_summary, list_model_usage, list_operation_usage) instead of summing rows yourself. ${
       ROW_TOTALS_NOTE
@@ -167,7 +173,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       },
     },
   },
-  {
+  list_trace_summaries: {
     name: 'list_trace_summaries',
     description:
       'List unique traces with aggregated rollup fields. Use this when you want one row per trace_id instead of the span/model-call rows returned by list_traces.',
@@ -209,7 +215,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       },
     },
   },
-  {
+  get_trace: {
     name: 'get_trace',
     description:
       'Get trace summary with aggregate statistics. Top-level duration_ms is end-to-end wall time, while summary.totals.duration_ms is summed span time across the trace.',
@@ -225,7 +231,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       required: ['trace_id'],
     },
   },
-  {
+  get_trace_spans: {
     name: 'get_trace_spans',
     description:
       'Get paginated spans from a trace. Supports filtering by name and sorting by duration, cost, or tokens. Base fields: span_id, name, duration_ms, status, timestamp. Use expand for additional fields.',
@@ -292,7 +298,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       required: ['trace_id'],
     },
   },
-  {
+  get_trace_events: {
     name: 'get_trace_events',
     description:
       'Get paginated events from a trace. Events return safe metadata only (for example role, message index, content type, tool name, and tool id) without prompt or response bodies.',
@@ -331,7 +337,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       required: ['trace_id'],
     },
   },
-  {
+  get_usage_summary: {
     name: 'get_usage_summary',
     description: `Get aggregated usage, cost, latency, and error totals for a time range. Use this for top-level KPI checks before drilling into traces. ${
       PROXY_SPEND_SCOPE
@@ -343,7 +349,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       },
     },
   },
-  {
+  list_operation_usage: {
     name: 'list_operation_usage',
     description: `List operation-level usage rollups for a time range. Use this for top cost, p95 latency, cache hit rate, and unique-user impact by workflow/operation. ${
       PROXY_SPEND_SCOPE
@@ -355,7 +361,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       },
     },
   },
-  {
+  list_model_usage: {
     name: 'list_model_usage',
     description: `List model-level usage rollups for a time range. Use this for top cost, p95 latency, and cost efficiency by model. ${
       PROXY_SPEND_SCOPE
@@ -367,7 +373,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       },
     },
   },
-  {
+  describe_agent_analytics: {
     name: 'describe_agent_analytics',
     description:
       'Describe the agent analytics query contract and list discovered filter values for the authenticated org. Use this before query_agent_analytics so agents do not invent repo fingerprints, model names, or view-specific parameters.',
@@ -406,7 +412,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       },
     },
   },
-  {
+  query_agent_analytics: {
     name: 'query_agent_analytics',
     description:
       'Query org-scoped agent conversation analytics from allowlisted views. Use this for project/repo, model, source, token, cost, session, and tool-failure metrics without reading raw transcripts.',
@@ -477,8 +483,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         },
         attention_threshold_tokens: {
           type: 'number',
-          description:
-            'For view="context_health", context-token threshold for attention pressure. Defaults to 140000.',
+          description: `For view="context_health", a turn counts when its context size rounded down to the nearest 1,000 tokens exceeds this threshold (default ${DEFAULT_ATTENTION_THRESHOLD_TOKENS}, min ${MIN_ATTENTION_THRESHOLD_TOKENS}, max ${MAX_ATTENTION_THRESHOLD_TOKENS}).`,
         },
         min_events: {
           type: 'number',
@@ -493,4 +498,4 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       required: ['view'],
     },
   },
-];
+} satisfies Record<string, ToolDefinition>;

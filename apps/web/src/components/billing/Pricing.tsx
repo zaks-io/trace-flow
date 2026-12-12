@@ -78,7 +78,7 @@ export default function Pricing({
 
     try {
       const result = await importFromOpenRouter();
-      setSuccess(`Imported ${result.imported} models from OpenRouter`);
+      setSuccess(`Updated pricing for ${result.imported} models from OpenRouter`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to import from OpenRouter');
     } finally {
@@ -93,7 +93,11 @@ export default function Pricing({
 
     try {
       const result = await syncAllToKV();
-      setSuccess(`Synced ${result.synced} pricing entries to KV`);
+      setSuccess(
+        result.pending > 0
+          ? `Synced ${result.synced} pricing entries to KV (${result.pending} queued for retry)`
+          : `Synced ${result.synced} pricing entries to KV`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to sync to KV');
     } finally {
@@ -108,7 +112,7 @@ export default function Pricing({
 
     try {
       const result = await syncDefaults();
-      setSuccess(`Synced ${result.synced} default pricing entries`);
+      setSuccess(`Updated ${result.synced} default pricing entries`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to sync defaults');
     } finally {

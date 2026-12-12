@@ -38,7 +38,7 @@ model {
         }
 
         traces = route 'POST /v1/traces' {
-          summary 'OTLP/HTTP trace export in JSON or protobuf, authenticated by X-Trace-Flow-Api-Key'
+          summary 'Generic OTLP/HTTP trace export endpoint in JSON or protobuf, authenticated by X-Trace-Flow-Api-Key'
           link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/otlp/routes.ts 'Route contract'
           metadata {
             methods ['POST']
@@ -68,6 +68,7 @@ model {
         summary 'Per-IP and per-org rate limits, API Key authorization with a 30-second isolate cache, size and Provider route checks, body buffering'
         technology 'Pipeline Stage, Workers Rate Limiting'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/pipeline/validateRequest.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/auth.ts 'Source'
       }
 
       ipLimiter = rateLimiter 'IP_LIMITER' {
@@ -94,6 +95,7 @@ model {
         summary 'Decides record or skip from the subscription snapshot and metered usage; skips suspended, canceled and unsubscribed tenants. Snapshots are cached for 60 seconds in isolate memory and the Cache API, and an exceeded quota is cached in the isolate'
         technology 'Two-layer cache over Workers KV'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/recordingPolicy.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/auth.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0006-proxy-kv-caching.md 'ADR 0006 · KV caching rationale'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0013-r2-storage-caps.md 'ADR 0013 · R2 storage caps'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0014-storage-quotas.md 'ADR 0014 · Storage quotas (superseded)'
@@ -101,11 +103,11 @@ model {
 
       usageTracker = durableObject 'UsageTracker' {
         #bottleneck
-        summary 'One per organization. Counts Monthly Units in SQLite and syncs snapshots to Convex from an outbox on its alarm'
+        summary 'One per organization. Counts Monthly Units in SQLite, atomically records accepted provisional OTLP delivery keys, syncs snapshots to Convex and cleans up consumed provisional keys on its alarm'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/usage-tracker.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/usage-period.ts 'SQLite schema'
         metadata {
-          sqliteTables ['config', 'counters', 'usage_outbox']
+          sqliteTables ['config', 'counters', 'usage_outbox', 'provisional_deliveries']
         }
       }
 
@@ -134,7 +136,7 @@ model {
       }
 
       otlpIngest = component 'OTLP ingest' {
-        summary 'Decodes OTLP JSON or protobuf, optionally compressed, into prebuilt spans that cross the same recording and delivery boundary'
+        summary 'Decodes OTLP JSON or protobuf exports (optionally compressed) into prebuilt spans that cross the same recording and delivery boundary'
         technology 'OTLP/HTTP'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/otlp/index.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/imported-executions.md 'CLIProxyAPI execution contract'
@@ -142,7 +144,7 @@ model {
 
       deliverySweep = durableObject 'TraceDeliverySweep' {
         #scheduled #bottleneck
-        summary 'Singleton that pages through envelopes with a stored cursor and republishes those older than five minutes'
+        summary 'Singleton that runs separate committed and provisional checkpointed passes, republishes committed and accepted provisional envelopes older than five minutes, isolates per-org UsageTracker errors, and discards unaccepted provisional envelopes'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/trace-delivery-sweep.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Schedule'
@@ -157,6 +159,9 @@ model {
       }
       router.traces -> otlpIngest 'decodes the export' {
         navigateTo importExecution
+      }
+      router -[rpc]-> deliverySweep 'runs the sweep on each cron tick' {
+        navigateTo staleDeliveryRecovery
       }
       router.cron -[rpc]-> deliverySweep 'runs the sweep on each cron tick' {
         navigateTo staleDeliveryRecovery
@@ -198,6 +203,14 @@ model {
       otlpIngest -> delivery 'persists prebuilt spans' {
         navigateTo importExecution
       }
+      otlpIngest -> usageTracker 'revokes provisional acceptance on ambiguous discard or write failures' {
+        technology 'Durable Object fetch'
+        navigateTo importExecution
+      }
+      deliverySweep -> usageTracker 'verifies whether aged provisional OTLP envelopes were accepted' {
+        technology 'Durable Object fetch'
+        navigateTo staleDeliveryRecovery
+      }
     }
 
     proxyConsumer = worker 'Proxy Consumer' {
@@ -214,8 +227,8 @@ model {
       }
 
       envelopeResolver = component 'Envelope resolver' {
-        summary 'Loads the envelope, copies its encrypted payload to bodies/{requestId}, and deletes the envelope once spans are staged'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/trace-delivery.ts 'Delivery contract'
+        summary 'Loads the envelope and deletes it once spans are staged'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/trace-delivery.ts 'Source'
       }
 
       spanBuilder = component 'Span builder' {
@@ -228,6 +241,7 @@ model {
       pricing = component 'Pricing resolver' {
         summary 'Exact then dated-model lookup in MODEL_PRICING; on a miss, reads the published OpenRouter catalog'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/openrouter-pricing.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/pricing/src/pricing.ts 'Source'
       }
 
       batcher = durableObject 'TraceBatcher' {
@@ -263,6 +277,9 @@ model {
 
       queueRouter -> envelopeResolver 'resolves delivery references' {
         navigateTo spanHandoff
+      }
+      recoveryRpc -> envelopeResolver 'loads and completes the envelope on replay' {
+        navigateTo deadLetterRecovery
       }
       queueRouter -> spanBuilder 'builds spans for each Transaction' {
         navigateTo spanHandoff
@@ -307,7 +324,7 @@ model {
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/storage.ts 'Body Object schema'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/queue.ts 'Trace Delivery Envelope schema'
       metadata {
-        keyPrefixes ['trace-deliveries/{namespace}-{uuid}', 'bodies/{requestId}']
+        keyPrefixes ['trace-deliveries/{namespace}-{uuid}', 'trace-deliveries/provisional-{namespace}-{uuid}', 'bodies/{requestId}']
       }
     }
 
@@ -348,12 +365,22 @@ model {
     navigateTo llmRequestCapture
   }
   clientApp -> traceflow.proxy.router.traces 'exports OpenTelemetry traces' {
+    #llm-capture
     technology 'OTLP/HTTP POST /v1/traces'
+    navigateTo importExecution
+  }
+  otelExporter -> traceflow.proxy.router.traces 'exports OpenTelemetry traces to the generic OTLP endpoint' {
+    #llm-capture
+    technology 'OTLP/HTTP POST /v1/traces, X-Trace-Flow-Api-Key'
     navigateTo importExecution
   }
   traceflow.proxy.validateRequest -> traceflow.convex.apiKeys.authorizeApiKey 'authorizes the API Key and its ingest permission' {
     technology 'HTTPS POST /worker/authorize-api-key'
     navigateTo llmRequestCapture
+  }
+  traceflow.proxy.otlpIngest -> traceflow.convex.apiKeys.authorizeApiKey 'authorizes the API Key and its ingest permission' {
+    technology 'HTTPS POST /worker/authorize-api-key'
+    navigateTo importExecution
   }
   traceflow.proxy.recordingPolicy -> traceflow.apiKeysKv 'reads the sub:{orgId} subscription snapshot' {
     navigateTo subscriptionChange
@@ -375,6 +402,11 @@ model {
   traceflow.proxy.forwarder -> providers.google 'forwards the request with the caller\'s Provider credentials' {
     #llm-capture
     technology 'HTTPS /google/*'
+    navigateTo llmRequestCapture
+  }
+  traceflow.proxy.forwarder -> providers.meta 'forwards the request with the caller\'s Provider credentials' {
+    #llm-capture
+    technology 'HTTPS /meta/*'
     navigateTo llmRequestCapture
   }
   traceflow.proxy.forwarder -> providers.openrouter 'forwards the request with the caller\'s Provider credentials' {
@@ -400,10 +432,18 @@ model {
     technology 'R2 put trace-deliveries/'
     navigateTo llmRequestCapture
   }
+  traceflow.proxy.otlpIngest -> traceflow.storage 'persists prebuilt OTLP span envelopes' {
+    #llm-capture
+    technology 'R2 put trace-deliveries/'
+    navigateTo importExecution
+  }
   traceflow.proxy.delivery -[async]-> traceflow.requestQueue 'publishes a delivery reference in waitUntil' {
     navigateTo spanHandoff
   }
-  traceflow.proxy.deliverySweep -> traceflow.storage 'lists envelopes older than five minutes' {
+  traceflow.proxy.deliverySweep -> traceflow.storage 'lists envelopes older than five minutes and deletes unaccepted provisional ones' {
+    navigateTo staleDeliveryRecovery
+  }
+  traceflow.proxy.usageTracker -> traceflow.storage 'checks via R2 head whether consumed provisional envelopes can be pruned' {
     navigateTo staleDeliveryRecovery
   }
   traceflow.proxy.deliverySweep -[async]-> traceflow.requestQueue 'republishes stale delivery references' {
@@ -421,8 +461,14 @@ model {
   traceflow.requestDlq -[async]-> traceflow.proxyConsumer.queueRouter 'delivers dead letters for preservation' {
     navigateTo deadLetterRecovery
   }
-  traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads envelopes, writes bodies/{requestId}, deletes envelopes' {
+  traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads and deletes delivery envelopes' {
     navigateTo spanHandoff
+  }
+  traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies encrypted Body Objects to bodies/{requestId}' {
+    navigateTo spanHandoff
+  }
+  traceflow.proxyConsumer.recoveryRpc -> traceflow.storage 'copies encrypted Body Objects on replay' {
+    navigateTo deadLetterRecovery
   }
   traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads published model prices' {
     navigateTo spanHandoff

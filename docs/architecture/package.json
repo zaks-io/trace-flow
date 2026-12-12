@@ -7,6 +7,7 @@
     "serve": "env -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u ANTHROPIC_API_KEY -u GEMINI_API_KEY -u OLLAMA_HOST -u MINIMAX_API_KEY likec4 serve",
     "build": "env -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u ANTHROPIC_API_KEY -u GEMINI_API_KEY -u OLLAMA_HOST -u MINIMAX_API_KEY likec4 build --output dist",
     "preview": "wrangler dev",
+    "generate": "bun generate/main.ts",
     "format": "likec4 format",
     "lint": "likec4 validate --max-warnings 0 && likec4 format --check",
     "type-check": "tsc --noEmit",

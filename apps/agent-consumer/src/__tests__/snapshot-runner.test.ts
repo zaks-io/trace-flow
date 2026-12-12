@@ -30,7 +30,10 @@ describe('durable snapshot runner', () => {
     vi.mocked(publishSnapshotManifest).mockReset().mockResolvedValue(undefined);
     vi.mocked(discoverSnapshotCopy).mockReset().mockResolvedValue(null);
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it('retries the losing concurrent start without starting a second Copy or releasing the owner', async () => {
     const f = await makeSnapshotRunner();

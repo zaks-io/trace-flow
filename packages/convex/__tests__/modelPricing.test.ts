@@ -94,12 +94,51 @@ describe('convertModelsDevModel', () => {
     expect(converted?.contextTier).toBeUndefined();
   });
 
-  it('rounds fractional sub-dollar rates to the nearest microdollar', () => {
-    const converted = convertModelsDevModel({ cost: { input: 0.25, output: 1.5 } });
+  it.each([0, -1, 272_000.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'drops a context tier with invalid threshold %s while keeping valid base rates',
+    (size) => {
+      const converted = convertModelsDevModel({
+        cost: {
+          input: 5,
+          output: 25,
+          tiers: [{ input: 10, output: 45, tier: { type: 'context', size } }],
+        },
+      });
 
-    expect(converted).toMatchObject({
-      promptCostPerMillion: 250_000,
-      completionCostPerMillion: 1_500_000,
+      expect(converted).toMatchObject({
+        promptCostPerMillion: 5_000_000,
+        completionCostPerMillion: 25_000_000,
+        contextTier: undefined,
+      });
+    },
+  );
+
+  it('ignores malformed tier elements and skips overflowing base rates', () => {
+    const converted = convertModelsDevModel({
+      cost: {
+        input: 5,
+        output: 25,
+        tiers: [
+          null as unknown as {
+            input: number;
+            output: number;
+            tier: { type: string; size: number };
+          },
+          { input: 10, output: 45 } as unknown as {
+            input: number;
+            output: number;
+            tier: { type: string; size: number };
+          },
+          { input: 10, output: 45, tier: { type: 'context', size: 272_000 } },
+        ],
+      },
     });
+
+    expect(converted?.contextTier).toMatchObject({
+      thresholdTokens: 272_000,
+      promptCostPerMillion: 10_000_000,
+      completionCostPerMillion: 45_000_000,
+    });
+    expect(convertModelsDevModel({ cost: { input: 1e305, output: 25 } })).toBeNull();
   });
 });

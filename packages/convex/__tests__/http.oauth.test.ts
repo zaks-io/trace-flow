@@ -63,51 +63,18 @@ describe('convex/http.ts OAuth routes', () => {
       expect(ctx.runMutation).toHaveBeenCalledOnce();
     });
 
-    it('returns 400 for missing redirect_uris', async () => {
+    it.each([
+      ['missing redirect_uris', { client_name: 'Test Client' }],
+      ['empty redirect_uris array', { redirect_uris: [] }],
+      ['non-loopback http redirect_uris', { redirect_uris: ['http://example.com/callback'] }],
+    ])('returns 400 for %s', async (_label, body) => {
       const app = createApp(deps);
-
       const res = await app.request(
         'http://localhost/mcp/register',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ client_name: 'Test Client' }),
-        },
-        ctx,
-      );
-
-      expect(res.status).toBe(400);
-      const json = await res.json();
-      expect(json.error).toBe('invalid_redirect_uri');
-    });
-
-    it('returns 400 for empty redirect_uris array', async () => {
-      const app = createApp(deps);
-
-      const res = await app.request(
-        'http://localhost/mcp/register',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ redirect_uris: [] }),
-        },
-        ctx,
-      );
-
-      expect(res.status).toBe(400);
-      const json = await res.json();
-      expect(json.error).toBe('invalid_redirect_uri');
-    });
-
-    it('returns 400 for non-loopback http redirect_uris', async () => {
-      const app = createApp(deps);
-
-      const res = await app.request(
-        'http://localhost/mcp/register',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ redirect_uris: ['http://example.com/callback'] }),
+          body: JSON.stringify(body),
         },
         ctx,
       );
@@ -217,37 +184,6 @@ describe('convex/http.ts OAuth routes', () => {
       expect(deps.oauth.signState).toHaveBeenCalledWith({
         consentNonce: 'browser-nonce',
         clientState: 'client-state',
-        clientId: 'client-1',
-        redirectUri: 'https://example.com/callback',
-        resource: 'https://mcp.trace-flow.dev/mcp',
-        codeChallenge: '0123456789012345678901234567890123456789012',
-        codeChallengeMethod: 'S256',
-      });
-    });
-
-    it('passes PKCE parameters through state', async () => {
-      const app = createApp(deps);
-      ctx.runQuery.mockResolvedValue({
-        clientId: 'client-1',
-        redirectUris: ['https://example.com/callback'],
-      });
-      (deps.oauth.signState as Mock).mockResolvedValue('signed-state');
-      (deps.oauth.verifyConsent as Mock).mockResolvedValue({
-        ...acceptedConsent,
-        clientState: '',
-        responseType: undefined,
-      });
-      (deps.oauth.buildAuth0AuthorizeUrl as Mock).mockReturnValue('https://auth0.com/auth');
-
-      await app.request(
-        'http://localhost/mcp/authorize?client_id=client-1&redirect_uri=https://example.com/callback&resource=https://mcp.trace-flow.dev/mcp&code_challenge=0123456789012345678901234567890123456789012&code_challenge_method=S256&consent_token=signed-consent',
-        { headers: { Cookie: '__Host-trace-flow-mcp-consent=browser-nonce' } },
-        ctx,
-      );
-
-      expect(deps.oauth.signState).toHaveBeenCalledWith({
-        consentNonce: 'browser-nonce',
-        clientState: '',
         clientId: 'client-1',
         redirectUri: 'https://example.com/callback',
         resource: 'https://mcp.trace-flow.dev/mcp',
@@ -399,7 +335,8 @@ describe('convex/http.ts OAuth routes', () => {
       ['https://untrusted.preview.trace-flow.dev/mcp', 400],
       ['https://mcp.preview.trace-flow.dev.evil.example/mcp', 400],
       ['http://mcp.preview.trace-flow.dev/mcp', 400],
-    ])('validates the preview MCP resource %s', async (resource, status) => {
+      ['https://evil.example/mcp', 400],
+    ])('validates the MCP resource %s', async (resource, status) => {
       const app = createApp(deps);
       ctx.runQuery.mockResolvedValue({
         clientId: 'client-1',
@@ -421,28 +358,11 @@ describe('convex/http.ts OAuth routes', () => {
       if (status === 200) {
         expect(deps.oauth.signConsent).toHaveBeenCalledWith(expect.objectContaining({ resource }));
       } else {
+        expect((await res.json()).error_description).toBe(
+          'resource must identify a Trace Flow MCP endpoint',
+        );
         expect(deps.oauth.signConsent).not.toHaveBeenCalled();
       }
-    });
-
-    it('rejects a resource outside the Trace Flow MCP deployment allowlist', async () => {
-      const app = createApp(deps);
-      ctx.runQuery.mockResolvedValue({
-        clientId: 'client-1',
-        redirectUris: ['https://example.com/callback'],
-      });
-
-      const res = await app.request(
-        'http://localhost/mcp/authorize?client_id=client-1&redirect_uri=https://example.com/callback&resource=https://evil.example/mcp&code_challenge=0123456789012345678901234567890123456789012&code_challenge_method=S256',
-        {},
-        ctx,
-      );
-
-      expect(res.status).toBe(400);
-      expect((await res.json()).error_description).toBe(
-        'resource must identify a Trace Flow MCP endpoint',
-      );
-      expect(deps.oauth.signConsent).not.toHaveBeenCalled();
     });
 
     it('returns 400 for missing redirect_uri', async () => {

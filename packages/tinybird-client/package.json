@@ -4,7 +4,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./read": "./src/read.ts",
+    "./ingest": "./src/ingest.ts",
+    "./recovery": "./src/recovery.ts",
+    "./admin": "./src/admin.ts",
+    "./agent-datasources": "./src/agentDatasources.ts"
   },
   "scripts": {
     "type-check": "tsc --noEmit",

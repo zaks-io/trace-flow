@@ -13,7 +13,12 @@ from urllib.parse import urlsplit
 SourceKind = Literal["list", "sources", "mirror"]
 
 URL_PATTERN = re.compile(r"\bhttps?://[^\s#]+", re.IGNORECASE)
+MIRROR_FILE_PATTERN = re.compile(r"\bmirror\+file:([^\s#]+)", re.IGNORECASE)
 BLACKSMITH_MIRRORS = "blacksmith-ubuntu-mirrors.txt"
+KNOWN_MIRROR_FILES = (
+    BLACKSMITH_MIRRORS,
+    "apt-mirrors.txt",
+)
 
 
 @dataclass(frozen=True)
@@ -89,6 +94,30 @@ def upgrade_source_text(text: str, kind: SourceKind) -> tuple[str, int, int]:
     return "".join(upgraded_lines), replacements, official_uris
 
 
+def _missing_mirror_message(rel_name: str) -> str:
+    if rel_name == BLACKSMITH_MIRRORS:
+        return "referenced Blacksmith Ubuntu mirror configuration is missing"
+    return f"referenced Ubuntu APT mirror configuration is missing: {rel_name}"
+
+
+def _resolve_apt_mirror_target(raw_target: str, apt_root: Path) -> tuple[Path, str] | None:
+    if raw_target.startswith("///"):
+        normalized = raw_target[2:]
+    elif raw_target.startswith("//"):
+        raise RuntimeError("unsupported Ubuntu mirror path")
+    else:
+        normalized = raw_target
+    if normalized == "/etc/apt":
+        raise RuntimeError("unsupported Ubuntu mirror path")
+    if not normalized.startswith("/etc/apt/"):
+        return None
+    relative_str = normalized.removeprefix("/etc/apt/")
+    rel = Path(relative_str)
+    if not relative_str or rel.is_absolute() or ".." in rel.parts or "\\" in relative_str:
+        raise RuntimeError("unsupported Ubuntu mirror path")
+    return apt_root / rel, rel.as_posix()
+
+
 def discover_source_files(apt_root: Path) -> list[tuple[Path, SourceKind]]:
     files: list[tuple[Path, SourceKind]] = []
     traditional = apt_root / "sources.list"
@@ -98,17 +127,45 @@ def discover_source_files(apt_root: Path) -> list[tuple[Path, SourceKind]]:
     if source_directory.is_dir():
         files.extend((path, "list") for path in sorted(source_directory.glob("*.list")))
         files.extend((path, "sources") for path in sorted(source_directory.glob("*.sources")))
-    blacksmith = apt_root / BLACKSMITH_MIRRORS
-    if blacksmith.is_file():
-        files.append((blacksmith, "mirror"))
-    elif any(
-        "mirror+file:/etc/apt/blacksmith-ubuntu-mirrors.txt" in line.partition("#")[0]
-        for path, kind in files
-        if kind == "sources"
-        for line, eligible in classify_source_lines(path.read_text(encoding="utf-8"), kind)
-        if eligible
-    ):
-        raise RuntimeError("referenced Blacksmith Ubuntu mirror configuration is missing")
+
+    apt_root_resolved = apt_root.resolve()
+    seen_mirrors: set[Path] = set()
+
+    def add_mirror(candidate: Path, rel_name: str, *, required: bool) -> None:
+        if candidate.exists() or candidate.is_symlink():
+            resolved = candidate.resolve()
+            if not resolved.is_relative_to(apt_root_resolved):
+                raise RuntimeError("unsupported Ubuntu mirror path")
+            if not candidate.is_file():
+                if required:
+                    raise RuntimeError(_missing_mirror_message(rel_name))
+                return
+            if resolved not in seen_mirrors:
+                seen_mirrors.add(resolved)
+                files.append((candidate, "mirror"))
+        elif required:
+            raise RuntimeError(_missing_mirror_message(rel_name))
+
+    # Inspect eligible source lines for mirror+file:/etc/apt/... references used by
+    # both GitHub-hosted runners (/etc/apt/apt-mirrors.txt) and Blacksmith runners.
+    for path, kind in list(files):
+        if kind not in {"list", "sources"}:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for line, eligible in classify_source_lines(text, kind):
+            if not eligible:
+                continue
+            active = line.partition("#")[0]
+            for match in MIRROR_FILE_PATTERN.finditer(active):
+                resolved_target = _resolve_apt_mirror_target(match.group(1), apt_root)
+                if resolved_target is None:
+                    continue
+                candidate, rel_name = resolved_target
+                add_mirror(candidate, rel_name, required=True)
+
+    for mirror_name in KNOWN_MIRROR_FILES:
+        add_mirror(apt_root / mirror_name, mirror_name, required=False)
+
     return files
 
 

@@ -16,6 +16,8 @@ import type { OTLPQueueMessage, TinybirdTrace } from '@trace-flow/types';
 import {
   classifyTinybirdInsertFailure,
   describeTinybirdInsertFailure,
+} from '@trace-flow/tinybird-client/ingest';
+import {
   requireReconcileAction,
   requireRecoveryReason,
   serializeTinybirdFailure,
@@ -25,7 +27,7 @@ import {
   type RecoveryPage,
   type RecoveryPageOptions,
   type RecoveryRecord,
-} from '@trace-flow/tinybird-client';
+} from '@trace-flow/tinybird-client/recovery';
 import { insertIntoTinybirdWithRetry } from './tinybird';
 import { traceLedgerEntry } from './ledger';
 

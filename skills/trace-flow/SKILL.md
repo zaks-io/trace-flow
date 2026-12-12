@@ -8,7 +8,7 @@ description: Route an app's LLM calls through the Trace Flow gateway, connect th
 Trace Flow has two write paths and one agent-facing read path:
 
 - **Model requests:** point the app at `https://gateway.trace-flow.dev/{provider}`. The gateway streams the response through untouched and captures bodies, tokens, timing, cost, and errors out of band.
-- **Coding-agent sessions:** Trace Flow Desktop parses Claude Code, Codex CLI, and macOS Cursor stores locally, redacts excerpts, and uploads typed facts. This path is private-alpha and uses a Collector Credential, not a gateway API key.
+- **Coding-agent sessions:** Trace Flow Desktop and the `trace-flow` CLI parse Claude Code, Codex CLI, Antigravity, Muse Code, and macOS Cursor stores locally, redact excerpts, and upload typed facts. This path is private-alpha and uses a Collector Credential, not a gateway API key.
 - **Read:** `https://mcp.trace-flow.dev/mcp` exposes traces, spans, events, usage rollups, and agent analytics as tools.
 
 API keys: <https://trace-flow.dev/app/api-keys>. Docs: `/docs/quick-start`, `/docs/collector`, `/docs/sdk-reference`, `/docs/opentelemetry`, `/docs/mcp` on <https://trace-flow.dev>.
@@ -31,13 +31,17 @@ const openai = createOpenAI({
 });
 ```
 
-| Provider   | Gateway path       | Proxies to                            |
-| ---------- | ------------------ | ------------------------------------- |
-| OpenAI     | `/openai/v1/*`     | `api.openai.com/v1/*`                 |
-| Anthropic  | `/anthropic/v1/*`  | `api.anthropic.com/v1/*`              |
-| Google     | `/google/v1beta/*` | `generativelanguage.googleapis.com/*` |
-| OpenRouter | `/openrouter/v1/*` | `openrouter.ai/api/v1/*`              |
-| Groq       | `/groq/v1/*`       | `api.groq.com/openai/v1/*`            |
+| Provider   | Gateway path       | Proxies to                                   |
+| ---------- | ------------------ | -------------------------------------------- |
+| OpenAI     | `/openai/v1/*`     | `api.openai.com/v1/*`                        |
+| Anthropic  | `/anthropic/v1/*`  | `api.anthropic.com/v1/*`                     |
+| Google     | `/google/v1beta/*` | `generativelanguage.googleapis.com/v1beta/*` |
+| Meta       | `/meta/v1/*`       | `api.meta.ai/v1/*`                           |
+| OpenRouter | `/openrouter/v1/*` | `openrouter.ai/api/v1/*`                     |
+| Groq       | `/groq/v1/*`       | `api.groq.com/openai/v1/*`                   |
+| TypeSafe   | `/typesafe/v1/*`   | `api.typesafe.ai/v1/*`                       |
+
+TypeSafe Jev decision endpoints are also supported at `/typesafe/v1/systemone`, `/openrouter/v1/systemone`, and `/openrouter/alpha/decisions`.
 
 Everything after `/{provider}` is forwarded verbatim, so any endpoint the provider serves works, streaming included. Native SDKs work the same way: set the SDK's base URL and default headers.
 
@@ -51,9 +55,12 @@ Use the desktop update channel for a normal private-alpha collector install:
 - Windows x64: <https://downloads.zaks.sh/trace-flow/desktop/latest/trace-flow-desktop-setup.exe>
 
 The user signs in through the browser, then explicitly selects **Start syncing**. Source detection is
-local and read-only before that action. Claude Code and Codex CLI are supported on the desktop targets;
-Cursor is currently supported on macOS. Do not tell users to pipe `/install.sh` into a shell because
-the CLI has no published installer asset.
+local and read-only before that action. Claude Code, Codex CLI, Antigravity, and Muse Code are
+supported on macOS/Windows desktop and macOS/Linux CLI; Cursor is supported on macOS. For Linux or
+headless hosts, prebuilt CLI binaries are published on
+[GitHub Releases](https://github.com/zaks-io/trace-flow/releases) (or build from source for
+unreleased `main` sources such as Antigravity and Muse Code); do not tell users to pipe `/install.sh`
+into a shell because that route is not published.
 
 ## Trace context
 
@@ -100,7 +107,10 @@ Then confirm the read path: `list_trace_summaries` with `hours: 1` should show t
 }
 ```
 
-First use triggers OAuth against the user's Trace Flow account; tokens refresh after that. Every tool is scoped to that account's organization.
+First use triggers OAuth against the user's Trace Flow account; tokens refresh after that. For
+headless sandboxes, create an API key with **MCP read access** enabled and send it as
+`Authorization: Bearer ${TRACE_FLOW_API_KEY}` via environment-variable expansion (never commit raw
+keys). Every tool is read-only and scoped to that account's organization.
 
 | Question                       | Tool                                                         |
 | ------------------------------ | ------------------------------------------------------------ |
@@ -127,13 +137,13 @@ Rules that save wasted calls:
 
 ## Agent analytics
 
-If the org runs the private-alpha Trace Flow collector, Claude Code, Codex CLI, and macOS Cursor conversations are queryable too. The collector guide at <https://trace-flow.dev/docs/collector.md> owns installation, supported-source, and privacy details.
+If the org runs the private-alpha Trace Flow collector, Claude Code, Codex CLI, Antigravity, Muse Code, and macOS Cursor conversations are queryable too. The collector guide at <https://trace-flow.dev/docs/collector.md> owns installation, supported-source, and privacy details.
 
 Call `describe_agent_analytics` first. It returns the allowed views, filter keys, view-specific parameters, and the org's actual `sources`, `models`, and `repo_fingerprints` for the window. Repo fingerprints are opaque hashes, so guessing them is wasted effort.
 
 Then `query_agent_analytics` with a `view`:
 
-`summary` (KPI row) · `timeseries` (`group_by`, `granularity`) · `breakdown` (`dimension`, `order_by`) · `context_health` (context pressure vs `attention_threshold_tokens`, default 140000) · `tool_failures` (`min_events`) · `tool_deltas` (period over period) · `projects` (repo fingerprints for filtering) · `review_units` (PR/MR cost estimate, only when a transcript links exactly one same-repo review).
+`summary` (KPI row) · `timeseries` (`group_by`, `granularity`) · `breakdown` (`dimension`, `order_by`) · `context_health` (turn context is rounded down to 1,000 tokens before comparison with `attention_threshold_tokens`; the default of 140000 counts turns from 141000 tokens) · `tool_failures` (`min_events`) · `tool_deltas` (period over period) · `projects` (repo fingerprints for filtering) · `review_units` (PR/MR cost estimate, only when a transcript links exactly one same-repo review).
 
 Windows accept `hours`, or explicit `start_time`/`end_time` (ISO) or `start_time_ms`/`end_time_ms`.
 

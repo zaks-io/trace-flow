@@ -1,317 +1,180 @@
-import { describe, it, expect, vi } from 'vitest';
-import { cloudflareKvFailureMessage } from '../integrations/cloudflare';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api, internal } from '../_generated/api';
+import { initConvexTest } from './convexTest.setup';
 
-describe('syncSubscriptionToKV KV payload shape', () => {
-  it('writes correct key format: sub:{orgId}', () => {
-    const orgId = 'org_123abc';
-    const kvKey = `sub:${orgId}`;
-    expect(kvKey).toBe('sub:org_123abc');
-  });
+const credential = {
+  hashedSecret: 'test-credential-private-hash',
+  orgId: 'old-org',
+  userId: 'old-user',
+  collectorId: 'collector',
+  status: 'active' as const,
+  createdAt: 100,
+};
 
-  it('includes all required subscription fields', () => {
-    const args = {
-      orgId: 'org_abc',
-      tier: 'pro',
-      monthlyUnits: 50000,
-      addonUnits: 10000,
-      status: 'active',
-      currentPeriodStart: 1700000000000,
-      currentPeriodEnd: 1702592000000,
-      autoOverage: true,
-      overageCapCents: 5000,
-      cancelAtPeriodEnd: false,
-    };
-
-    const value = JSON.stringify({
-      tier: args.tier,
-      monthlyUnits: args.monthlyUnits,
-      addonUnits: args.addonUnits,
-      status: args.status,
-      currentPeriodStart: args.currentPeriodStart,
-      currentPeriodEnd: args.currentPeriodEnd,
-      autoOverage: args.autoOverage,
-      overageCapCents: args.overageCapCents,
-      cancelAtPeriodEnd: args.cancelAtPeriodEnd,
-    });
-
-    const parsed = JSON.parse(value);
-    expect(parsed.tier).toBe('pro');
-    expect(parsed.monthlyUnits).toBe(50000);
-    expect(parsed.addonUnits).toBe(10000);
-    expect(parsed.status).toBe('active');
-
-    expect(parsed.currentPeriodStart).toBe(1700000000000);
-    expect(parsed.currentPeriodEnd).toBe(1702592000000);
-    expect(parsed.autoOverage).toBe(true);
-    expect(parsed.overageCapCents).toBe(5000);
-    expect(parsed.cancelAtPeriodEnd).toBe(false);
-  });
-
-  it('does not include orgId in the value payload (it is the key)', () => {
-    const args = {
-      orgId: 'org_abc',
-      tier: 'hobby',
-      monthlyUnits: 1000,
-      addonUnits: 0,
-      status: 'active',
-      currentPeriodStart: 1700000000000,
-      currentPeriodEnd: 1702592000000,
-    };
-
-    const value = JSON.stringify({
-      tier: args.tier,
-      monthlyUnits: args.monthlyUnits,
-      addonUnits: args.addonUnits,
-      status: args.status,
-      currentPeriodStart: args.currentPeriodStart,
-      currentPeriodEnd: args.currentPeriodEnd,
-    });
-
-    const parsed = JSON.parse(value);
-    expect('orgId' in parsed).toBe(false);
-  });
-
-  it('omits optional fields when undefined', () => {
-    const args = {
-      orgId: 'org_abc',
-      tier: 'hobby',
-      monthlyUnits: 1000,
-      addonUnits: 0,
-      status: 'active',
-      currentPeriodStart: 1700000000000,
-      currentPeriodEnd: 1702592000000,
-      autoOverage: undefined,
-      overageCapCents: undefined,
-      cancelAtPeriodEnd: undefined,
-    };
-
-    const value = JSON.stringify({
-      tier: args.tier,
-      monthlyUnits: args.monthlyUnits,
-      addonUnits: args.addonUnits,
-      status: args.status,
-      currentPeriodStart: args.currentPeriodStart,
-      currentPeriodEnd: args.currentPeriodEnd,
-      autoOverage: args.autoOverage,
-      overageCapCents: args.overageCapCents,
-      cancelAtPeriodEnd: args.cancelAtPeriodEnd,
-    });
-
-    const parsed = JSON.parse(value);
-    expect('autoOverage' in parsed).toBe(false);
-    expect('overageCapCents' in parsed).toBe(false);
-    expect('cancelAtPeriodEnd' in parsed).toBe(false);
-  });
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'test-account');
+  vi.stubEnv('CLOUDFLARE_API_TOKEN', 'test-kv-private-token');
+  vi.stubEnv('CLOUDFLARE_KV_NAMESPACE_ID', 'subscriptions');
+  vi.stubEnv('CLOUDFLARE_COLLECTOR_CREDS_NAMESPACE_ID', 'credentials');
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
-// ---------------------------------------------------------------------------
-// putKV error handling
-// ---------------------------------------------------------------------------
-
-describe('Cloudflare KV error handling', () => {
-  it('throws descriptive error on non-ok PUT response', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 403,
-      statusText: 'Forbidden',
-      text: vi.fn().mockResolvedValue('{"errors":[{"message":"Access denied for test-key"}]}'),
-    });
-
-    const rawKey = 'test-key';
-    const response = await mockFetch('https://api.cloudflare.com/...');
-    if (!response.ok) {
-      await response.text();
-      const error = new Error(
-        cloudflareKvFailureMessage('write', response.status, response.statusText),
-      );
-      expect(error.message).toContain('Failed to write Cloudflare KV value');
-      expect(error.message).toContain('403');
-      expect(error.message).toContain('Forbidden');
-      expect(error.message).not.toContain(rawKey);
-    }
-  });
-
-  it('throws descriptive error on non-ok DELETE response', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 500,
-      statusText: 'Internal Server Error',
-      text: vi.fn().mockResolvedValue('delete failed for raw-api-key'),
-    });
-
-    const response = await mockFetch('https://api.cloudflare.com/...');
-    if (!response.ok) {
-      await response.text();
-      const error = new Error(
-        cloudflareKvFailureMessage('delete', response.status, response.statusText),
-      );
-      expect(error.message).toContain('Failed to delete Cloudflare KV value');
-      expect(error.message).toContain('500');
-      expect(error.message).not.toContain('raw-api-key');
-    }
-  });
-
-  it('does not throw on successful DELETE (2xx)', async () => {
-    const mockFetch = vi.fn().mockResolvedValue({ ok: true });
-    const response = await mockFetch('https://api.cloudflare.com/...');
-    expect(response.ok).toBe(true);
-    // No error thrown
-  });
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
-// ---------------------------------------------------------------------------
-// isCallerAdmin handler logic
-// ---------------------------------------------------------------------------
+describe('Cloudflare KV retries', () => {
+  it.each(['missing', 'revoked'] as const)(
+    'retries deletion of a %s Collector Credential past the API lockout',
+    async (state) => {
+      const t = initConvexTest();
+      if (state === 'revoked') {
+        await t.run(async (ctx) => {
+          const userId = await ctx.db.insert('users', {
+            tokenIdentifier: 'owner',
+            email: 'owner@example.test',
+            enabled: true,
+          });
+          const orgId = await ctx.db.insert('organizations', { name: 'Org', ownerId: userId });
+          await ctx.db.insert('collectorCredentials', {
+            orgId,
+            userId,
+            hashedSecret: credential.hashedSecret,
+            collectorId: credential.collectorId,
+            status: 'revoked',
+          });
+        });
+      }
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      const times: number[] = [];
+      const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        expect(init?.method).toBe('DELETE');
+        expect(init?.signal).toBeInstanceOf(AbortSignal);
+        times.push(Date.now());
+        return new Response(
+          'private upstream details',
+          times.length === 1 ? { status: 429, headers: { 'Retry-After': '90' } } : { status: 503 },
+        );
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      await t.action(internal.integrations.cloudflare.syncCollectorCredToKV, credential);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
 
-describe('isCallerAdmin handler logic', () => {
-  function makeCtx(identity: unknown, user: unknown) {
-    return {
-      auth: { getUserIdentity: vi.fn().mockResolvedValue(identity) },
-      db: {
-        query: vi.fn().mockReturnValue({
-          withIndex: vi.fn().mockReturnThis(),
-          first: vi.fn().mockResolvedValue(user),
-        }),
-      },
-    };
-  }
+      expect(times).toHaveLength(5);
+      expect(times[1]! - times[0]!).toBe(93_000);
+      expect(times[2]! - times[1]!).toBe(132_000);
+      expect(times[4]! - times[0]!).toBeGreaterThan(300_000);
+      const errors = vi
+        .mocked(console.error)
+        .mock.calls.flat()
+        .filter(
+          (item) =>
+            typeof item === 'string' &&
+            item.includes('convex.cloudflare_collector_revocation_failed'),
+        );
+      expect(errors).toHaveLength(1);
+      expect(JSON.parse(String(errors[0]))).toMatchObject({
+        level: 'error',
+        data: {
+          attempt: 5,
+          keyKind: 'collector_credential',
+          operation: 'delete',
+          httpStatus: 503,
+          cloudflareApiCalls: 1,
+          retryExhausted: true,
+        },
+      });
+      const diagnostics = JSON.stringify([...vi.mocked(console.warn).mock.calls, ...errors]);
+      for (const value of [
+        credential.hashedSecret,
+        'test-kv-private-token',
+        'private upstream details',
+      ]) {
+        expect(diagnostics).not.toContain(value);
+      }
+    },
+  );
 
-  it('returns false when no identity', async () => {
-    const ctx = makeCtx(null, null);
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      expect(false).toBe(false); // returns false
-      return;
-    }
-    expect.fail('Should have returned early');
-  });
-
-  it('returns false when user not found', async () => {
-    const ctx = makeCtx({ tokenIdentifier: 'token|123' }, null);
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return;
-
-    const user = await ctx.db.query('users').withIndex('by_token_identifier').first();
-    const isAdmin = user?.isAdmin === true;
-    expect(isAdmin).toBe(false);
-  });
-
-  it('returns false when user.isAdmin is false', async () => {
-    const user = { _id: 'u1', tokenIdentifier: 'token|123', isAdmin: false };
-    const ctx = makeCtx({ tokenIdentifier: 'token|123' }, user);
-
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return;
-
-    const foundUser = await ctx.db.query('users').withIndex('by_token_identifier').first();
-    const isAdmin = foundUser?.isAdmin === true;
-    expect(isAdmin).toBe(false);
-  });
-
-  it('returns false when user.isAdmin is undefined', async () => {
-    const user = { _id: 'u1', tokenIdentifier: 'token|123' }; // no isAdmin field
-    const ctx = makeCtx({ tokenIdentifier: 'token|123' }, user);
-
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return;
-
-    const foundUser = await ctx.db.query('users').withIndex('by_token_identifier').first();
-    const isAdmin = foundUser?.isAdmin === true;
-    expect(isAdmin).toBe(false);
-  });
-
-  it('returns true when user.isAdmin is true', async () => {
-    const user = { _id: 'u1', tokenIdentifier: 'token|123', isAdmin: true };
-    const ctx = makeCtx({ tokenIdentifier: 'token|123' }, user);
-
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return;
-
-    const foundUser = await ctx.db.query('users').withIndex('by_token_identifier').first();
-    const isAdmin = foundUser?.isAdmin === true;
-    expect(isAdmin).toBe(true);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// runBatched concurrency logic
-// ---------------------------------------------------------------------------
-
-describe('runBatched logic', () => {
-  // Reimplemented here to test the batching behavior in isolation
-  async function runBatched<T>(items: T[], concurrency: number, fn: (item: T) => Promise<void>) {
-    for (let i = 0; i < items.length; i += concurrency) {
-      await Promise.all(items.slice(i, i + concurrency).map(fn));
-    }
-  }
-
-  it('processes all items', async () => {
-    const processed: number[] = [];
-    await runBatched([1, 2, 3, 4, 5], 2, (n) => {
-      processed.push(n);
-      return Promise.resolve();
+  it('retries a direct revocation after a timeout and accepts an already deleted key', async () => {
+    const t = initConvexTest();
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await t.action(internal.integrations.cloudflare.deleteCollectorCredFromKV, {
+      hashedSecret: credential.hashedSecret,
     });
-    expect(processed.sort()).toEqual([1, 2, 3, 4, 5]);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(console.error).mock.calls).toHaveLength(0);
   });
 
-  it('processes items in batches of the given concurrency', () => {
-    const batchSizes: number[] = [];
-    const currentBatch: number[] = [];
-
-    const items = [1, 2, 3, 4, 5, 6, 7];
-    const concurrency = 3;
-
-    for (let i = 0; i < items.length; i += concurrency) {
-      const batch = items.slice(i, i + concurrency);
-      batchSizes.push(batch.length);
-      batch.forEach((n) => currentBatch.push(n));
-    }
-
-    expect(batchSizes).toEqual([3, 3, 1]); // 7 items, batches of 3
-  });
-
-  it('handles empty array without error', async () => {
-    const processed: number[] = [];
-    await runBatched([], 10, (n: number) => {
-      processed.push(n);
-      return Promise.resolve();
+  it('publishes the current subscription status after repeated throttle responses', async () => {
+    const t = initConvexTest();
+    const { subId, orgId, ...subscription } = await t.run(async (ctx) => {
+      const ownerId = await ctx.db.insert('users', {
+        tokenIdentifier: 'owner',
+        email: 'owner@example.test',
+        enabled: true,
+      });
+      const orgId = await ctx.db.insert('organizations', { name: 'Org', ownerId });
+      const subscription = {
+        orgId,
+        tier: 'pro' as const,
+        monthlyUnits: 5,
+        addonUnits: 0,
+        status: 'active' as const,
+        currentPeriodStart: 100,
+        currentPeriodEnd: 200,
+      };
+      const subId = await ctx.db.insert('subscriptions', {
+        ...subscription,
+        currentPeriodOverageSpentCents: 0,
+        addonPurchaseCount: 0,
+      });
+      return { subId, ...subscription };
     });
-    expect(processed).toEqual([]);
-  });
 
-  it('handles single-item array', async () => {
-    const processed: number[] = [];
-    await runBatched([42], 10, (n) => {
-      processed.push(n);
-      return Promise.resolve();
+    const times: number[] = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      times.push(Date.now());
+      if (times.length < 4) return new Response(null, { status: 429 });
+      expect(JSON.parse(String(init?.body)).status).toBe('suspended');
+      return new Response(null, { status: 200 });
     });
-    expect(processed).toEqual([42]);
-  });
-
-  it('processes concurrency=1 sequentially (one at a time)', async () => {
-    const order: number[] = [];
-    await runBatched([1, 2, 3], 1, (n) => {
-      order.push(n);
-      return Promise.resolve();
+    vi.stubGlobal('fetch', fetchMock);
+    await t.action(internal.integrations.cloudflare.syncSubscriptionToKV, {
+      orgId,
+      ...subscription,
     });
-    expect(order).toEqual([1, 2, 3]);
+    await t.run((ctx) => ctx.db.patch(subId, { status: 'suspended' }));
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(times).toHaveLength(4);
+    expect(times[3]! - times[0]!).toBeGreaterThan(300_000);
   });
 
-  it('handles concurrency larger than items array', async () => {
-    const processed: number[] = [];
-    await runBatched([1, 2], 100, (n) => {
-      processed.push(n);
-      return Promise.resolve();
-    });
-    expect(processed.sort()).toEqual([1, 2]);
-  });
-
-  it('propagates errors from the batch fn', async () => {
-    await expect(
-      runBatched([1, 2, 3], 2, (n) => {
-        if (n === 2) return Promise.reject(new Error('item 2 failed'));
-        return Promise.resolve();
+  it('rejects a full sync requested by a non-admin', async () => {
+    const t = initConvexTest();
+    const tokenIdentifier = 'regular-user';
+    await t.run((ctx) =>
+      ctx.db.insert('users', {
+        tokenIdentifier,
+        email: 'user@example.test',
+        enabled: true,
       }),
-    ).rejects.toThrow('item 2 failed');
+    );
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      t.withIdentity({ tokenIdentifier }).action(api.integrations.cloudflare.syncAll, {}),
+    ).rejects.toThrow('Admin access required');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

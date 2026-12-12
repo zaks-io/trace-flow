@@ -50,7 +50,8 @@ which renders each Worker's `--env production` config and refuses to deploy on a
 ### Worker secrets and deploy vars
 
 `CONVEX_SITE_URL` is injected by the production deploy workflow from the Convex deployment output. Do not
-set it as a Worker secret for normal deploys.
+set it as a Worker secret for normal deploys. Both agent Worker releases bind the GitHub
+`Production` environment secret `AXIOM_TOKEN` for ingestion into the `cloudflare` dataset.
 
 Run each `secret put` from **inside the app directory** with no `--config` flag. Running from the repo root
 with `--config apps/<app>/wrangler.jsonc` mis-resolves the `--env production` worker name (it appends

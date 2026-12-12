@@ -16,6 +16,7 @@ export const AGENT_SNAPSHOT_QUEUE_NAMES = new Set([
 export async function processSnapshotQueue(
   batch: MessageBatch<unknown>,
   env: AgentConsumerEnv,
+  ctx?: Pick<ExecutionContext, 'waitUntil'>,
 ): Promise<void> {
   for (const message of batch.messages) {
     const body = message.body as {
@@ -42,7 +43,7 @@ export async function processSnapshotQueue(
               throw new Error('Invalid agent snapshot queue message');
             }
             orgId = body.org_id;
-            const result = await runAgentSnapshot(env, orgId);
+            const result = await runAgentSnapshot(env, orgId, ctx);
             getActiveSpan()?.setAttributes({
               'trace_flow.snapshot.result': result.status,
               'trace_flow.snapshot.reason': 'reason' in result ? result.reason : undefined,

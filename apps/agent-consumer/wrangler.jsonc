@@ -9,6 +9,7 @@
   "compatibility_flags": ["nodejs_compat", "no_nodejs_compat_v2"],
   "upload_source_maps": true,
   "observability": {
+    "redact_query_string": true,
     "traces": {
       "enabled": true,
       "destinations": ["axiom-traces"],
@@ -23,6 +24,7 @@
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
     "SENTRY_ENVIRONMENT": "development",
+    "AXIOM_DATASET": "cloudflare",
     "BODY_ENCRYPTION_KEY_ID": "v1",
     "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
   },
@@ -100,6 +102,7 @@
       "workers_dev": false,
       "preview_urls": false,
       "observability": {
+        "redact_query_string": true,
         "traces": {
           "enabled": true,
           "destinations": ["axiom-traces"],
@@ -114,6 +117,7 @@
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": {
         "SENTRY_ENVIRONMENT": "preview",
+        "AXIOM_DATASET": "cloudflare",
         "BODY_ENCRYPTION_KEY_ID": "v1",
         "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
       },
@@ -167,6 +171,7 @@
       "name": "trace-flow-agent-consumer",
       "workers_dev": false,
       "observability": {
+        "redact_query_string": true,
         "traces": {
           "enabled": true,
           "destinations": ["axiom-traces"],
@@ -181,6 +186,7 @@
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "vars": {
         "SENTRY_ENVIRONMENT": "prod",
+        "AXIOM_DATASET": "cloudflare",
         "BODY_ENCRYPTION_KEY_ID": "v1",
         "TINYBIRD_HOST": "https://api.us-west-2.aws.tinybird.co",
       },

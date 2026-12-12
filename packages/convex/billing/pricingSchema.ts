@@ -38,9 +38,14 @@ export const pricingSourceValidator = v.union(
   v.literal('models.dev'),
 );
 
+export function pricingKvKey(provider: string, model: string): string {
+  return `pricing:${provider}:${model}`;
+}
+
+export const pricingKeyValidator = v.object({ provider: v.string(), model: v.string() });
+
 export const pricingUpsertArgs = {
-  provider: v.string(),
-  model: v.string(),
+  ...pricingKeyValidator.fields,
   ...modelRateFields,
   serviceTiers: v.optional(serviceTiersValidator),
   source: pricingSourceValidator,
@@ -49,6 +54,8 @@ export const pricingUpsertArgs = {
 export const modelPricingFields = {
   ...pricingUpsertArgs,
   updatedAt: v.number(),
+  kvPublicationGeneration: v.optional(v.number()),
+  kvPublishedUpdatedAt: v.optional(v.number()),
 };
 
 export const modelPricingDoc = v.object({

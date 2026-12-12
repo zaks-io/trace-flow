@@ -1,5 +1,5 @@
 import type { DurableObjectStorage } from '@cloudflare/workers-types';
-import type { TinybirdRecoveryStore } from '@trace-flow/tinybird-client';
+import type { TinybirdRecoveryStore } from '@trace-flow/tinybird-client/recovery';
 import { sha256Hex } from '@trace-flow/utils';
 
 export class DlqCleanup {

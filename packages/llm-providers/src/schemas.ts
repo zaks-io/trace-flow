@@ -56,4 +56,13 @@ export const PROVIDER_SCHEMAS: Record<ProviderId, ProviderTokenSchema> = {
     promptIncludesCache: true,
     lastMatchOnly: false,
   },
+  meta: {
+    promptFields: ['prompt_tokens', 'input_tokens'],
+    completionFields: ['completion_tokens', 'output_tokens'],
+    totalFields: ['total_tokens'],
+    cacheReadFields: ['cached_tokens'],
+    reasoningFields: ['reasoning_tokens'],
+    promptIncludesCache: true,
+    lastMatchOnly: false,
+  },
 };

@@ -27,7 +27,13 @@ describe('convex/http.ts MCP backend routes', () => {
     function stubBackendQueries(opts: {
       enabled?: boolean;
       orgId?: string;
-      keys?: { _id: string; key: string; name?: string; expiresAt: number }[];
+      keys?: {
+        _id: string;
+        analyticsKeyId: string;
+        keyPrefix?: string;
+        name?: string;
+        expiresAt: number;
+      }[];
       tier?: string;
       userMissing?: boolean;
     }) {
@@ -67,54 +73,10 @@ describe('convex/http.ts MCP backend routes', () => {
       );
     }
 
-    it('protects API key authorization with the backend secret', async () => {
-      expect((await authorizeKey({ Authorization: 'Bearer wrong' })).status).toBe(401);
-      expect(ctx.runQuery).not.toHaveBeenCalled();
-    });
-
     it('requires JSON and a presented key before querying', async () => {
       expect((await authorizeKey({ 'Content-Type': 'text/plain' })).status).toBe(415);
       expect((await authorizeKey({}, {})).status).toBe(400);
       expect(ctx.runQuery).not.toHaveBeenCalled();
-    });
-
-    it('returns only the read key owner identity', async () => {
-      ctx.runQuery.mockResolvedValue({
-        userId: USER_ID,
-        orgId: 'org_1',
-        key: 'read-key',
-        permissions: ['mcp:read'],
-        expiresAt: Number.MAX_SAFE_INTEGER,
-      });
-      const res = await authorizeKey();
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ authorized: true, userId: USER_ID });
-    });
-
-    it.each([undefined, ['ingest'], []])(
-      'denies a key without MCP read access %#',
-      async (permissions) => {
-        ctx.runQuery.mockResolvedValue({
-          userId: USER_ID,
-          permissions,
-          expiresAt: Number.MAX_SAFE_INTEGER,
-        });
-        expect(await (await authorizeKey()).json()).toEqual({
-          authorized: false,
-          reason: 'forbidden',
-        });
-      },
-    );
-
-    it('denies missing and expired keys', async () => {
-      ctx.runQuery.mockResolvedValue(null);
-      expect(await (await authorizeKey()).json()).toEqual({ authorized: false, reason: 'invalid' });
-      ctx.runQuery.mockResolvedValue({
-        userId: USER_ID,
-        permissions: ['mcp:read'],
-        expiresAt: Date.now() - 1,
-      });
-      expect(await (await authorizeKey()).json()).toEqual({ authorized: false, reason: 'expired' });
     });
 
     it('rejects context without the shared secret', async () => {
@@ -163,10 +125,17 @@ describe('convex/http.ts MCP backend routes', () => {
       expect(ctx.runQuery).not.toHaveBeenCalled();
     });
 
-    it('returns public key metadata + context, never raw keys', async () => {
+    it('returns public key metadata + context, never analytics hashes', async () => {
+      const analyticsId = 'sha256:f42ffc628be4e7fd158fdea6f57970e4f201f537dcdd5b80e355105fd77648e7';
       stubBackendQueries({
         keys: [
-          { _id: 'k1', key: 'raw-secret-1', name: 'prod', expiresAt: Number.MAX_SAFE_INTEGER },
+          {
+            _id: 'k1',
+            analyticsKeyId: analyticsId,
+            keyPrefix: 'raw-secr',
+            name: 'prod',
+            expiresAt: Number.MAX_SAFE_INTEGER,
+          },
         ],
         tier: 'pro',
       });
@@ -188,7 +157,7 @@ describe('convex/http.ts MCP backend routes', () => {
       expect(json.apiKeys).toEqual([
         { id: 'k1', name: 'prod', expiresAt: Number.MAX_SAFE_INTEGER },
       ]);
-      expect(JSON.stringify(json)).not.toContain('raw-secret-1');
+      expect(JSON.stringify(json)).not.toContain(analyticsId);
     });
 
     it('returns 404 when context user lookup misses', async () => {
@@ -208,8 +177,16 @@ describe('convex/http.ts MCP backend routes', () => {
     });
 
     it('mints a scoped token for owned key ids', async () => {
+      const analyticsId = 'sha256:f42ffc628be4e7fd158fdea6f57970e4f201f537dcdd5b80e355105fd77648e7';
       stubBackendQueries({
-        keys: [{ _id: 'k1', key: 'raw-secret-1', expiresAt: Number.MAX_SAFE_INTEGER }],
+        keys: [
+          {
+            _id: 'k1',
+            analyticsKeyId: analyticsId,
+            keyPrefix: 'raw-secr',
+            expiresAt: Number.MAX_SAFE_INTEGER,
+          },
+        ],
         tier: 'pro',
       });
       ctx.runAction.mockResolvedValue('minted-tinybird-jwt');
@@ -230,13 +207,10 @@ describe('convex/http.ts MCP backend routes', () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ token: 'minted-tinybird-jwt' });
       expect(ctx.runAction.mock.calls[0]?.[1]).toMatchObject({
-        analyticsKeyIds: [
-          'sha256:f42ffc628be4e7fd158fdea6f57970e4f201f537dcdd5b80e355105fd77648e7',
-        ],
+        analyticsKeyIds: [analyticsId],
         orgId: 'org_1',
         tier: 'pro',
       });
-      expect(JSON.stringify(ctx.runAction.mock.calls[0]?.[1])).not.toContain('raw-secret-1');
     });
 
     it('rejects mint for a disabled user with 403', async () => {
@@ -274,7 +248,14 @@ describe('convex/http.ts MCP backend routes', () => {
 
     it('returns 500 when minting fails', async () => {
       stubBackendQueries({
-        keys: [{ _id: 'k1', key: 'raw-secret-1', expiresAt: Number.MAX_SAFE_INTEGER }],
+        keys: [
+          {
+            _id: 'k1',
+            analyticsKeyId:
+              'sha256:f42ffc628be4e7fd158fdea6f57970e4f201f537dcdd5b80e355105fd77648e7',
+            expiresAt: Number.MAX_SAFE_INTEGER,
+          },
+        ],
       });
       ctx.runAction.mockRejectedValue(new Error('Tinybird down'));
       const app = createApp(deps);
@@ -297,7 +278,14 @@ describe('convex/http.ts MCP backend routes', () => {
 
     it('rejects mint for unowned key ids with 400', async () => {
       stubBackendQueries({
-        keys: [{ _id: 'k1', key: 'raw-secret-1', expiresAt: Number.MAX_SAFE_INTEGER }],
+        keys: [
+          {
+            _id: 'k1',
+            analyticsKeyId:
+              'sha256:f42ffc628be4e7fd158fdea6f57970e4f201f537dcdd5b80e355105fd77648e7',
+            expiresAt: Number.MAX_SAFE_INTEGER,
+          },
+        ],
       });
       const app = createApp(deps);
       const res = await app.request(

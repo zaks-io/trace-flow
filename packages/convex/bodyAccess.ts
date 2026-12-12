@@ -14,7 +14,6 @@ import {
 } from '@trace-flow/types';
 import { extractSub, getActiveOrganizationMembership, requireEnabledUser } from './auth/users';
 import { rateLimiter } from './rateLimits';
-import { analyticsKeyId } from '@trace-flow/utils';
 import { NORMALIZED_API_KEY_SQL, sanitizeAnalyticsKeyIds, sqlStringLiteral } from './tinybirdSql';
 
 import { getSubscriptionByOrgId } from './billing/currentPeriod';
@@ -41,10 +40,6 @@ function assertValidRequestId(requestId: string) {
   if (requestId.length === 0 || requestId.length > 256 || requestId.includes('/')) {
     throw new Error('Invalid request id');
   }
-}
-
-export function bodyAccessRateLimitKey(userId: string): string {
-  return userId;
 }
 
 export function buildBodyAccessOwnershipSql(params: {
@@ -76,7 +71,7 @@ async function assertRequestVisibleToSubject(
   });
   const sql = buildBodyAccessOwnershipSql({
     requestId,
-    analyticsKeyIds: await Promise.all(apiKeys.map((apiKey) => analyticsKeyId(apiKey.key))),
+    analyticsKeyIds: apiKeys.map((apiKey) => apiKey.analyticsKeyId),
   });
 
   if (!sql) {
@@ -116,8 +111,7 @@ export const currentSubject = internalQuery({
     const [membership, org] = await Promise.all([
       ctx.db
         .query('organizationMembers')
-        .withIndex('by_user_id', (q) => q.eq('userId', user._id))
-        .filter((q) => q.eq(q.field('orgId'), user.orgId!))
+        .withIndex('by_user_org', (q) => q.eq('userId', user._id).eq('orgId', user.orgId!))
         .filter((q) => q.eq(q.field('status'), 'active'))
         .first(),
       ctx.db.get(user.orgId),
@@ -169,7 +163,7 @@ export const issueToken = action({
     const subject = await ctx.runQuery(internal.bodyAccess.currentSubject, {});
 
     await rateLimiter.limit(ctx, 'bodyAccessToken', {
-      key: bodyAccessRateLimitKey(subject.userId),
+      key: subject.userId,
       throws: true,
     });
 

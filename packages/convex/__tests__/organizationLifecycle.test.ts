@@ -1,6 +1,8 @@
+import { analyticsKeyId } from '@trace-flow/utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, internal } from '../_generated/api';
 import { ensureOrgHasSubscription } from '../auth/organizations';
+import { deriveApiKeyPrefix } from '../lib/apiKeyHelpers';
 import { initConvexTest } from './convexTest.setup';
 import { beginDeletionSweep } from './orgDeletion.setup';
 
@@ -38,7 +40,7 @@ describe('deleted organization authorization', () => {
     const asUser = t.withIdentity({ tokenIdentifier });
 
     await expect(
-      asUser.mutation(api.apiKeys.create, {
+      asUser.action(api.apiKeys.createKey, {
         expiresAt: Date.now() + 60_000,
         name: 'live control',
       }),
@@ -68,7 +70,7 @@ describe('deleted organization authorization', () => {
     await t.run((ctx) => ctx.db.patch(orgId, { deletionStartedAt: Date.now() }));
 
     await expect(
-      asUser.mutation(api.apiKeys.create, {
+      asUser.action(api.apiKeys.createKey, {
         expiresAt: Date.now() + 60_000,
         name: 'stale org',
       }),
@@ -116,7 +118,15 @@ describe('deleted organization authorization', () => {
     const t = initConvexTest();
     const ownerToken = 'https://auth.example/|auth0|key-owner';
     const memberToken = 'https://auth.example/|auth0|key-member';
-    const { orgId, memberId, memberMembershipId } = await t.run(async (ctx) => {
+    const {
+      orgId,
+      memberId,
+      memberMembershipId,
+      ownerAnalyticsId,
+      memberInviteId,
+      ownerCollectorCredId,
+      memberCollectorCredId,
+    } = await t.run(async (ctx) => {
       const ownerId = await ctx.db.insert('users', {
         tokenIdentifier: ownerToken,
         email: 'key-owner@example.com',
@@ -131,7 +141,18 @@ describe('deleted organization authorization', () => {
         name: 'Key rotation org',
         ownerId,
       });
-      await Promise.all([ctx.db.patch(ownerId, { orgId }), ctx.db.patch(memberId, { orgId })]);
+      const memberInviteId = await ctx.db.insert('invites', {
+        email: 'key-member@example.com',
+        orgId,
+        invitedBy: ownerId,
+        status: 'accepted',
+        token: 'member-invite-token',
+        expiresAt: Date.now() + 60_000,
+      });
+      await Promise.all([
+        ctx.db.patch(ownerId, { orgId }),
+        ctx.db.patch(memberId, { orgId, inviteId: memberInviteId }),
+      ]);
       await ctx.db.insert('organizationMembers', {
         orgId,
         userId: ownerId,
@@ -146,31 +167,56 @@ describe('deleted organization authorization', () => {
         status: 'active',
         joinedAt: 1,
       });
+      const ownerAnalyticsId = await analyticsKeyId('owner-secret');
       await ctx.db.insert('apiKeys', {
-        key: 'owner-secret',
+        analyticsKeyId: ownerAnalyticsId,
+        keyPrefix: deriveApiKeyPrefix('owner-secret'),
         expiresAt: Date.now() + 60_000,
         userId: ownerId,
         orgId,
         name: 'Owner key',
       });
       await ctx.db.insert('apiKeys', {
-        key: 'member-secret',
+        analyticsKeyId: await analyticsKeyId('member-secret'),
+        keyPrefix: deriveApiKeyPrefix('member-secret'),
         expiresAt: Date.now() + 60_000,
         userId: memberId,
         orgId,
         name: 'Member key',
       });
-      return { orgId, memberId, memberMembershipId };
+      const ownerCollectorCredId = await ctx.db.insert('collectorCredentials', {
+        hashedSecret: 'owner-collector-hash',
+        orgId,
+        userId: ownerId,
+        collectorId: 'owner-collector',
+        status: 'active',
+      });
+      const memberCollectorCredId = await ctx.db.insert('collectorCredentials', {
+        hashedSecret: 'member-collector-hash',
+        orgId,
+        userId: memberId,
+        collectorId: 'member-collector',
+        status: 'active',
+      });
+      return {
+        orgId,
+        memberId,
+        memberMembershipId,
+        ownerAnalyticsId,
+        memberInviteId,
+        ownerCollectorCredId,
+        memberCollectorCredId,
+      };
     });
 
     const owner = t.withIdentity({ tokenIdentifier: ownerToken });
     const member = t.withIdentity({ tokenIdentifier: memberToken });
-    await expect(owner.query(api.apiKeys.list, {})).resolves.toMatchObject([
-      { key: 'owner-secret' },
-    ]);
-    await expect(member.query(api.apiKeys.list, {})).resolves.toMatchObject([
-      { key: 'member-secret' },
-    ]);
+    const ownerKeys = await owner.query(api.apiKeys.list, {});
+    expect(ownerKeys).toMatchObject([{ name: 'Owner key', keyPrefix: 'owner-se' }]);
+    expect(JSON.stringify(ownerKeys)).not.toContain('owner-secret');
+    const memberKeys = await member.query(api.apiKeys.list, {});
+    expect(memberKeys).toMatchObject([{ name: 'Member key', keyPrefix: 'member-s' }]);
+    expect(JSON.stringify(memberKeys)).not.toContain('member-secret');
     await expect(member.query(api.apiKeys.listAnalytics, {})).resolves.toHaveLength(2);
     await expect(
       t.query(internal.bodyAccess.authorizeSubject, {
@@ -206,7 +252,7 @@ describe('deleted organization authorization', () => {
     await owner.mutation(api.auth.users.removeMember, { memberId: memberMembershipId });
 
     await expect(owner.query(api.apiKeys.list, {})).resolves.toMatchObject([
-      { key: 'owner-secret' },
+      { name: 'Owner key', keyPrefix: 'owner-se' },
     ]);
     await expect(member.query(api.apiKeys.list, {})).resolves.toEqual([]);
     await expect(
@@ -223,21 +269,59 @@ describe('deleted organization authorization', () => {
         pipe: 'traces_list',
       }),
     ).resolves.toBeNull();
-    await expect(
-      t.query(internal.integrations.cloudflare.getApiKeyAuthorizationData, { key: 'owner-secret' }),
-    ).resolves.toMatchObject({ key: 'owner-secret' });
+    const ownerAuth = await t.query(internal.integrations.cloudflare.getApiKeyAuthorizationData, {
+      key: 'owner-secret',
+    });
+    expect(ownerAuth).toMatchObject({ name: 'Owner key' });
+    expect(ownerAuth).not.toHaveProperty('key');
     await expect(
       t.query(internal.integrations.cloudflare.getApiKeyAuthorizationData, {
         key: 'member-secret',
       }),
     ).resolves.toBeNull();
-    const keys = await t.run((ctx) =>
-      ctx.db
+    const postRemoval = await t.run(async (ctx) => ({
+      keys: await ctx.db
         .query('apiKeys')
         .withIndex('by_org_id', (q) => q.eq('orgId', orgId))
         .collect(),
+      memberUser: await ctx.db.get(memberId),
+      memberInvite: await ctx.db.get(memberInviteId),
+      ownerCollectorCred: await ctx.db.get(ownerCollectorCredId),
+      memberCollectorCred: await ctx.db.get(memberCollectorCredId),
+      kvDeletes: (await ctx.db.system.query('_scheduled_functions').collect())
+        .filter((job) => job.name.includes('deleteCollectorCredFromKV'))
+        .map((job) => job.args[0]),
+    }));
+    expect(postRemoval.keys).toMatchObject([
+      { analyticsKeyId: ownerAnalyticsId, keyPrefix: 'owner-se' },
+    ]);
+    const pending = await t.run((ctx) => ctx.db.query('apiKeyErasures').unique());
+    expect.assert(pending);
+    const memberAnalyticsId = await analyticsKeyId('member-secret');
+    expect(pending).toMatchObject({ orgId, analyticsKeyId: memberAnalyticsId });
+    expect(pending.secondPassAt - pending.createdAt).toBe(60 * 60_000);
+    const jobs = await t.run(async (ctx) =>
+      (await ctx.db.system.query('_scheduled_functions').collect())
+        .filter((job) => job.name.includes('deleteApiKeyTraces'))
+        .map((job) => [job.scheduledTime, job.args[0]]),
     );
-    expect(keys).toMatchObject([{ key: 'owner-secret' }]);
+    const erasure = { erasureId: pending._id, analyticsKeyId: memberAnalyticsId };
+    expect(jobs).toEqual([
+      [pending.createdAt, { ...erasure, pass: 'initial' }],
+      [pending.secondPassAt, { ...erasure, pass: 'final' }],
+    ]);
+    await expect(owner.query(api.apiKeys.listAnalytics, {})).resolves.toMatchObject([
+      { identifier: ownerAnalyticsId },
+    ]);
+    expect(postRemoval.memberUser?.orgId).toBeUndefined();
+    expect(postRemoval.memberUser?.inviteId).toBeUndefined();
+    expect(postRemoval.memberInvite).toMatchObject({ status: 'expired' });
+    expect(postRemoval.ownerCollectorCred).toMatchObject({ status: 'active' });
+    expect(postRemoval.memberCollectorCred).toMatchObject({
+      status: 'revoked',
+      revokedAt: expect.any(Number),
+    });
+    expect(postRemoval.kvDeletes).toEqual([{ hashedSecret: 'member-collector-hash' }]);
   });
 
   it('detaches users and removes active memberships during retryable deletion batches', async () => {
@@ -461,7 +545,8 @@ describe('deleted organization authorization', () => {
         joinedAt: now,
       });
       await ctx.db.insert('apiKeys', {
-        key: 'stale-api-key',
+        analyticsKeyId: await analyticsKeyId('stale-api-key'),
+        keyPrefix: deriveApiKeyPrefix('stale-api-key'),
         expiresAt: now + 60_000,
         userId,
         orgId,

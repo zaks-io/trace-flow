@@ -8,7 +8,7 @@ views 'Data' {
     title 'Data stores'
     description '''
       Every store Trace Flow keeps data in, with the containers that read or write it. Queues are
-      left out; they carry references, never data of record. Open [[view:convexData]] for table owners, [[view:convexReferences]] for document IDs or [[view:tinybirdComponents]] for analytical schemas.
+      left out; they carry references, never data of record. Open [[view:convexData]], [[view:convexAccessData]] and [[view:convexMaintenanceData]] for table owners, [[view:convexReferences]] for document IDs or [[view:tinybirdComponents]] for analytical schemas.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
@@ -25,32 +25,67 @@ views 'Data' {
     autoLayout LeftRight
   }
 
+  // The Convex data views split the backend's component groups from convexComponents. One view
+  // with every component measured about 35 boxes and 48 arrows, too tall to read at full screen.
   view convexData of traceflow.convexDb {
     #control-plane
-    title 'Convex data model'
+    title 'Convex data: accounts and billing'
     description '''
-      Table groups from packages/convex/schema.ts and the Convex components that read or write
-      each one. Open a group for its tables.
+      Table groups from packages/convex/schema.ts that the accounts and billing components read or
+      write. Open a group for its tables. Organization deletion also deletes rows across the whole
+      database, including Retired tables; [[view:organizationDeletion]] walks it.
+      [[view:convexAccessData]] and [[view:convexMaintenanceData]] cover the other Convex
+      components.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Convex schema'
     order 2
 
-    include traceflow.convexDb.*
-    group 'Accounts and billing' {
-      include traceflow.convex.identity, traceflow.convex.apiKeys, traceflow.convex.billing, traceflow.convex.usage
-      include traceflow.convex.waitlist, traceflow.convex.notifications, traceflow.convex.adminConsole, traceflow.convex.erasure
-    }
-    group 'Read access and tools' {
-      include traceflow.convex.readGrants, traceflow.convex.bodyAccess, traceflow.convex.mcpConnect
-      include traceflow.convex.mcpBackend, traceflow.convex.analyst, traceflow.convex.collectorControl
-    }
-    group 'Publishing and schedules' {
-      include traceflow.convex.kvSync, traceflow.convex.pricingCatalog, traceflow.convex.costAlerts
-      include traceflow.convex.traceAlerts, traceflow.convex.snapshotCleanup
-    }
+    include traceflow.convex.identity -> traceflow.convexDb.*, traceflow.convex.apiKeys -> traceflow.convexDb.*
+    include traceflow.convex.billing -> traceflow.convexDb.*, traceflow.convex.usage -> traceflow.convexDb.*
+    include traceflow.convex.waitlist -> traceflow.convexDb.*, traceflow.convex.notifications -> traceflow.convexDb.*
+    include traceflow.convex.adminConsole -> traceflow.convexDb.*, traceflow.convex.erasure -> traceflow.convexDb.*
+    // Erasure's database-wide edge is the only access to retired rows, and it targets the parent.
+    include traceflow.convexDb.legacyTables
     exclude * -> * where kind is references
-    exclude traceflow.convex.* -> traceflow.convex.*
+    autoLayout LeftRight
+  }
+
+  view convexAccessData of traceflow.convexDb {
+    #control-plane
+    title 'Convex data: read access and tools'
+    description '''
+      Table groups from packages/convex/schema.ts that read grants, body access, MCP, the Analyst
+      and Collector control read or write. Open a group for its tables. [[view:convexData]] and
+      [[view:convexMaintenanceData]] cover the other Convex components.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Convex schema'
+    order 3
+
+    include traceflow.convex.readGrants -> traceflow.convexDb.*, traceflow.convex.bodyAccess -> traceflow.convexDb.*
+    include traceflow.convex.mcpConnect -> traceflow.convexDb.*, traceflow.convex.mcpBackend -> traceflow.convexDb.*
+    include traceflow.convex.analyst -> traceflow.convexDb.*, traceflow.convex.collectorControl -> traceflow.convexDb.*
+    exclude * -> * where kind is references
+    autoLayout LeftRight
+  }
+
+  view convexMaintenanceData of traceflow.convexDb {
+    #control-plane
+    title 'Convex data: publishing and maintenance'
+    description '''
+      Table groups from packages/convex/schema.ts that KV publishing, the pricing catalog, alerts,
+      snapshot cleanup and data migrations read or write. Open a group for its tables.
+      [[view:convexData]] and [[view:convexAccessData]] cover the other Convex components.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
+    link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Convex schema'
+    order 4
+
+    include traceflow.convex.kvSync -> traceflow.convexDb.*, traceflow.convex.pricingCatalog -> traceflow.convexDb.*
+    include traceflow.convex.costAlerts -> traceflow.convexDb.*
+    include traceflow.convex.snapshotCleanup -> traceflow.convexDb.*, traceflow.convex.migrations -> traceflow.convexDb.*
+    exclude * -> * where kind is references
     autoLayout LeftRight
   }
 
@@ -59,11 +94,12 @@ views 'Data' {
     description '''
       Each arrow follows a typed document ID across table groups. For example, costAlerts.apiKeyIds
       narrows a monitor to particular API keys. Open a group for field validators and indexes.
-      [[view:convexData]] shows the application components that read and write these tables.
+      [[view:convexData]], [[view:convexAccessData]] and [[view:convexMaintenanceData]] show the
+      application components that read and write these tables.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Convex schema'
-    order 3
+    order 5
     include traceflow.convexDb.* -> traceflow.convexDb.* where kind is references
     autoLayout LeftRight
   }
@@ -75,7 +111,7 @@ views 'Data' {
     link https://github.com/zaks-io/trace-flow/blob/main/specs/integrations/tinybird.md 'Tinybird integration spec'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
-    order 4
+    order 6
 
     include *
     global predicate runtimeOnly
@@ -90,7 +126,7 @@ views 'Data' {
       | --- | --- | --- | --- | --- |
       | [[traceflow.requestQueue]] | Trace Delivery Message | `type: delivery`, `key`, optional `sentry_trace_context` | [[traceflow.proxy.delivery]], [[traceflow.proxy.deliverySweep]] | [[traceflow.proxyConsumer.queueRouter]] |
       | [[traceflow.requestDlq]] | the same message after five retries | unchanged | Cloudflare Queues | [[traceflow.proxyConsumer.queueRouter]], kept as a recovery record |
-      | [[traceflow.storage]] | `trace-deliveries/{namespace}-{uuid}` | Trace Delivery Envelope: `version`, span `message`, optional encrypted `body` | [[traceflow.proxy.delivery]] | [[traceflow.proxyConsumer.envelopeResolver]], which deletes it after staging |
+      | [[traceflow.storage]] | `trace-deliveries/{namespace}-{uuid}` and `trace-deliveries/provisional-{namespace}-{uuid}` | Trace Delivery Envelope: `version`, span `message`, optional encrypted `body`; provisional OTLP envelopes live under a separate rollback-safe prefix with `provisional` and `orgId` custom metadata and require `UsageTracker` acceptance before sweep recovery | [[traceflow.proxy.delivery]] | [[traceflow.proxyConsumer.envelopeResolver]], which deletes it after staging (or [[traceflow.proxy.deliverySweep]] for unaccepted provisional envelopes) |
       | [[traceflow.storage]] | `bodies/{requestId}` | Body Object: AES-GCM payload of the redacted request and response | [[traceflow.proxyConsumer.envelopeResolver]] | [[traceflow.rawApi.bodyLoader]] |
       | [[traceflow.apiKeysKv]] | `sub:{orgId}` | tier, status, Monthly Units, add-on units, period and overage settings | [[traceflow.convex.kvSync]] | [[traceflow.proxy.recordingPolicy]] |
       | [[traceflow.modelPricing]] | `pricing:{provider}:{model}`, `catalog:openrouter:v1` | per-token rates and the OpenRouter fallback catalog | [[traceflow.convex.kvSync]] | [[traceflow.proxyConsumer.pricing]], [[traceflow.agentConsumer.pricing]] |
@@ -103,7 +139,8 @@ views 'Data' {
       | [[traceflow.snapshotQueue]] | AgentSnapshotQueueMessage | `type: agent-snapshot`, `org_id`, optional `sentry_trace_context` | [[traceflow.agentConsumer.coordinator]] | [[traceflow.agentConsumer.snapshotRunner]] |
 
       Durable Objects keep their own SQLite or key-value storage; each element lists its keys in metadata.
-      Table schemas live in [[view:convexData]] and [[view:tinybirdComponents]].
+      Table schemas live in [[view:convexData]], [[view:convexAccessData]], [[view:convexMaintenanceData]]
+      and [[view:tinybirdComponents]].
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/queue.ts 'Trace Delivery schemas'
     link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/storage.ts 'Body Object schema'
@@ -111,7 +148,7 @@ views 'Data' {
     link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/billing.ts 'Subscription snapshot schema'
     link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/collector-auth.ts 'Collector Credential record'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
-    order 5
+    order 7
 
     include requestQueue, requestDlq, agentQueue, agentDlq, snapshotQueue
     include storage, agentDeliveries, apiKeysKv, modelPricing, collectorCreds
@@ -122,7 +159,7 @@ views 'Data' {
   }
 
   dynamic view llmDataLineage {
-    #llm-capture
+    #llm-capture #lineage
     title 'LLM request data lineage'
     description '''
       Where one LLM Request\'s data goes, from the request to every store and back to the screens
@@ -130,23 +167,27 @@ views 'Data' {
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
-    order 6
+    order 8
 
     clientApp -> traceflow.proxy 'LLM Request and the streamed response'
+    otelExporter -> traceflow.proxy 'OpenTelemetry spans via POST /v1/traces' {
+      navigateTo importExecution
+    }
     traceflow.proxy -> traceflow.workersAnalytics 'request datapoint: latency, tokens and bytes'
-    traceflow.proxy -> traceflow.storage 'Trace Delivery Envelope with encrypted bodies' {
+    traceflow.proxy -> traceflow.storage 'Trace Delivery Envelope (encrypted bodies for proxy; prebuilt spans only for OTLP)' {
       navigateTo llmRequestCapture
     }
     traceflow.proxy -> traceflow.requestQueue 'Trace Delivery Message'
     traceflow.requestQueue -> traceflow.proxyConsumer 'delivery reference' {
       navigateTo spanHandoff
     }
-    traceflow.proxyConsumer -> traceflow.storage 'copies bodies/{requestId} and deletes the envelope'
-    traceflow.proxyConsumer -> traceflow.tinybird.spans 'priced Root and child spans'
+    traceflow.proxyConsumer -> traceflow.storage 'copies bodies/{requestId} (proxy only) and deletes the envelope'
+    traceflow.proxyConsumer -> traceflow.tinybird.spans 'priced Root and child spans (proxy) or prebuilt spans (OTLP)'
     traceflow.tinybird.spans -> traceflow.tinybird.materializations 'new span rows'
-    traceflow.tinybird.materializations -> traceflow.tinybird.llmUsage 'request facts and usage rollups'
-    traceflow.tinybird.llmUsage -> traceflow.tinybird.endpoints 'row-filtered usage pipes'
-    traceflow.tinybird.spans -> traceflow.tinybird.endpoints 'trace list and trace detail pipes read span rows directly'
+    traceflow.tinybird.materializations -> traceflow.tinybird.llmUsage 'request facts (trace_flow.source in proxy, imported_execution) and usage rollups (Source = proxy)'
+    traceflow.tinybird.materializations -> traceflow.tinybird.spans 'indexes GenAI requests and derives 35-day filter options from request facts'
+    traceflow.tinybird.llmUsage -> traceflow.tinybird.endpoints 'proxy rollups for usage totals and request facts for user filters, per-user operation breakdowns and MCP traces'
+    traceflow.tinybird.spans -> traceflow.tinybird.endpoints 'indexed requests for dashboard lists, filter options for controls, and raw spans for detail'
     traceflow.tinybird.endpoints -> traceflow.pipesApi 'JSON rows'
     traceflow.pipesApi -> traceflow.web 'cached query results' {
       navigateTo dashboardQuery
@@ -162,15 +203,18 @@ views 'Data' {
   }
 
   dynamic view agentDataLineage {
-    #agent-analytics #gated
+    #agent-analytics #gated #lineage
     title 'Agent session data lineage'
     description '''
-      Where coding-agent data goes. Transcripts stay on the user\'s machine; only redacted, typed
-      facts leave it. Select a step to open its sequence. Compare [[view:llmDataLineage]].
+      Where coding-agent Collector data goes. With the Trace Flow Collector, source transcripts
+      stay on the user\'s machine and only redacted, typed facts leave it. By contrast, generic
+      OpenTelemetry exporters send caller-supplied spans and attributes to the
+      [[traceflow.proxy|Proxy]]\'s `POST /v1/traces` endpoint and follow [[view:llmDataLineage]]
+      into `otel_*` tables. Select a step to open its sequence.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/README.md 'Agent Conversation Analytics guide'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0024-bounded-agent-ingestion.md 'ADR 0024 · Bounded ingestion and replaceable analytics'
-    order 7
+    order 9
 
     codingAgents -> traceflow.desktop 'transcript files, parsed locally'
     traceflow.desktop -> traceflow.collectorState 'cursors and quarantined units'

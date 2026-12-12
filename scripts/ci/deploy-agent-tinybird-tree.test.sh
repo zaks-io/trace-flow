@@ -44,7 +44,7 @@ test -f "$TEST_DIR/applied"
 test "$(wc -l < "$TEST_DIR/calls")" -eq 3
 run_deploy "$clean" 0 0
 test -f "$TEST_DIR/applied"
-if rg -q -- '--allow-destructive-operations' "$TEST_DIR/calls"; then exit 1; fi
+if grep -Fq -- '--allow-destructive-operations' "$TEST_DIR/calls"; then exit 1; fi
 run_deploy "$retired" 1 1 --check
 test ! -f "$TEST_DIR/applied"
 test "$(wc -l < "$TEST_DIR/calls")" -eq 2
@@ -55,7 +55,7 @@ for mode in apply check; do
     echo 'Unlisted deletion was allowed' >&2; exit 1
   fi
   test ! -f "$TEST_DIR/applied"
-  rg -q 'agent_message_fact_versions' "$TEST_DIR/output"
+  grep -Fq 'agent_message_fact_versions' "$TEST_DIR/output"
   test "$(wc -l < "$TEST_DIR/calls")" -eq 1
 done
 if run_deploy "$clean" 0 1; then echo 'Failed check was ignored' >&2; exit 1; fi

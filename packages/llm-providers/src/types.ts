@@ -1,4 +1,5 @@
-export type ProviderId = 'openai' | 'anthropic' | 'google' | 'openrouter' | 'groq' | 'typesafe';
+export type ProviderId =
+  'openai' | 'anthropic' | 'google' | 'openrouter' | 'groq' | 'meta' | 'typesafe';
 
 /**
  * Per-provider description of where token fields live in the response body. Drives

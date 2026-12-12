@@ -42,6 +42,6 @@
 - name: mixed_hour_counts_proxy_only
   description: a same-hour imported execution does not add to the key's proxy totals
   expected_http_status: 200
-  parameters: api_keys=key_cost_proxy&start_time_ns=1790812800000000000&end_time_ns=1790899200000000000&retention_days=3650
+  parameters: api_keys=sha256:d18399fc37cc1ba6a2c870dbd5f8cccaa118fa738eadcfd3c0590e10629e67fc&start_time_ns=1790812800000000000&end_time_ns=1790899200000000000&retention_days=3650
   expected_result: |
     {"api_key":"sha256:d18399fc37cc1ba6a2c870dbd5f8cccaa118fa738eadcfd3c0590e10629e67fc","request_count":1,"input_tokens":11,"uncached_input_tokens":11,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":1,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"total_cost_usd":0,"input_cost_usd":0,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":12,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100}

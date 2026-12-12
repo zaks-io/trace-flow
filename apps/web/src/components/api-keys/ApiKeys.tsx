@@ -1,20 +1,24 @@
 'use client';
 
 import Link from 'next/link';
-import { type Preloaded, usePreloadedQuery, useMutation, useQuery } from 'convex/react';
+import { type Preloaded, useAction, usePreloadedQuery, useMutation, useQuery } from 'convex/react';
+import { KeyRound } from 'lucide-react';
 import { api } from '@trace-flow/convex/_generated/api';
 import {
   apiKeyPermissions,
   hasApiKeyPermission,
   type ApiKeyPermission,
 } from '@trace-flow/convex/apiKeyPermissions';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Id } from '@trace-flow/convex/_generated/dataModel';
+import { CopyCodeButton } from '@/components/docs/CopyCodeButton';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { ApiKeyQuickStart } from '@/components/onboarding/ApiKeyQuickStart';
 import { SetupCallout } from '@/components/onboarding/SetupCallout';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useDefaultApiKey } from '@/hooks/useDefaultApiKey';
+import { formatApiKeyPrefix } from '@/hooks/useDefaultApiKey.shared';
 import { ApiKeyAccessFields } from './ApiKeyAccessFields';
 import { ApiKeyAccessBadges } from './ApiKeyAccessBadges';
 
@@ -41,11 +45,9 @@ export default function ApiKeys({
       }),
     [apiKeys],
   );
-  const { primaryApiKey, isCreatingDefaultKey, defaultKeyError } = useDefaultApiKey(
-    apiKeys,
-    Boolean(sessionContext?.user),
-  );
-  const createApiKey = useMutation(api.apiKeys.create);
+  const { createdDefaultKey, clearCreatedDefaultKey, isCreatingDefaultKey, defaultKeyError } =
+    useDefaultApiKey(apiKeys, Boolean(sessionContext?.user));
+  const createApiKey = useAction(api.apiKeys.createKey);
   const updateApiKey = useMutation(api.apiKeys.update);
   const deleteApiKey = useMutation(api.apiKeys.remove);
 
@@ -60,8 +62,15 @@ export default function ApiKeys({
     permissions: readonly ApiKeyPermission[];
   } | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [newlyCreatedKey, setNewlyCreatedKey] = useState<{
+    id: Id<'apiKeys'>;
+    key: string;
+    name?: string;
+    permissions: readonly ApiKeyPermission[];
+    seenInList: boolean;
+  } | null>(null);
   const [deletingId, setDeletingId] = useState<Id<'apiKeys'> | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<{ id: Id<'apiKeys'>; key: string } | null>(
+  const [pendingDelete, setPendingDelete] = useState<{ id: Id<'apiKeys'>; label: string } | null>(
     null,
   );
   const [error, setError] = useState<string | null>(null);
@@ -89,16 +98,37 @@ export default function ApiKeys({
     }
   };
 
+  useEffect(() => {
+    if (!newlyCreatedKey) return;
+    const existsInList = apiKeys.some((apiKey) => apiKey._id === newlyCreatedKey.id);
+    if (existsInList && !newlyCreatedKey.seenInList) {
+      setNewlyCreatedKey({ ...newlyCreatedKey, seenInList: true });
+    } else if (!existsInList && newlyCreatedKey.seenInList) {
+      setNewlyCreatedKey(null);
+    }
+  }, [apiKeys, newlyCreatedKey]);
+
   const handleCreateKey = () =>
     void withGuard(setIsCreating, async () => {
-      await createApiKey({
+      const trimmedName = newKeyName.trim() || undefined;
+      const selectedPermissions = [...newKeyPermissions];
+      const created = await createApiKey({
         expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
-        name: newKeyName.trim() || undefined,
-        permissions: newKeyPermissions,
+        name: trimmedName,
+        permissions: selectedPermissions,
       });
+      if (created && typeof created === 'object' && 'key' in created) {
+        setNewlyCreatedKey({
+          id: created.id,
+          key: created.key,
+          name: trimmedName,
+          permissions: selectedPermissions,
+          seenInList: apiKeys.some((apiKey) => apiKey._id === created.id),
+        });
+      }
       setSuccess({
         message: 'API key created successfully',
-        mcpReadAccess: hasApiKeyPermission({ permissions: newKeyPermissions }, 'mcp:read'),
+        mcpReadAccess: hasApiKeyPermission({ permissions: selectedPermissions }, 'mcp:read'),
       });
       resetCreateDialog(false);
     });
@@ -110,6 +140,8 @@ export default function ApiKeys({
       async () => {
         try {
           await deleteApiKey({ id });
+          setNewlyCreatedKey((current) => (current?.id === id ? null : current));
+          clearCreatedDefaultKey(id);
           setSuccess({ message: 'API key deleted successfully' });
         } finally {
           setDeletingId(null);
@@ -330,12 +362,77 @@ export default function ApiKeys({
         </div>
       )}
 
-      {primaryApiKey ? (
+      {newlyCreatedKey ? (
+        <div className="mb-6 space-y-2">
+          {hasApiKeyPermission(newlyCreatedKey, 'ingest') ? (
+            <ApiKeyQuickStart
+              apiKey={newlyCreatedKey.key}
+              title={newlyCreatedKey.name ? `New API key: ${newlyCreatedKey.name}` : 'New API key'}
+              description="Copy this key now. For security, the full key is shown only once and cannot be retrieved again."
+              keyLabel={newlyCreatedKey.name ?? 'API key'}
+            />
+          ) : (
+            <Card className="border-primary/20 bg-card/80">
+              <CardHeader>
+                <div className="flex items-center gap-2 text-primary">
+                  <KeyRound className="h-4 w-4" />
+                  <span className="text-xs font-medium uppercase tracking-[0.2em]">
+                    MCP Read Access
+                  </span>
+                </div>
+                <CardTitle>
+                  {newlyCreatedKey.name
+                    ? `New MCP API key: ${newlyCreatedKey.name}`
+                    : 'New MCP API key'}
+                </CardTitle>
+                <CardDescription>
+                  Copy this key now. For security, the full key is shown only once and cannot be
+                  retrieved again.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="rounded-xl border border-border/60 bg-background/80 p-4">
+                  <div className="mb-3 flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">
+                        {newlyCreatedKey.name ?? 'MCP API key'}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Use this bearer key in your MCP client to read organization traces, usage,
+                        and coding-agent analytics. It does not allow sending proxy traffic.
+                      </p>
+                    </div>
+                    <CopyCodeButton code={newlyCreatedKey.key} />
+                  </div>
+                  <div className="rounded-lg bg-muted/50 p-3">
+                    <code className="break-all text-xs text-foreground">{newlyCreatedKey.key}</code>
+                  </div>
+                </div>
+                <Link
+                  className="inline-block text-sm text-primary hover:underline"
+                  href="/docs/mcp"
+                >
+                  Open MCP setup instructions
+                </Link>
+              </CardContent>
+            </Card>
+          )}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setNewlyCreatedKey(null)}
+              className="text-xs text-muted-foreground hover:text-foreground"
+            >
+              I have saved this key
+            </button>
+          </div>
+        </div>
+      ) : createdDefaultKey ? (
         <div className="mb-6">
           <ApiKeyQuickStart
-            apiKey={primaryApiKey.key}
+            apiKey={createdDefaultKey}
             title="Use this key in your app"
-            description="This page is for long-term API key management, but you can also copy the current default key and env vars from here."
+            description="Copy your newly generated default key now. For security, the full key is shown only once."
           />
         </div>
       ) : null}
@@ -402,7 +499,7 @@ export default function ApiKeys({
                       </td>
                       <td className="whitespace-nowrap px-6 py-4 text-sm">
                         <code className="rounded bg-muted/50 px-1.5 py-0.5 font-mono text-xs text-foreground">
-                          {apiKey.key}
+                          {formatApiKeyPrefix(apiKey.keyPrefix)}
                         </code>
                       </td>
                       <td className="whitespace-nowrap px-6 py-4">
@@ -444,7 +541,14 @@ export default function ApiKeys({
                           Edit
                         </button>
                         <button
-                          onClick={() => setPendingDelete({ id: apiKey._id, key: apiKey.key })}
+                          onClick={() =>
+                            setPendingDelete({
+                              id: apiKey._id,
+                              label: apiKey.name
+                                ? `${apiKey.name} (${formatApiKeyPrefix(apiKey.keyPrefix)})`
+                                : formatApiKeyPrefix(apiKey.keyPrefix),
+                            })
+                          }
                           disabled={deletingId === apiKey._id}
                           className="font-medium text-destructive transition-colors hover:text-destructive/80 disabled:cursor-not-allowed disabled:opacity-50"
                         >
@@ -477,7 +581,7 @@ export default function ApiKeys({
         title={() => 'Delete this API key?'}
         description={(apiKey) => (
           <>
-            <code className="break-all font-mono text-foreground">{apiKey.key}</code> will stop
+            <code className="break-all font-mono text-foreground">{apiKey.label}</code> will stop
             working immediately, and the traces and usage recorded with it will be deleted. This
             action cannot be undone.
           </>

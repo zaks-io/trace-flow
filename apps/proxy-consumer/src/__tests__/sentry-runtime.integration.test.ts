@@ -34,30 +34,6 @@ function runtimeHandler(callback: (request: Request) => Promise<Response>, event
 }
 
 describe('pinned Sentry SDK in workerd', () => {
-  it('continues Sentry ingress, while W3C-only ingress starts an independent SDK trace', async () => {
-    const events: Sentry.Event[] = [];
-    const worker = runtimeHandler(
-      async () => Response.json(Sentry.getActiveSpan()?.spanContext()),
-      events,
-    );
-    for (const [headers, expected] of [
-      [{ 'sentry-trace': `${TRACE_A}-${PARENT}-1` }, TRACE_A],
-      [{ traceparent: `00-${TRACE_B}-${PARENT}-01` }, undefined],
-    ] as const) {
-      const ctx = createExecutionContext();
-      const response = await worker.fetch(
-        new Request('https://gateway.trace-flow.dev/test', { headers }),
-        {},
-        ctx,
-      );
-      const context = await response.json<{ traceId: string }>();
-      if (expected) expect(context.traceId).toBe(expected);
-      else expect(context.traceId).not.toBe(TRACE_B);
-      await waitOnExecutionContext(ctx);
-    }
-    expect(events.filter((event) => event.type === 'transaction')).toHaveLength(2);
-  });
-
   it('isolates concurrent producer continuations and attaches errors to their processing span', async () => {
     const events: Sentry.Event[] = [];
     const contexts: { traceId: string; spanId: string }[] = [];

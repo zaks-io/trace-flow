@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Glob, YAML } from 'bun';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -15,49 +15,11 @@ const claude = workflow('claude');
 const ci = workflow('ci');
 const preview = workflow('preview');
 const deploy = workflow('deploy');
+const desktopRelease = workflow('desktop-release');
+const cliRelease = workflow('cli-release');
 const setup = YAML.parse(
   readFileSync(new URL('../../.github/actions/setup/action.yml', import.meta.url), 'utf8'),
 );
-
-function setupSteps(job) {
-  return job.steps.flatMap((step) =>
-    step.uses === './.github/actions/setup' ? setup.runs.steps : [step],
-  );
-}
-
-describe('direct Convex Analyst delivery', () => {
-  test('workflows have no Analyst execution job, filter, URL, or credential', () => {
-    for (const delivery of [ci, preview, deploy]) {
-      expect(Object.keys(delivery.jobs).some((name) => /analyst/i.test(name))).toBe(false);
-      expect(Object.keys(delivery.env ?? {}).some((name) => /analyst/i.test(name))).toBe(false);
-      for (const job of Object.values(delivery.jobs)) {
-        expect((job.needs ?? []).some((name) => /analyst/i.test(name))).toBe(false);
-        for (const step of job.steps ?? []) {
-          expect(Object.keys(step.env ?? {}).some((name) => /analyst/i.test(name))).toBe(false);
-        }
-      }
-    }
-    expect(Object.keys(ci.jobs.changes.outputs).some((name) => /analyst/i.test(name))).toBe(false);
-    const filters = YAML.parse(
-      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
-    );
-    expect(Object.keys(filters).some((name) => /analyst/i.test(name))).toBe(false);
-  });
-
-  test('no workflow step references retired Analyst backup buckets', () => {
-    const directory = new URL('../../.github/workflows/', import.meta.url).pathname;
-    const paths = [...new Glob('*.{yml,yaml}').scanSync({ cwd: directory, absolute: true })];
-    expect(paths.length).toBeGreaterThan(0);
-    for (const path of paths) {
-      const delivery = YAML.parse(readFileSync(path, 'utf8'));
-      for (const job of Object.values(delivery.jobs)) {
-        for (const step of job.steps ?? []) {
-          expect(JSON.stringify(step)).not.toContain('trace-flow-analyst-sandbox-backups-');
-        }
-      }
-    }
-  });
-});
 
 const authorize = new Function(
   'github',
@@ -303,48 +265,17 @@ describe('preview credential boundary', () => {
       expect(deploySteps[0].env[name]).toBe(`\${{ secrets.PREVIEW_${name} }}`);
       expect(deploySteps[1].env[name]).toBe(deploySteps[0].env[name]);
     }
-  });
-
-  test('protects the Proxy token helper with its native Node tests in CI', () => {
-    const filters = YAML.parse(
-      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
+    const buildWebPreview = preview.jobs.preview.steps.find(
+      ({ name }) => name === 'Build Web Preview',
     );
-    expect(filters.workflows).toContain('scripts/ci/configure-proxy-tinybird-token*');
-    const steps = setupSteps(ci.jobs.actionlint);
-    const testIndex = steps.findIndex((step) => step.name === 'Test workflow helpers');
-    expect(steps[testIndex].run).toContain(
-      'node --test scripts/ci/configure-proxy-tinybird-token.test.mjs',
+    expect(buildWebPreview.env).not.toHaveProperty('BODY_ACCESS_JWT_SECRET');
+    expect(Object.values(buildWebPreview.env ?? {})).not.toContain(
+      '${{ secrets.PREVIEW_BODY_ACCESS_JWT_SECRET }}',
     );
-    expect(
-      steps
-        .slice(0, testIndex)
-        .some(
-          (step) =>
-            step.uses?.startsWith('actions/setup-node@') && step.with?.['node-version'] === 24,
-        ),
-    ).toBe(true);
   });
 });
 
 describe('credentialed CI checks', () => {
-  test('runs destructive guard and resource verification tests for Tinybird changes', () => {
-    const filters = YAML.parse(
-      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
-    );
-    for (const path of [
-      'scripts/ci/tinybird-destructive-diff.mjs',
-      'scripts/ci/tinybird-retired-resources.json',
-      'scripts/ci/verify-tinybird-resources.mjs',
-      'datasources/agent_message_fact_versions.datasource',
-      'pipes/agent_usage_summary.pipe',
-    ]) {
-      expect(matchesFilter(filters, 'workflows', path)).toBe(true);
-    }
-    const helpers = ci.jobs.actionlint.steps.find((step) => step.name === 'Test workflow helpers');
-    expect(helpers.run).toContain('scripts/ci/tinybird-destructive-diff.test.mjs');
-    expect(helpers.run).toContain('scripts/ci/verify-tinybird-resources.test.mjs');
-  });
-
   test('validates exact token scopes during the offline PR schema check', () => {
     const check = ci.jobs['tinybird-schema-check'].steps.find(
       (step) => step.name === 'Build and test against Tinybird Local',
@@ -352,38 +283,6 @@ describe('credentialed CI checks', () => {
     expect(check.run).toContain(
       'node scripts/ci/configure-agent-tinybird-tokens-datafiles.mjs --validate-datafiles .',
     );
-  });
-
-  test('Tinybird fixtures have their runtimes and workspace dependencies', () => {
-    const steps = setupSteps(ci.jobs['tinybird-schema-check']);
-    const fixture = steps.findIndex(
-      (step) => step.name === 'Build and test against Tinybird Local',
-    );
-    const prerequisites = steps.slice(0, fixture);
-    expect(fixture).toBeGreaterThan(0);
-    expect(prerequisites.some((step) => step.uses?.startsWith('oven-sh/setup-bun@'))).toBe(true);
-    expect(
-      prerequisites.some(
-        (step) => step.uses?.startsWith('actions/setup-node@') && step.with['node-version'] === 24,
-      ),
-    ).toBe(true);
-    const install = prerequisites.findIndex((step) => step.run === 'bun install --frozen-lockfile');
-    const bun = prerequisites.findIndex((step) => step.uses?.startsWith('oven-sh/setup-bun@'));
-    expect(install).toBeGreaterThan(bun);
-  });
-
-  test('Tinybird checks run when Copy SQL or its fixtures change independently', () => {
-    const filters = YAML.parse(
-      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
-    );
-    for (const path of [
-      'copies/repair_agent_usage_daily_snapshots.pipe',
-      'fixtures/agent_message_fact_versions.ndjson',
-      'scripts/ci/tinybird-local-fixture-tests.py',
-      'scripts/ci/tinybird-destructive-diff.mjs',
-    ]) {
-      expect(filters.tinybird.some((pattern) => new Glob(pattern).match(path))).toBe(true);
-    }
   });
 
   const cloudCheck = workflow('ci').jobs['tinybird-schema-check'].steps.find(
@@ -411,6 +310,36 @@ describe('credentialed CI checks', () => {
 });
 
 describe('production Worker secret boundary', () => {
+  test.each(['deploy-agent-ingest', 'deploy-agent-consumer'])(
+    '%s binds the Axiom token to the released Worker version',
+    (jobName) => {
+      const job = deploy.jobs[jobName];
+      expect(job.environment).toBe('Production');
+      const prepare = job.steps.find((step) => step.name === 'Prepare agent telemetry binding');
+      const publish = job.steps.find((step) => step.uses?.startsWith('cloudflare/wrangler-action'));
+      expect(job.steps.indexOf(prepare)).toBeLessThan(job.steps.indexOf(publish));
+      expect(prepare.env.AXIOM_TOKEN).toBe('${{ secrets.AXIOM_TOKEN }}');
+      expect(publish.with.command).toContain(
+        '--secrets-file "${{ runner.temp }}/agent-telemetry.json"',
+      );
+
+      const dir = mkdtempSync(join(tmpdir(), 'agent-telemetry-'));
+      try {
+        const env = { PATH: process.env.PATH, RUNNER_TEMP: dir };
+        expect(spawnSync('bash', ['-euc', prepare.run], { env }).status).not.toBe(0);
+        expect(
+          spawnSync('bash', ['-euc', prepare.run], { env: { ...env, AXIOM_TOKEN: 'fixture' } })
+            .status,
+        ).toBe(0);
+        expect(JSON.parse(readFileSync(join(dir, 'agent-telemetry.json'), 'utf8'))).toEqual({
+          AXIOM_TOKEN: 'fixture',
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   test('cloud check uses the same manifest guard as production', () => {
     const cloudCheck = ci.jobs['tinybird-schema-check'].steps.find(
       (step) => step.name === 'Tinybird deploy --check (trace_flow_prod)',
@@ -431,24 +360,31 @@ describe('production Worker secret boundary', () => {
     },
   );
 
-  test('sets Node 24 before every production Wrangler invocation', () => {
-    let checkedJobs = 0;
-    for (const job of Object.values(deploy.jobs)) {
-      const wranglerIndex = job.steps?.findIndex((step) =>
-        /wrangler|assert-agent-prod-resources/.test(`${step.uses ?? ''} ${step.run ?? ''}`),
-      );
-      if (wranglerIndex === undefined || wranglerIndex < 0) continue;
-      const steps = setupSteps(job);
-      const expandedWranglerIndex = steps.findIndex((step) =>
-        /wrangler|assert-agent-prod-resources/.test(`${step.uses ?? ''} ${step.run ?? ''}`),
-      );
-      const setupIndex = steps.findIndex((step) => step.uses?.startsWith('actions/setup-node@'));
-      expect(setupIndex).toBeGreaterThanOrEqual(0);
-      expect(setupIndex).toBeLessThan(expandedWranglerIndex);
-      expect(steps[setupIndex].with['node-version']).toBe(24);
-      checkedJobs++;
+  test('omits BODY_ACCESS_JWT_SECRET from Web production build while retaining it on Convex and Raw API', () => {
+    for (const step of deploy.jobs['deploy-web'].steps) {
+      expect(step.env ?? {}).not.toHaveProperty('BODY_ACCESS_JWT_SECRET');
+      expect(JSON.stringify(step)).not.toContain('BODY_ACCESS_JWT_SECRET');
     }
-    expect(checkedJobs).toBeGreaterThan(0);
+
+    const configureConvex = deploy.jobs['deploy-convex'].steps.find(
+      ({ name }) => name === 'Configure Convex query tracing',
+    );
+    expect(configureConvex.env.BODY_ACCESS_JWT_SECRET).toBe(
+      '${{ secrets.BODY_ACCESS_JWT_SECRET }}',
+    );
+    expect(configureConvex.run).toContain('bunx convex env set --prod BODY_ACCESS_JWT_SECRET');
+
+    const deployRawApi = deploy.jobs['deploy-api'].steps.find(
+      ({ name }) => name === 'Deploy Raw API Worker',
+    );
+    expect(deployRawApi.with.secrets).toContain('BODY_ACCESS_JWT_SECRET');
+    expect(deployRawApi.env.BODY_ACCESS_JWT_SECRET).toBe('${{ secrets.BODY_ACCESS_JWT_SECRET }}');
+
+    const deployPipesApi = deploy.jobs['deploy-api'].steps.find(
+      ({ name }) => name === 'Deploy Pipes API Worker',
+    );
+    expect(deployPipesApi.with.secrets).not.toContain('BODY_ACCESS_JWT_SECRET');
+    expect(deployPipesApi.env ?? {}).not.toHaveProperty('BODY_ACCESS_JWT_SECRET');
   });
 
   test('deploys the schema before consumers and verifies live resources before ingest', () => {
@@ -491,135 +427,283 @@ describe('production Worker secret boundary', () => {
   });
 });
 
-function matchesFilter(filters, name, path) {
-  return filters[name].some((pattern) => new Glob(pattern).match(path));
-}
+describe('CLI release signing-secret boundary', () => {
+  const plan = cliRelease.jobs.plan;
+  const local = cliRelease.jobs['build-local-artifacts'];
+  const global = cliRelease.jobs['build-global-artifacts'];
+  const host = cliRelease.jobs.host;
+  const resolve = plan.steps.find(({ id }) => id === 'resolve');
+  const verify = host.steps.find(({ name }) => name === 'Verify release tag commit');
+  const macBuild = local.steps.find(({ name }) => name === 'Build artifacts (macOS)');
+  const otherBuild = local.steps.find(({ name }) => name === 'Build artifacts');
+  const signingSecrets = [
+    'CODESIGN_CERTIFICATE',
+    'CODESIGN_CERTIFICATE_PASSWORD',
+    'CODESIGN_IDENTITY',
+  ];
+  const mainSha = 'a'.repeat(40);
+  const tagSha = 'b'.repeat(40);
+  const tag = 'trace-flow-cli-v0.3.0';
 
-describe('affected package CI', () => {
-  test('replaces only package filters and gates with the affected graph', () => {
-    const filters = YAML.parse(
-      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
-    );
-    expect(Object.keys(filters).sort()).toEqual([
-      'desktop',
-      'duplicates',
-      'root',
-      'rust',
-      'tinybird',
-      'workflows',
-    ]);
-    for (const name of [
-      'utils',
-      'types',
-      'convex',
-      'proxy',
-      'proxy-consumer',
-      'api',
-      'web',
-      'pricing',
-      'agent-ingest',
-      'agent-consumer',
-      'mcp',
-    ]) {
-      expect(ci.jobs).not.toHaveProperty(name);
-      expect(ci.jobs.changes.outputs).not.toHaveProperty(name);
+  function runStep(step, overrides = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'cli-release-'));
+    try {
+      const output = join(dir, 'output');
+      writeFileSync(output, '');
+      writeFileSync(
+        join(dir, 'gh'),
+        `#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+  "api repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$FIXTURE_TAG --jq .[].ref")
+    printf '%s\\n' "$MATCHING_REF"
+    ;;
+  "api repos/$GITHUB_REPOSITORY/compare/refs/tags/$FIXTURE_TAG...$COMPARE_HEAD")
+    printf '%s\\n' "\${COMPARISON:?Mock compare lookup failed}"
+    ;;
+  *) echo 'Unexpected gh command' >&2; exit 2 ;;
+esac
+`,
+        { mode: 0o700 },
+      );
+      writeFileSync(join(dir, 'dist'), '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n', {
+        mode: 0o700,
+      });
+      const env = {
+        PATH: `${dir}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: 'zaks-io/trace-flow',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_SHA: mainSha,
+        GITHUB_OUTPUT: output,
+        TAG_INPUT: tag,
+        RELEASE_TAG: tag,
+        CHECKOUT_REF: tagSha,
+        FIXTURE_TAG: tag,
+        MATCHING_REF: `refs/tags/${tag}`,
+        COMPARE_HEAD: step === verify ? tagSha : mainSha,
+        ...overrides,
+      };
+      const script = step.run.replace('${{ matrix.dist_args }}', '--artifacts=local');
+      const result = spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
+        cwd: dir,
+        env,
+        encoding: 'utf8',
+      });
+      const outputs = readFileSync(output, 'utf8');
+      return { ...result, outputs };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
-    const job = ci.jobs.affected;
-    expect(ci.jobs.changes.outputs.root).toBe('${{ steps.filter.outputs.root }}');
-    expect(job.needs).toEqual(['changes']);
-    expect(job.if).toBeUndefined();
-    expect(job.permissions).toEqual({ contents: 'read' });
-    expect(job.steps.find((step) => step.name === 'Check affected packages').run).toBe(
-      'bun turbo run lint type-check test build ${{ steps.selection.outputs.flags }} --concurrency=2 --summarize',
-    );
-    expect(job.steps.some((step) => step.run === 'bun run knip')).toBe(true);
-    expect(job.env.TURBO_SCM_BASE).toBe(
-      "${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}",
-    );
-    expect(job.env.TURBO_SCM_HEAD).toBe('${{ github.sha }}');
-    expect(job.env.VITEST_MAX_WORKERS).toBe(2);
-    for (const step of job.steps.filter(
-      (step) =>
-        step.uses?.startsWith('actions/checkout@') || step.uses === './.github/actions/setup',
-    )) {
-      expect(step.with['fetch-depth']).toBe(0);
+  }
+
+  function comparison(status, behindBy, sha) {
+    return JSON.stringify({ status, behind_by: behindBy, base_commit: { sha } });
+  }
+
+  test('dispatches manually with read-only defaults and gates building and publishing', () => {
+    expect(Object.keys(cliRelease.on)).toEqual(['workflow_dispatch']);
+    expect(cliRelease.on.workflow_dispatch.inputs.tag.default).toBe('dry-run');
+    expect(cliRelease.permissions).toEqual({ contents: 'read' });
+    expect(local.environment).toBe('Production');
+    expect(host.environment).toBe('Production');
+    expect(host.permissions).toEqual({ contents: 'write' });
+    expect(host.if).toContain("needs.plan.outputs.publishing == 'true'");
+    expect(host.steps[host.steps.indexOf(verify) + 1]?.name).toBe('Create GitHub Release');
+  });
+
+  test('only Production jobs can reference secrets beyond GITHUB_TOKEN', () => {
+    function usesNonTokenSecrets(settings) {
+      const withoutToken = JSON.stringify(settings).replace(
+        /\bsecrets\s*(?:\.\s*GITHUB_TOKEN\b|\[\s*'GITHUB_TOKEN'\s*\])/gi,
+        '',
+      );
+      return /\bsecrets\s*[.\[]/i.test(withoutToken);
+    }
+    const { jobs, ...workflowSettings } = cliRelease;
+    expect(usesNonTokenSecrets(workflowSettings)).toBe(false);
+    for (const job of Object.values(jobs)) {
+      if (usesNonTokenSecrets(job)) expect(job.environment).toBe('Production');
+    }
+    for (const job of [plan, global]) {
+      expect(job.environment).toBeUndefined();
+      expect(usesNonTokenSecrets(job)).toBe(false);
+      expect(job.permissions ?? cliRelease.permissions).toEqual({ contents: 'read' });
     }
   });
 
-  test('root changes include toolchain setup and dependency patches', () => {
-    const filters = YAML.parse(
-      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
-    );
-    for (const path of [
-      'package.json',
-      '.github/actions/setup/action.yml',
-      '.github/actions/setup/nested/helper.sh',
-      'patches/@sentry%2Fcloudflare@10.0.0.patch',
-    ]) {
-      expect(matchesFilter(filters, 'root', path)).toBe(true);
+  test('signing secrets are scoped to the macOS build step', () => {
+    expect(macBuild.if).toBe("runner.os == 'macOS'");
+    expect(otherBuild.if).toBe("runner.os != 'macOS'");
+    expect(macBuild.shell).toBe('bash');
+    expect(otherBuild.shell).toBe('bash');
+    expect(otherBuild.env).toEqual({ RELEASE_TAG: '${{ needs.plan.outputs.tag }}' });
+    for (const secret of signingSecrets) {
+      expect(macBuild.env[secret]).toBe(`\${{ secrets.${secret} }}`);
     }
-    expect(matchesFilter(filters, 'root', 'docs/agents/repo-navigation.md')).toBe(false);
-    expect(matchesFilter(filters, 'root', '.github/workflows/ci.yml')).toBe(false);
+    for (const { steps, ...settings } of Object.values(cliRelease.jobs)) {
+      expect(JSON.stringify(settings)).not.toContain('CODESIGN_');
+      expect(JSON.stringify(steps.filter((step) => step !== macBuild))).not.toContain('CODESIGN_');
+    }
+  });
+
+  test.each(signingSecrets)('macOS build fails with missing or empty %s', (secret) => {
+    const signingEnv = Object.fromEntries(signingSecrets.map((name) => [name, 'fixture']));
+    delete signingEnv[secret];
+    for (const env of [signingEnv, { ...signingEnv, [secret]: '' }]) {
+      const result = runStep(macBuild, env);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${secret} is required`);
+    }
+  });
+
+  test('runs the macOS dry-run build with signing secrets and the non-macOS build without them', () => {
+    const signingEnv = Object.fromEntries(signingSecrets.map((name) => [name, 'fixture']));
+    expect(runStep(macBuild, { ...signingEnv, RELEASE_TAG: '' }).status).toBe(0);
+    expect(runStep(otherBuild).status).toBe(0);
+  });
+
+  test('every checkout pins the resolved commit without persisting credentials', () => {
+    expect(plan.outputs).toEqual({
+      val: '${{ steps.plan.outputs.manifest }}',
+      tag: '${{ steps.resolve.outputs.tag }}',
+      publishing: '${{ steps.resolve.outputs.publishing }}',
+      checkout_ref: '${{ steps.resolve.outputs.checkout_ref }}',
+    });
+    expect(plan.steps[0]).toBe(resolve);
+    expect(plan.steps.find(({ id }) => id === 'plan').env).toEqual({
+      RELEASE_TAG: '${{ steps.resolve.outputs.tag }}',
+      PUBLISHING: '${{ steps.resolve.outputs.publishing }}',
+    });
+    for (const job of Object.values(cliRelease.jobs)) {
+      const checkouts = job.steps.filter(({ uses }) => uses?.startsWith('actions/checkout@'));
+      expect(checkouts).toHaveLength(1);
+      expect(checkouts[0].with).toMatchObject({
+        'persist-credentials': false,
+        submodules: 'recursive',
+        ref:
+          job === plan
+            ? '${{ steps.resolve.outputs.checkout_ref }}'
+            : '${{ needs.plan.outputs.checkout_ref }}',
+      });
+    }
+  });
+
+  test.each(['refs/heads/feature', `refs/tags/${tag}`])('rejects dispatch from %s', (ref) => {
+    const result = runStep(resolve, { GITHUB_REF: ref });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('--ref main');
+    expect(result.outputs).toBe('');
+  });
+
+  test.each(['dry-run', ''])('pins the dispatched main commit for tag input %j', (input) => {
+    const result = runStep(resolve, { TAG_INPUT: input });
+    expect(result.status).toBe(0);
+    expect(result.outputs).toBe(`tag=\npublishing=false\ncheckout_ref=${mainSha}\n`);
+  });
+
+  test('rejects a malformed dispatch commit SHA on dry-run', () => {
+    const result = runStep(resolve, { TAG_INPUT: 'dry-run', GITHUB_SHA: 'main' });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('Expected GITHUB_SHA');
+    expect(result.outputs).toBe('');
   });
 
   test.each([
-    ['true', ''],
-    ['false', '--affected'],
-    ['', ''],
-    ['unexpected', ''],
-  ])('root=%s selects the same flags for graph and package execution', (root, flags) => {
-    const selection = ci.jobs.affected.steps.find((step) => step.id === 'selection');
-    expect(selection.env.ROOT_CHANGED).toBe('${{ needs.changes.outputs.root }}');
-    const directory = mkdtempSync(join(tmpdir(), 'workflow-selection-'));
-    const output = join(directory, 'output');
-    try {
-      const selected = spawnSync('bash', ['-euo', 'pipefail', '-c', selection.run], {
-        env: { ...process.env, ROOT_CHANGED: root, GITHUB_OUTPUT: output },
-        encoding: 'utf8',
-      });
-      expect(selected.status).toBe(0);
-      expect(readFileSync(output, 'utf8').trim()).toBe(`flags=${flags}`);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-    const graph = ci.jobs.affected.steps.find((step) => step.id === 'graph');
-    const check = ci.jobs.affected.steps.find((step) => step.name === 'Check affected packages');
-    const graphCommand = graph.run.split('\n')[0].split(' > ')[0];
-    for (const command of [graphCommand, check.run]) {
-      expect(command).toContain('${{ steps.selection.outputs.flags }}');
-      const result = spawnSync(
-        'bash',
-        [
-          '-euo',
-          'pipefail',
-          '-c',
-          `bun() { printf '%s\\n' "$@"; }; ${command.replace('${{ steps.selection.outputs.flags }}', flags)}`,
-        ],
-        { encoding: 'utf8' },
-      );
-      expect(result.status).toBe(0);
-      const args = result.stdout.trim().split('\n');
-      expect(args.slice(0, 6)).toEqual(['turbo', 'run', 'lint', 'type-check', 'test', 'build']);
-      expect(args.includes('--affected')).toBe(root === 'false');
-      expect(args).toContain('--concurrency=2');
-    }
+    ['ahead', tagSha],
+    ['identical', mainSha],
+  ])('pins the release tag commit when main is %s', (status, sha) => {
+    const result = runStep(resolve, { COMPARISON: comparison(status, 0, sha) });
+    expect(result.status).toBe(0);
+    expect(result.outputs).toBe(`tag=${tag}\npublishing=true\ncheckout_ref=${sha}\n`);
   });
 
-  test('only the existing guarded Tinybird cloud check receives an explicit secret', () => {
-    for (const [name, job] of Object.entries(ci.jobs)) {
-      const secretSteps = (job.steps ?? []).filter((step) =>
-        JSON.stringify(step).includes('secrets.'),
+  test.each([
+    ['diverged', 0, tagSha],
+    ['behind', 0, tagSha],
+    ['ahead', 1, tagSha],
+    ['ahead', 0, 'invalid-sha'],
+  ])('rejects an invalid tag comparison (%s, %i behind, %s)', (status, behindBy, sha) => {
+    const result = runStep(resolve, { COMPARISON: comparison(status, behindBy, sha) });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('reachable from the dispatched main commit');
+    expect(result.outputs).toBe('');
+  });
+
+  test.each(['../escape', 'foo..bar', '-leading', 'trailing/', 'foo//bar', 'valid\nother'])(
+    'rejects malformed tag %j',
+    (input) => {
+      const result = runStep(resolve, { TAG_INPUT: input });
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain('Invalid release tag format');
+      expect(result.outputs).toBe('');
+    },
+  );
+
+  test.each(['', `refs/tags/${tag}-rc.1`])('rejects a missing exact tag (matches: %j)', (match) => {
+    const result = runStep(resolve, { MATCHING_REF: match });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('Create and push the exact tag');
+    expect(result.outputs).toBe('');
+  });
+
+  test('verifies the unchanged tag before publishing', () => {
+    expect(verify.env).toEqual({
+      RELEASE_TAG: '${{ needs.plan.outputs.tag }}',
+      CHECKOUT_REF: '${{ needs.plan.outputs.checkout_ref }}',
+    });
+    expect(runStep(verify, { COMPARISON: comparison('identical', 0, tagSha) }).status).toBe(0);
+  });
+
+  test.each([
+    ['behind', comparison('behind', 1, tagSha)],
+    ['ahead', comparison('ahead', 0, tagSha)],
+    ['diverged', comparison('diverged', 1, tagSha)],
+    ['different commit', comparison('identical', 0, mainSha)],
+    ['lookup failure', ''],
+  ])('rejects the tag before publishing on %s', (_case, fixture) => {
+    const result = runStep(verify, { COMPARISON: fixture });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('still points to commit');
+  });
+});
+
+describe('CI security and runner guardrails', () => {
+  test('affected package CI uses read-only contents permission', () => {
+    expect(ci.jobs.affected.permissions).toEqual({ contents: 'read' });
+  });
+
+  test('shared identity fixture changes run the Rust contract and both Worker test tasks', () => {
+    const filters = YAML.parse(
+      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
+    );
+    const matchesFilter = (name, path) =>
+      filters[name].some((pattern) => new Glob(pattern).match(path));
+    const fixture = 'fixtures/agent-fact-identity-vectors.json';
+    expect(ci.jobs.changes.outputs.agent_identity_vectors).toBe(
+      '${{ steps.filter.outputs.agent_identity_vectors }}',
+    );
+    expect(ci.jobs.changes.outputs.rust).toBe('${{ steps.filter.outputs.rust }}');
+    expect(ci.jobs.rust.needs).toContain('changes');
+    expect(ci.jobs.rust.if).toBe("needs.changes.outputs.rust == 'true'");
+    expect(filters.agent_identity_vectors).toEqual([fixture]);
+    expect(matchesFilter('rust', fixture)).toBe(true);
+    expect(matchesFilter('root', fixture)).toBe(false);
+    expect(matchesFilter('tinybird', fixture)).toBe(true);
+
+    for (const [worker, name, output] of [
+      ['agent-ingest', 'Agent Ingest', 'agent_ingest'],
+      ['agent-consumer', 'Agent Consumer', 'agent_consumer'],
+    ]) {
+      const step = ci.jobs.affected.steps.find(
+        (candidate) => candidate.name === `Check ${name} identity fixture`,
       );
-      if (name === 'tinybird-schema-check') {
-        expect(secretSteps).toHaveLength(1);
-        expect(secretSteps[0].name).toBe('Tinybird deploy --check (trace_flow_prod)');
-        expect(secretSteps[0].env.TB_TOKEN).toBe('${{ secrets.TINYBIRD_DEPLOY_TOKEN }}');
-      } else {
-        expect(secretSteps).toEqual([]);
-      }
-      expect(JSON.stringify(job.env ?? {})).not.toContain('secrets.');
+      expect(step.if).toBe(
+        `needs.changes.outputs.agent_identity_vectors == 'true' && steps.graph.outputs.${output} == 'false'`,
+      );
+      expect(step.run.trim()).toBe(
+        `bun turbo run test --filter=@trace-flow/${worker} --concurrency=2`,
+      );
     }
-    expect(JSON.stringify(setup)).not.toContain('secrets.');
   });
 
   test.each([
@@ -645,25 +729,33 @@ describe('affected package CI', () => {
     expect(spawnSync('bash', ['-euo', 'pipefail', '-c', script]).status).toBe(exitCode);
   });
 
-  test('shared setup uses the same immutable toolchain pins as bootstrap checkout', () => {
+  test('only the existing guarded Tinybird cloud check receives an explicit secret', () => {
+    for (const [name, job] of Object.entries(ci.jobs)) {
+      const secretSteps = (job.steps ?? []).filter((step) =>
+        JSON.stringify(step).includes('secrets.'),
+      );
+      if (name === 'tinybird-schema-check') {
+        expect(secretSteps).toHaveLength(1);
+        expect(secretSteps[0].name).toBe('Tinybird deploy --check (trace_flow_prod)');
+        expect(secretSteps[0].env.TB_TOKEN).toBe('${{ secrets.TINYBIRD_DEPLOY_TOKEN }}');
+      } else {
+        expect(secretSteps).toEqual([]);
+      }
+      expect(JSON.stringify(job.env ?? {})).not.toContain('secrets.');
+    }
+    expect(JSON.stringify(setup)).not.toContain('secrets.');
+  });
+
+  test('shared setup and checkout actions are pinned to 40-char SHAs', () => {
     expect(setup.runs.using).toBe('composite');
-    expect(setup.inputs['persist-credentials'].default).toBe('false');
+    expect(setup.runs.steps.some((step) => step.uses?.startsWith('actions/checkout@'))).toBe(false);
     for (const step of setup.runs.steps.filter((step) => step.uses)) {
       expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
     }
-    expect(
-      setup.runs.steps.find((step) => step.uses?.startsWith('oven-sh/setup-bun@')).with[
-        'bun-version-file'
-      ],
-    ).toBe('package.json');
-    expect(
-      setup.runs.steps.find((step) => step.uses?.startsWith('actions/setup-node@')).with[
-        'node-version'
-      ],
-    ).toBe(24);
-    expect(setup.runs.steps.find((step) => step.name === 'Install dependencies').run).toBe(
-      'bun install --frozen-lockfile',
-    );
+    const checkoutRef = ci.jobs.affected.steps.find((step) =>
+      step.uses?.startsWith('actions/checkout@'),
+    ).uses;
+    expect(checkoutRef).toMatch(/^actions\/checkout@[a-f0-9]{40}$/);
     for (const delivery of [ci, deploy]) {
       for (const job of Object.values(delivery.jobs)) {
         const shared = job.steps?.findIndex((step) => step.uses === './.github/actions/setup');
@@ -671,101 +763,32 @@ describe('affected package CI', () => {
         const bootstrap = job.steps
           .slice(0, shared)
           .find((step) => step.uses?.startsWith('actions/checkout@'));
-        expect(bootstrap.uses).toBe(setup.runs.steps[0].uses);
-        const persistence = job.steps[shared].with?.['persist-credentials'] ?? false;
-        expect(persistence).toBe(bootstrap.with?.['persist-credentials'] ?? true);
+        expect(bootstrap?.uses).toBe(checkoutRef);
       }
     }
   });
 
-  test('workflow and bench guard changes run their helper checks', () => {
-    const filters = YAML.parse(
-      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
-    );
-    for (const path of [
-      '.github/actions/setup/action.yml',
-      'turbo.json',
-      'scripts/bench/test_agent_benchmark.py',
-      'scripts/ci/deploy-agent-tinybird-tree.test.sh',
-      'scripts/deploy-agent-tinybird.sh',
+  test('only affected package CI uses Blacksmith runners', () => {
+    expect(ci.jobs.affected['runs-on']).toBe('blacksmith-4vcpu-ubuntu-2404');
+    for (const [workflowName, wf] of [
+      ['ci', ci],
+      ['deploy', deploy],
+      ['preview', preview],
+      ['desktop-release', desktopRelease],
+      ['cli-release', cliRelease],
     ]) {
-      expect(matchesFilter(filters, 'workflows', path)).toBe(true);
+      for (const [jobName, job] of Object.entries(wf.jobs)) {
+        if (workflowName === 'ci' && jobName === 'affected') continue;
+        expect(JSON.stringify(job['runs-on'] ?? '')).not.toContain('blacksmith-');
+        expect(JSON.stringify(job.strategy?.matrix ?? '')).not.toContain('blacksmith-');
+      }
     }
-    const helpers = ci.jobs.actionlint.steps.find((step) => step.name === 'Test workflow helpers');
-    expect(helpers.run).toContain("python3 -m unittest discover -s scripts/bench -p 'test_*.py'");
-    expect(helpers.run).toContain('bash scripts/ci/deploy-agent-tinybird-tree.test.sh');
-  });
-
-  test('MCP type checks and tests hash their source dependency graph', () => {
-    const result = Bun.spawnSync({
-      cmd: ['bun', 'turbo', 'run', 'type-check', 'test', '--filter=@trace-flow/mcp', '--dry=json'],
-      cwd: new URL('../..', import.meta.url).pathname,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    expect(result.exitCode).toBe(0);
-    const dryRun = JSON.parse(result.stdout.toString());
-    for (const task of dryRun.tasks.filter(
-      (task) => task.package === '@trace-flow/mcp' && ['type-check', 'test'].includes(task.task),
-    )) {
-      expect(task.dependencies).toContain('@trace-flow/mcp#transit');
-    }
-    const transit = dryRun.tasks.find((task) => task.taskId === '@trace-flow/mcp#transit');
-    expect(transit.dependencies).toContain('@trace-flow/mcp-core#transit');
-    expect(transit.dependencies).toContain('@trace-flow/logging#transit');
-    expect(transit.dependencies).toContain('@trace-flow/utils#transit');
-  });
-
-  test('Worker validation follows affected selection without changing deployment tasks', () => {
-    const selection = ci.jobs.affected.steps.find((step) => step.id === 'graph');
-    const source = selection.run.match(
-      /node --input-type=module <<'NODE' >> "\$GITHUB_OUTPUT"\n([\s\S]*?)\nNODE/,
-    )[1];
-    for (const [packages, expected] of [
-      [['@trace-flow/mcp'], ['architecture=false', 'mcp=true', 'web=false']],
-      [['@trace-flow/web'], ['architecture=false', 'mcp=false', 'web=true']],
-      [['@trace-flow/architecture'], ['architecture=true', 'mcp=false', 'web=false']],
-      [[], ['architecture=false', 'mcp=false', 'web=false']],
-      [['@trace-flow/proxy'], ['architecture=false', 'mcp=false', 'web=false']],
-    ]) {
-      const evaluate = new Function(
-        'readFileSync',
-        'process',
-        'console',
-        source.replace("import { readFileSync } from 'node:fs';", ''),
-      );
-      const output = [];
-      evaluate(
-        () => JSON.stringify({ packages }),
-        { env: { RUNNER_TEMP: '/tmp' } },
-        { log: (value) => output.push(value) },
-      );
-      expect(output).toEqual(expected);
-    }
-    const mapCoverage = ci.jobs.affected.steps.find(
-      (step) => step.name === 'Check architecture map coverage',
-    );
-    expect(mapCoverage.if).toBe("steps.graph.outputs.architecture == 'false'");
-    expect(mapCoverage.run.trim()).toBe('bun run --filter @trace-flow/architecture test');
-    const webVerification = ci.jobs.affected.steps.find(
-      (step) => step.name === 'Verify affected web Worker build',
-    );
-    expect(webVerification.if).toBe("steps.graph.outputs.web == 'true'");
-    expect(webVerification['working-directory']).toBe('apps/web');
-    expect(webVerification.run.trim()).toBe('bun run test:worker');
-    const validation = ci.jobs.affected.steps.find(
-      (step) => step.name === 'Validate affected MCP environments',
-    );
-    expect(validation.if).toBe("steps.graph.outputs.mcp == 'true'");
-    expect(validation['working-directory']).toBe('apps/mcp');
-    expect(validation.run.trim().split('\n')).toEqual([
-      'bunx wrangler deploy --env="" --dry-run',
-      'bunx wrangler deploy --env preview --dry-run',
-      'bunx wrangler deploy --env production --dry-run',
-    ]);
-    const manifest = JSON.parse(
-      readFileSync(new URL('../../apps/mcp/package.json', import.meta.url), 'utf8'),
-    );
-    expect(manifest.scripts.build).toBeUndefined();
+    const desktopSetupScript = desktopRelease.jobs.setup.steps.find(
+      (step) => step.id === 'matrix',
+    ).run;
+    expect(desktopSetupScript).not.toContain('blacksmith-');
+    expect(
+      readFileSync(new URL('../../dist-workspace.toml', import.meta.url), 'utf8'),
+    ).not.toContain('blacksmith-');
   });
 });

@@ -2,7 +2,8 @@
 
 Repo-specific review rules for `ziw-code-review` (the org skill's bug taxonomy is
 generic; these are the traps that have actually bitten this codebase). Load this alongside
-the skill's checklist when reviewing Trace Flow diffs or PRs.
+the skill's checklist and the canonical [security threat profile](../../specs/security/threat-model.md)
+when reviewing Trace Flow diffs or PRs.
 
 ## CF Workers stream handling
 
@@ -32,14 +33,17 @@ the skill's checklist when reviewing Trace Flow diffs or PRs.
 
 ## Convex auth boundary
 
-- JWT is signed in a Convex action with the admin token (HS256) and includes `fixed_params`.
-- The admin token must never reach the frontend. Tokens expire after 10 min; 403 triggers
-  auto-refresh. Flag any path that exposes the admin token or signs tokens client-side.
+- Convex is the sole holder of `TINYBIRD_ADMIN_TOKEN`. The browser receives a 5-minute HS256
+  Pipe Access Grant (never a Tinybird JWT), which `apps/pipes-api` exchanges with Convex for
+  a 60-second HS256 Tinybird JWT stamped with `fixed_params` (`api_keys`, `org_id`, and
+  `retention_days`). 403 triggers grant refresh. Flag any path that exposes the admin token,
+  issues Tinybird JWTs directly to browsers, or signs tokens client-side.
 - Public read-side Workers are split by secret boundary: `apps/pipes-api` may forward Pipe
   Tokens to Tinybird but must not bind R2/KV body credentials or `TINYBIRD_ADMIN_TOKEN`;
   `apps/api` may read/decrypt Body Objects but must not contain Tinybird Pipe forwarding.
-  `bun run imports:check` enforces the import side of this split, and that no Worker loads
-  Convex code (`.dependency-cruiser.runtime.js`); bindings still need review.
+  `bun run imports:check` enforces the import side of this split, that no Worker loads
+  Convex code, and that Web imports Convex only through `_generated/*` and `apiKeyPermissions.ts`
+  (`.dependency-cruiser.runtime.js`); bindings still need review.
 - Dev only: `bunx convex dev --once`. Never `convex deploy` or mutate Convex env vars
   (`convex deploy` is hook-blocked).
 
@@ -63,6 +67,15 @@ the skill's checklist when reviewing Trace Flow diffs or PRs.
 ## Error handling
 
 - Log errors before returning HTTP error responses — never return errors silently.
+
+## Trace propagation
+
+- Cloudflare Queues carry no HTTP headers; queue tracing travels in `sentry_trace_context`.
+- Match `enableRpcTracePropagation` on both the calling Worker and Durable Object RPC endpoint,
+  or DO methods receive a stray trailing argument.
+- Set `tracePropagationTargets` (`TRACE_FLOW_PROPAGATION_TARGETS`) so automatic trace headers
+  never leak to providers, Tinybird, or Convex; authenticated Convex endpoints we own receive
+  explicit minimal context with receiver continuation and never customer baggage.
 
 ## Architecture map
 

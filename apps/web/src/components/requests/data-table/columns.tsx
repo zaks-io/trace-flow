@@ -16,10 +16,8 @@ import { cn } from '@/lib/utils';
 import { formatCurrency, formatNumber, formatRelativeTime } from '@/lib/format';
 import { calculateCacheHitRate } from '@/lib/cacheMetrics';
 import type { RequestRow } from '@/types/requests';
-import { AlertIndicator } from '@/components/alerts';
 import { ModelPill } from '@/components/traces/spans-table/ModelPill';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { readAlertSummary } from './metadata';
 import { accountColumns } from './accountColumns';
 
 function getSpanAttribute(row: RequestRow, key: string): string | undefined {
@@ -43,26 +41,6 @@ function truncateId(id: string) {
 }
 
 export const allColumns: ColumnDef<RequestRow>[] = [
-  {
-    id: 'alerts',
-    header: '',
-    size: 40,
-    minSize: 40,
-    maxSize: 40,
-    cell: ({ row, table }) => {
-      const alertSummary = readAlertSummary(table.options.meta);
-      const key = row.original.TraceId;
-      const summary = alertSummary?.get(key);
-      const hasAlerts = summary && summary.triggeredAlerts.length > 0;
-      return (
-        <div className="flex h-5 w-8 items-center justify-center">
-          {hasAlerts && <AlertIndicator triggeredAlerts={summary.triggeredAlerts} />}
-        </div>
-      );
-    },
-    meta: { category: 'alerts', label: 'Alerts' },
-    enableHiding: false,
-  },
   {
     id: 'aiProvider',
     accessorFn: (row) => getSpanAttribute(row, GEN_AI.SYSTEM),

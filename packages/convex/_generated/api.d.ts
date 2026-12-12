@@ -30,7 +30,7 @@ export declare const api: {
             convexDeleted: {
               addonPurchases: number;
               agentSessionOwners: number;
-              alerts: number;
+              alerts?: number;
               analystUsage: number;
               apiKeys: number;
               collectorCredentials: number;
@@ -60,7 +60,7 @@ export declare const api: {
             convexDeleted: {
               addonPurchases: number;
               agentSessionOwners: number;
-              alerts: number;
+              alerts?: number;
               analystUsage: number;
               apiKeys: number;
               collectorCredentials: number;
@@ -139,7 +139,7 @@ export declare const api: {
           convexDeleted: {
             addonPurchases: number;
             agentSessionOwners: number;
-            alerts: number;
+            alerts?: number;
             analystUsage: number;
             apiKeys: number;
             collectorCredentials: number;
@@ -378,53 +378,8 @@ export declare const api: {
     };
   };
   alerts: {
-    create: FunctionReference<
-      "mutation",
-      "public",
-      {
-        field:
-          | "duration_ms"
-          | "tokens_per_second"
-          | "total_tokens"
-          | "prompt_tokens"
-          | "completion_tokens"
-          | "ttft_ms"
-          | "is_error"
-          | "http_status_code"
-          | "cost_total";
-        name: string;
-        operator: "gt" | "gte" | "lt" | "lte" | "eq" | "neq";
-        severity: "info" | "warning" | "error";
-        value: number | string | boolean;
-      },
-      any
-    >;
-    list: FunctionReference<"query", "public", any, any>;
-    listEnabled: FunctionReference<"query", "public", any, any>;
-    remove: FunctionReference<"mutation", "public", { id: Id<"alerts"> }, any>;
-    toggle: FunctionReference<"mutation", "public", { id: Id<"alerts"> }, any>;
-    update: FunctionReference<
-      "mutation",
-      "public",
-      {
-        field?:
-          | "duration_ms"
-          | "tokens_per_second"
-          | "total_tokens"
-          | "prompt_tokens"
-          | "completion_tokens"
-          | "ttft_ms"
-          | "is_error"
-          | "http_status_code"
-          | "cost_total";
-        id: Id<"alerts">;
-        name?: string;
-        operator?: "gt" | "gte" | "lt" | "lte" | "eq" | "neq";
-        severity?: "info" | "warning" | "error";
-        value?: number | string | boolean;
-      },
-      any
-    >;
+    list: FunctionReference<"query", "public", {}, Array<any>>;
+    listEnabled: FunctionReference<"query", "public", {}, Array<any>>;
   };
   analyst: {
     conversationUsageSummary: FunctionReference<
@@ -480,15 +435,15 @@ export declare const api: {
     >;
   };
   apiKeys: {
-    create: FunctionReference<
-      "mutation",
+    createKey: FunctionReference<
+      "action",
       "public",
       {
         expiresAt: number;
         name?: string;
         permissions?: Array<"ingest" | "mcp:read">;
       },
-      Id<"apiKeys">
+      { id: Id<"apiKeys">; key: string; keyPrefix: string }
     >;
     list: FunctionReference<
       "query",
@@ -498,11 +453,11 @@ export declare const api: {
         _creationTime: number;
         _id: Id<"apiKeys">;
         expiresAt: number;
-        key: string;
+        keyPrefix: string;
         name?: string;
-        orgId?: Id<"organizations">;
+        orgId: Id<"organizations">;
         permissions?: Array<"ingest" | "mcp:read">;
-        userId?: Id<"users">;
+        userId: Id<"users">;
       }>
     >;
     listAnalytics: FunctionReference<
@@ -549,7 +504,6 @@ export declare const api: {
           orgId: Id<"organizations">;
           overageCapCents?: number;
           status: "active" | "grace" | "suspended" | "canceled";
-          stripeCustomerId?: string;
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
           tier: "hobby" | "pro";
@@ -699,6 +653,8 @@ export declare const api: {
             reasoningCostPerMillion?: number;
             thresholdTokens: number;
           };
+          kvPublicationGeneration?: number;
+          kvPublishedUpdatedAt?: number;
           model: string;
           promptCostPerMillion: number;
           provider: string;
@@ -773,7 +729,7 @@ export declare const api: {
         "action",
         "public",
         {},
-        { synced: number }
+        { pending: number; synced: number }
       >;
       syncDefaults: FunctionReference<
         "action",
@@ -913,7 +869,6 @@ export declare const api: {
             orgId: Id<"organizations">;
             overageCapCents?: number;
             status: "active" | "grace" | "suspended" | "canceled";
-            stripeCustomerId?: string;
             stripePlanItemId?: string;
             stripeSubscriptionId?: string;
             tier: "hobby" | "pro";
@@ -1097,6 +1052,7 @@ export declare const api: {
           createdAt: number;
           createdByUserId: Id<"users">;
           enabled: boolean;
+          encryptionVersion?: number;
           name: string;
           orgId: Id<"organizations">;
           updatedAt: number;
@@ -1259,6 +1215,7 @@ export declare const api: {
               type: "webhook";
               url: string;
             };
+        expectedUpdatedAt?: number;
         id: Id<"costAlertChannels">;
         name?: string;
       },
@@ -1274,7 +1231,7 @@ export declare const api: {
         "action",
         "public",
         {},
-        { collectorCredSynced: number; subSynced: number }
+        { collectorCredSynced: number; retryScheduled: boolean; subSynced: number }
       >;
     };
     splitch: {
@@ -1345,7 +1302,7 @@ export declare const internal: {
           convexDeleted: {
             addonPurchases: number;
             agentSessionOwners: number;
-            alerts: number;
+            alerts?: number;
             analystUsage: number;
             apiKeys: number;
             collectorCredentials: number;
@@ -1460,7 +1417,7 @@ export declare const internal: {
           convexDeleted: {
             addonPurchases: number;
             agentSessionOwners: number;
-            alerts: number;
+            alerts?: number;
             analystUsage: number;
             apiKeys: number;
             collectorCredentials: number;
@@ -1502,7 +1459,7 @@ export declare const internal: {
           counts: {
             addonPurchases: number;
             agentSessionOwners: number;
-            alerts: number;
+            alerts?: number;
             analystUsage: number;
             apiKeys: number;
             collectorCredentials: number;
@@ -1541,18 +1498,88 @@ export declare const internal: {
         status: "claimed" | "owned" | "conflict";
       }>
     >;
+    cleanupStaleOwners: FunctionReference<
+      "mutation",
+      "internal",
+      {},
+      { backfilled: number; deleted: number }
+    >;
   };
   agentSnapshotCleanup: {
+    claimDeleteSlot: FunctionReference<
+      "mutation",
+      "internal",
+      { datasource: string; leaseDurationMs: number; owner: string },
+      | { kind: "claimed" }
+      | { kind: "busy" }
+      | { jobId: string; kind: "wait_job" }
+      | {
+          datasource: null | string;
+          expectedOwner: string;
+          kind: "reconcile";
+          startedAt: null | number;
+        }
+    >;
     cleanup: FunctionReference<
       "action",
       "internal",
       { orgId: Id<"organizations"> },
       null
     >;
+    cleanupBatch: FunctionReference<
+      "action",
+      "internal",
+      { orgIds: Array<Id<"organizations">> },
+      null
+    >;
     completed: FunctionReference<
       "mutation",
       "internal",
       { fingerprint: string; orgId: Id<"organizations"> },
+      null
+    >;
+    forceReleaseDeleteSlot: FunctionReference<
+      "mutation",
+      "internal",
+      { expectedJobId?: string; expectedOwner?: string },
+      boolean
+    >;
+    inspectDeleteSlot: FunctionReference<
+      "query",
+      "internal",
+      Record<string, never>,
+      | { kind: "idle" }
+      | { kind: "busy" }
+      | { jobId: string; kind: "wait_job" }
+      | {
+          datasource: null | string;
+          expectedOwner: string;
+          kind: "reconcile";
+          startedAt: null | number;
+        }
+    >;
+    markDeleteSlotUncertain: FunctionReference<
+      "mutation",
+      "internal",
+      { owner: string },
+      null
+    >;
+    recordCompleted: FunctionReference<
+      "mutation",
+      "internal",
+      { entries: Array<{ fingerprint: string; orgId: Id<"organizations"> }> },
+      null
+    >;
+    recordDeleteJob: FunctionReference<
+      "mutation",
+      "internal",
+      { jobId: string; owner: string },
+      boolean
+    >;
+    releaseDeleteSlot: FunctionReference<
+      "mutation",
+      "internal",
+      { clearJobId?: string; expectedUncertainOwner?: string; owner?: string },
       null
     >;
     schedulePage: FunctionReference<
@@ -1566,6 +1593,16 @@ export declare const internal: {
       "internal",
       { orgId: Id<"organizations"> },
       null | { completedAt?: number; fingerprint?: string }
+    >;
+    statuses: FunctionReference<
+      "query",
+      "internal",
+      { orgIds: Array<Id<"organizations">> },
+      Array<{
+        completedAt?: number;
+        fingerprint?: string;
+        orgId: Id<"organizations">;
+      }>
     >;
   };
   analyst: {
@@ -1647,6 +1684,24 @@ export declare const internal: {
     >;
   };
   apiKeys: {
+    completeApiKeyErasure: FunctionReference<
+      "mutation",
+      "internal",
+      { erasureId: Id<"apiKeyErasures"> },
+      null
+    >;
+    insertHashedKey: FunctionReference<
+      "mutation",
+      "internal",
+      {
+        analyticsKeyId: string;
+        expiresAt: number;
+        keyPrefix: string;
+        name?: string;
+        permissions?: Array<"ingest" | "mcp:read">;
+      },
+      Id<"apiKeys">
+    >;
     listByOrgId: FunctionReference<
       "query",
       "internal",
@@ -1654,12 +1709,13 @@ export declare const internal: {
       Array<{
         _creationTime: number;
         _id: Id<"apiKeys">;
+        analyticsKeyId: string;
         expiresAt: number;
-        key: string;
+        keyPrefix: string;
         name?: string;
-        orgId?: Id<"organizations">;
+        orgId: Id<"organizations">;
         permissions?: Array<"ingest" | "mcp:read">;
-        userId?: Id<"users">;
+        userId: Id<"users">;
       }>
     >;
     listForUser: FunctionReference<
@@ -1669,13 +1725,20 @@ export declare const internal: {
       Array<{
         _creationTime: number;
         _id: Id<"apiKeys">;
+        analyticsKeyId: string;
         expiresAt: number;
-        key: string;
+        keyPrefix: string;
         name?: string;
-        orgId?: Id<"organizations">;
+        orgId: Id<"organizations">;
         permissions?: Array<"ingest" | "mcp:read">;
-        userId?: Id<"users">;
+        userId: Id<"users">;
       }>
+    >;
+    listPendingErasuresByOrgId: FunctionReference<
+      "query",
+      "internal",
+      { orgId: Id<"organizations"> },
+      Array<string>
     >;
   };
   auth: {
@@ -1789,6 +1852,92 @@ export declare const internal: {
   };
   billing: {
     modelPricing: {
+      getBatchInternal: FunctionReference<
+        "query",
+        "internal",
+        { keys: Array<{ model: string; provider: string }> },
+        Array<{
+          _creationTime: number;
+          _id: Id<"modelPricing">;
+          cacheReadCostPerMillion?: number;
+          cacheWrite1hCostPerMillion?: number;
+          cacheWriteCostPerMillion?: number;
+          completionCostPerMillion: number;
+          contextTier?: {
+            cacheReadCostPerMillion?: number;
+            cacheWrite1hCostPerMillion?: number;
+            cacheWriteCostPerMillion?: number;
+            completionCostPerMillion: number;
+            promptCostPerMillion: number;
+            reasoningCostPerMillion?: number;
+            thresholdTokens: number;
+          };
+          kvPublicationGeneration?: number;
+          kvPublishedUpdatedAt?: number;
+          model: string;
+          promptCostPerMillion: number;
+          provider: string;
+          reasoningCostPerMillion?: number;
+          serviceTiers?: {
+            batch?: {
+              cacheReadCostPerMillion?: number;
+              cacheWrite1hCostPerMillion?: number;
+              cacheWriteCostPerMillion?: number;
+              completionCostPerMillion: number;
+              contextTier?: {
+                cacheReadCostPerMillion?: number;
+                cacheWrite1hCostPerMillion?: number;
+                cacheWriteCostPerMillion?: number;
+                completionCostPerMillion: number;
+                promptCostPerMillion: number;
+                reasoningCostPerMillion?: number;
+                thresholdTokens: number;
+              };
+              promptCostPerMillion: number;
+              reasoningCostPerMillion?: number;
+              referenceUrl: string;
+            };
+            flex?: {
+              cacheReadCostPerMillion?: number;
+              cacheWrite1hCostPerMillion?: number;
+              cacheWriteCostPerMillion?: number;
+              completionCostPerMillion: number;
+              contextTier?: {
+                cacheReadCostPerMillion?: number;
+                cacheWrite1hCostPerMillion?: number;
+                cacheWriteCostPerMillion?: number;
+                completionCostPerMillion: number;
+                promptCostPerMillion: number;
+                reasoningCostPerMillion?: number;
+                thresholdTokens: number;
+              };
+              promptCostPerMillion: number;
+              reasoningCostPerMillion?: number;
+              referenceUrl: string;
+            };
+            priority?: {
+              cacheReadCostPerMillion?: number;
+              cacheWrite1hCostPerMillion?: number;
+              cacheWriteCostPerMillion?: number;
+              completionCostPerMillion: number;
+              contextTier?: {
+                cacheReadCostPerMillion?: number;
+                cacheWrite1hCostPerMillion?: number;
+                cacheWriteCostPerMillion?: number;
+                completionCostPerMillion: number;
+                promptCostPerMillion: number;
+                reasoningCostPerMillion?: number;
+                thresholdTokens: number;
+              };
+              promptCostPerMillion: number;
+              reasoningCostPerMillion?: number;
+              referenceUrl: string;
+            };
+          };
+          source: "manual" | "openrouter" | "default" | "models.dev";
+          updatedAt: number;
+        }>
+      >;
       getInternal: FunctionReference<
         "query",
         "internal",
@@ -1809,6 +1958,8 @@ export declare const internal: {
             reasoningCostPerMillion?: number;
             thresholdTokens: number;
           };
+          kvPublicationGeneration?: number;
+          kvPublishedUpdatedAt?: number;
           model: string;
           promptCostPerMillion: number;
           provider: string;
@@ -1873,6 +2024,16 @@ export declare const internal: {
           updatedAt: number;
         } | null
       >;
+      getKeyPage: FunctionReference<
+        "query",
+        "internal",
+        { cursor: string | null },
+        {
+          continueCursor: string;
+          isDone: boolean;
+          keys: Array<{ model: string; provider: string }>;
+        }
+      >;
       importFromModelsDevInternal: FunctionReference<
         "action",
         "internal",
@@ -1905,6 +2066,8 @@ export declare const internal: {
             reasoningCostPerMillion?: number;
             thresholdTokens: number;
           };
+          kvPublicationGeneration?: number;
+          kvPublishedUpdatedAt?: number;
           model: string;
           promptCostPerMillion: number;
           provider: string;
@@ -1968,6 +2131,102 @@ export declare const internal: {
           source: "manual" | "openrouter" | "default" | "models.dev";
           updatedAt: number;
         }>
+      >;
+      reconcileKvSyncInternal: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          records: Array<{
+            model: string;
+            provider: string;
+            written: { generation: number; id: Id<"modelPricing">; updatedAt: number } | null;
+          }>;
+          succeeded: boolean;
+        },
+        null
+      >;
+      upsertBatchInternal: FunctionReference<
+        "mutation",
+        "internal",
+        {
+          prices: Array<{
+            cacheReadCostPerMillion?: number;
+            cacheWrite1hCostPerMillion?: number;
+            cacheWriteCostPerMillion?: number;
+            completionCostPerMillion: number;
+            contextTier?: {
+              cacheReadCostPerMillion?: number;
+              cacheWrite1hCostPerMillion?: number;
+              cacheWriteCostPerMillion?: number;
+              completionCostPerMillion: number;
+              promptCostPerMillion: number;
+              reasoningCostPerMillion?: number;
+              thresholdTokens: number;
+            };
+            model: string;
+            promptCostPerMillion: number;
+            provider: string;
+            reasoningCostPerMillion?: number;
+            serviceTiers?: {
+              batch?: {
+                cacheReadCostPerMillion?: number;
+                cacheWrite1hCostPerMillion?: number;
+                cacheWriteCostPerMillion?: number;
+                completionCostPerMillion: number;
+                contextTier?: {
+                  cacheReadCostPerMillion?: number;
+                  cacheWrite1hCostPerMillion?: number;
+                  cacheWriteCostPerMillion?: number;
+                  completionCostPerMillion: number;
+                  promptCostPerMillion: number;
+                  reasoningCostPerMillion?: number;
+                  thresholdTokens: number;
+                };
+                promptCostPerMillion: number;
+                reasoningCostPerMillion?: number;
+                referenceUrl: string;
+              };
+              flex?: {
+                cacheReadCostPerMillion?: number;
+                cacheWrite1hCostPerMillion?: number;
+                cacheWriteCostPerMillion?: number;
+                completionCostPerMillion: number;
+                contextTier?: {
+                  cacheReadCostPerMillion?: number;
+                  cacheWrite1hCostPerMillion?: number;
+                  cacheWriteCostPerMillion?: number;
+                  completionCostPerMillion: number;
+                  promptCostPerMillion: number;
+                  reasoningCostPerMillion?: number;
+                  thresholdTokens: number;
+                };
+                promptCostPerMillion: number;
+                reasoningCostPerMillion?: number;
+                referenceUrl: string;
+              };
+              priority?: {
+                cacheReadCostPerMillion?: number;
+                cacheWrite1hCostPerMillion?: number;
+                cacheWriteCostPerMillion?: number;
+                completionCostPerMillion: number;
+                contextTier?: {
+                  cacheReadCostPerMillion?: number;
+                  cacheWrite1hCostPerMillion?: number;
+                  cacheWriteCostPerMillion?: number;
+                  completionCostPerMillion: number;
+                  promptCostPerMillion: number;
+                  reasoningCostPerMillion?: number;
+                  thresholdTokens: number;
+                };
+                promptCostPerMillion: number;
+                reasoningCostPerMillion?: number;
+                referenceUrl: string;
+              };
+            };
+            source: "manual" | "openrouter" | "default" | "models.dev";
+          }>;
+        },
+        number
       >;
       upsertInternal: FunctionReference<
         "mutation",
@@ -2055,19 +2314,25 @@ export declare const internal: {
       deleteFromKV: FunctionReference<
         "action",
         "internal",
-        { model: string; provider: string },
+        { model: string; provider: string; retryCount?: number },
         null
       >;
       publishOpenRouterCatalog: FunctionReference<
         "action",
         "internal",
-        { onlyIfMissing?: boolean },
+        { onlyIfMissing?: boolean; retryCount?: number },
         null
+      >;
+      syncBatchToKV: FunctionReference<
+        "action",
+        "internal",
+        { keys: Array<{ model: string; provider: string }>; retryCount?: number },
+        { pending: number; synced: number }
       >;
       syncToKV: FunctionReference<
         "action",
         "internal",
-        { model: string; provider: string },
+        { model: string; provider: string; retryCount?: number },
         null
       >;
     };
@@ -2133,34 +2398,6 @@ export declare const internal: {
           orgId: Id<"organizations">;
           overageCapCents?: number;
           status: "active" | "grace" | "suspended" | "canceled";
-          stripeCustomerId?: string;
-          stripePlanItemId?: string;
-          stripeSubscriptionId?: string;
-          tier: "hobby" | "pro";
-        }
-      >;
-      getByStripeCustomerId: FunctionReference<
-        "query",
-        "internal",
-        { stripeCustomerId: string },
-        null | {
-          _creationTime: number;
-          _id: Id<"subscriptions">;
-          addonPurchaseCount: number;
-          addonUnits: number;
-          autoOverage?: boolean;
-          autoTopupPendingSince?: number;
-          cancelAtPeriodEnd?: boolean;
-          currentPeriodEnd: number;
-          currentPeriodOverageSpentCents: number;
-          currentPeriodStart: number;
-          deletionSchedulerId?: Id<"_scheduled_functions">;
-          gracePeriodSchedulerId?: Id<"_scheduled_functions">;
-          monthlyUnits: number;
-          orgId: Id<"organizations">;
-          overageCapCents?: number;
-          status: "active" | "grace" | "suspended" | "canceled";
-          stripeCustomerId?: string;
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
           tier: "hobby" | "pro";
@@ -2187,7 +2424,6 @@ export declare const internal: {
           orgId: Id<"organizations">;
           overageCapCents?: number;
           status: "active" | "grace" | "suspended" | "canceled";
-          stripeCustomerId?: string;
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
           tier: "hobby" | "pro";
@@ -2223,12 +2459,6 @@ export declare const internal: {
         { orgId: Id<"organizations"> },
         null
       >;
-      setStripeCustomerId: FunctionReference<
-        "mutation",
-        "internal",
-        { orgId: Id<"organizations">; stripeCustomerId: string },
-        null
-      >;
       setTier: FunctionReference<
         "mutation",
         "internal",
@@ -2261,7 +2491,6 @@ export declare const internal: {
           currentPeriodStart?: number;
           orgId: Id<"organizations">;
           status: "active" | "grace" | "suspended" | "canceled";
-          stripeCustomerId?: string;
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
         },
@@ -2362,6 +2591,12 @@ export declare const internal: {
       { costAlertId: Id<"costAlerts"> },
       null
     >;
+    cleanupOldDeliveries: FunctionReference<
+      "mutation",
+      "internal",
+      {},
+      { deleted: number }
+    >;
     getRuntimeContext: FunctionReference<
       "query",
       "internal",
@@ -2420,12 +2655,13 @@ export declare const internal: {
         apiKeys: Array<{
           _creationTime: number;
           _id: Id<"apiKeys">;
+          analyticsKeyId: string;
           expiresAt: number;
-          key: string;
+          keyPrefix: string;
           name?: string;
-          orgId?: Id<"organizations">;
+          orgId: Id<"organizations">;
           permissions?: Array<"ingest" | "mcp:read">;
-          userId?: Id<"users">;
+          userId: Id<"users">;
         }>;
         channels: Array<{
           _creationTime: number;
@@ -2441,6 +2677,7 @@ export declare const internal: {
           createdAt: number;
           createdByUserId: Id<"users">;
           enabled: boolean;
+          encryptionVersion?: number;
           name: string;
           orgId: Id<"organizations">;
           updatedAt: number;
@@ -2531,54 +2768,17 @@ export declare const internal: {
         { orgId: Id<"organizations"> },
         boolean
       >;
+      deleteCollectorBatchFromKV: FunctionReference<
+        "action",
+        "internal",
+        { hashes: Array<string>; retryCount?: number },
+        null
+      >;
       deleteCollectorCredFromKV: FunctionReference<
         "action",
         "internal",
         { hashedSecret: string; retryCount?: number },
         null
-      >;
-      getAllSyncData: FunctionReference<
-        "query",
-        "internal",
-        {},
-        {
-          collectorCredentials: Array<{
-            _creationTime: number;
-            _id: Id<"collectorCredentials">;
-            collectorId: string;
-            expiresAt?: number;
-            hashedSecret: string;
-            lastSeenAt?: number;
-            name?: string;
-            orgId: Id<"organizations">;
-            platform?: string;
-            revokedAt?: number;
-            status: "active" | "revoked";
-            userId: Id<"users">;
-          }>;
-          subscriptions: Array<{
-            _creationTime: number;
-            _id: Id<"subscriptions">;
-            addonPurchaseCount: number;
-            addonUnits: number;
-            autoOverage?: boolean;
-            autoTopupPendingSince?: number;
-            cancelAtPeriodEnd?: boolean;
-            currentPeriodEnd: number;
-            currentPeriodOverageSpentCents: number;
-            currentPeriodStart: number;
-            deletionSchedulerId?: Id<"_scheduled_functions">;
-            gracePeriodSchedulerId?: Id<"_scheduled_functions">;
-            monthlyUnits: number;
-            orgId: Id<"organizations">;
-            overageCapCents?: number;
-            status: "active" | "grace" | "suspended" | "canceled";
-            stripeCustomerId?: string;
-            stripePlanItemId?: string;
-            stripeSubscriptionId?: string;
-            tier: "hobby" | "pro";
-          }>;
-        }
       >;
       getApiKeyAuthorizationData: FunctionReference<
         "query",
@@ -2590,15 +2790,80 @@ export declare const internal: {
         "query",
         "internal",
         { hashedSecret: string },
-        any
+        {
+          _creationTime: number;
+          _id: Id<"collectorCredentials">;
+          collectorId: string;
+          expiresAt?: number;
+          hashedSecret: string;
+          lastSeenAt?: number;
+          name?: string;
+          orgId: Id<"organizations">;
+          platform?: string;
+          revokedAt?: number;
+          status: "active" | "revoked";
+          userId: Id<"users">;
+        } | null
+      >;
+      getInactiveCollectorHashes: FunctionReference<
+        "query",
+        "internal",
+        { hashes: Array<string> },
+        Array<string>
       >;
       getSubscriptionSyncData: FunctionReference<
         "query",
         "internal",
         { orgId: Id<"organizations"> },
-        any
+        {
+          _creationTime: number;
+          _id: Id<"subscriptions">;
+          addonPurchaseCount: number;
+          addonUnits: number;
+          autoOverage?: boolean;
+          autoTopupPendingSince?: number;
+          cancelAtPeriodEnd?: boolean;
+          currentPeriodEnd: number;
+          currentPeriodOverageSpentCents: number;
+          currentPeriodStart: number;
+          deletionSchedulerId?: Id<"_scheduled_functions">;
+          gracePeriodSchedulerId?: Id<"_scheduled_functions">;
+          monthlyUnits: number;
+          orgId: Id<"organizations">;
+          overageCapCents?: number;
+          status: "active" | "grace" | "suspended" | "canceled";
+          stripePlanItemId?: string;
+          stripeSubscriptionId?: string;
+          tier: "hobby" | "pro";
+        } | null
+      >;
+      getSyncPage: FunctionReference<
+        "query",
+        "internal",
+        { cursor: string | null; keyKind: "collector_credential" | "subscription" },
+        {
+          continueCursor: string;
+          isDone: boolean;
+          records: Array<{ key: string; value: string | null }>;
+        }
       >;
       isCallerAdmin: FunctionReference<"query", "internal", {}, boolean>;
+      repairSubscriptionSync: FunctionReference<
+        "mutation",
+        "internal",
+        { records: Array<{ orgId: Id<"organizations">; value: string | null }> },
+        null
+      >;
+      resumeSyncAll: FunctionReference<
+        "action",
+        "internal",
+        {
+          cursor: string | null;
+          keyKind: "collector_credential" | "subscription";
+          retryCount?: number;
+        },
+        { collectorCredSynced: number; retryScheduled: boolean; subSynced: number }
+      >;
       syncCollectorCredToKV: FunctionReference<
         "action",
         "internal",
@@ -2618,17 +2883,17 @@ export declare const internal: {
         "action",
         "internal",
         {
-          addonUnits: number;
+          addonUnits?: number;
           autoOverage?: boolean;
           cancelAtPeriodEnd?: boolean;
-          currentPeriodEnd: number;
-          currentPeriodStart: number;
-          monthlyUnits: number;
+          currentPeriodEnd?: number;
+          currentPeriodStart?: number;
+          monthlyUnits?: number;
           orgId: string;
           overageCapCents?: number;
           retryCount?: number;
-          status: string;
-          tier: string;
+          status?: string;
+          tier?: string;
         },
         null
       >;
@@ -2723,6 +2988,8 @@ export declare const internal: {
           analyticsKeyId: string;
           attempt?: number;
           datasources?: Array<string>;
+          erasureId?: Id<"apiKeyErasures">;
+          pass?: "initial" | "final";
         },
         null
       >;
@@ -2769,7 +3036,7 @@ export declare const internal: {
       cleanupAuthCode: FunctionReference<
         "mutation",
         "internal",
-        { code: string },
+        { codeHash: string },
         null
       >;
       cleanupRefreshToken: FunctionReference<
@@ -2812,14 +3079,12 @@ export declare const internal: {
         {
           _creationTime: number;
           _id: Id<"mcpRefreshTokens">;
-          auth0RefreshToken: string;
           clientId?: string;
           expiresAt: number;
           hashedTokenId: string;
           resource?: string;
           rotatedAt?: number;
           successorCount?: number;
-          tokenId?: string;
           userId: Id<"users">;
         } | null
       >;
@@ -2845,20 +3110,11 @@ export declare const internal: {
       any
     >;
     backfillAll: FunctionReference<"mutation", "internal", {}, any>;
-    backfillHashedTokenIds: FunctionReference<"mutation", "internal", {}, any>;
     backfillOrgBilling: {
       backfillOrgBilling: FunctionReference<"mutation", "internal", any, any>;
     };
     backfillOrgs: {
       backfillOrgs: FunctionReference<"mutation", "internal", any, any>;
-    };
-    backfillStripeCustomerIdToOrgs: {
-      backfillStripeCustomerIdToOrgs: FunctionReference<
-        "mutation",
-        "internal",
-        any,
-        any
-      >;
     };
     removeCollectorCredentialExpiry: {
       removeCollectorCredentialExpiry: FunctionReference<

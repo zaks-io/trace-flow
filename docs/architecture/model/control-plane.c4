@@ -18,7 +18,7 @@ model {
         summary 'Maps Auth0 identities to users, organizations, memberships and invitations'
         technology 'Convex queries and mutations'
         link https://github.com/zaks-io/trace-flow/tree/main/packages/convex/auth 'Source'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/app.ts 'Session context'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/app.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/invite-system.md 'Invitations and self-serve signup'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/multi-org-rbac.md 'Multi-organization RBAC proposal'
       }
@@ -43,6 +43,7 @@ model {
         summary 'Stripe checkout, billing portal and webhook state; decides Subscription Tier and Billing Status'
         technology 'Convex actions, Stripe SDK'
         link https://github.com/zaks-io/trace-flow/tree/main/packages/convex/billing 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/splitch.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/stripeWebhook.ts 'Webhook route'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/stripe-billing.md 'Organization billing spec'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/refactoring/subscriptions-test-plan.md 'Subscription test plan'
@@ -64,6 +65,7 @@ model {
         summary 'Records Proxy usage snapshots from /usage/record and triggers auto top-up'
         technology 'Convex HTTP action'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/usage.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/usage.ts 'Source'
 
         record = route 'POST /usage/record' {
           summary 'Records a usage snapshot from a UsageTracker outbox. Bearer shared secret'
@@ -81,7 +83,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/modelPricing.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Daily 06:30 UTC: imports first-party prices from models.dev', 'Daily 06:45 UTC: imports OpenRouter prices', 'Each changed model schedules a KV sync']
+          schedule ['Daily 06:30 UTC: imports first-party prices from models.dev', 'Daily 06:45 UTC: imports OpenRouter prices', 'Changed models sync to KV through the bulk write API']
         }
       }
 
@@ -121,23 +123,29 @@ model {
 
       kvSync = component 'Cloudflare KV sync' {
         #scheduled
-        summary 'Publishes sub:<orgId> subscription snapshots, collector:<hash> credential records and model prices to Workers KV. Publishes an OpenRouter fallback catalog every five minutes'
+        summary 'Publishes sub:<orgId> subscription snapshots, collector:<hash> credential records and model prices to Workers KV. Checks the OpenRouter fallback catalog every five minutes and writes KV when changed or nearing expiry'
         technology 'Cloudflare KV REST API'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/cloudflare.ts 'Source'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/pricingSync.ts 'Pricing sync'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/pricingSync.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Every 5 minutes: publishes the OpenRouter fallback catalog', 'Failed credential and subscription syncs retry every 30 seconds, up to three times']
+          schedule ['Every 5 minutes: checks the OpenRouter fallback catalog and writes KV when changed or nearing TTL expiry', 'Credential, subscription and pricing syncs retry transient failures at 30 s, 2 m, 6 m and 10 m plus jitter (honoring Retry-After) to outlast the 5-minute API lockout']
         }
       }
 
       collectorControl = component 'Collector control' {
-        #agent-analytics
+        #scheduled #agent-analytics
         summary 'Collector browser sign-in and token exchange, Collector Credential minting, compatibility policy and Agent Session ownership claims'
         technology 'Convex HTTP actions'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorCredentials.ts 'Credentials'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorLogin.ts 'Login'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/agentIngest.ts 'Agent Ingest routes'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorCredentials.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorLogin.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorCompatibilityPolicy.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentSessionOwners.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/agentIngest.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
+        metadata {
+          schedule ['Sundays 04:30 UTC: stamps legacy Agent Session ownership claims without lastSeenAt and prunes claims inactive for over 370 days in 500-row batches']
+        }
 
         authorize = route 'GET /collector/authorize' {
           summary 'Browser consent page for Collector sign-in. Checks the loopback or out-of-band redirect and the PKCE challenge, then sends the user to Auth0'
@@ -268,7 +276,8 @@ model {
         summary 'Pro-only Trace Flow Analyst: streams answers from an OpenRouter model and calls the shared Analyst Tools'
         technology '@convex-dev/agent, AI SDK'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/analyst.ts 'Source'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/analystTools.ts 'Tools'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/analystTools.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/analystUsageLedger.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0022-trace-flow-analyst-convex-runtime.md 'ADR 0022 · Convex runtime (October decision update)'
       }
 
@@ -277,31 +286,26 @@ model {
         summary 'Evaluates cost alert monitors against Tinybird and delivers email or signed webhook notifications'
         technology 'Convex actions'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/integrations/costAlerts.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/costAlerts.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/cost-alert-webhooks.md 'Webhook payload and delivery'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Hourly per enabled monitor: evaluates and schedules the next run', 'Hourly at :05: reschedules up to 50 overdue monitors']
+          schedule ['Hourly per enabled monitor: evaluates and schedules the next run', 'Hourly at :05: reschedules up to 50 overdue monitors', 'Sundays 04:15 UTC: prunes cost alert deliveries older than 90 days in 500-row batches']
         }
-      }
-
-      traceAlerts = component 'Trace alert rules' {
-        summary 'Per-user threshold rules on trace fields that the Web app evaluates to flag matching traces'
-        technology 'Convex queries and mutations'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/alerts.ts 'Source'
       }
 
       waitlist = component 'Waitlist and feedback' {
         summary 'Waitlist signup and email confirmation, bulk invitations from the waitlist, and in-app feedback'
         technology 'Convex mutations, rate limiter'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/waitlist.ts 'Waitlist'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/feedback.ts 'Feedback'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/waitlist.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/feedback.ts 'Source'
       }
 
       adminConsole = component 'Admin console backend' {
         summary 'Administrator-only platform stats, organization and subscription health, forced subscription activation, and platform analytics queried from Workers Analytics Engine'
         technology 'Convex queries, mutations and actions'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/admin.ts 'Admin functions'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/adminAnalytics.ts 'Platform analytics'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/admin.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/adminAnalytics.ts 'Source'
       }
 
       notifications = component 'Email notifications' {
@@ -313,11 +317,13 @@ model {
       erasure = component 'Organization deletion' {
         #scheduled
         summary 'Runs on admin request or 30 days after a subscription is canceled. Convex records progress after Agent Ingest drains, Tinybird erases trace rows, Convex sweeps records, Stripe confirms cancellation when a subscription ID is recorded, and the Analyst write window closes and conversations are erased. An interrupted attempt resumes from the pending step'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/orgDeletion.ts 'Deletion workflow'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/orgDeletion.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/orgDeletionRecords.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/orgDeletionState.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/__tests__/admin.deleteOrgData.test.ts 'Deletion and retry contracts'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/admin.ts 'Admin action'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentIngestionErasure.ts 'Agent Ingest call'
-        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/analystErasure.ts 'Analyst erasure'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentIngestionErasure.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/admin/analystErasure.ts 'Source'
         metadata {
           schedule ['30 days after Stripe deletes a subscription', 'Failed steps retry after 1, 2, 4 and 8 minutes, then wait for an administrator', 'Analyst conversations are erased 31 minutes after deletion starts']
         }
@@ -330,8 +336,15 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentSnapshotCleanup.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Hourly at :20: pages organizations 20 at a time, staggering each cleanup by 10 seconds']
+          schedule ['Hourly at :20: pages organizations 20 at a time, serializing sweeps across ticks and batching superseded snapshot deletes per datasource']
         }
+      }
+
+      migrations = component 'Data migrations' {
+        summary 'One-off backfills and repairs an operator runs as Convex internal mutations'
+        technology 'Convex internal mutations'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/migrations.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/tree/main/packages/convex/migrations 'Source'
       }
 
       // Internal flows
@@ -342,6 +355,7 @@ model {
       pricingCatalog -> kvSync 'syncs model prices' {
         navigateTo adminOperations
       }
+      kvSync -> pricingCatalog 'reads prices to publish'
       collectorControl -> kvSync 'publishes and revokes Collector Credential records' {
         navigateTo collectorSignIn
       }
@@ -358,11 +372,17 @@ model {
         navigateTo mcpToolCall
       }
       mcpBackend.authorizeApiKey -> apiKeys 'authorizes API-key bearer tokens'
+      identity -> apiKeys 'schedules erasure for each key revoked during member removal' {
+        navigateTo manageKeys
+      }
+      readGrants -> apiKeys 'reads erasure targets and clears a pending key after its final pass succeeds' {
+        navigateTo organizationDeletion
+      }
       apiKeys -> readGrants 'erases a removed key\'s trace rows now and again an hour later' {
         navigateTo manageKeys
       }
       identity -> notifications 'sends invitation and signup emails'
-      erasure -> readGrants 'deletes the organization\'s trace rows from Tinybird before removing API keys' {
+      erasure -> readGrants 'deletes the organization\'s Tinybird traces for current keys and pending erasures, along with organization-scoped rows' {
         navigateTo organizationDeletion
       }
       erasure -> kvSync 'deletes each Collector Credential record it removes' {

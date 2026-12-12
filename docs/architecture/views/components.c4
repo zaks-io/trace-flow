@@ -85,8 +85,9 @@ views 'Components' {
       Identity, billing, credentials, grants, the Analyst and the KV records Workers read, grouped by
       what they serve, with the calls between them. Callers and stores are left out so the calls stay
       readable: select a component and choose Browse relationships for its callers,
-      [[view:controlPlane]] for the Workers and services around Convex, and [[view:convexData]] for
-      the tables each component reads or writes.
+      [[view:controlPlane]] for the Workers and services around Convex, and [[view:convexData]],
+      [[view:convexAccessData]] and [[view:convexMaintenanceData]] for the tables each component
+      reads or writes.
     '''
     order 7
 
@@ -98,9 +99,10 @@ views 'Components' {
       include traceflow.convex.readGrants, traceflow.convex.bodyAccess, traceflow.convex.mcpConnect
       include traceflow.convex.mcpBackend, traceflow.convex.analyst, traceflow.convex.collectorControl
     }
-    group 'Publishing and schedules' {
+    group 'Publishing and maintenance' {
       include traceflow.convex.kvSync, traceflow.convex.pricingCatalog, traceflow.convex.costAlerts
-      include traceflow.convex.traceAlerts, traceflow.convex.snapshotCleanup
+      include traceflow.convex.snapshotCleanup
+      include traceflow.convex.migrations
     }
     global predicate runtimeOnly
     autoLayout LeftRight

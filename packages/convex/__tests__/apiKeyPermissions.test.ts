@@ -1,5 +1,7 @@
+import { analyticsKeyId } from '@trace-flow/utils';
 import { api, internal } from '../_generated/api';
 import { apiKeyPermissions, hasApiKeyPermission } from '../apiKeyPermissions';
+import { deriveApiKeyPrefix } from '../lib/apiKeyHelpers';
 import { initConvexTest } from './convexTest.setup';
 import { describe, expect, it } from 'vitest';
 
@@ -34,47 +36,61 @@ describe('API key permissions', () => {
     const asUser = t.withIdentity({ tokenIdentifier });
     const expiresAt = Date.now() + 60_000;
 
-    const defaultId = await asUser.mutation(api.apiKeys.create, { expiresAt });
-    const readId = await asUser.mutation(api.apiKeys.create, {
+    const defaultCreated = await asUser.action(api.apiKeys.createKey, { expiresAt });
+    const readCreated = await asUser.action(api.apiKeys.createKey, {
       expiresAt,
       permissions: ['mcp:read'],
     });
-    const deduplicatedId = await asUser.mutation(api.apiKeys.create, {
+    const deduplicatedCreated = await asUser.action(api.apiKeys.createKey, {
       expiresAt,
       permissions: ['ingest', 'ingest'],
     });
-    const combinedId = await asUser.mutation(api.apiKeys.create, {
+    const combinedCreated = await asUser.action(api.apiKeys.createKey, {
       expiresAt,
       permissions: ['mcp:read', 'ingest'],
     });
 
-    await expect(t.run((ctx) => ctx.db.get(defaultId))).resolves.toMatchObject({
+    const defaultRow = await t.run((ctx) => ctx.db.get(defaultCreated.id));
+    expect(defaultRow).toMatchObject({
       permissions: ['ingest'],
+      keyPrefix: defaultCreated.keyPrefix,
     });
-    await expect(t.run((ctx) => ctx.db.get(readId))).resolves.toMatchObject({
+    expect(defaultRow).not.toHaveProperty('key');
+    expect(defaultRow?.analyticsKeyId).toMatch(/^sha256:[0-9a-f]{64}$/);
+    await expect(
+      t.query(internal.integrations.cloudflare.getApiKeyAuthorizationData, {
+        key: defaultCreated.key,
+      }),
+    ).resolves.toMatchObject({
+      _id: defaultCreated.id,
+      permissions: ['ingest'],
+      keyPrefix: defaultCreated.keyPrefix,
+    });
+
+    await expect(t.run((ctx) => ctx.db.get(readCreated.id))).resolves.toMatchObject({
       permissions: ['mcp:read'],
     });
-    await expect(t.run((ctx) => ctx.db.get(deduplicatedId))).resolves.toMatchObject({
+    await expect(t.run((ctx) => ctx.db.get(deduplicatedCreated.id))).resolves.toMatchObject({
       permissions: ['ingest'],
     });
-    await expect(t.run((ctx) => ctx.db.get(combinedId))).resolves.toMatchObject({
+    await expect(t.run((ctx) => ctx.db.get(combinedCreated.id))).resolves.toMatchObject({
       permissions: ['mcp:read', 'ingest'],
     });
 
     await expect(
-      asUser.mutation(api.apiKeys.create, { expiresAt, permissions: [] }),
+      asUser.action(api.apiKeys.createKey, { expiresAt, permissions: [] }),
     ).rejects.toThrow('Choose at least one API key permission');
     await expect(
-      asUser.mutation(api.apiKeys.create, {
+      asUser.action(api.apiKeys.createKey, {
         expiresAt,
         permissions: ['write'],
       } as never),
     ).rejects.toThrow();
 
     await expect(
-      asUser.mutation(api.apiKeys.update, { id: readId, permissions: ['ingest'] } as never),
+      asUser.mutation(api.apiKeys.update, { id: readCreated.id, permissions: ['ingest'] } as never),
     ).rejects.toThrow();
-    await expect(t.run((ctx) => ctx.db.get(readId))).resolves.toMatchObject({
+    await expect(t.run((ctx) => ctx.db.get(readCreated.id))).resolves.toMatchObject({
       permissions: ['mcp:read'],
     });
 
@@ -84,7 +100,7 @@ describe('API key permissions', () => {
   it('keeps missing legacy permissions readable through the persisted key validator', async () => {
     const t = initConvexTest();
     const tokenIdentifier = 'https://auth.example/|auth0|api-key-permissions-legacy';
-    await t.run(async (ctx) => {
+    const legacyKeyId = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {
         tokenIdentifier,
         email: 'legacy@example.com',
@@ -100,17 +116,18 @@ describe('API key permissions', () => {
         joinedAt: 1,
       });
       return ctx.db.insert('apiKeys', {
-        key: 'legacy-ingest-key',
+        analyticsKeyId: await analyticsKeyId('legacy-ingest-key'),
+        keyPrefix: deriveApiKeyPrefix('legacy-ingest-key'),
         expiresAt: Date.now() + 60_000,
         userId,
         orgId,
       });
     });
 
-    await expect(
-      t.query(internal.integrations.cloudflare.getApiKeyAuthorizationData, {
-        key: 'legacy-ingest-key',
-      }),
-    ).resolves.toMatchObject({ key: 'legacy-ingest-key' });
+    const authorized = await t.query(internal.integrations.cloudflare.getApiKeyAuthorizationData, {
+      key: 'legacy-ingest-key',
+    });
+    expect(authorized).toMatchObject({ _id: legacyKeyId });
+    expect(authorized).not.toHaveProperty('key');
   });
 });

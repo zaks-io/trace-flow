@@ -116,7 +116,7 @@ _Avoid_: "tracing gate", "ingest gate" (used to mean similar things but blur wit
 ### LLM domain
 
 **Provider**:
-One of `openai`, `anthropic`, `google`, `openrouter`, `groq`. Each Provider is a module under `packages/llm-providers/src/providers/` that owns request-body parsing, response metadata + token extraction (whole-body and streaming), SSE event handling, and routing config behind a single `Provider` interface. Callers reach the adapter via `getProvider(id)` or `route.provider` instead of switching on `ProviderId`.
+One of `openai`, `anthropic`, `google`, `meta`, `openrouter`, `groq`, `typesafe`. Each Provider is a module under `packages/llm-providers/src/providers/` that owns request-body parsing, response metadata + token extraction (whole-body and streaming), SSE event handling, and routing config behind a single `Provider` interface. Callers reach the adapter via `getProvider(id)` or `route.provider` instead of switching on `ProviderId`.
 _Avoid_: "vendor", "backend".
 
 **Route**:
@@ -181,7 +181,7 @@ How long data is physically stored before deletion. Proxy Spans: Tier-based (hob
 _Avoid_: "TTL" as the user-facing name; conflating with **Visibility Window**.
 
 **Visibility Window**:
-How far back a Subscription Tier may query, enforced at read-time. Can be shorter than what is retained, so upgrading a Tier reveals already-stored history without re-ingesting. For proxy Spans it equals the Retention Window; for agent facts a hobby org sees only the last week of a longer-retained store.
+How far back a Subscription Tier may query, enforced at read-time. Can be shorter than what is retained, so upgrading a Tier reveals already-stored history without re-ingesting. For proxy Spans and user-filtered LLM usage it equals the 7-day Hobby or 30-day Pro Retention Window. For LLM usage rollups it is 7 days on Hobby and 365 days on Pro. For agent facts a Hobby organization sees only the last week of a longer-retained store.
 _Avoid_: "retention" when you mean what a Tier can see.
 
 ### Environments

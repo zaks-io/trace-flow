@@ -35,11 +35,9 @@ import {
   DollarSign,
 } from 'lucide-react';
 import { mergeSSEEvents, type FormattedBody, type ParsedSSEEvent } from '@trace-flow/utils';
-import { useAction, useQuery } from 'convex/react';
+import { useAction } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
-import { AlertBadge, AlertList } from '@/components/alerts';
 import { fetchStoredBodies, formatStoredBodiesForDisplay, getBodyAccessToken } from '@/lib/bodies';
-import { evaluateAlertsForTraces, getHighestSeverity } from '@/lib/alerts';
 import { formatModelDisplay } from '@/lib/format';
 import {
   accountOptionLabel,
@@ -48,7 +46,6 @@ import {
   UNRECOGNIZED_ACCOUNT_LABEL,
 } from '@/lib/upstreamAccount';
 import { importedCostStatusLabel } from '@/components/usage/costCoverage';
-import type { AlertSeverity } from '@/types/alerts';
 import type { RequestRow } from '@/types/requests';
 
 interface RequestDetailSidePanelProps {
@@ -111,7 +108,6 @@ export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDeta
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const alerts = useQuery(api.alerts.listEnabled);
   const issueBodyToken = useAction(api.bodyAccess.issueToken);
 
   const parsedAttributes = useMemo(
@@ -145,17 +141,6 @@ export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDeta
     ]);
     return Object.entries(parsedAttributes).filter(([key]) => !displayedKeys.has(key));
   }, [parsedAttributes]);
-
-  const triggeredAlerts = useMemo(() => {
-    if (!alerts || alerts.length === 0 || !request) return [];
-    const alertSummary = evaluateAlertsForTraces([request], alerts);
-    return alertSummary.get(request.TraceId)?.triggeredAlerts ?? [];
-  }, [alerts, request]);
-
-  const highestSeverity = useMemo(() => {
-    if (triggeredAlerts.length === 0) return null;
-    return getHighestSeverity(triggeredAlerts.map((t) => t.alert.severity as AlertSeverity));
-  }, [triggeredAlerts]);
 
   // Fetch bodies when requestId changes, with AbortController
   useEffect(() => {
@@ -303,9 +288,6 @@ export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDeta
             </SheetDescription>
           </div>
           <div className="flex shrink-0 items-center gap-3">
-            {highestSeverity && (
-              <AlertBadge severity={highestSeverity} count={triggeredAlerts.length} size="md" />
-            )}
             {request && (
               <>
                 <span
@@ -336,14 +318,6 @@ export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDeta
 
         {request && (
           <div className="space-y-5 p-6">
-            {/* Alerts */}
-            {triggeredAlerts.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-sm font-medium text-foreground">Triggered Alerts</h3>
-                <AlertList triggeredAlerts={triggeredAlerts} />
-              </div>
-            )}
-
             {/* Key Attributes */}
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-2">

@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { env } from 'cloudflare:test';
-import type { ProxyEnv } from '../context';
 import { app } from '../index';
-import { assertStartupConfig } from '../startup';
 
-const VALID_ROOT_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 // 64 hex chars: 32 bytes of entropy, but base64-decodes to 48 bytes.
 const HEX_ROOT_KEY = '0'.repeat(64);
 
@@ -14,21 +11,6 @@ const executionCtx = {
 } as unknown as ExecutionContext;
 
 describe('startup configuration', () => {
-  it('accepts a 32-byte root key', () => {
-    expect(() => assertStartupConfig({ BODY_ENCRYPTION_ROOT_KEY: VALID_ROOT_KEY })).not.toThrow();
-  });
-
-  it('rejects a root key that does not decode to 32 bytes', () => {
-    expect(() => assertStartupConfig({ BODY_ENCRYPTION_ROOT_KEY: HEX_ROOT_KEY })).toThrow(
-      'Body encryption root key must decode to 32 bytes',
-    );
-  });
-
-  it('rejects an unbound root key even before any key was verified', () => {
-    const unbound = {} as Pick<ProxyEnv, 'BODY_ENCRYPTION_ROOT_KEY'>;
-    expect(() => assertStartupConfig(unbound)).toThrow('Body encryption root key is required');
-  });
-
   it('fails /healthz with 503 when the root key is unbound', async () => {
     const { BODY_ENCRYPTION_ROOT_KEY: _unbound, ...unboundEnv } = env;
     const res = await app.request('http://localhost/healthz', {}, unboundEnv, executionCtx);

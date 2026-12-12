@@ -222,6 +222,42 @@ const FIXTURES: Record<string, ProviderFixture> = {
     expectedCompletionTokens: 3,
     expectedModel: 'llama-3.1-70b-versatile',
   },
+  meta: {
+    requestBody: JSON.stringify({
+      model: 'muse-wonder-1.0',
+      messages: [{ role: 'user', content: 'hi' }],
+    }),
+    responseBody: JSON.stringify({
+      id: 'chatcmpl-meta',
+      object: 'chat.completion',
+      model: 'muse-wonder-1.0',
+      created: 1_700_000_000,
+      choices: [{ message: { role: 'assistant', content: 'hello' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+    }),
+    streamEvents: [
+      {
+        data: JSON.stringify({
+          id: 'chatcmpl-meta',
+          object: 'chat.completion.chunk',
+          model: 'muse-wonder-1.0',
+          choices: [{ delta: { content: 'hi' } }],
+        }),
+        timestamp: 1000,
+      },
+      {
+        data: JSON.stringify({
+          choices: [{ finish_reason: 'stop' }],
+          usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+        }),
+        timestamp: 1010,
+      },
+      { data: '[DONE]', timestamp: 1020 },
+    ],
+    expectedPromptTokens: 5,
+    expectedCompletionTokens: 3,
+    expectedModel: 'muse-wonder-1.0',
+  },
 };
 
 describe.each(Object.entries(PROVIDERS))('Provider contract: %s', (id, provider) => {

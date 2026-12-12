@@ -4,12 +4,11 @@ DESCRIPTION >
 
 SCHEMA >
     `BucketStart` DateTime,
-    `ApiKey` LowCardinality(String),
+    `ApiKey` LowCardinality(String) CODEC(ZSTD(1)),
     `Provider` LowCardinality(String),
     `Model` LowCardinality(String),
     `OperationName` LowCardinality(String),
     `BaggageOperation` LowCardinality(String),
-    `BaggageUserId` String,
     `StatusCode` LowCardinality(String),
     `RequestCount` AggregateFunction(count),
     `InputTokens` AggregateFunction(sum, UInt64),
@@ -35,11 +34,7 @@ SCHEMA >
     `UsageInconsistentCount` AggregateFunction(sum, UInt64),
     `UsageUnclassifiedCount` AggregateFunction(sum, UInt64),
     `UsageMissingCount` AggregateFunction(sum, UInt64),
-    `CostPricedCount` AggregateFunction(sum, UInt64),
-    `CostPartialCount` AggregateFunction(sum, UInt64),
-    `CostUnpricedCount` AggregateFunction(sum, UInt64),
-    `CostPricedTokens` AggregateFunction(sum, UInt64),
-    `CostProxyCount` AggregateFunction(sum, UInt64)
+    `UniqueUsers` AggregateFunction(uniq, String)
 
 # Pin history across upstream llm_request_facts rebuilds; re-running the MV from facts would drop
 # buckets older than the facts retention.
@@ -47,6 +42,6 @@ FORWARD_QUERY >
     SELECT *
 
 ENGINE "AggregatingMergeTree"
-ENGINE_SORTING_KEY "ApiKey, BucketStart, Provider, Model, OperationName, BaggageOperation, StatusCode, BaggageUserId"
+ENGINE_SORTING_KEY "ApiKey, BucketStart, Provider, Model, OperationName, BaggageOperation, StatusCode"
 ENGINE_PARTITION_KEY "toYYYYMM(BucketStart)"
 ENGINE_TTL "BucketStart + INTERVAL 5 YEAR"

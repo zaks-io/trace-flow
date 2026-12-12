@@ -19,7 +19,6 @@ SCHEMA >
     `IngestedAt` AggregateFunction(max, DateTime64(3)),
     `git_branch` AggregateFunction(argMax, String, DateTime64(3)),
     `git_head_sha` AggregateFunction(argMax, String, DateTime64(3)),
-    `primary_pull_request_url` AggregateFunction(argMax, String, DateTime64(3)),
     `MessageCount` AggregateFunction(sum, UInt64),
     `ToolEventCount` AggregateFunction(sum, UInt64),
     `FileEventCount` AggregateFunction(sum, UInt64),
@@ -37,11 +36,47 @@ SCHEMA >
     `CopyAttempt` UInt64,
     `SourceContributor` LowCardinality(String)
 
+FORWARD_QUERY >
+    SELECT
+        OrgId,
+        session_pk,
+        source,
+        UserId,
+        CollectorId,
+        CollectorCredentialId,
+        repo_fingerprint,
+        repo_source,
+        model,
+        parser_version,
+        StartedAt,
+        LastEventAt,
+        VendorStartedAt,
+        IngestedAt,
+        git_branch,
+        git_head_sha,
+        MessageCount,
+        ToolEventCount,
+        FileEventCount,
+        UniqueFileCount,
+        FailureCount,
+        InputTokens,
+        OutputTokens,
+        CacheReadTokens,
+        CacheCreationTokens,
+        ReasoningTokens,
+        PricedMessageCount,
+        CostUsd,
+        SnapshotDay,
+        SnapshotGeneration,
+        CopyAttempt,
+        SourceContributor
+
 ENGINE "ReplacingMergeTree"
 ENGINE_SORTING_KEY "OrgId, session_pk, SnapshotDay, SnapshotGeneration, SourceContributor"
 ENGINE_VER "CopyAttempt"
 ENGINE_PARTITION_KEY "toYYYYMM(SnapshotDay)"
 ENGINE_TTL "toDateTime(SnapshotDay) + toIntervalYear(1) + toIntervalDay(1)"
+ENGINE_SETTINGS "ttl_only_drop_parts=1"
 
 TOKEN "agent_snapshot_worker" APPEND
 TOKEN trace_flow_agent_snapshot_worker APPEND

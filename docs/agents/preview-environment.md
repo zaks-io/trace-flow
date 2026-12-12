@@ -31,10 +31,11 @@ Configure everything in the GitHub **Preview** environment. Use Preview credenti
 - Convex. Provision one persistent Preview deployment. Set `PREVIEW_CONVEX_URL` to its
   `https://…convex.cloud` origin and `PREVIEW_CONVEX_DEPLOY_KEY` to a deploy key for that deployment.
   The key prefix must identify that Preview deployment. Its matching `.convex.site` origin serves
-  MCP OAuth and Collector sign-in. Keep billing and email credentials out of this deployment.
-  Clear its expiration time under Deployment settings, Advanced. Convex deletes expiring
-  preview deployments after 14 days and cannot recover them, which is how Preview lost its
-  backend in October 2026.
+  MCP OAuth and Collector sign-in. Set `CONVEX_FIELD_ENCRYPTION_KEY` on that Convex deployment
+  before the first dispatch. Use a dedicated base64-encoded 32-byte key and retain it across
+  deployments so existing OAuth and webhook secrets remain readable. The workflow checks for
+  the key by name. Keep billing and email credentials out of this deployment.
+  In Deployment settings, open Advanced and clear the Preview deployment's expiration time.
 - Tinybird. Provision `trace_flow_preview` in the configured US West region. Set its actual
   workspace ID in `PREVIEW_TINYBIRD_WORKSPACE_ID` and a workspace token that can deploy the schema,
   manage tokens, and sign grants in `PREVIEW_TINYBIRD_TOKEN`. The workflow verifies the workspace

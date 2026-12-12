@@ -17,6 +17,8 @@ pub fn source_label(source: AgentSource) -> &'static str {
         AgentSource::Claude => "claude",
         AgentSource::Codex => "codex",
         AgentSource::Cursor => "cursor",
+        AgentSource::Antigravity => "antigravity",
+        AgentSource::Muse => "muse",
     }
 }
 
@@ -33,7 +35,7 @@ pub fn print_reports(reports: &[(AgentSource, SourceReport)]) -> (u32, u32) {
             ""
         };
         println!(
-            "  {:<8} scanned {:>4}  selected {:>4}  uploaded {:>4}  failed {:>3}{}",
+            "  {:<12} scanned {:>4}  selected {:>4}  uploaded {:>4}  failed {:>3}{}",
             source_label(*source),
             r.source_files_scanned,
             r.selected,
@@ -101,18 +103,23 @@ pub fn print_inputs(inputs: &[Input], home: &Path, show_paths: bool) {
         };
         let counts = match input.homes(home) {
             Ok(homes) => {
+                let source = input.source.agent_source();
                 let files: usize = input
                     .source_homes(homes.clone())
-                    .roots(input.source.agent_source())
+                    .roots(source)
                     .iter()
-                    .map(|root| collector_sync::walk_transcripts(root).files.len())
+                    .map(|root| {
+                        collector_sync::walk_transcripts_for(root, source)
+                            .files
+                            .len()
+                    })
                     .sum();
                 format!("{:>3} home(s) {files:>6} file(s)", homes.len())
             }
             Err(err) => format!("error: {err:#}"),
         };
         println!(
-            "  {:<16} {:<7} {counts}{path}",
+            "  {:<16} {:<11} {counts}{path}",
             input.name,
             input.source.label(),
         );

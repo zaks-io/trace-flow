@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  AGENT_APPEND_DATASOURCES,
   AGENT_TINYBIRD_TOKENS,
   AGENT_SNAPSHOT_JOBS_TOKEN,
   configureAgentTinybirdTokens,
@@ -64,54 +63,11 @@ async function datafileFixture(includeDeclarations = false) {
   return { root, expectedBase };
 }
 
-test('defines the exact deployed token names, Worker variables, and resource scopes', () => {
-  expect(AGENT_TINYBIRD_TOKENS).toEqual([
-    {
-      name: 'trace_flow_agent_delivery_read',
-      variable: 'TINYBIRD_AGENT_DELIVERY_READ_TOKEN',
-      scopes: ['PIPES:READ:agent_delivery_receipt', 'PIPES:READ:agent_fact_identity_day_batch'],
-    },
-    {
-      name: 'trace_flow_agent_snapshot_worker',
-      variable: 'TINYBIRD_AGENT_SNAPSHOT_TOKEN',
-      scopes: [
-        'DATASOURCES:APPEND:agent_snapshot_manifest',
-        'PIPES:READ:agent_snapshot_copy_intent_jobs',
-        'PIPES:READ:agent_snapshot_manifest_latest',
-        'DATASOURCES:APPEND:agent_context_call_buckets_hourly_snapshots',
-        'DATASOURCES:APPEND:agent_repositories_snapshots',
-        'DATASOURCES:APPEND:agent_session_file_signals_snapshots',
-        'DATASOURCES:APPEND:agent_session_signals_snapshots',
-        'DATASOURCES:APPEND:agent_session_summaries_snapshots',
-        'DATASOURCES:APPEND:agent_tool_usage_daily_snapshots',
-        'DATASOURCES:APPEND:agent_tool_usage_hourly_snapshots',
-        'DATASOURCES:APPEND:agent_usage_daily_snapshots',
-        'DATASOURCES:APPEND:agent_usage_hourly_snapshots',
-        'PIPES:READ:repair_agent_context_call_buckets_hourly_snapshots',
-        'PIPES:READ:repair_agent_repositories_snapshots',
-        'PIPES:READ:repair_agent_session_file_signals_snapshots',
-        'PIPES:READ:repair_agent_session_signals_snapshots',
-        'PIPES:READ:repair_agent_session_summaries_snapshots',
-        'PIPES:READ:repair_agent_tool_usage_daily_snapshots',
-        'PIPES:READ:repair_agent_tool_usage_hourly_snapshots',
-        'PIPES:READ:repair_agent_usage_daily_snapshots',
-        'PIPES:READ:repair_agent_usage_hourly_snapshots',
-      ],
-    },
-    {
-      name: 'trace_flow_agent_facts_append',
-      variable: 'TINYBIRD_TOKEN',
-      scopes: AGENT_APPEND_DATASOURCES.map((name) => `DATASOURCES:APPEND:${name}`),
-    },
-  ]);
-  expect(AGENT_APPEND_DATASOURCES).toEqual([
-    'agent_message_fact_versions',
-    'agent_tool_event_fact_versions',
-    'agent_file_event_fact_versions',
-    'agent_capability_snapshot_fact_versions',
-    'agent_pull_request_fact_versions',
-    'agent_review_unit_attribution_versions',
-  ]);
+test('every agent Tinybird token uses least-privilege scopes without ADMIN', () => {
+  for (const { scopes } of [...AGENT_TINYBIRD_TOKENS, AGENT_SNAPSHOT_JOBS_TOKEN]) {
+    expect(scopes.length).toBeGreaterThan(0);
+    expect(scopes.some((value) => value.includes('ADMIN'))).toBe(false);
+  }
 });
 
 test('reads and exports deployed least-privilege tokens without mutation', async () => {

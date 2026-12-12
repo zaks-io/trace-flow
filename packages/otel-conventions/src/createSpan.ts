@@ -1,5 +1,5 @@
 import type { TinybirdTrace } from '@trace-flow/types';
-import { generateSpanId } from '@trace-flow/utils';
+import { generateSpanId } from '@trace-flow/utils/ids';
 import type { SPAN_KIND } from './keys';
 import { STATUS_CODE } from './status';
 import type { SpanEventInput } from './attributes/messages';
@@ -39,9 +39,8 @@ export interface SpanVariant {
 
 /**
  * Repack ms-based span events into Tinybird's parallel `Events.*` arrays.
- * Exposed for direct testing; called internally by `createSpan`.
  */
-export function packEvents(events: SpanEventInput[]): {
+function packEvents(events: SpanEventInput[]): {
   Timestamp: number[];
   Name: string[];
   Attributes: string[];

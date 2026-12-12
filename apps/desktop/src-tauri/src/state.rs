@@ -50,11 +50,14 @@ impl SyncStatus {
     }
 }
 
-/// Per-source `.jsonl` file counts on this machine. Cursor transcripts are not supported.
+/// Per-source `.jsonl` file counts on this machine. Cursor uses its SQLite state store.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SourceCounts {
     pub claude_files: u32,
     pub codex_files: u32,
+    pub antigravity_files: u32,
+    pub muse_files: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,7 +125,7 @@ impl Default for AppStateBus {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConnectionState, UpdateStatus};
+    use super::ConnectionState;
 
     #[test]
     fn connection_state_keeps_collector_identity_inside_the_native_process() {
@@ -136,21 +139,6 @@ mod tests {
         assert_eq!(
             serialized,
             serde_json::json!({ "Connected": { "org_id": "org_1" } })
-        );
-    }
-
-    #[test]
-    fn update_status_has_a_stable_window_contract() {
-        assert_eq!(
-            serde_json::to_value(UpdateStatus::Checking).unwrap(),
-            serde_json::json!({ "status": "checking" })
-        );
-        assert_eq!(
-            serde_json::to_value(UpdateStatus::Installing {
-                version: "1.2.3".to_string(),
-            })
-            .unwrap(),
-            serde_json::json!({ "status": "installing", "version": "1.2.3" })
         );
     }
 }

@@ -63,15 +63,28 @@ function extractTextFromContent(content: unknown): {
       const typedBlock = block as {
         type?: string;
         text?: string;
+        refusal?: string;
         name?: string;
         content?: unknown;
         input?: unknown;
       };
 
-      if (typedBlock.type === 'text' && typeof typedBlock.text === 'string') {
+      if (
+        (typedBlock.type === 'text' ||
+          typedBlock.type === 'input_text' ||
+          typedBlock.type === 'output_text') &&
+        typeof typedBlock.text === 'string'
+      ) {
         displayParts.push(typedBlock.text);
         tokenParts.push(typedBlock.text);
-      } else if (typedBlock.type === 'image' || typedBlock.type === 'image_url') {
+      } else if (typedBlock.type === 'refusal' && typeof typedBlock.refusal === 'string') {
+        displayParts.push(typedBlock.refusal);
+        tokenParts.push(typedBlock.refusal);
+      } else if (
+        typedBlock.type === 'image' ||
+        typedBlock.type === 'image_url' ||
+        typedBlock.type === 'input_image'
+      ) {
         hasImage = true;
         displayParts.push('[Image]');
         // Don't add to tokenParts - images don't count towards text tokens
@@ -127,10 +140,48 @@ function createPreview(text: string, maxLength = 150): string {
   return `${text.slice(0, maxLength)}...`;
 }
 
+function buildFunctionCallMessage(
+  index: number,
+  name: string | undefined,
+  args: string | undefined,
+): ParsedMessage {
+  const text = `[Tool: ${name ?? 'unknown'}]${args ? `\n${args}` : ''}`;
+  return {
+    index,
+    role: 'assistant',
+    content: text,
+    contentPreview: createPreview(text),
+    estimatedTokens: estimateTokens(text),
+    isToolCall: true,
+    toolName: name,
+  };
+}
+
 /**
  * Parse messages from an LLM API request body.
- * Supports OpenAI, Anthropic, Groq, and OpenRouter formats.
+ * Supports OpenAI (Chat Completions + Responses), Anthropic, Meta, Groq, and OpenRouter formats.
  */
+function hasAnthropicMessageShape(body: Record<string, unknown>): boolean {
+  if ('system' in body && body.system != null) return true;
+  if (!Array.isArray(body.messages)) return false;
+  return body.messages.some((msg) => {
+    if (!msg || typeof msg !== 'object') return false;
+    const content = (msg as { content?: unknown }).content;
+    return (
+      Array.isArray(content) &&
+      content.some(
+        (block) =>
+          typeof block === 'object' &&
+          block !== null &&
+          ((block as { type?: unknown }).type === 'tool_use' ||
+            (block as { type?: unknown }).type === 'tool_result' ||
+            (block as { type?: unknown }).type === 'image' ||
+            (block as { type?: unknown }).type === 'document'),
+      )
+    );
+  });
+}
+
 export function parseMessagesFromBody(
   body: unknown,
   provider: string,
@@ -140,33 +191,46 @@ export function parseMessagesFromBody(
   }
 
   const messages: ParsedMessage[] = [];
+  const bodyRecord = body as Record<string, unknown>;
 
-  // Handle Anthropic format: system is a separate field
-  if (provider === 'anthropic') {
+  // Handle Anthropic format (and Meta's Anthropic Messages endpoint): system is a separate field.
+  if (provider === 'anthropic' || (provider === 'meta' && hasAnthropicMessageShape(bodyRecord))) {
     const anthropicBody = body as {
       system?: string | { type: string; text?: string }[];
       messages?: { role: string; content: unknown }[];
     };
 
-    // Add system message if present
+    // Add system message if present (defensively validate untrusted captured body entries).
     if (anthropicBody.system) {
       let systemText: string;
       if (typeof anthropicBody.system === 'string') {
         systemText = anthropicBody.system;
       } else if (Array.isArray(anthropicBody.system)) {
-        systemText = anthropicBody.system.map((b) => b.text ?? '').join('\n');
+        systemText = (anthropicBody.system as unknown[])
+          .map((block) => {
+            if (typeof block === 'string') return block;
+            if (block && typeof block === 'object') {
+              const text = (block as { text?: unknown }).text;
+              return typeof text === 'string' ? text : '';
+            }
+            return '';
+          })
+          .filter(Boolean)
+          .join('\n');
       } else {
         systemText = JSON.stringify(anthropicBody.system);
       }
 
-      const tokens = estimateTokens(systemText);
-      messages.push({
-        index: 0,
-        role: 'system',
-        content: systemText,
-        contentPreview: createPreview(systemText),
-        estimatedTokens: tokens,
-      });
+      if (systemText) {
+        const tokens = estimateTokens(systemText);
+        messages.push({
+          index: 0,
+          role: 'system',
+          content: systemText,
+          contentPreview: createPreview(systemText),
+          estimatedTokens: tokens,
+        });
+      }
     }
 
     // Add messages
@@ -198,15 +262,11 @@ export function parseMessagesFromBody(
         });
       }
     }
-  } else {
-    // OpenAI, Groq, OpenRouter format: all messages in messages array
+  } else if (Array.isArray(bodyRecord.messages)) {
+    // OpenAI Chat Completions, Meta, Groq, OpenRouter format: all messages in messages array
     const openaiBody = body as {
-      messages?: { role: string; content: unknown; name?: string; tool_calls?: unknown[] }[];
+      messages: { role: string; content: unknown; name?: string; tool_calls?: unknown[] }[];
     };
-
-    if (!openaiBody.messages || !Array.isArray(openaiBody.messages)) {
-      return null;
-    }
 
     for (const msg of openaiBody.messages) {
       if (!msg) continue;
@@ -232,6 +292,68 @@ export function parseMessagesFromBody(
         toolName,
       });
     }
+  } else if (typeof bodyRecord.input === 'string' || Array.isArray(bodyRecord.input)) {
+    // OpenAI / Meta Responses API format: optional `instructions` + `input` string or item list.
+    if (typeof bodyRecord.instructions === 'string' && bodyRecord.instructions.length > 0) {
+      messages.push({
+        index: messages.length,
+        role: 'system',
+        content: bodyRecord.instructions,
+        contentPreview: createPreview(bodyRecord.instructions),
+        estimatedTokens: estimateTokens(bodyRecord.instructions),
+      });
+    }
+    if (typeof bodyRecord.input === 'string') {
+      messages.push({
+        index: messages.length,
+        role: 'user',
+        content: bodyRecord.input,
+        contentPreview: createPreview(bodyRecord.input),
+        estimatedTokens: estimateTokens(bodyRecord.input),
+      });
+    } else if (Array.isArray(bodyRecord.input)) {
+      for (const item of bodyRecord.input) {
+        if (!item || typeof item !== 'object') continue;
+        const typed = item as {
+          type?: string;
+          role?: string;
+          content?: unknown;
+          output?: unknown;
+          name?: string;
+          arguments?: string;
+        };
+        if (typed.type === 'function_call_output') {
+          const text =
+            typeof typed.output === 'string' ? typed.output : JSON.stringify(typed.output ?? '');
+          messages.push({
+            index: messages.length,
+            role: 'tool_result',
+            content: text,
+            contentPreview: createPreview(text),
+            estimatedTokens: estimateTokens(text),
+            isToolResult: true,
+          });
+        } else if (typed.type === 'function_call') {
+          messages.push(buildFunctionCallMessage(messages.length, typed.name, typed.arguments));
+        } else if (typeof typed.role === 'string') {
+          const { text, textForTokenCount, isImage, isToolCall, isToolResult, toolName } =
+            extractTextFromContent(typed.content ?? '');
+          messages.push({
+            index: messages.length,
+            role: typed.role,
+            content: text,
+            contentPreview: createPreview(text),
+            estimatedTokens: estimateTokens(textForTokenCount),
+            isImage,
+            isToolCall,
+            isToolResult,
+            toolName,
+          });
+        }
+      }
+    }
+  } else {
+    return null;
   }
 
   if (messages.length === 0) {
@@ -249,7 +371,7 @@ export function parseMessagesFromBody(
 
 /**
  * Parse the response body from an LLM API response.
- * Extracts the assistant's message(s) from OpenAI or Anthropic format.
+ * Extracts the assistant's message(s) from OpenAI (Chat Completions + Responses), Anthropic, or Meta format.
  */
 export function parseResponseBody(body: unknown, provider: string): MessageBreakdownData | null {
   if (!body || typeof body !== 'object') {
@@ -257,8 +379,9 @@ export function parseResponseBody(body: unknown, provider: string): MessageBreak
   }
 
   const messages: ParsedMessage[] = [];
+  const bodyRecord = body as Record<string, unknown>;
 
-  if (provider === 'anthropic') {
+  if (provider === 'anthropic' || (provider === 'meta' && Array.isArray(bodyRecord.content))) {
     // Anthropic format: { content: [...], role: "assistant", ... }
     const anthropicResponse = body as {
       content?: unknown[];
@@ -333,6 +456,36 @@ export function parseResponseBody(body: unknown, provider: string): MessageBreak
           isToolCall,
           toolName,
         });
+      }
+    } else if (Array.isArray(bodyRecord.output)) {
+      // OpenAI / Meta Responses API format: { output: [{ type: 'message' | 'function_call', ... }] }
+      for (const item of bodyRecord.output) {
+        if (!item || typeof item !== 'object') continue;
+        const typed = item as {
+          type?: string;
+          role?: string;
+          content?: { type?: string; text?: string }[];
+          name?: string;
+          arguments?: string;
+        };
+        if (typed.type === 'message' && Array.isArray(typed.content)) {
+          const { text, textForTokenCount, isImage, isToolCall, isToolResult, toolName } =
+            extractTextFromContent(typed.content);
+          if (!text) continue;
+          messages.push({
+            index: messages.length,
+            role: typed.role ?? 'assistant',
+            content: text,
+            contentPreview: createPreview(text),
+            estimatedTokens: estimateTokens(textForTokenCount),
+            isImage,
+            isToolCall,
+            isToolResult,
+            toolName,
+          });
+        } else if (typed.type === 'function_call') {
+          messages.push(buildFunctionCallMessage(messages.length, typed.name, typed.arguments));
+        }
       }
     }
   }

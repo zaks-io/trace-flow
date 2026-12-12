@@ -44,7 +44,7 @@ export interface Provider {
   readonly baseUrl: string;
   readonly tokenSchema: ProviderTokenSchema;
 
-  parseRequestBody(body: string): InputMessage[] | null;
+  parseRequestBody(body: string, ctx?: ResponseMetadataContext): InputMessage[] | null;
   parseResponseMetadata(
     body: string,
     ctx?: ResponseMetadataContext,

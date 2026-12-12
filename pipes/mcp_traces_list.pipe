@@ -12,28 +12,25 @@ SQL >
         TraceId as trace_id,
         formatDateTime(toDateTime(ReceivedAt / 1000000000), '%Y-%m-%dT%H:%i:%S') || '.' ||
             lpad(toString(toInt64(ReceivedAt / 1000000) % 1000), 3, '0') || 'Z' as timestamp,
-        Duration / 1000000 as duration_ms,
+        DurationNano / 1000000 as duration_ms,
         multiIf(StatusCode = 'STATUS_CODE_OK', 'ok', StatusCode IN ('STATUS_CODE_UNSET', ''), 'unset', 'error') as status,
-        JSONExtractString(SpanAttributes, 'gen_ai.system') as provider,
-        JSONExtractString(SpanAttributes, 'gen_ai.request.model') as model,
-        if(JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution', toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.input_tokens')), JSONExtractInt(SpanAttributes, 'gen_ai.usage.input_tokens')) as prompt_tokens,
-        if(JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution', toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.output_tokens')), JSONExtractInt(SpanAttributes, 'gen_ai.usage.output_tokens')) as completion_tokens,
-        if(JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution', toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.total_tokens')), JSONExtractInt(SpanAttributes, 'gen_ai.usage.input_tokens') + JSONExtractInt(SpanAttributes, 'gen_ai.usage.output_tokens')) as total_tokens,
-        JSONExtractFloat(SpanAttributes, 'gen_ai.cost.total') as cost_usd,
+        CAST(Provider, 'String') as provider,
+        CAST(Model, 'String') as model,
+        ListInputTokens as prompt_tokens,
+        ListOutputTokens as completion_tokens,
+        if(Source = 'imported_execution', ReportedTotalTokens, ListInputTokens + ListOutputTokens) as total_tokens,
+        ListCostUsd as cost_usd,
         count(*) OVER() as total_count
-    FROM otel_trace_spans
-    WHERE JSONExtractString(SpanAttributes, 'trace_flow.source') IN ('proxy', 'imported_execution')
-        AND (
-            ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
-            OR has(arrayMap(key_identifier -> if(match(key_identifier, '^sha256:[0-9a-f]{64}$'), key_identifier, concat('sha256:', lower(hex(SHA256(key_identifier))))), splitByChar(',', {{ String(api_keys, '') }})), if(match(ApiKey, '^sha256:[0-9a-f]{64}$'), ApiKey, concat('sha256:', lower(hex(SHA256(ApiKey))))))
-        )
+    FROM llm_request_facts
+    WHERE Source IN ('proxy', 'imported_execution')
+        AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
         AND ReceivedAt >= toInt64(toUnixTimestamp(now() - toIntervalDay({{ Int32(retention_days, 7) }}))) * 1000000000
         AND ReceivedAt >= {{ Int64(start_time_ns, 0) }}
         {% if defined(provider) %}
-        AND JSONExtractString(SpanAttributes, 'gen_ai.system') = {{ String(provider) }}
+        AND Provider = {{ String(provider) }}
         {% end %}
         {% if defined(model) %}
-        AND JSONExtractString(SpanAttributes, 'gen_ai.request.model') = {{ String(model) }}
+        AND Model = {{ String(model) }}
         {% end %}
         {% if defined(status) %}
         AND StatusCode = {{ String(status) }}

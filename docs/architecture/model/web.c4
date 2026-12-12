@@ -351,7 +351,7 @@ model {
       agentViews = component 'Agent analytics dashboard' {
         #agent-analytics #gated
         summary '/app/agents: Agent Session usage, cost, tools, files and signals from published snapshots and scoped fact queries'
-        description '''See [[view:exploreAgentSessions]].'''
+        description '''Context metrics use the lower edge of each 1,000-token bin. The dashboard shows the first bin above the configured attention threshold. See [[view:exploreAgentSessions]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/agents 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/agent-analytics-query-engine.md 'Statistical query engine (proposal)'
@@ -490,7 +490,7 @@ model {
         summary 'Server preloads with the Auth0 ID token, the browser ConvexReactClient and the /api/token refresh endpoint'
         technology 'Convex React, Next.js route handler'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/hooks/useConvexAuthSession.ts 'Auth hook'
-        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts '/api/token'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/api/token/route.ts 'Source'
 
         apiToken = route 'GET /api/token' {
           summary 'Returns the session\'s Auth0 ID token for the Convex client. With forceRefresh=1 and the token expiring within 60 seconds, it runs the refresh-token grant first. Same-origin only and rate-limited per client IP'
@@ -570,8 +570,8 @@ model {
       agentViews -> pipeClient 'queries agent pipes' {
         navigateTo exploreAgentSessions
       }
-      traceViews -> convexClient 'reads alerts and API key metadata' {
-        navigateTo configureAlerts
+      traceViews -> convexClient 'reads API key metadata' {
+        navigateTo dashboardQuery
       }
       settingsViews -> convexClient 'manages keys, alerts and billing' {
         navigateTo manageKeys
@@ -581,6 +581,9 @@ model {
       }
       analystSidebar -> convexClient 'sends messages and streams replies' {
         navigateTo analystQuestion
+      }
+      convexClient -> tokenRefreshLimiter 'checks the client IP' {
+        navigateTo webSession
       }
       convexClient.apiToken -> tokenRefreshLimiter 'checks the client IP' {
         navigateTo webSession
@@ -650,12 +653,6 @@ model {
   }
   traceflow.web.settingsViews.apiKeys -> traceflow.convex.apiKeys 'creates, edits and removes Proxy API Keys' {
     navigateTo manageKeys
-  }
-  traceflow.web.settingsViews.alerts -> traceflow.convex.traceAlerts 'configures trace highlighting rules' {
-    navigateTo configureAlerts
-  }
-  traceflow.web.traceViews -> traceflow.convex.traceAlerts 'loads rules to evaluate against visible requests' {
-    navigateTo configureAlerts
   }
   traceflow.web.settingsViews.alerts -> traceflow.convex.costAlerts 'configures monitors and channels and reads delivery history' {
     navigateTo configureAlerts

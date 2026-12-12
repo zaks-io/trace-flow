@@ -40,7 +40,11 @@ import {
   SOURCE_IMPORTED_EXECUTION,
   TRACE_FLOW,
 } from '@trace-flow/otel-conventions';
-import { getPricing, TYPESAFE_JEV_PRICING, type ModelPricing } from '@trace-flow/pricing';
+import {
+  getPricingWithFallbacks,
+  TYPESAFE_JEV_PRICING,
+  type ModelPricing,
+} from '@trace-flow/pricing';
 import { openRouterPricingReader } from './openrouter-pricing';
 import {
   ByteBudget,
@@ -55,8 +59,8 @@ import type {
   RecoveryPageOptions,
   RecoveryRecord,
   ReplayDlqInput,
-} from '@trace-flow/tinybird-client';
-import { requireRecoveryReason } from '@trace-flow/tinybird-client';
+} from '@trace-flow/tinybird-client/recovery';
+import { requireRecoveryReason } from '@trace-flow/tinybird-client/recovery';
 
 const DEFAULT_NUM_SHARDS = 10;
 const TRACE_BATCHER_STALE_BACKLOG_THRESHOLD_MS = 10 * 60 * 1000;
@@ -194,8 +198,8 @@ async function getPricingForMessage(
   const provider = data.request.provider;
   const model = data.responseMetadata?.model ?? data.request.model;
 
-  // Try KV first (exact match or prefix without date suffix)
-  const pricing = await getPricing(kv, provider, model);
+  // Try KV first (exact match, prefix without date suffix, or documented provider/variant fallback)
+  const pricing = await getPricingWithFallbacks(kv, provider, model);
   if (pricing) return pricing;
 
   // Direct TypeSafe rates come from its own catalog, never a gateway's price.

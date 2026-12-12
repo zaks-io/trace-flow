@@ -9,14 +9,15 @@ Gateway base URL: `https://gateway.trace-flow.dev`
 
 ## Route map
 
-| Provider   | Gateway Path       | Proxies To                            |
-| ---------- | ------------------ | ------------------------------------- |
-| OpenAI     | `/openai/v1/*`     | `api.openai.com/v1/*`                 |
-| Anthropic  | `/anthropic/v1/*`  | `api.anthropic.com/v1/*`              |
-| Google     | `/google/v1beta/*` | `generativelanguage.googleapis.com/*` |
-| OpenRouter | `/openrouter/v1/*` | `openrouter.ai/api/v1/*`              |
-| Groq       | `/groq/v1/*`       | `api.groq.com/openai/v1/*`            |
-| TypeSafe   | `/typesafe/v1/*`   | `api.typesafe.ai/v1/*`                |
+| Provider   | Gateway Path       | Proxies To                                   |
+| ---------- | ------------------ | -------------------------------------------- |
+| OpenAI     | `/openai/v1/*`     | `api.openai.com/v1/*`                        |
+| Anthropic  | `/anthropic/v1/*`  | `api.anthropic.com/v1/*`                     |
+| Google     | `/google/v1beta/*` | `generativelanguage.googleapis.com/v1beta/*` |
+| Meta       | `/meta/v1/*`       | `api.meta.ai/v1/*`                           |
+| OpenRouter | `/openrouter/v1/*` | `openrouter.ai/api/v1/*`                     |
+| Groq       | `/groq/v1/*`       | `api.groq.com/openai/v1/*`                   |
+| TypeSafe   | `/typesafe/v1/*`   | `api.typesafe.ai/v1/*`                       |
 
 ## Required headers
 
@@ -74,6 +75,24 @@ const google = createGoogleGenerativeAI({
 
 const result = await generateText({
   model: google(process.env.GOOGLE_MODEL!),
+  prompt: 'Hello, world!',
+});
+```
+
+## Vercel AI SDK: Meta
+
+```typescript
+import { generateText } from 'ai';
+import { createOpenAI } from '@ai-sdk/openai';
+
+const meta = createOpenAI({
+  baseURL: 'https://gateway.trace-flow.dev/meta/v1',
+  apiKey: process.env.MODEL_API_KEY,
+  headers: { 'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY },
+});
+
+const result = await generateText({
+  model: meta(process.env.META_MODEL ?? 'muse-wonder-1.0'),
   prompt: 'Hello, world!',
 });
 ```
