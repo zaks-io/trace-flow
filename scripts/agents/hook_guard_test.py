@@ -1,9 +1,56 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/agents/hook_guard.py."""
+"""Tests for the PreToolUse guard and its hook commands."""
 
+import json
+import os
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from hook_guard import check_bash_command, check_file_path
+
+
+class ClaudeHookTests(unittest.TestCase):
+    def test_guard_follows_tool_cwd_across_git_roots(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        settings = json.loads((root / ".claude/settings.json").read_text())
+        commands = {
+            tool: group["hooks"][0]["command"]
+            for group in settings["hooks"]["PreToolUse"]
+            for tool in group["matcher"].split("|")
+        }
+
+        scratch = root / ".turbo"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch, prefix="hook guard ") as tmp:
+            nested = Path(tmp)
+            subprocess.run(["git", "init", "--quiet"], cwd=nested, check=True)
+            web = nested / "apps/web"
+            web.mkdir(parents=True)
+
+            for start, cwd, tool, tool_input, denial in [
+                (root, root, "Read", {"file_path": "README.md"}, None),
+                (root, root, "Bash", {"command": "wrangler deploy"}, None),
+                (root, nested, "Read", {"file_path": "README.md"}, None),
+                (root, nested, "Bash", {"command": "git status"}, None),
+                (root, nested, "Read", {"file_path": ".env.local"}, "secret/credential"),
+                (root, web, "Bash", {"command": "wrangler deploy"}, "apps/web"),
+                (root / "apps", web, "Bash", {"command": "wrangler deploy"}, "apps/web"),
+            ]:
+                with self.subTest(start=start, cwd=cwd, tool=tool, tool_input=tool_input):
+                    result = subprocess.run(
+                        ["sh", "-c", commands[tool]],
+                        cwd=cwd,
+                        env={**os.environ, "CLAUDE_PROJECT_DIR": str(start)},
+                        input=json.dumps({"cwd": str(cwd), "tool_input": tool_input}),
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 2 if denial else 0, result.stderr)
+                    if denial:
+                        self.assertTrue(result.stderr.startswith("Blocked:"), result.stderr)
+                        self.assertIn(denial, result.stderr)
 
 
 class BashGuardTests(unittest.TestCase):
