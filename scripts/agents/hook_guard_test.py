@@ -21,7 +21,9 @@ class ClaudeHookTests(unittest.TestCase):
             for tool in group["matcher"].split("|")
         }
 
-        with tempfile.TemporaryDirectory(dir=root / "skills", prefix="ziw-hook ") as tmp:
+        scratch = root / ".turbo"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch, prefix="hook guard ") as tmp:
             nested = Path(tmp)
             subprocess.run(["git", "init", "--quiet"], cwd=nested, check=True)
             web = nested / "apps/web"
