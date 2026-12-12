@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Read-only Tinybird/ClickHouse performance snapshot for rollup CPU, endpoint CPU, insert pressure,
-# and active MergeTree parts. Defaults to the authenticated Tinybird Cloud workspace.
+# and active MergeTree parts. Sandboxes use dev, other hosts use their authenticated workspace.
 set -euo pipefail
 
 HOURS="${1:-24}"
@@ -12,8 +12,13 @@ fi
 export CI="${CI:-1}"
 export TB_VERSION_WARNING="${TB_VERSION_WARNING:-0}"
 
-TB_SCOPE=("--cloud")
+if [[ -n "${SBX_AGENT_ID:-}" ]] || command -v sbx-tinybird >/dev/null; then
+  tb_command=(sbx-tinybird dev)
+else
+  tb_command=(tb --cloud)
+fi
 ROWS_LIMIT="${ROWS_LIMIT:-20}"
+failed=0
 
 run_query() {
   local title="$1"
@@ -21,8 +26,9 @@ run_query() {
 
   echo
   echo "=== $title ==="
-  if ! tb "${TB_SCOPE[@]}" sql --rows-limit "$ROWS_LIMIT" "$query"; then
-    echo "WARN: query failed: $title" >&2
+  if ! "${tb_command[@]}" sql --rows-limit "$ROWS_LIMIT" "$query"; then
+    echo "ERROR: query failed: $title" >&2
+    failed=1
   fi
 }
 
@@ -113,3 +119,5 @@ GROUP BY table
 ORDER BY active_parts DESC
 LIMIT ${ROWS_LIMIT}
 "
+
+exit "$failed"
