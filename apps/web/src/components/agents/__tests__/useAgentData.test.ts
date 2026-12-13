@@ -3,19 +3,25 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TinybirdResponse } from '@/components/usage/types';
 import { useTinybirdQuery } from '@/hooks/useTinybirdQuery';
+import { agentWindow } from '../filters';
 import { getFreshFirstRow, getFreshRows, useAgentData } from '../useAgentData';
 
 vi.mock('@/hooks/useTinybirdQuery', () => ({ useTinybirdQuery: vi.fn() }));
 
+const period = agentWindow('90d', 366, new Date(2026, 4, 7, 16));
 function readAgentData() {
   let result: ReturnType<typeof useAgentData> | undefined;
   function Probe() {
     result = useAgentData({
-      filterParams: { start_time_ms: 0, end_time_ms: 90 * 86_400_000 },
-      groupBy: 'none',
-      granularity: 'auto',
+      filterParams: {
+        start_time_ms: period.start,
+        end_time_ms: period.end,
+        sources: 'codex',
+        repos: 'example',
+      },
+      period,
       usageGroupBy: 'repo',
-      models: [],
+      models: ['gpt-5.5'],
       attentionThresholdTokens: 1000,
       spendDetailEnabled: true,
     });
@@ -111,12 +117,33 @@ describe('useAgentData query failures', () => {
       .mocked(useTinybirdQuery)
       .mock.calls.map(([options]) => options)
       .filter(({ pipe }) => pipe === 'agent_usage_timeseries');
-    expect(timeseriesCalls.map(({ params }) => params?.granularity)).toEqual([
-      undefined,
-      'day',
-      'day',
-      'day',
+    const scope = {
+      timezone: result.timezone,
+      granularity: 'day',
+      group_by: 'repo',
+      models: 'gpt-5.5',
+      sources: 'codex',
+      repos: 'example',
+    };
+    expect(timeseriesCalls.map(({ params }) => params)).toEqual([
+      { ...scope, start_time_ms: period.start, end_time_ms: period.end },
+      { ...scope, start_time_ms: period.priorStart, end_time_ms: period.start },
     ]);
-    expect(timeseriesCalls.every(({ params }) => params?.timezone === result.timezone)).toBe(true);
+  });
+  it('keeps a failed comparison distinct from a prior window with no turns', () => {
+    vi.mocked(useTinybirdQuery).mockImplementation(({ pipe, params }) => ({
+      data: { data: [] },
+      error:
+        pipe === 'agent_usage_timeseries' && params?.end_time_ms === period.start
+          ? new Error('History failed')
+          : null,
+      isLoading: false,
+      isFetching: false,
+      refetch: vi.fn(),
+      dataUpdatedAt: 0,
+    }));
+    const { usage } = readAgentData();
+    expect(usage.failed).toBe(false);
+    expect(usage.historyFailed).toBe(true);
   });
 });

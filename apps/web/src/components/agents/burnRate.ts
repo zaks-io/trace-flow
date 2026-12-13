@@ -1,13 +1,5 @@
-import { parseTinybirdDate } from '@/lib/format';
+import { buildDailyUsage } from './dailyUsage';
 import type { AgentSummaryRow, AgentTimeseriesRow } from './types';
-
-interface DayTotals {
-  costUsd: number;
-  tokens: number;
-  messages: number;
-  sessions: number;
-  isWeekday: boolean;
-}
 
 export interface BurnRateStats {
   calendarDays: number;
@@ -27,87 +19,27 @@ export interface BurnRateStats {
   tokenPerActiveDayDeltaPct: number | null;
 }
 
-function makeDayFormatter(timeZone: string): Intl.DateTimeFormat {
-  try {
-    return new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-  } catch {
-    return new Intl.DateTimeFormat('en-US', {
-      timeZone: 'UTC',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-  }
-}
-
-function dayKey(bucketStart: string, formatter: Intl.DateTimeFormat): string {
-  const date = parseTinybirdDate(bucketStart);
-  if (Number.isNaN(date.getTime())) return bucketStart.slice(0, 10);
-
-  const parts = formatter.formatToParts(date);
-  const year = parts.find((part) => part.type === 'year')?.value;
-  const month = parts.find((part) => part.type === 'month')?.value;
-  const day = parts.find((part) => part.type === 'day')?.value;
-  if (!year || !month || !day) return bucketStart.slice(0, 10);
-  return `${year}-${month}-${day}`;
-}
-
 function isWeekdayKey(key: string): boolean {
   const weekday = new Date(`${key}T12:00:00Z`).getUTCDay();
   return weekday >= 1 && weekday <= 5;
 }
 
-function isActive(day: DayTotals): boolean {
-  return day.costUsd > 0 || day.tokens > 0 || day.messages > 0 || day.sessions > 0;
+function isActive(row: AgentTimeseriesRow): boolean {
+  return row.cost_usd > 0 || row.total_tokens > 0 || row.message_count > 0 || row.session_count > 0;
 }
 
-function aggregateDays(rows: AgentTimeseriesRow[], timezone: string): DayTotals[] {
-  const days = new Map<string, DayTotals>();
-  const formatter = makeDayFormatter(timezone);
-
-  for (const row of rows) {
-    const key = dayKey(row.bucket_start, formatter);
-    const existing =
-      days.get(key) ??
-      ({
-        costUsd: 0,
-        tokens: 0,
-        messages: 0,
-        sessions: 0,
-        isWeekday: isWeekdayKey(key),
-      } satisfies DayTotals);
-
-    existing.costUsd += row.cost_usd;
-    existing.tokens += row.total_tokens;
-    existing.messages += row.message_count;
-    existing.sessions += row.session_count;
-    days.set(key, existing);
-  }
-
-  return [...days.values()];
-}
-
-/**
- * Count the local calendar days the [start, end) window touches, keyed the same way as
- * `aggregateDays`. The timeseries buckets are UTC-aligned, so a viewer behind UTC sees the
- * first bucket land on the previous local day — counting active days in local time against a
- * UTC `(end - start) / day` span produced "32 of 31 in range". Both must count local days.
- */
+// Subtract date labels on a uniform calendar, independent of the local day's duration.
 function calendarDaysInWindow(startMs: number, endMs: number, timezone: string): number {
-  if (!(endMs > startMs)) return 1;
-  const formatter = makeDayFormatter(timezone);
-  const keys = new Set<string>();
-  // Walk the window in 1h steps so DST-shortened/lengthened days still resolve to one key each.
-  for (let t = startMs; t < endMs; t += 60 * 60 * 1000) {
-    keys.add(dayKey(new Date(t).toISOString(), formatter));
-  }
-  keys.add(dayKey(new Date(endMs - 1).toISOString(), formatter));
-  return Math.max(1, keys.size);
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  return (
+    1 +
+    (Date.parse(formatter.format(endMs - 1)) - Date.parse(formatter.format(startMs))) / 86_400_000
+  );
 }
 
 function rate(total: number, days: number): number {
@@ -119,21 +51,8 @@ function deltaPct(current: number, prior: number): number | null {
   return (current - prior) / prior;
 }
 
-export function buildPriorWindowParams(
-  filterParams: Record<string, string | number>,
-): Record<string, string | number> {
-  const start = Number(filterParams.start_time_ms ?? 0);
-  const end = Number(filterParams.end_time_ms ?? 0);
-  const span = Math.max(0, end - start);
-  return {
-    ...filterParams,
-    start_time_ms: start - span,
-    end_time_ms: start,
-  };
-}
-
-export function hasUsableBurnRateBuckets(rows: AgentTimeseriesRow[], timezone = 'UTC'): boolean {
-  return aggregateDays(rows, timezone).some(isActive);
+export function hasUsableBurnRateBuckets(rows: AgentTimeseriesRow[]): boolean {
+  return rows.some(isActive);
 }
 
 export function buildBurnRateStats({
@@ -153,21 +72,24 @@ export function buildBurnRateStats({
   const end = Number(filterParams.end_time_ms ?? start);
   const calendarDays = calendarDaysInWindow(start, end, timezone);
 
-  const currentDays = aggregateDays(currentRows, timezone);
-  const priorDays = aggregateDays(priorRows, timezone);
-  const activeCurrentDays = currentDays.filter(isActive);
-  const weekdayActiveCurrentDays = activeCurrentDays.filter((day) => day.isWeekday);
+  const activeCurrentDays = buildDailyUsage(currentRows.filter(isActive), timezone);
+  const priorDays = buildDailyUsage(priorRows.filter(isActive), timezone);
+  const weekdayActiveCurrentDays = activeCurrentDays.filter((day) => isWeekdayKey(day.label));
   const activeDays = activeCurrentDays.length;
-  const priorActiveDays = priorDays.filter(isActive).length;
+  const priorActiveDays = priorDays.length;
+  const priorCost = priorDays.reduce((sum, day) => sum + day.cost, 0);
   const weekdayActiveDays = weekdayActiveCurrentDays.length;
-  const weekdayCostUsd = weekdayActiveCurrentDays.reduce((total, day) => total + day.costUsd, 0);
+  const weekdayCostUsd = weekdayActiveCurrentDays.reduce((total, day) => total + day.cost, 0);
 
   const costPerCalendarDay = rate(summary.estimated_cost_usd, calendarDays);
   const costPerActiveDay = rate(summary.estimated_cost_usd, activeDays);
-  const priorCostPerCalendarDay = rate(summary.prior_cost_usd, calendarDays);
-  const priorCostPerActiveDay = rate(summary.prior_cost_usd, priorActiveDays);
+  const priorCostPerCalendarDay = rate(priorCost, calendarDays);
+  const priorCostPerActiveDay = rate(priorCost, priorActiveDays);
   const tokensPerActiveDay = rate(summary.total_tokens, activeDays);
-  const priorTokensPerActiveDay = rate(summary.prior_total_tokens, priorActiveDays);
+  const priorTokensPerActiveDay = rate(
+    priorDays.reduce((sum, day) => sum + day.tokens, 0),
+    priorActiveDays,
+  );
 
   return {
     calendarDays,

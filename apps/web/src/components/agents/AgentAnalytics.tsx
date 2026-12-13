@@ -2,16 +2,21 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useQuery } from 'convex/react';
+import { api } from '@trace-flow/convex/_generated/api';
+import { AGENT_VISIBILITY_DAYS } from '@trace-flow/types';
 import { useSearchParams } from 'next/navigation';
 import { Bot, X } from 'lucide-react';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { TIME_RANGES } from '@/components/usage/types';
+import { parseTinybirdDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useRepoDirectory } from '@/hooks/useRepoDirectory';
+import { SOURCE_LABELS } from './pivot';
 import { useAgentFilters } from './useAgentFilters';
 import { useAgentData } from './useAgentData';
 import { useAgentModelOptions } from './useAgentModelOptions';
-import { AGENT_SOURCES, type AgentUsageGroupBy } from './types';
+import { AGENT_SOURCES, type AgentMetric, type AgentUsageGroupBy } from './types';
 import { MultiFilterDropdown } from './MultiFilterDropdown';
 import { AgentBentoGrid } from './AgentBentoGrid';
 import { resolveAttentionThreshold } from './contextHealth';
@@ -22,9 +27,9 @@ import {
   shouldShowAgentEmptyState,
 } from './agentAnalyticsState';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 export function AgentAnalytics() {
+  const session = useQuery(api.app.sessionContext);
+  const visibilityDays = AGENT_VISIBILITY_DAYS[session?.subscription?.tier ?? 'hobby'];
   const searchParams = useSearchParams();
   const {
     timeRange,
@@ -35,24 +40,22 @@ export function AgentAnalytics() {
     toggleModel,
     repos,
     toggleRepo,
-    groupBy,
-    setGroupBy,
+    period,
     hasFilters,
     clearFilters,
     filterParams,
-  } = useAgentFilters();
+  } = useAgentFilters(visibilityDays);
   const attentionThresholdTokens = useMemo(
     () => resolveAttentionThreshold(searchParams.get('attention_threshold_tokens')),
     [searchParams],
   );
   // The priciest-conversations fetch runs only while the spend-concentration cell is expanded.
   const [spendDetailOpen, setSpendDetailOpen] = useState(false);
-  const [usageGroupBy, setUsageGroupBy] = useState<AgentUsageGroupBy>('repo');
+  const [usageGroupBy, setUsageGroupBy] = useState<AgentUsageGroupBy>('source');
+  const [metric, setMetric] = useState<AgentMetric>('cost_usd');
   const {
-    timeseries,
-    burnSeries,
-    priorBurnSeries,
-    usageSeries,
+    usage,
+    priorSummary,
     summary,
     costDistribution,
     costByDepth,
@@ -71,8 +74,7 @@ export function AgentAnalytics() {
     timezone,
   } = useAgentData({
     filterParams,
-    groupBy,
-    granularity: 'auto',
+    period,
     usageGroupBy,
     models,
     attentionThresholdTokens,
@@ -81,12 +83,15 @@ export function AgentAnalytics() {
 
   // Resolve repo_fingerprint -> display name; loaded whenever there is data to show.
   const windowParams = useMemo(
-    () => ({ start_time_ms: filterParams.start_time_ms, end_time_ms: filterParams.end_time_ms }),
-    [filterParams.start_time_ms, filterParams.end_time_ms],
+    () => ({ start_time_ms: period.priorStart, end_time_ms: period.end }),
+    [period],
   );
-  const repoLabelMap = useRepoDirectory(windowParams, !isEmpty);
+  const repoLabelMap = useRepoDirectory(
+    windowParams,
+    !isEmpty || Boolean(priorSummary?.message_count),
+  );
   const labelFor = useMemo(
-    () => (value: string) => repoLabelMap.get(value) ?? value,
+    () => (value: string) => repoLabelMap.get(value) ?? value.slice(0, 8),
     [repoLabelMap],
   );
   const repoOptions = useMemo(() => {
@@ -110,10 +115,13 @@ export function AgentAnalytics() {
     [usageGroupBy, toggleModel, toggleRepo, toggleSource],
   );
 
-  const windowDays = Math.max(
-    1,
-    Math.round((Number(filterParams.end_time_ms) - Number(filterParams.start_time_ms)) / DAY_MS),
-  );
+  const timeseries = usage.current.length
+    ? usage.current
+    : usage.history.filter(
+        (row) =>
+          row.message_count > 0 &&
+          parseTinybirdDate(row.bucket_start).getTime() >= period.priorStart,
+      );
   const hasAnyLoadedData = hasLoadedAgentData({
     summary,
     timeseries,
@@ -134,7 +142,7 @@ export function AgentAnalytics() {
   // activity yet") when other surfaces loaded and the toolbar already explains the summary failure.
   const summaryFailed = failedSurfaces.some((failure) => failure.id === 'summary');
   const mainView = resolveAgentMainView({
-    isLoading,
+    isLoading: isLoading || session === undefined || (isEmpty && usage.loading),
     hasError: Boolean(hasError),
     hasAnyLoadedData,
     shouldShowEmptyState,
@@ -144,61 +152,68 @@ export function AgentAnalytics() {
 
   return (
     <div className="animate-fade-in">
-      <PageToolbar className="flex-col items-start gap-4 lg:flex-row lg:items-center">
-        <div>
+      <PageToolbar className="flex-wrap gap-2">
+        <div className="min-w-0 flex-1 basis-60">
           <h1 className="text-sm font-medium text-foreground">Agent Analytics</h1>
           <p className="text-sm text-muted-foreground">
             Estimated cost, tokens, and activity from coding-agent transcripts.
           </p>
         </div>
-        <div className="flex-1" />
-        {hasFilters && (
-          <button
-            type="button"
-            onClick={clearFilters}
-            className="flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <X className="h-3 w-3" />
-            Clear filters
-          </button>
-        )}
-        <MultiFilterDropdown
-          label="Source"
-          values={sources}
-          options={[...AGENT_SOURCES]}
-          onToggle={toggleSource}
-          onClear={() => sources.forEach(toggleSource)}
-        />
-        <MultiFilterDropdown
-          label="Model"
-          values={models}
-          options={modelOptions}
-          onToggle={toggleModel}
-          onClear={() => models.forEach(toggleModel)}
-        />
-        <MultiFilterDropdown
-          label="Repo"
-          values={repos}
-          options={repoOptions}
-          onToggle={toggleRepo}
-          onClear={() => repos.forEach(toggleRepo)}
-          labelMap={repoLabelMap}
-        />
-        <div className="flex rounded-lg border border-border bg-card">
-          {TIME_RANGES.map((range) => (
+        <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto">
+          {hasFilters && (
             <button
               type="button"
-              key={range.value}
-              onClick={() => setTimeRange(range.value)}
-              className={`px-3 py-1.5 text-xs font-medium transition-colors ${
-                timeRange === range.value
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
+              onClick={clearFilters}
+              className="flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
-              {range.label}
+              <X className="h-3 w-3" />
+              Clear filters
             </button>
-          ))}
+          )}
+          <MultiFilterDropdown
+            label="Source"
+            values={sources}
+            options={[...AGENT_SOURCES]}
+            labelMap={SOURCE_LABELS}
+            onToggle={toggleSource}
+            onClear={() => sources.forEach(toggleSource)}
+          />
+          <MultiFilterDropdown
+            label="Model"
+            values={models}
+            options={modelOptions}
+            onToggle={toggleModel}
+            onClear={() => models.forEach(toggleModel)}
+          />
+          <MultiFilterDropdown
+            label="Project"
+            values={repos}
+            options={repoOptions}
+            onToggle={toggleRepo}
+            onClear={() => repos.forEach(toggleRepo)}
+            labelMap={repoLabelMap}
+          />
+          <div
+            role="group"
+            aria-label="Time range"
+            className="flex max-w-full rounded-lg border border-border bg-card"
+          >
+            {TIME_RANGES.map((range) => (
+              <button
+                type="button"
+                key={range.value}
+                aria-pressed={timeRange === range.value}
+                onClick={() => setTimeRange(range.value)}
+                className={`px-2 sm:px-3 py-1.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+                  timeRange === range.value
+                    ? 'bg-primary/10 text-primary'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {range.label}
+              </button>
+            ))}
+          </div>
         </div>
       </PageToolbar>
 
@@ -217,7 +232,12 @@ export function AgentAnalytics() {
         </div>
       )}
 
-      {mainView === 'loading' ? (
+      {period.unavailable && session !== undefined ? (
+        <p className="rounded-xl bg-card/40 p-6 text-sm text-muted-foreground">
+          This range is outside your {visibilityDays} days of available history. Choose a more
+          recent range.
+        </p>
+      ) : mainView === 'loading' ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           Loading agent analytics...
@@ -262,15 +282,15 @@ export function AgentAnalytics() {
       ) : (
         <AgentBentoGrid
           summary={summary}
-          burnSeries={burnSeries}
-          priorBurnSeries={priorBurnSeries}
-          groupedSeries={timeseries}
-          usageSeries={usageSeries}
-          usageGroupBy={usageGroupBy}
-          onUsageGroupByChange={setUsageGroupBy}
-          onUsageGroupToggle={toggleUsageGroup}
-          groupBy={groupBy}
-          onGroupByChange={setGroupBy}
+          priorSummary={priorSummary}
+          panel={{
+            usage,
+            metric,
+            onMetricChange: setMetric,
+            onGroupByChange: setUsageGroupBy,
+            onGroupToggle: toggleUsageGroup,
+            labelFor,
+          }}
           costDistribution={costDistribution}
           costByDepth={costByDepth}
           reviewUnitCosts={reviewUnitCosts}
@@ -284,8 +304,6 @@ export function AgentAnalytics() {
           deltas={deltas}
           filterParams={filterParams}
           timezone={timezone}
-          windowDays={windowDays}
-          labelFor={labelFor}
         />
       )}
     </div>

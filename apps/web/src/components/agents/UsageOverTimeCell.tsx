@@ -1,109 +1,179 @@
 'use client';
 
-import { useState } from 'react';
-import { AgentUsageChart } from './AgentUsageChart';
 import type { AnalystPageContextReference } from '@/components/analyst/pageContext';
+import { formatCurrency, formatNumber, formatPercent } from '@/lib/format';
+import { AgentUsageChart } from './AgentUsageChart';
 import { BentoCell } from './BentoCell';
+import { CostProjection } from './CostProjection';
 import { SegmentedControl } from './SegmentedControl';
-import {
-  AGENT_GROUP_BY_LABEL,
-  USAGE_GROUP_TOP_N,
-  type AgentChartStyle,
-  type AgentMetric,
-  type AgentTimeseriesRow,
-  type AgentUsageGroupBy,
-} from './types';
+import { UsageContributions } from './UsageContributions';
+import type { BurnRateStats } from './burnRate';
+import { computeDelta } from './delta';
+import { pivotByGroup } from './pivot';
+import { AGENT_GROUP_BY_LABEL, type AgentMetric, type AgentUsageGroupBy } from './types';
+import type { useAgentData } from './useAgentData';
 
-/** The metrics that read cleanly per repo over time; cost is the default. */
-const USAGE_METRICS = [
-  { value: 'cost', label: 'Cost' },
-  { value: 'tokens', label: 'Tokens' },
-  { value: 'sessions', label: 'Sessions' },
-] as const satisfies ReadonlyArray<{ value: AgentMetric; label: string }>;
+const METRICS = [
+  { value: 'cost_usd', label: 'Est. cost' },
+  { value: 'total_tokens', label: 'Tokens' },
+  { value: 'message_count', label: 'Turns' },
+] as const;
 
-const CHART_STYLES = [
-  { value: 'line', label: 'Lines' },
-  { value: 'stacked', label: 'Stacked' },
-] as const satisfies ReadonlyArray<{ value: AgentChartStyle; label: string }>;
+const GROUPS = (['source', 'model', 'repo'] as const).map((value) => ({
+  value,
+  label: AGENT_GROUP_BY_LABEL[value],
+}));
 
-type UsageMetric = (typeof USAGE_METRICS)[number]['value'];
+export interface UsagePanelProps {
+  usage: ReturnType<typeof useAgentData>['usage'];
+  metric: AgentMetric;
+  onMetricChange: (next: AgentMetric) => void;
+  onGroupByChange: (next: AgentUsageGroupBy) => void;
+  onGroupToggle: (value: string) => void;
+  labelFor: (value: string) => string;
+}
 
-const USAGE_GROUPS = [
-  { value: 'repo', label: 'Repo' },
-  { value: 'model', label: 'Model' },
-  { value: 'source', label: 'Source' },
-] as const satisfies ReadonlyArray<{ value: AgentUsageGroupBy; label: string }>;
-
-/**
- * Always-visible grouped usage chart. Reuses the shared {@link AgentUsageChart} renderer and owns
- * the split dimension, metric, and chart-style controls.
- */
 export function UsageOverTimeCell({
-  usageSeries,
-  groupBy,
+  usage,
+  metric,
+  onMetricChange,
   onGroupByChange,
   onGroupToggle,
   labelFor,
   contextReference,
-}: {
-  /** Daily grouped rows from `agent_usage_timeseries`. */
-  usageSeries: AgentTimeseriesRow[];
-  groupBy: AgentUsageGroupBy;
-  onGroupByChange: (next: AgentUsageGroupBy) => void;
-  /** Toggle a series into its matching Source, Model, or Repo filter. */
-  onGroupToggle: (value: string) => void;
-  /** Resolve a repo fingerprint to a display name. */
-  labelFor: (value: string) => string;
-  contextReference?: AnalystPageContextReference;
+  stats,
+  coverage,
+}: UsagePanelProps & {
+  contextReference: AnalystPageContextReference;
+  stats: BurnRateStats | null;
+  coverage: number | null;
 }) {
-  const [metric, setMetric] = useState<UsageMetric>('cost');
-  const [chartStyle, setChartStyle] = useState<AgentChartStyle>('line');
-  const groupLabel = AGENT_GROUP_BY_LABEL[groupBy].toLowerCase();
-  const isCapped = groupBy === 'repo' || groupBy === 'model';
-  const caveat = `Cost is an estimate (lower bound). ${
-    isCapped
-      ? `Top ${USAGE_GROUP_TOP_N} ${groupLabel}s are charted; the rest roll into "Other". `
-      : ''
-  }Click a ${groupLabel} to filter.`;
+  const { period, groupBy, loading, failed, historyFailed, truncated } = usage;
+  const chart = pivotByGroup({ ...usage, metric, labelFor });
+  const delta = computeDelta(chart.total, chart.prior);
+  const percent = delta == null ? null : Number(delta.toFixed(1));
+  const cost = metric === 'cost_usd';
+  const format = (value: number) =>
+    cost
+      ? value === 0
+        ? '$0.00'
+        : formatCurrency(value)
+      : formatNumber(Math.round(value * 100) / 100);
+  const formatDetail = (value: number) => {
+    if (cost && Math.abs(value) < 1000) return format(value);
+    return value.toLocaleString('en-US', {
+      style: cost ? 'currency' : 'decimal',
+      currency: 'USD',
+      maximumFractionDigits: 2,
+    });
+  };
+  const limited = period.limited;
+  const days = period.days;
+  const message = loading
+    ? 'Loading usage…'
+    : failed
+      ? 'Could not load usage. Refresh to try again.'
+      : truncated
+        ? 'Too many results. Narrow your filters to see the full comparison.'
+        : chart.series.length === 0
+          ? 'No turns in this range.'
+          : null;
 
   return (
     <BentoCell
       title="Usage over time"
-      hint={`by ${groupLabel}`}
-      caveat={caveat}
+      className="lg:col-span-6 xl:col-span-8"
       contextReference={contextReference}
       toolbar={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap gap-2">
+          <SegmentedControl
+            ariaLabel="Usage metric"
+            value={metric}
+            options={METRICS}
+            onChange={onMetricChange}
+          />
           <SegmentedControl
             ariaLabel="Group usage by"
             value={groupBy}
-            options={USAGE_GROUPS}
+            options={GROUPS}
             onChange={onGroupByChange}
-          />
-          <SegmentedControl
-            ariaLabel="Metric"
-            value={metric}
-            options={USAGE_METRICS}
-            onChange={setMetric}
-          />
-          <SegmentedControl
-            ariaLabel="Chart style"
-            value={chartStyle}
-            options={CHART_STYLES}
-            onChange={setChartStyle}
           />
         </div>
       }
     >
-      <AgentUsageChart
-        data={usageSeries}
-        metric={metric}
-        groupBy={groupBy}
-        granularity="day"
-        chartStyle={chartStyle}
-        onGroupClick={onGroupToggle}
-        labelFor={groupBy === 'repo' ? labelFor : undefined}
-      />
+      {message ? (
+        <p role="status" className="py-12 text-sm text-muted-foreground">
+          {message}
+        </p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <p className="text-sm text-muted-foreground">
+              <span className="mr-1 font-mono text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+                {format(chart.total / days)}
+              </span>{' '}
+              per day
+            </p>
+            {chart.comparable && (
+              <p className="text-xs text-muted-foreground">
+                <strong className="mr-1 text-base font-semibold tabular-nums text-foreground">
+                  {percent == null
+                    ? chart.total > 0
+                      ? 'New'
+                      : 'No change'
+                    : `${percent > 0 ? '+' : ''}${percent}%`}
+                </strong>{' '}
+                vs prior {days} {days === 1 ? 'day' : 'days'}
+              </p>
+            )}
+          </div>
+          <p className="mb-3 mt-1 text-xs leading-relaxed text-muted-foreground">
+            {format(chart.total)} total · {limited && `${days} days shown · `}
+            {period.range === 'last-month'
+              ? limited
+                ? 'Partial month'
+                : 'Full month'
+              : 'Includes today so far'}
+            {cost && (
+              <>
+                {' '}
+                · Lower bound
+                {coverage != null && ` · ${formatPercent(coverage * 100)} of turns priced`}
+              </>
+            )}
+          </p>
+          {chart.weekly && (
+            <p className="mb-2 text-xs text-muted-foreground">
+              Daily averages by week, starting Monday. Partial weeks count only days shown.
+            </p>
+          )}
+          {!chart.comparable && (
+            <p className="mb-2 text-xs text-muted-foreground">
+              {historyFailed
+                ? 'Prior usage unavailable. Refresh to try again.'
+                : `Your plan includes ${period.visibilityDays} days of history. A full comparison is unavailable.`}
+            </p>
+          )}
+          <AgentUsageChart
+            chart={chart}
+            format={format}
+            formatDetail={formatDetail}
+            onGroupClick={onGroupToggle}
+          />
+          <UsageContributions
+            chart={chart}
+            format={format}
+            group={AGENT_GROUP_BY_LABEL[groupBy]}
+            period={period}
+          />
+          {chart.series.some((s) => s.value === null) && (
+            <p className="text-xs text-muted-foreground">
+              Other combines groups outside the top eight.
+            </p>
+          )}
+          {stats && !limited && <CostProjection stats={stats} days={days} />}
+        </>
+      )}
     </BentoCell>
   );
 }
