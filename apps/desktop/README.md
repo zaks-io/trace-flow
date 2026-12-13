@@ -34,13 +34,11 @@ detection, the sync drive loop, prod endpoint defaults), so the CLI and the desk
   Each scan checks `~/.t3/userdata/providers/antigravity/*/antigravity-acp/brain` alongside
   the standard Gemini homes and any saved overrides. New T3 profiles appear without a restart.
   The Collector skips linked profile directories and counts duplicate roots once.
+  If a profile is unreadable, the Collector syncs readable sources and holds the watermark for retry.
+  Upgrades and newly discovered profiles keep the existing sync window. For older transcripts,
+  use the [CLI history import](../cli/README.md) with `trace-flow sync --since 1y`.
   Cursor is supported on macOS through a read-only snapshot of its global `state.vscdb`; Windows
   Cursor support is not implemented.
-- **Antigravity and Muse history** - the first authorized sync still covers seven days.
-  For an existing installation, the first incremental sync after upgrading checks up to 365 days
-  once per nonempty Antigravity or Muse home. A newly discovered home gets its own check.
-  A failed pass keeps its cutoff for retry. Already accepted facts stay checkpointed.
-  Paused collectors stay paused.
 
 ## Develop
 

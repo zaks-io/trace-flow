@@ -26,27 +26,53 @@ fn directory(path: &Path) -> io::Result<bool> {
     }
 }
 
-pub fn t3_antigravity_homes(home: &Path) -> io::Result<Vec<PathBuf>> {
-    if !directory(home)? {
-        return Ok(Vec::new());
+/// Only the current user's home may itself be a link. Never promote a path
+/// matched by a wildcard to that trust level, even if it points to the same user.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum T3Home {
+    Current(PathBuf),
+    Matched(PathBuf),
+}
+
+impl T3Home {
+    pub(super) fn collect(&self, homes: &mut Vec<PathBuf>) -> usize {
+        self.scan(homes).unwrap_or(1)
     }
-    let mut providers = home.to_path_buf();
-    for component in [".t3", "userdata", "providers", "antigravity"] {
-        providers.push(component);
-        if !directory(&providers)? {
-            return Ok(Vec::new());
+
+    fn scan(&self, homes: &mut Vec<PathBuf>) -> io::Result<usize> {
+        let mut providers = match self {
+            Self::Current(home) if home.is_symlink() => home.canonicalize()?,
+            Self::Current(home) => home.clone(),
+            Self::Matched(home) if directory(home)? => home.clone(),
+            Self::Matched(_) => return Ok(0),
+        };
+        for component in [".t3", "userdata", "providers", "antigravity"] {
+            providers.push(component);
+            if !directory(&providers)? {
+                return Ok(0);
+            }
         }
-    }
-    let mut homes = Vec::new();
-    for entry in providers.read_dir()? {
-        let profile = entry?.path();
-        let app = profile.join("antigravity-acp");
-        if directory(&profile)? && directory(&app)? && directory(&app.join("brain"))? {
-            homes.push(app);
+        let mut errors = 0;
+        let mut profiles = Vec::new();
+        for entry in providers.read_dir()? {
+            match entry.and_then(|e| profile_home(&e.path())) {
+                Ok(Some(app)) => profiles.push(app),
+                Ok(None) => {}
+                Err(_) => errors += 1,
+            }
         }
+        profiles.sort();
+        homes.extend(profiles);
+        Ok(errors)
     }
-    homes.sort();
-    Ok(homes)
+}
+
+fn profile_home(profile: &Path) -> io::Result<Option<PathBuf>> {
+    let app = profile.join("antigravity-acp");
+    if directory(profile)? && directory(&app)? && directory(&app.join("brain"))? {
+        return Ok(Some(app));
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -78,7 +104,7 @@ mod tests {
         assert_eq!(roots.iter().filter(|r| **r == app.join("brain")).count(), 1);
         let saved: SourceHomes =
             serde_json::from_str(&serde_json::to_string(&homes).unwrap()).unwrap();
-        assert!(saved.t3_home.is_none());
+        assert!(saved.t3_homes.is_empty());
         assert!(!saved.antigravity_homes.contains(&second));
     }
 

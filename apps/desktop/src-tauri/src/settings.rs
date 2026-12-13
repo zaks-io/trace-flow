@@ -89,7 +89,7 @@ mod tests {
                 codex_homes: vec![PathBuf::from("/agents/codex")],
                 antigravity_homes: vec![PathBuf::from("/agents/antigravity")],
                 muse_homes: vec![PathBuf::from("/agents/muse")],
-                t3_home: None,
+                t3_homes: Vec::new(),
             },
         };
         file.save(&settings).unwrap();

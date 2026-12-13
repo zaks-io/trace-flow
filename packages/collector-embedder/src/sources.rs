@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 #[path = "t3_profiles.rs"]
 mod t3_profiles;
-pub use t3_profiles::{t3_antigravity_homes, T3_ANTIGRAVITY_GLOB};
+pub use t3_profiles::{T3Home, T3_ANTIGRAVITY_GLOB};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Support {
@@ -50,7 +50,7 @@ pub struct SourceHomes {
     /// Re-evaluate profiles on every pass. Never turn an observed profile into a trusted,
     /// persisted home. Explicit input lists start with no automatic discovery.
     #[serde(skip)]
-    pub t3_home: Option<PathBuf>,
+    pub t3_homes: Vec<T3Home>,
 }
 
 impl SourceHomes {
@@ -76,7 +76,7 @@ impl SourceHomes {
                 gemini.join("antigravity-acp"),
             ],
             muse_homes,
-            t3_home: Some(home.to_owned()),
+            t3_homes: vec![T3Home::Current(home.to_owned())],
         }
     }
 
@@ -125,9 +125,7 @@ impl SourceHomes {
         self.antigravity_homes
             .extend(other.antigravity_homes.iter().cloned());
         self.muse_homes.extend(other.muse_homes.iter().cloned());
-        if let Some(home) = &other.t3_home {
-            self.t3_home = Some(home.clone());
-        }
+        self.t3_homes.extend(other.t3_homes.iter().cloned());
         self.normalize();
     }
 
@@ -135,7 +133,8 @@ impl SourceHomes {
         self.scan_roots(source).0
     }
 
-    pub(crate) fn scan_roots(&self, source: AgentSource) -> (Vec<PathBuf>, usize) {
+    /// Return readable roots and the number of discovery errors that must hold the watermark.
+    pub fn scan_roots(&self, source: AgentSource) -> (Vec<PathBuf>, usize) {
         let mut errors = 0;
         let roots = match source {
             AgentSource::Claude => self
@@ -151,11 +150,8 @@ impl SourceHomes {
             AgentSource::Cursor => Vec::new(),
             AgentSource::Antigravity => {
                 let mut homes = self.antigravity_homes.clone();
-                if let Some(home) = &self.t3_home {
-                    match t3_antigravity_homes(home) {
-                        Ok(profiles) => homes.extend(profiles),
-                        Err(_) => errors += 1,
-                    }
+                for home in &self.t3_homes {
+                    errors += home.collect(&mut homes);
                 }
                 let mut seen = HashSet::new();
                 homes
@@ -180,10 +176,11 @@ impl SourceHomes {
         dedupe_paths(&mut self.codex_homes);
         dedupe_paths(&mut self.antigravity_homes);
         dedupe_paths(&mut self.muse_homes);
+        dedupe_paths(&mut self.t3_homes);
     }
 }
 
-fn dedupe_paths(paths: &mut Vec<PathBuf>) {
+fn dedupe_paths<T: Clone + Eq + std::hash::Hash>(paths: &mut Vec<T>) {
     let mut seen = HashSet::new();
     paths.retain(|path| seen.insert(path.clone()));
 }
@@ -320,7 +317,7 @@ mod tests {
             codex_homes: Vec::new(),
             antigravity_homes: vec![PathBuf::from("/agy")],
             muse_homes: vec![PathBuf::from("/muse")],
-            t3_home: None,
+            t3_homes: Vec::new(),
         };
         let detected = detect_with(&homes, Path::new("/home/u"), |_, _| 2, |_| false);
         let claude = detected

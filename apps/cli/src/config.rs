@@ -21,7 +21,7 @@ use collector_contracts::AgentSource;
 use collector_embedder::config_file;
 use collector_embedder::cycle;
 use collector_embedder::keychain::CredentialStoreKind;
-use collector_embedder::sources::{t3_antigravity_homes, SourceHomes, T3_ANTIGRAVITY_GLOB};
+use collector_embedder::sources::{SourceHomes, T3Home, T3_ANTIGRAVITY_GLOB};
 use collector_embedder::sync::{self, Window};
 use serde::{Deserialize, Serialize};
 
@@ -157,7 +157,7 @@ impl Config {
                 });
             }
         }
-        if homes.t3_home.is_some() {
+        if !homes.t3_homes.is_empty() {
             inputs.push(Input {
                 name: "antigravity-t3".to_string(),
                 source: InputSource::Antigravity,
@@ -222,7 +222,7 @@ impl Config {
     pub fn source_homes(&self, home: &Path) -> anyhow::Result<SourceHomes> {
         let mut merged = SourceHomes::default();
         for input in &self.inputs {
-            merged.merge(&input.source_homes(input.homes(home)?));
+            merged.merge(&input.source_homes(home)?);
         }
         Ok(merged)
     }
@@ -285,7 +285,7 @@ impl Input {
     /// `/home/alice/.claude` because `/home/alice` is unreadable would let the pass complete without
     /// it. (The `glob` crate reports only directories it fails to list and treats the rest as
     /// missing.)
-    pub fn homes(&self, home: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    pub fn source_homes(&self, home: &Path) -> anyhow::Result<SourceHomes> {
         let path = match self.path.strip_prefix("~/") {
             Some(rest) => home.join(rest),
             None => PathBuf::from(&self.path),
@@ -295,22 +295,51 @@ impl Input {
             for _ in Path::new(T3_ANTIGRAVITY_GLOB).components() {
                 base.pop();
             }
-            if base == home {
-                return Ok(t3_antigravity_homes(home)?);
-            }
-            let mut homes = Vec::new();
-            for user in self.expand(base)? {
-                homes.extend(t3_antigravity_homes(&user)?);
-            }
-            return Ok(homes);
+            // Expand user wildcards here, then check individual profiles during
+            // sync so one unreadable profile cannot abort the entire pass.
+            let t3_homes = if base == home {
+                vec![T3Home::Current(base)]
+            } else {
+                self.candidates(&base)?
+                    .into_iter()
+                    .map(T3Home::Matched)
+                    .collect()
+            };
+            return Ok(SourceHomes {
+                t3_homes,
+                ..Default::default()
+            });
         }
-        self.expand(path)
+        let homes = self.expand(path)?;
+        let mut source_homes = SourceHomes::default();
+        match self.source {
+            InputSource::Claude => source_homes.claude_config_dirs = homes,
+            InputSource::Codex => source_homes.codex_homes = homes,
+            InputSource::Antigravity => source_homes.antigravity_homes = homes,
+            InputSource::Muse => source_homes.muse_homes = homes,
+        }
+        Ok(source_homes)
     }
 
     fn expand(&self, path: PathBuf) -> anyhow::Result<Vec<PathBuf>> {
         if !is_glob(&path.to_string_lossy()) {
             return Ok(vec![path]);
         }
+        let mut homes = Vec::new();
+        for candidate in self.candidates(&path)? {
+            match fs::metadata(&candidate) {
+                Ok(meta) if meta.is_dir() => homes.push(candidate),
+                Ok(_) => {}
+                Err(err) if is_absent(&err) => {}
+                Err(err) => return Err(self.search_error(&candidate, err)),
+            }
+        }
+        Ok(homes)
+    }
+
+    // T3 user matches need a no-follow directory check, so leave the final
+    // metadata lookup to the caller.
+    fn candidates(&self, path: &Path) -> anyhow::Result<Vec<PathBuf>> {
         let mut candidates = vec![PathBuf::new()];
         for component in path.components() {
             let text = component.as_os_str().to_string_lossy();
@@ -337,17 +366,8 @@ impl Input {
             }
             candidates = matched;
         }
-        let mut homes = Vec::new();
-        for candidate in candidates {
-            match fs::metadata(&candidate) {
-                Ok(meta) if meta.is_dir() => homes.push(candidate),
-                Ok(_) => {}
-                Err(err) if is_absent(&err) => {}
-                Err(err) => return Err(self.search_error(&candidate, err)),
-            }
-        }
-        homes.sort();
-        Ok(homes)
+        candidates.sort();
+        Ok(candidates)
     }
 
     fn search_error(&self, path: &Path, err: io::Error) -> anyhow::Error {
@@ -356,17 +376,6 @@ impl Input {
             self.name,
             path.display()
         )
-    }
-
-    pub fn source_homes(&self, homes: Vec<PathBuf>) -> SourceHomes {
-        let mut source_homes = SourceHomes::default();
-        match self.source {
-            InputSource::Claude => source_homes.claude_config_dirs = homes,
-            InputSource::Codex => source_homes.codex_homes = homes,
-            InputSource::Antigravity => source_homes.antigravity_homes = homes,
-            InputSource::Muse => source_homes.muse_homes = homes,
-        }
-        source_homes
     }
 }
 
@@ -481,12 +490,22 @@ mod tests {
             path: format!("{}/*/.claude", root.path().display()),
         };
         assert_eq!(
-            input.homes(Path::new("/unused")).unwrap(),
+            input
+                .source_homes(Path::new("/unused"))
+                .unwrap()
+                .claude_config_dirs,
             vec![root.path().join("alice/.claude")]
         );
 
         std::fs::create_dir_all(root.path().join("bob/.claude")).unwrap();
-        assert_eq!(input.homes(Path::new("/unused")).unwrap().len(), 2);
+        assert_eq!(
+            input
+                .source_homes(Path::new("/unused"))
+                .unwrap()
+                .claude_config_dirs
+                .len(),
+            2
+        );
     }
 
     #[cfg(unix)]
@@ -522,14 +541,17 @@ mod tests {
             path: format!("{}/*/.claude", root.path().display()),
         };
         assert_eq!(
-            input.homes(Path::new("/unused")).unwrap(),
+            input
+                .source_homes(Path::new("/unused"))
+                .unwrap()
+                .claude_config_dirs,
             vec![root.path().join("alice/.claude")],
             "bob has no .claude yet"
         );
 
         let alice = root.path().join("alice");
         std::fs::set_permissions(&alice, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let result = input.homes(Path::new("/unused"));
+        let result = input.source_homes(Path::new("/unused"));
         std::fs::set_permissions(&alice, std::fs::Permissions::from_mode(0o700)).unwrap();
         let err = result.unwrap_err().to_string();
         assert!(err.contains("cannot search"), "{err}");
@@ -549,7 +571,7 @@ mod tests {
             source: InputSource::Codex,
             path: "~/agents/codex".to_string(),
         };
-        let homes = input.source_homes(input.homes(Path::new("/home/u")).unwrap());
+        let homes = input.source_homes(Path::new("/home/u")).unwrap();
         assert_eq!(
             homes.codex_homes,
             vec![PathBuf::from("/home/u/agents/codex")]
@@ -569,8 +591,8 @@ mod tests {
             config
                 .source_homes(&home)
                 .unwrap()
-                .antigravity_homes
-                .contains(&profile)
+                .roots(AgentSource::Antigravity)
+                .contains(&profile.join("brain"))
         };
         assert!(!includes_profile(&config));
         fs::create_dir_all(profile.join("brain")).unwrap();
@@ -580,16 +602,49 @@ mod tests {
             .inputs
             .iter()
             .all(|input| !input.path.contains(".t3")));
-        #[cfg(unix)]
-        {
-            let explicit = Input {
-                name: "system-t3".into(),
-                source: InputSource::Antigravity,
-                path: format!("{}/*/{T3_ANTIGRAVITY_GLOB}", dir.path().display()),
-            };
-            std::os::unix::fs::symlink(&home, dir.path().join("alias")).unwrap();
-            assert_eq!(explicit.homes(&home).unwrap(), vec![profile]);
-        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn t3_globs_scan_readable_siblings_and_trust_only_the_current_home_link() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("alice");
+        let alias = dir.path().join("alias");
+        let profiles = home.join(".t3/userdata/providers/antigravity");
+        let visible = profiles.join("visible/antigravity-acp/brain");
+        let locked = profiles.join("locked");
+        fs::create_dir_all(&visible).unwrap();
+        fs::create_dir_all(locked.join("antigravity-acp/brain")).unwrap();
+        symlink(&home, &alias).unwrap();
+        symlink("loop", dir.path().join("loop")).unwrap();
+        let user = Config::for_user(&alias, &SourceHomes::standard(&alias));
+        let defaults = SourceHomes::standard(&alias);
+        assert!(defaults
+            .roots(AgentSource::Antigravity)
+            .contains(&visible.canonicalize().unwrap()));
+        let system = Config::with_inputs(vec![Input {
+            name: "system-t3".into(),
+            source: InputSource::Antigravity,
+            path: format!("{}/*/{T3_ANTIGRAVITY_GLOB}", dir.path().display()),
+        }]);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let configured = system.source_homes(&alias).unwrap();
+        let (partial, errors) = configured.scan_roots(AgentSource::Antigravity);
+        let (user_roots, user_errors) = user
+            .source_homes(&alias)
+            .unwrap()
+            .scan_roots(AgentSource::Antigravity);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(partial, vec![visible.clone()]);
+        assert_eq!(
+            errors, 1,
+            "skip the wildcard alias even when it is the current home"
+        );
+        assert_eq!(user_errors, 1);
+        assert!(user_roots.contains(&visible.canonicalize().unwrap()));
+        let (all, errors) = configured.scan_roots(AgentSource::Antigravity);
+        assert_eq!((all.len(), errors), (2, 0));
     }
 
     #[test]
@@ -600,7 +655,7 @@ mod tests {
             codex_homes: vec![home.join(".codex")],
             antigravity_homes: vec![home.join(".gemini/antigravity-acp")],
             muse_homes: vec![home.join(".muse/share/muse")],
-            t3_home: None,
+            t3_homes: Vec::new(),
         };
         let config = Config::for_user(home, &homes);
         let names: Vec<_> = config.inputs.iter().map(|i| i.name.as_str()).collect();

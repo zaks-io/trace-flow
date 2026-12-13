@@ -66,10 +66,9 @@ trace-flow [--system] [--config <path>] disconnect
 - `sync` parses, redacts, and uploads facts. Its default `24h` incremental window resumes from the
   last complete sync watermark so time spent offline is not silently skipped. `--watch` keeps
   syncing every few minutes until stopped. The service runs this command.
-- If the Collector has completed a sync before the upgrade, the next default incremental pass
-  checks up to 365 days of retained history once per Antigravity or Muse home. A home that first
-  gets transcripts later gets its own pass. Failed passes retry from the original cutoff and skip acknowledged facts.
-  First-run windows, explicit `--since`, `--replay`, and other agents keep their usual scope.
+- Upgrading or discovering a new T3 profile keeps the usual sync window. To import older
+  Antigravity and Muse sessions, run `trace-flow sync --since 1y`. This imports up to a year
+  across all selected sources. See [ADR 0012](../../docs/adr/0012-agent-conversation-analytics.md).
 - Codex compresses idle rollouts to `.jsonl.zst` about a week after their last write and keeps their
   modification time, so routine incremental passes do not reach them; `--since 30d` or `--since 1y` imports them.
   Codex also collapses some subagent and review rollouts as it compresses them, re-stamping every
@@ -174,10 +173,12 @@ inputs need a `--config` file to exist. `status` shows a config problem instead 
 missing config, or a missing login exits with status 78 (`EX_CONFIG`), and the units do not restart
 on it; fix it and restart.
 
-`*`, `?`, and `[...]` match within one directory level; `**` is not supported. A glob skips paths
-that do not exist, but a directory it cannot read, including a home behind a wildcard that is not
-readable, fails that cycle before anything uploads, so the sync watermark never moves past homes the
-pass could not see.
+`*`, `?`, and `[...]` match within one directory level. Recursive `**` is unsupported.
+Missing paths are skipped. A directory that cannot be listed during glob expansion fails
+the cycle before uploads. The T3 glob above checks profiles during sync. If a profile is
+unreadable, readable siblings and other sources still sync, and the watermark stays in place
+for a retry. A per-user scan accepts a symlinked home. Wildcard user matches and directories
+beneath the home must be real directories.
 
 ### Credential storage and headless sign-in
 

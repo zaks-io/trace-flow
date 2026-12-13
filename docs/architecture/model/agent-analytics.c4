@@ -138,7 +138,7 @@ model {
 
     collectorState = database 'Collector local state' {
       #agent-analytics
-      summary 'connection.json, per-organization cursors-<org>.sqlite3 checkpoints including Antigravity and Muse history per root, and the cursor gate lock'
+      summary 'connection.json, per-organization cursors-<org>.sqlite3 checkpoints and the cursor gate lock'
       technology 'SQLite and JSON files'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-embedder/src/connection.rs 'Source'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-sync/src/cursor.rs 'SQLite cursor schema'
