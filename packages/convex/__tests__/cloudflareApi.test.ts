@@ -108,32 +108,71 @@ it('accepts bulk responses when optional successful_key_count is omitted', async
   }
 });
 
-it('logs collector revocation failure when a mixed reconcile batch includes deletes', async () => {
-  const config = { accountId: 'test-account', namespaceId: 'test-ns', apiToken: 'test-token' };
+it('honors both Retry-After headers when a mixed page needs a retry', async () => {
+  const config = { accountId: 'account', apiToken: 'test', namespaceId: 'ns' };
+  const scheduleRetry = vi.fn();
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => new Response('throttled', { status: 429 })),
+    vi.fn(
+      async (_url, init) =>
+        new Response(null, {
+          status: 429,
+          headers: { 'Retry-After': init.method === 'POST' ? '180' : '60' },
+        }),
+    ),
   );
-  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
-    await expect(
-      runCloudflareKvSync(
-        {
-          functionName: 'cloudflare.syncAll',
-          keyKind: 'collector_credential',
-          operation: 'reconcile',
-          includesRevocation: true,
-          retryCount: 4,
-        },
-        async (kv) => {
-          await kv.bulkDelete(config, ['collector:deadbeef']);
-        },
-      ),
-    ).rejects.toThrow();
-    const serialized = errorSpy.mock.calls.map((args) => args.join(' ')).join('\n');
-    expect(serialized).toContain('convex.cloudflare_collector_revocation_failed');
+    await runCloudflareKvSync(
+      {
+        functionName: 'cloudflare.syncAll',
+        keyKind: 'collector_credential',
+        operation: 'reconcile',
+        scheduleRetry,
+      },
+      (kv) => kv.reconcilePage(config, [{ key: 'active', value: '{}' }], ['revoked']),
+    );
+    expect(scheduleRetry).toHaveBeenCalledOnce();
+    expect(scheduleRetry.mock.calls[0]?.[0]).toBeGreaterThanOrEqual(180_000);
   } finally {
-    errorSpy.mockRestore();
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['POST', 'PUT'])(
+  'identifies the failed operation when a mixed page exhausts retries on %s',
+  async (failedMethod) => {
+    const config = { accountId: 'test-account', namespaceId: 'test-ns', apiToken: 'test-token' };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url, init) =>
+        init.method === failedMethod
+          ? new Response(null, { status: 429 })
+          : Response.json({ success: true, result: { successful_key_count: 1 } }),
+      ),
+    );
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(
+        runCloudflareKvSync(
+          {
+            functionName: 'cloudflare.syncAll',
+            keyKind: 'collector_credential',
+            operation: 'reconcile',
+            includesRevocation: true,
+            retryCount: 4,
+          },
+          (kv) => kv.reconcilePage(config, [{ key: 'active', value: '{}' }], ['revoked']),
+        ),
+      ).rejects.toThrow();
+      const serialized = errorSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+      expect(serialized).toContain(
+        failedMethod === 'POST'
+          ? 'convex.cloudflare_collector_revocation_failed'
+          : 'convex.cloudflare_kv_sync_failed',
+      );
+    } finally {
+      errorSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  },
+);

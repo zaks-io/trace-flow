@@ -27,6 +27,8 @@ const MAX_BULK_BYTES = 4 * 1024 * 1024;
 const RETRY_DELAYS_MS = [30_000, 120_000, 360_000, 600_000];
 
 class KvError extends Error {
+  bulkDeletesConfirmed = false;
+
   constructor(
     readonly httpStatus: number | null,
     readonly retryable: boolean,
@@ -176,6 +178,29 @@ export class CloudflareKvClient {
     }
   }
 
+  async reconcilePage(config: KvConfig, writes: KvEntry[], deletes: string[]): Promise<void> {
+    // Each key has only one desired state. Attempt both sets before retrying the page.
+    const results = await Promise.allSettled([
+      this.bulkDelete(config, deletes),
+      this.bulkWrite(config, writes),
+    ]);
+    const errors = results.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason as unknown] : [],
+    );
+    if (!errors.length) return;
+
+    // Retrying rereads both sets. Respect the longest delay either operation requested.
+    const retryable = errors.filter(
+      (error): error is KvError => error instanceof KvError && error.retryable,
+    );
+    const error = retryable.sort((a, b) => b.retryAfterMs - a.retryAfterMs)[0] ?? errors[0];
+    if (error instanceof KvError) {
+      this.httpStatus = error.httpStatus;
+      error.bulkDeletesConfirmed = results[0].status === 'fulfilled';
+    }
+    throw error;
+  }
+
   private async bulk(
     config: KvConfig,
     method: 'PUT' | 'POST',
@@ -271,7 +296,8 @@ export async function runCloudflareKvSync<T>(
     }
     const revocation =
       run.keyKind === 'collector_credential' &&
-      (run.operation === 'delete' || run.includesRevocation === true);
+      (run.operation === 'delete' || run.includesRevocation === true) &&
+      !(error instanceof KvError && error.bulkDeletesConfirmed);
     logger.error(
       revocation
         ? 'convex.cloudflare_collector_revocation_failed'
