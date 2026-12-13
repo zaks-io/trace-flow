@@ -87,7 +87,7 @@ describe('operator recovery of an unstarted snapshot Copy', () => {
 
   it('rejects erasure and a live runner claim', async () => {
     const f = await blockedSnapshot();
-    await f.coordinator.claimSnapshot({ claimId: 'live-runner' });
+    await f.coordinator.claimSnapshot({ claimId: 'live-runner', maxGroupingVersion: 2 });
     await expect(f.coordinator.resumeSnapshot(f.input)).rejects.toThrow('does not match');
     await f.coordinator.beginErasure({});
     await expect(f.coordinator.resumeSnapshot(f.input)).rejects.toThrow('erasure');
@@ -96,7 +96,10 @@ describe('operator recovery of an unstarted snapshot Copy', () => {
 
   it('rejects a known job receipt even after discovery checks block', async () => {
     const f = await blockedSnapshot();
-    const progress = await f.coordinator.claimSnapshot({ claimId: 'receipt-owner' });
+    const progress = await f.coordinator.claimSnapshot({
+      claimId: 'receipt-owner',
+      maxGroupingVersion: 2,
+    });
     if (!progress) throw new Error('Expected snapshot claim');
     await f.coordinator.attachSnapshotCopyJob({
       generation: 1,

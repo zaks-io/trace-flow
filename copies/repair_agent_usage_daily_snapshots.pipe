@@ -4,8 +4,11 @@ DESCRIPTION >
 NODE snapshot
 SQL >
     %
+    {% if defined(grouping_version) and grouping_version != '1' and grouping_version != '2' %}
+    {{ error('Invalid snapshot grouping version', 400) }}
+    {% end %}
     -- Match resolveCatalogModelAlias after pricing, before forming the snapshot replacement key.
-    WITH if(source = 'antigravity',
+    WITH if({{ String(grouping_version, '1') }} = '2' AND source = 'antigravity',
         replaceRegexpOne(agent_message_fact_versions.model, '^(gemini-.+)-(low|medium|high|xhigh)$', '\\1'),
         agent_message_fact_versions.model) AS usage_model
     SELECT

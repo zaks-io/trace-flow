@@ -4,11 +4,14 @@ import {
   MAX_AGENT_SNAPSHOT_COPY_DAYS,
   MAX_AGENT_SNAPSHOT_LEASE_MS,
   type AgentSnapshotProgress,
+  type SnapshotGroupingVersion,
+  validateSnapshotGroupingVersion,
 } from './agent-delivery-coordinator-contract';
 import { countSnapshotDays, readCoordinatorState } from './agent-delivery-coordinator-storage';
 
 interface StoredSnapshotProgress extends Record<string, string | number | null> {
   generation: number;
+  grouping_version: number;
   next_copy_index: number;
   claim_id: string;
   manifest_published_at_ms: number | null;
@@ -20,23 +23,33 @@ export function initializeAgentSnapshotProgress(storage: DurableObjectStorage): 
       generation INTEGER PRIMARY KEY,
       next_copy_index INTEGER NOT NULL CHECK (next_copy_index >= 0),
       claim_id TEXT NOT NULL,
-      manifest_published_at_ms INTEGER
+      manifest_published_at_ms INTEGER,
+      grouping_version INTEGER NOT NULL DEFAULT 1
     );
   `);
+  // Existing generations and inserts by a pre-upgrade coordinator keep their raw replacement keys.
+  const columns = storage.sql.exec<{ name: string }>('PRAGMA table_info(snapshot_progress)');
+  if (!columns.toArray().some(({ name }) => name === 'grouping_version')) {
+    storage.sql.exec(
+      'ALTER TABLE snapshot_progress ADD COLUMN grouping_version INTEGER NOT NULL DEFAULT 1',
+    );
+  }
 }
 
 export function createAgentSnapshotProgress(
   storage: DurableObjectStorage,
   generation: number,
+  groupingVersion: SnapshotGroupingVersion,
   claimId: string,
   now: number,
 ): AgentSnapshotProgress {
   const validatedClaimId = validateSnapshotClaimId(claimId);
   storage.sql.exec(
     `INSERT INTO snapshot_progress
-       (generation, next_copy_index, claim_id, manifest_published_at_ms)
-     VALUES (?, 0, ?, NULL)`,
+       (generation, grouping_version, next_copy_index, claim_id, manifest_published_at_ms)
+     VALUES (?, ?, 0, ?, NULL)`,
     generation,
+    groupingVersion,
     validatedClaimId,
   );
   setClaimExpiry(storage, generation, validatedClaimId, now);
@@ -67,6 +80,7 @@ export function prepareSnapshotManifest(
 export function claimAgentSnapshot(
   storage: DurableObjectStorage,
   claimId: string,
+  maxGroupingVersion: SnapshotGroupingVersion,
   now: number,
 ): AgentSnapshotProgress | null {
   const validatedClaimId = validateSnapshotClaimId(claimId);
@@ -76,6 +90,8 @@ export function claimAgentSnapshot(
       throw new Error('snapshot generation is not active');
     }
     const progress = readAgentSnapshotProgress(storage, state.active_snapshot_generation);
+    // An older runner must retry without taking ownership of a generation it cannot finish.
+    if (progress.groupingVersion > maxGroupingVersion) return null;
     if (
       progress.claimId !== validatedClaimId &&
       state.gate_expires_at_ms !== null &&
@@ -191,7 +207,7 @@ function readAgentSnapshotProgress(
 ): AgentSnapshotProgress {
   const row = [
     ...storage.sql.exec<StoredSnapshotProgress>(
-      `SELECT generation, next_copy_index, claim_id, manifest_published_at_ms
+      `SELECT generation, grouping_version, next_copy_index, claim_id, manifest_published_at_ms
        FROM snapshot_progress WHERE generation = ?`,
       generation,
     ),
@@ -217,6 +233,7 @@ function readAgentSnapshotProgress(
   }
   return {
     generation: row.generation,
+    groupingVersion: validateSnapshotGroupingVersion(row.grouping_version),
     dirtyDays: [
       ...storage.sql.exec<{ dirty_day: string }>(
         'SELECT dirty_day FROM snapshot_days WHERE generation = ? ORDER BY dirty_day',

@@ -153,12 +153,27 @@ latest published generation per date. The coordinator publishes one manifest onl
 and captured date succeeds. Uncertain delivery writes and unresolved Copy starts need receipt-based
 reconciliation before affected dates can be published.
 
-Hourly and daily usage copies group Antigravity Gemini models by removing a final `-low`,
-`-medium`, `-high`, or `-xhigh` after pricing, following the Gemini rule in
+Hourly and daily usage Copies and hourly context call buckets group Antigravity Gemini models
+by removing a final `-low`, `-medium`, `-high`, or `-xhigh` after pricing, following the Gemini rule in
 [`resolveCatalogModelAlias`](../../../packages/pricing/src/pricing.ts). Published reads also
 group older snapshots after retry deduplication, so no backfill is needed. Model filters use
 the base name. Session filters still use the latest model, and session details and message
 facts retain the exact name.
+
+The coordinator pins `grouping_version` in `snapshot_progress` in the transaction that captures
+the generation and dirty days. Existing generations and callers omitting the version use 1
+(exact model keys). New runners request 2 (base model keys) when starting a generation.
+Older runners retry without claiming a version 2 generation. Every chunk uses the stored
+version. Recovery checks the original job parameters before attaching a missing receipt.
+Never replay a Copy under a different rule for the same organization, day and generation.
+The model is part of the replacement key, so `FINAL` cannot deduplicate raw and grouped writes.
+
+Deploy the version-aware Tinybird Copies, recovery lookup and published reads before the
+Agent Consumer. To roll back grouping, keep these pipes and the version-aware coordinator
+in place. Set only the runner’s `beginSnapshot` request to version 1. Leave `maxGroupingVersion`
+at 2 so active version 2 generations can finish before restoring an older consumer. Keep
+published normalization while either row shape is retained. Do not drop the SQLite column or
+change an active pin.
 
 Deploy schema changes through the normal CI path. For a repair or backfill, verify a bounded dev
 operation first, then promote the reviewed change through CI with production approval. Any
