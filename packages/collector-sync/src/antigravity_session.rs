@@ -147,7 +147,7 @@ struct SummaryRow {
 
 fn read_conversation_summary(app_data_dir: &Path, conversation_id: &str) -> Option<SummaryRow> {
     let db_path = app_data_dir.join("conversation_summaries.db");
-    if !db_path.is_file() {
+    if !db_path.symlink_metadata().ok()?.is_file() {
         return None;
     }
     let conn = Connection::open_with_flags(
@@ -367,6 +367,15 @@ mod tests {
         assert_eq!(meta.parent_conversation_id.as_deref(), Some("conv-parent"));
         assert_eq!(meta.agent_depth, 1);
         assert_eq!(meta.fields.vendor_started_at, Some(1_796_864_400_000));
+
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            let moved = outside.path().join("other.db");
+            std::fs::rename(&db_path, &moved).unwrap();
+            std::os::unix::fs::symlink(moved, &db_path).unwrap();
+            assert!(read_conversation_summary(dir.path(), "conv-child").is_none());
+        }
     }
 
     #[test]

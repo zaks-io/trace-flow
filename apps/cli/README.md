@@ -9,7 +9,8 @@ Supported sources:
 - Claude Code: `~/.claude/projects`
 - Codex CLI: `~/.codex/sessions`
 - Cursor on macOS: the global `state.vscdb` store, read in place and read-only
-- Antigravity: `~/.gemini/antigravity*` (`brain/<conversation_id>/.system_generated/logs/transcript.jsonl`)
+- Antigravity in `~/.gemini/antigravity*` and `~/.t3/userdata/providers/antigravity/*/antigravity-acp`
+  (`brain/<conversation_id>/.system_generated/logs/transcript.jsonl`)
 - Muse Code: `~/.muse/share/muse/sessions` and `~/.local/share/muse/sessions` (`session.jsonl`)
 
 Raw transcripts do not leave the machine through the fact-ingest path.
@@ -64,9 +65,13 @@ trace-flow [--system] [--config <path>] disconnect
   printing absolute home paths.
 - `sync` parses, redacts, and uploads facts. Its default `24h` incremental window resumes from the
   last complete sync watermark so time spent offline is not silently skipped. `--watch` keeps
-  syncing every few minutes until stopped; it is what the service runs. Codex compresses idle
-  rollouts to `.jsonl.zst` about a week after their last write and keeps their modification time,
-  so routine incremental passes do not reach them; `--since 30d` or `--since 1y` imports them.
+  syncing every few minutes until stopped. The service runs this command.
+- If the Collector has completed a sync before the upgrade, the next default incremental pass
+  checks up to 365 days of retained history once per Antigravity or Muse home. A home that first
+  gets transcripts later gets its own pass. Failed passes retry from the original cutoff and skip acknowledged facts.
+  First-run windows, explicit `--since`, `--replay`, and other agents keep their usual scope.
+- Codex compresses idle rollouts to `.jsonl.zst` about a week after their last write and keeps their
+  modification time, so routine incremental passes do not reach them; `--since 30d` or `--since 1y` imports them.
   Codex also collapses some subagent and review rollouts as it compresses them, re-stamping every
   record to one time. Their turns no longer match the live rollout's, so `sync` skips them and
   reports the count rather than inflate facts already captured.
@@ -130,8 +135,18 @@ live in [`systemd/`](./systemd).
 
 ### Configuration
 
-`service install` writes a starting config when none exists: the homes your shell resolves today
-(per-user) or `/home/*/.claude` and `/home/*/.codex` (host-wide). Edit it and restart the service:
+New per-user service configs include a T3 glob that checks for profiles on every cycle.
+Existing configs stay authoritative. To include T3, add the following input and restart the
+service. For host-wide collection, replace `~` with `/home/*`. The host-wide template omits T3.
+
+```toml
+[[inputs]]
+name = "antigravity-t3"
+source = "antigravity"
+path = "~/.t3/userdata/providers/antigravity/*/antigravity-acp"
+```
+
+A config can also set the interval, first pass and credential store along with other inputs.
 
 ```toml
 interval_minutes = 5        # optional, default 5
@@ -150,8 +165,8 @@ path = "/srv/agents/*/.codex" # globs are expanded again every cycle
 ```
 
 Without a config, one-shot per-user commands read standard agent homes (`~/.claude`, `~/.codex`,
-`~/.gemini/antigravity*`, `~/.muse/share/muse`, `~/.local/share/muse`, plus Cursor on macOS) and
-their environment overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ANTIGRAVITY_APP_DATA_DIR`,
+`~/.gemini/antigravity*`, T3 Antigravity profiles, `~/.muse/share/muse`, `~/.local/share/muse`, plus Cursor
+on macOS) and their environment overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ANTIGRAVITY_APP_DATA_DIR`,
 `GEMINI_HOME`, `MUSE_DATA_DIR`, `MUSE_HOME`, `XDG_DATA_HOME`). `sync --watch` and host-wide mode
 read only a config's inputs, and commands that read
 inputs need a `--config` file to exist. `status` shows a config problem instead of failing, and

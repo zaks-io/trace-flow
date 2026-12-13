@@ -21,7 +21,7 @@ use collector_contracts::AgentSource;
 use collector_embedder::config_file;
 use collector_embedder::cycle;
 use collector_embedder::keychain::CredentialStoreKind;
-use collector_embedder::sources::SourceHomes;
+use collector_embedder::sources::{t3_antigravity_homes, SourceHomes, T3_ANTIGRAVITY_GLOB};
 use collector_embedder::sync::{self, Window};
 use serde::{Deserialize, Serialize};
 
@@ -157,6 +157,13 @@ impl Config {
                 });
             }
         }
+        if homes.t3_home.is_some() {
+            inputs.push(Input {
+                name: "antigravity-t3".to_string(),
+                source: InputSource::Antigravity,
+                path: format!("~/{T3_ANTIGRAVITY_GLOB}"),
+            });
+        }
         Self::with_inputs(inputs)
     }
 
@@ -283,6 +290,24 @@ impl Input {
             Some(rest) => home.join(rest),
             None => PathBuf::from(&self.path),
         };
+        if self.source == InputSource::Antigravity && path.ends_with(T3_ANTIGRAVITY_GLOB) {
+            let mut base = path;
+            for _ in Path::new(T3_ANTIGRAVITY_GLOB).components() {
+                base.pop();
+            }
+            if base == home {
+                return Ok(t3_antigravity_homes(home)?);
+            }
+            let mut homes = Vec::new();
+            for user in self.expand(base)? {
+                homes.extend(t3_antigravity_homes(&user)?);
+            }
+            return Ok(homes);
+        }
+        self.expand(path)
+    }
+
+    fn expand(&self, path: PathBuf) -> anyhow::Result<Vec<PathBuf>> {
         if !is_glob(&path.to_string_lossy()) {
             return Ok(vec![path]);
         }
@@ -533,6 +558,41 @@ mod tests {
     }
 
     #[test]
+    fn only_the_generated_user_config_adds_live_t3_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("alice");
+        fs::create_dir(&home).unwrap();
+        let user = Config::for_user(&home, &SourceHomes::standard(&home));
+        let config = Config::parse(&user.render().unwrap()).unwrap();
+        let profile = home.join(".t3/userdata/providers/antigravity/work/antigravity-acp");
+        let includes_profile = |config: &Config| {
+            config
+                .source_homes(&home)
+                .unwrap()
+                .antigravity_homes
+                .contains(&profile)
+        };
+        assert!(!includes_profile(&config));
+        fs::create_dir_all(profile.join("brain")).unwrap();
+        assert!(includes_profile(&config));
+        assert!(!includes_profile(&Config::parse(MINIMAL).unwrap()));
+        assert!(Config::for_host()
+            .inputs
+            .iter()
+            .all(|input| !input.path.contains(".t3")));
+        #[cfg(unix)]
+        {
+            let explicit = Input {
+                name: "system-t3".into(),
+                source: InputSource::Antigravity,
+                path: format!("{}/*/{T3_ANTIGRAVITY_GLOB}", dir.path().display()),
+            };
+            std::os::unix::fs::symlink(&home, dir.path().join("alias")).unwrap();
+            assert_eq!(explicit.homes(&home).unwrap(), vec![profile]);
+        }
+    }
+
+    #[test]
     fn user_template_round_trips_and_names_extra_homes() {
         let home = Path::new("/home/u");
         let homes = SourceHomes {
@@ -540,6 +600,7 @@ mod tests {
             codex_homes: vec![home.join(".codex")],
             antigravity_homes: vec![home.join(".gemini/antigravity-acp")],
             muse_homes: vec![home.join(".muse/share/muse")],
+            t3_home: None,
         };
         let config = Config::for_user(home, &homes);
         let names: Vec<_> = config.inputs.iter().map(|i| i.name.as_str()).collect();

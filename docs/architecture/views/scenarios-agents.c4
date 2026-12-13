@@ -39,7 +39,9 @@ views 'Scenarios' {
       navigateTo agentUpload
     }
     traceflow.desktop.engine <- traceflow.agentIngest.routes '2xx'
-    traceflow.desktop.engine -> traceflow.collectorState 'advances cursors'
+    traceflow.desktop.engine -> traceflow.collectorState 'advances cursors' {
+      notes 'After the first complete sync, an upgrade or a new Antigravity or Muse home triggers one 365-day scan per unmarked home. Only a complete pass retires it.'
+    }
   }
 
   dynamic view desktopTray {
@@ -127,7 +129,9 @@ views 'Scenarios' {
     user -> traceflow.cli.commandRouter 'installs the service with the selected input paths'
     traceflow.cli.commandRouter -> traceflow.cli.watch 'starts sync --watch under systemd'
     loop 'each sync cycle' {
-      traceflow.cli.watch -> traceflow.collectorState 'loads the connection, previous cycle and cursors'
+      traceflow.cli.watch -> traceflow.collectorState 'loads the connection, previous cycle and cursors' {
+        notes 'Re-expand configured inputs each cycle. Incremental scans recover up to 365 days for each newly discovered Antigravity or Muse root and retain its cutoff on failure.'
+      }
       traceflow.cli.watch -> codingAgents.codex 'reads a configured source, here a Codex rollout'
       traceflow.cli.watch -> traceflow.agentIngest.routes 'uploads redacted facts' {
         navigateTo agentUpload

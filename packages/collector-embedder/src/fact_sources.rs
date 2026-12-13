@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use collector_contracts::AgentSource;
+use collector_sync::cursor::SourceHistory;
 use collector_sync::{
     assemble_snapshot, read_transcript_file, resident_bytes, select_changed, uncompressed_path,
     walk_transcripts_for, CodexLineage, CursorStore, CursorStoreError, DiscoveredFile,
@@ -24,49 +25,60 @@ impl FactSources {
         roots: &[PathBuf],
         source: AgentSource,
         store: &CursorStore,
-        window: ImportWindow,
+        history: &mut SourceHistory,
         replay: bool,
         reparse_known: bool,
         report: &mut SourceReport,
     ) -> Result<Self, CursorStoreError> {
+        let window = history.window;
         let mut skipped_errors = 0usize;
         let mut files = Vec::new();
+        let mut selected = Vec::new();
         for root in roots {
             let walk = walk_transcripts_for(root, source);
             skipped_errors += walk.skipped_errors;
-            files.extend(walk.files);
+            if walk.files.is_empty() {
+                continue;
+            }
+            report.source_files_scanned += walk.files.len();
+            let root_window = history.window_for(store, source, root)?;
+            if root_window == window {
+                files.extend(walk.files);
+            } else {
+                selected.extend(select_files(
+                    walk.files,
+                    store,
+                    source,
+                    root_window,
+                    replay,
+                    reparse_known,
+                )?);
+            }
         }
-        files.sort_by(|a, b| {
-            a.mtime_ms
-                .total_cmp(&b.mtime_ms)
-                .then_with(|| a.path.cmp(&b.path))
-        });
-        report.source_files_scanned = files.len();
         if skipped_errors > 0 {
-            report.discovery_errors = skipped_errors as u32;
+            report.discovery_errors += skipped_errors as u32;
             report
                 .first_error
                 .get_or_insert_with(|| DISCOVERY_INCOMPLETE.to_string());
         }
         let lineage = (source == AgentSource::Codex).then(|| CodexLineage::index(&files));
-        let files = if replay || reparse_known {
-            let mut selected = Vec::new();
-            for file in files {
-                let needs_upgrade = reparse_known && needs_upgrade(store, source, &file)?;
-                if (replay && window.includes(file.mtime_ms)) || needs_upgrade {
-                    selected.push(file);
-                } else {
-                    selected.extend(select_changed(vec![file], store, source, window)?);
-                }
-            }
-            selected
-        } else {
-            select_changed(files, store, source, window)?
-        };
-        report.selected = files.len();
+        selected.extend(select_files(
+            files,
+            store,
+            source,
+            window,
+            replay,
+            reparse_known,
+        )?);
+        selected.sort_by(|a, b| {
+            a.mtime_ms
+                .total_cmp(&b.mtime_ms)
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        report.selected = selected.len();
         Ok(Self {
             source,
-            files: files.into(),
+            files: selected.into(),
             lineage,
         })
     }
@@ -145,6 +157,29 @@ impl FactSources {
     }
 }
 
+fn select_files(
+    files: Vec<DiscoveredFile>,
+    store: &CursorStore,
+    source: AgentSource,
+    window: ImportWindow,
+    replay: bool,
+    reparse_known: bool,
+) -> Result<Vec<DiscoveredFile>, CursorStoreError> {
+    if !replay && !reparse_known {
+        return select_changed(files, store, source, window);
+    }
+    let mut selected = Vec::new();
+    for file in files {
+        let needs_upgrade = reparse_known && needs_upgrade(store, source, &file)?;
+        if (replay && window.includes(file.mtime_ms)) || needs_upgrade {
+            selected.push(file);
+        } else {
+            selected.extend(select_changed(vec![file], store, source, window)?);
+        }
+    }
+    Ok(selected)
+}
+
 /// Whether a parser upgrade must re-read `file`. A compressed transcript with no cursor of its own
 /// answers from the plain file it was compressed from, whose cursor records the parser that read it
 /// and whose quarantine a parser change may clear.
@@ -207,7 +242,7 @@ mod tests {
             &[home.path().to_path_buf()],
             AgentSource::Claude,
             &store,
-            ImportWindow::first_incremental(9_000_000_000_000),
+            &mut SourceHistory::requested(ImportWindow::first_incremental(9_000_000_000_000)),
             false,
             true,
             &mut report,
@@ -257,7 +292,7 @@ mod tests {
             &[home.path().to_path_buf()],
             AgentSource::Codex,
             &store,
-            ImportWindow::first_incremental(9_000_000_000_000),
+            &mut SourceHistory::requested(ImportWindow::first_incremental(9_000_000_000_000)),
             false,
             true,
             &mut report,
@@ -289,7 +324,7 @@ mod tests {
                 &[home.path().to_path_buf()],
                 AgentSource::Claude,
                 store,
-                ImportWindow::first_incremental(9_000_000_000_000),
+                &mut SourceHistory::requested(ImportWindow::first_incremental(9_000_000_000_000)),
                 false,
                 true,
                 &mut report,
@@ -397,7 +432,7 @@ mod tests {
             &[home.path().to_path_buf()],
             AgentSource::Claude,
             &store,
-            ImportWindow::first_incremental(24 * 60 * 60 * 1000),
+            &mut SourceHistory::requested(ImportWindow::first_incremental(24 * 60 * 60 * 1000)),
             false,
             false,
             &mut report,
@@ -447,7 +482,7 @@ mod tests {
             &[home.path().to_path_buf()],
             AgentSource::Claude,
             &store,
-            ImportWindow::first_incremental(9_000_000_000_000),
+            &mut SourceHistory::requested(ImportWindow::first_incremental(9_000_000_000_000)),
             false,
             true,
             &mut report,
@@ -474,7 +509,7 @@ mod tests {
             &[home.path().join("sessions"), archived],
             AgentSource::Codex,
             &store,
-            ImportWindow::first_incremental(24 * 60 * 60 * 1000),
+            &mut SourceHistory::requested(ImportWindow::first_incremental(24 * 60 * 60 * 1000)),
             false,
             false,
             &mut report,
@@ -511,7 +546,7 @@ mod tests {
             &[home.path().join("sessions"), archived],
             AgentSource::Codex,
             &store,
-            ImportWindow::first_incremental(24 * 60 * 60 * 1000),
+            &mut SourceHistory::requested(ImportWindow::first_incremental(24 * 60 * 60 * 1000)),
             false,
             false,
             &mut report,
@@ -560,7 +595,7 @@ mod tests {
             &[archived],
             AgentSource::Codex,
             &store,
-            ImportWindow::first_incremental(24 * 60 * 60 * 1000),
+            &mut SourceHistory::requested(ImportWindow::first_incremental(24 * 60 * 60 * 1000)),
             false,
             false,
             &mut report,
@@ -627,7 +662,7 @@ mod tests {
             &[sessions],
             AgentSource::Codex,
             &store,
-            ImportWindow::first_incremental(24 * 60 * 60 * 1000),
+            &mut SourceHistory::requested(ImportWindow::first_incremental(24 * 60 * 60 * 1000)),
             false,
             false,
             &mut report,

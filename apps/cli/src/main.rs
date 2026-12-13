@@ -81,10 +81,10 @@ enum Command {
     },
     /// Parse, redact, and upload local transcripts to Trace Flow.
     Sync {
-        /// How far back to scan: 24h (default incremental; resumes from the last complete sync),
-        /// 7d, 30d, or 1y (history import).
-        #[arg(long, default_value = "24h", conflicts_with = "watch")]
-        since: String,
+        /// Choose 24h (incremental), 7d, 30d, or 1y. With no flag, incremental sync also
+        /// recovers retained Antigravity and Muse history once per newly detected home.
+        #[arg(long, conflicts_with = "watch")]
+        since: Option<String>,
         /// Resend facts from every supported source in this window, preserving local cursor evidence.
         #[arg(long, conflicts_with = "watch")]
         replay: bool,
@@ -162,7 +162,7 @@ async fn run() -> Result<()> {
             SourcesAction::List => cmd_sources_list(&layout),
         },
         Command::Sync { watch: true, .. } => watch::run(&layout).await,
-        Command::Sync { since, replay, .. } => cmd_sync(&layout, &since, replay).await,
+        Command::Sync { since, replay, .. } => cmd_sync(&layout, since.as_deref(), replay).await,
         Command::Service { action } => match action {
             ServiceAction::Install { yes } => service::install(&layout, yes),
             ServiceAction::Uninstall => service::uninstall(&layout),
@@ -232,8 +232,11 @@ fn cmd_sources_list(layout: &Layout) -> Result<()> {
     Ok(())
 }
 
-async fn cmd_sync(layout: &Layout, since: &str, replay: bool) -> Result<()> {
-    let window = sync::window_from_since(since)?;
+async fn cmd_sync(layout: &Layout, since: Option<&str>, replay: bool) -> Result<()> {
+    let window = match since {
+        Some(value) => sync::window_from_since(value)?,
+        None => sync::Window::Incremental,
+    };
     let config = layout.input_config()?;
 
     let login_hint = format!("run `trace-flow{} login`", layout.scope.flag());
@@ -248,7 +251,11 @@ async fn cmd_sync(layout: &Layout, since: &str, replay: bool) -> Result<()> {
     })?;
     let ingest_url = conn.sync_ingest_url()?;
     let source_homes = layout.source_homes(config.as_ref())?;
-    println!("Syncing (since {since}) to {ingest_url} ...");
+    let scope = since.map_or_else(
+        || "incremental".to_owned(),
+        |value| format!("since {value}"),
+    );
+    println!("Syncing ({scope}) to {ingest_url} ...");
 
     let reports = sync::run(sync::RunConfig {
         ingest_url,

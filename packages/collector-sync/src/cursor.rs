@@ -27,6 +27,10 @@
 
 use std::path::Path;
 
+#[path = "source_history.rs"]
+mod source_history;
+pub use source_history::SourceHistory;
+
 use collector_contracts::envelope::AgentIngestFacts;
 use collector_contracts::facts::{
     AgentCapabilitySnapshotFact, AgentFileEventFact, AgentMessageFact, AgentPullRequestLinkFact,
@@ -330,7 +334,21 @@ impl CursorStore {
         at_ms: i64,
         scanned_cutoff_ms: i64,
     ) -> Result<(), CursorStoreError> {
+        self.mark_complete_sync_with_history(
+            at_ms,
+            SourceHistory::requested(crate::ImportWindow::from_cutoff_ms(scanned_cutoff_ms)),
+        )
+    }
+
+    /// Retire root backfills and advance the shared watermark in the same transaction.
+    pub fn mark_complete_sync_with_history(
+        &self,
+        at_ms: i64,
+        history: SourceHistory,
+    ) -> Result<(), CursorStoreError> {
         let tx = self.write_transaction()?;
+        let scanned_cutoff_ms = history.window.cutoff_ms();
+        history.finish(self)?;
         self.set_meta(META_LAST_COMPLETE_SYNC_AT_MS, &at_ms.to_string())?;
         let covered = self
             .get_int_meta(META_INCOMPLETE_SYNC_CUTOFF_MS)?

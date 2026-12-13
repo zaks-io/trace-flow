@@ -55,6 +55,8 @@ pub enum Window {
     /// The default scan: the 24h active-session grace before the last complete pass (or before now,
     /// when no pass has completed yet).
     Incremental,
+    /// An explicit 24h request resumes as usual without automatic root backfills.
+    RequestedIncremental,
     /// An explicit history backfill of one preset.
     History(HistoryPreset),
 }
@@ -62,7 +64,7 @@ pub enum Window {
 impl Window {
     fn import_window(self, now_ms: i64, last_complete_sync_at_ms: Option<i64>) -> ImportWindow {
         match self {
-            Window::Incremental => match last_complete_sync_at_ms {
+            Window::Incremental | Window::RequestedIncremental => match last_complete_sync_at_ms {
                 Some(last) => ImportWindow::resume_incremental(last, now_ms),
                 None => ImportWindow::first_incremental(now_ms),
             },
@@ -200,7 +202,7 @@ pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
     let needs_replay_backfill = store
         .needs_replay_backfill()
         .context("read replay backfill marker")?;
-    let window = if needs_replay_backfill && matches!(cfg.window, Window::Incremental) {
+    let window = if needs_replay_backfill && !matches!(cfg.window, Window::History(_)) {
         Window::History(HistoryPreset::Last7Days)
     } else {
         cfg.window
@@ -215,6 +217,12 @@ pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
             .context("preserve unfinished sync window")?,
     );
 
+    let mut history = collector_sync::cursor::SourceHistory::new(
+        window,
+        last_complete_sync_at_ms.is_none(),
+        matches!(cfg.window, Window::Incremental) && !cfg.replay,
+        cfg.now_ms,
+    );
     let cache = GitRemoteCache::new();
     let mut batch_seq: u64 = cfg.now_ms.max(0) as u64;
     let prefix = cfg.batch_id_prefix.to_string();
@@ -234,7 +242,11 @@ pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
         };
         let mut report = SourceReport::default();
         let mut unconfirmed = Vec::new();
-        let roots = source_homes.roots(source);
+        let (roots, errors) = source_homes.scan_roots(source);
+        if errors > 0 {
+            report.discovery_errors = errors as u32;
+            report.first_error = Some(collector_sync::DISCOVERY_INCOMPLETE.to_string());
+        }
         store.set_replay_facts(cfg.replay);
         let mut cursor_db_read = None;
         if source == AgentSource::Cursor {
@@ -259,7 +271,7 @@ pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
                 &roots,
                 source,
                 &store,
-                window,
+                &mut history,
                 cfg.replay,
                 reparse_known,
                 &mut report,
@@ -306,7 +318,7 @@ pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
         // grace window. A pass with discovery, assembly, or ingest failures keeps the old watermark
         // so unread or failed files stay in the next incremental window.
         store
-            .mark_complete_sync(cfg.now_ms, window.cutoff_ms())
+            .mark_complete_sync_with_history(cfg.now_ms, history)
             .context("record complete sync")?;
     }
     if needs_replay_backfill && complete {
@@ -460,7 +472,7 @@ fn assemble_cursor_source_units(
 /// hard error so a typo can't silently widen or narrow the import.
 pub fn window_from_since(since: &str) -> Result<Window> {
     let w = match since {
-        "24h" | "1d" => Window::Incremental,
+        "24h" | "1d" => Window::RequestedIncremental,
         "7d" => Window::History(HistoryPreset::Last7Days),
         "30d" => Window::History(HistoryPreset::Last30Days),
         "1y" | "365d" => Window::History(HistoryPreset::LastYear),
@@ -478,6 +490,10 @@ mod session_git_tests;
 mod cursor_source_tests;
 
 #[cfg(test)]
+#[path = "source_history_tests.rs"]
+mod source_history_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
@@ -488,10 +504,10 @@ mod tests {
 
     pub(super) const TEST_APP_VERSION: &str = "9.8.7";
 
-    const CLAUDE: &[u8] = br#"{"uuid":"claude-record-001","type":"user","sessionId":"claude-session-001","message":{"role":"user","content":"Inspect src/lib.rs"}}
+    pub(super) const CLAUDE: &[u8] = br#"{"uuid":"claude-record-001","type":"user","sessionId":"claude-session-001","message":{"role":"user","content":"Inspect src/lib.rs"}}
 {"uuid":"claude-record-002","type":"assistant","sessionId":"claude-session-001","message":{"id":"msg-001","role":"assistant","content":[{"type":"text","text":"I will inspect it."}]}}
 "#;
-    const CODEX: &[u8] = br#"{"type":"session_meta","timestamp":"2026-09-01T12:00:00.000Z","payload":{"id":"codex-session-001","cwd":"project","git":{"branch":"main","commit_hash":"0123456789abcdef0123456789abcdef01234567"}}}
+    pub(super) const CODEX: &[u8] = br#"{"type":"session_meta","timestamp":"2026-09-01T12:00:00.000Z","payload":{"id":"codex-session-001","cwd":"project","git":{"branch":"main","commit_hash":"0123456789abcdef0123456789abcdef01234567"}}}
 {"type":"response_item","timestamp":"2026-09-01T12:00:01.000Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Inspect src/lib.rs"}]}}
 "#;
 
@@ -499,7 +515,7 @@ mod tests {
     fn since_maps_to_the_adr_presets() {
         assert!(matches!(
             window_from_since("24h").unwrap(),
-            Window::Incremental
+            Window::RequestedIncremental
         ));
         assert!(matches!(
             window_from_since("7d").unwrap(),
@@ -635,7 +651,7 @@ mod tests {
             .unwrap()
     }
 
-    fn cursor_store(state: &Path) -> CursorStore {
+    pub(super) fn cursor_store(state: &Path) -> CursorStore {
         CursorStore::open(Paths::at(state.to_path_buf()).cursor_db("org_1"), "org_1").unwrap()
     }
 
@@ -1419,16 +1435,16 @@ mod tests {
         assert_eq!(after, before);
     }
 
-    #[tokio::test]
-    async fn antigravity_and_muse_transcripts_sync_while_skipping_sidecar_files() {
-        const ANTIGRAVITY: &[u8] = br#"{"type":"USER_INPUT","step_index":0,"created_at":"2026-12-10T01:00:00.000Z","content":"hello"}
+    pub(super) const ANTIGRAVITY: &[u8] = br#"{"type":"USER_INPUT","step_index":0,"created_at":"2026-12-10T01:00:00.000Z","content":"hello"}
 {"type":"PLANNER_RESPONSE","step_index":1,"created_at":"2026-12-10T01:00:02.000Z","model":"gemini-4-neon-xhigh","input_tokens":100,"cache_read_tokens":500,"output_tokens":40}
 "#;
-        const MUSE: &[u8] = br#"{"schema_version":1,"seq":1,"recorded_at":1796863843358805,"stream":{"kind":"session","id":"muse-sess-1"},"payload_type":"runtime.session.metadata","payload":{"record":{"workspace_root":"/work/repo","provider_id":"meta","model_id":"muse-wonder-full-1.0"}}}
+    pub(super) const MUSE: &[u8] = br#"{"schema_version":1,"seq":1,"recorded_at":1796863843358805,"stream":{"kind":"session","id":"muse-sess-1"},"payload_type":"runtime.session.metadata","payload":{"record":{"workspace_root":"/work/repo","provider_id":"meta","model_id":"muse-wonder-full-1.0"}}}
 {"schema_version":1,"seq":2,"recorded_at":1796863844000000,"payload_type":"runtime.user_intent.accepted","payload":{"intent_id":"i1"}}
 {"schema_version":1,"seq":3,"recorded_at":1796863845000000,"payload_type":"runtime.session","payload":{"kind":"run","event":{"kind":"model_completed","usage":{"input_tokens":1000,"cached_tokens":600,"output_tokens":80,"reasoning_tokens":20}}}}
 "#;
 
+    #[tokio::test]
+    async fn antigravity_and_muse_transcripts_sync_while_skipping_sidecar_files() {
         let home = crate::test_support::private_tempdir();
         let state = crate::test_support::private_tempdir();
 
