@@ -153,6 +153,13 @@ latest published generation per date. The coordinator publishes one manifest onl
 and captured date succeeds. Uncertain delivery writes and unresolved Copy starts need receipt-based
 reconciliation before affected dates can be published.
 
+Hourly and daily usage copies group Antigravity Gemini models by removing a final `-low`,
+`-medium`, `-high`, or `-xhigh` after pricing, following the Gemini rule in
+[`resolveCatalogModelAlias`](../../../packages/pricing/src/pricing.ts). Published reads also
+group older snapshots after retry deduplication, so no backfill is needed. Model filters use
+the base name. Session filters still use the latest model, and session details and message
+facts retain the exact name.
+
 Deploy schema changes through the normal CI path. For a repair or backfill, verify a bounded dev
 operation first, then promote the reviewed change through CI with production approval. Any
 repo-backed repair pipe must live under `copies/`, be unscheduled, and use a `repair_*` name.

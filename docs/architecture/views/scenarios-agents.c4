@@ -314,7 +314,9 @@ views 'Scenarios' {
     title 'Agent analytics / Write facts and publish a snapshot'
     description '''
       The Agent Consumer writes versioned facts for one delivery, then publishes a snapshot
-      generation after a per-organization debounce. Snapshot-backed dashboard queries read the published generation for each day.
+      generation after a per-organization debounce. Hourly and daily usage snapshots group
+      Antigravity Gemini efforts by base model after pricing. Dashboard queries apply the
+      same grouping to older published generations.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/components/agent-consumer.md 'Agent Consumer spec'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'

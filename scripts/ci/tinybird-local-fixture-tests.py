@@ -112,6 +112,23 @@ def seed_published_snapshots(client) -> None:
         raise RuntimeError("Snapshot manifest fixture insert was not fully acknowledged")
 
 
+def verify_usage_model_groups(client) -> None:
+    # Endpoint normalization for older generations would mask a regression in the Copy grouping.
+    for grain in ("hourly", "daily"):
+        rows = query_rows(
+            client,
+            f"""
+            SELECT model, finalizeAggregation(MessageCount) AS messages,
+                   finalizeAggregation(SessionCount) AS sessions
+            FROM agent_usage_{grain}_snapshots FINAL
+            WHERE OrgId = 'org_gemini' AND source = 'antigravity'
+              AND model = 'gemini-4-neon'
+            """,
+        )
+        if rows != [{"model": "gemini-4-neon", "messages": 5, "sessions": 2}]:
+            raise RuntimeError(f"Unexpected {grain} Gemini snapshot groups: {rows}")
+
+
 def seed_llm_rollup_visibility(client) -> None:
     # Keep both recent and expired facts physically present so the endpoint tests exercise
     # their visibility predicates even after the static fixtures age out.
@@ -189,6 +206,7 @@ def main() -> None:
             # assertions, so seed snapshots from directly loaded versioned fixtures at this exact boundary.
             seed_llm_rollup_visibility(client)
             seed_published_snapshots(client)
+            verify_usage_model_groups(client)
         return error
 
     request_ms: dict[str, float] = {}
