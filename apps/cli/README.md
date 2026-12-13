@@ -9,7 +9,8 @@ Supported sources:
 - Claude Code: `~/.claude/projects`
 - Codex CLI: `~/.codex/sessions`
 - Cursor on macOS: the global `state.vscdb` store, read in place and read-only
-- Antigravity: `~/.gemini/antigravity*` (`brain/<conversation_id>/.system_generated/logs/transcript.jsonl`)
+- Antigravity in `~/.gemini/antigravity*` and `~/.t3/userdata/providers/antigravity/*/antigravity-acp`
+  (`brain/<conversation_id>/.system_generated/logs/transcript.jsonl`)
 - Muse Code: `~/.muse/share/muse/sessions` and `~/.local/share/muse/sessions` (`session.jsonl`)
 
 Raw transcripts do not leave the machine through the fact-ingest path.
@@ -18,21 +19,21 @@ Raw transcripts do not leave the machine through the fact-ingest path.
 
 Prebuilt binaries and a shell installer for macOS (Apple Silicon and Intel) and Linux (x86_64 and
 ARM64, glibc 2.39+) are published on
-[GitHub Releases](https://github.com/zaks-io/trace-flow/releases) (latest release:
-`trace-flow-cli-v0.2.0`). The old `/install.sh` web route is not published; use the GitHub Release
-asset or build from source. For a desktop menu-bar installer, see
+[GitHub Releases](https://github.com/zaks-io/trace-flow/releases). CLI 0.3.0 includes Antigravity
+and Muse Code support. Use the release installer below or build from source. The old `/install.sh`
+web route is unavailable. For a desktop menu-bar installer, see
 [`apps/desktop/README.md`](../desktop/README.md).
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/zaks-io/trace-flow/releases/download/trace-flow-cli-v0.2.0/trace-flow-cli-installer.sh | sh
+  https://github.com/zaks-io/trace-flow/releases/download/trace-flow-cli-v0.3.0/trace-flow-cli-installer.sh | sh
 ```
 
 ### Build from source
 
-Build from source to pick up unreleased changes on `main` (including Antigravity and Muse Code
-support). On Linux the build needs `pkg-config` and the D-Bus headers for the optional Secret
-Service store (`sudo apt install pkg-config libdbus-1-dev` on Debian and Ubuntu).
+Build from source to pick up changes on `main`. On Linux the build needs `pkg-config` and the
+D-Bus headers for the optional Secret Service store (`sudo apt install pkg-config libdbus-1-dev`
+on Debian and Ubuntu).
 
 ```sh
 cargo install --path apps/cli --locked   # installs `trace-flow` into ~/.cargo/bin
@@ -64,9 +65,12 @@ trace-flow [--system] [--config <path>] disconnect
   printing absolute home paths.
 - `sync` parses, redacts, and uploads facts. Its default `24h` incremental window resumes from the
   last complete sync watermark so time spent offline is not silently skipped. `--watch` keeps
-  syncing every few minutes until stopped; it is what the service runs. Codex compresses idle
-  rollouts to `.jsonl.zst` about a week after their last write and keeps their modification time,
-  so routine incremental passes do not reach them; `--since 30d` or `--since 1y` imports them.
+  syncing every few minutes until stopped. The service runs this command.
+- Upgrading or discovering a new T3 profile keeps the usual sync window. To import older
+  Antigravity and Muse sessions, run `trace-flow sync --since 1y`. This imports up to a year
+  across all selected sources. See [ADR 0012](../../docs/adr/0012-agent-conversation-analytics.md).
+- Codex compresses idle rollouts to `.jsonl.zst` about a week after their last write and keeps their
+  modification time, so routine incremental passes do not reach them; `--since 30d` or `--since 1y` imports them.
   Codex also collapses some subagent and review rollouts as it compresses them, re-stamping every
   record to one time. Their turns no longer match the live rollout's, so `sync` skips them and
   reports the count rather than inflate facts already captured.
@@ -130,8 +134,18 @@ live in [`systemd/`](./systemd).
 
 ### Configuration
 
-`service install` writes a starting config when none exists: the homes your shell resolves today
-(per-user) or `/home/*/.claude` and `/home/*/.codex` (host-wide). Edit it and restart the service:
+New per-user service configs include a T3 glob that checks for profiles on every cycle.
+Existing configs stay authoritative. To include T3, add the following input and restart the
+service. For host-wide collection, replace `~` with `/home/*`. The host-wide template omits T3.
+
+```toml
+[[inputs]]
+name = "antigravity-t3"
+source = "antigravity"
+path = "~/.t3/userdata/providers/antigravity/*/antigravity-acp"
+```
+
+A config can also set the interval, first pass and credential store along with other inputs.
 
 ```toml
 interval_minutes = 5        # optional, default 5
@@ -150,8 +164,8 @@ path = "/srv/agents/*/.codex" # globs are expanded again every cycle
 ```
 
 Without a config, one-shot per-user commands read standard agent homes (`~/.claude`, `~/.codex`,
-`~/.gemini/antigravity*`, `~/.muse/share/muse`, `~/.local/share/muse`, plus Cursor on macOS) and
-their environment overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ANTIGRAVITY_APP_DATA_DIR`,
+`~/.gemini/antigravity*`, T3 Antigravity profiles, `~/.muse/share/muse`, `~/.local/share/muse`, plus Cursor
+on macOS) and their environment overrides (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ANTIGRAVITY_APP_DATA_DIR`,
 `GEMINI_HOME`, `MUSE_DATA_DIR`, `MUSE_HOME`, `XDG_DATA_HOME`). `sync --watch` and host-wide mode
 read only a config's inputs, and commands that read
 inputs need a `--config` file to exist. `status` shows a config problem instead of failing, and
@@ -159,10 +173,12 @@ inputs need a `--config` file to exist. `status` shows a config problem instead 
 missing config, or a missing login exits with status 78 (`EX_CONFIG`), and the units do not restart
 on it; fix it and restart.
 
-`*`, `?`, and `[...]` match within one directory level; `**` is not supported. A glob skips paths
-that do not exist, but a directory it cannot read, including a home behind a wildcard that is not
-readable, fails that cycle before anything uploads, so the sync watermark never moves past homes the
-pass could not see.
+`*`, `?`, and `[...]` match within one directory level. Recursive `**` is unsupported.
+Missing paths are skipped. A directory that cannot be listed during glob expansion fails
+the cycle before uploads. The T3 glob above checks profiles during sync. If a profile is
+unreadable, readable siblings and other sources still sync, and the watermark stays in place
+for a retry. A per-user scan accepts a symlinked home. Wildcard user matches and directories
+beneath the home must be real directories.
 
 ### Credential storage and headless sign-in
 
@@ -227,8 +243,7 @@ The same Cargo checks are required by `.github/workflows/ci.yml` and the product
 ## Release workflow
 
 `.github/workflows/cli-release.yml` builds versioned release artifacts from a matching
-`trace-flow-cli-v*` tag and publishes them to GitHub Releases (`trace-flow-cli-v0.2.0` is the
-current published release; the old `/install.sh` web route is not used).
+`trace-flow-cli-v*` tag and publishes them to GitHub Releases.
 
 When publishing a new release, tag a commit reachable from `main`, push the tag, then dispatch the workflow from `main`:
 
