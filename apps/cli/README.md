@@ -19,21 +19,21 @@ Raw transcripts do not leave the machine through the fact-ingest path.
 
 Prebuilt binaries and a shell installer for macOS (Apple Silicon and Intel) and Linux (x86_64 and
 ARM64, glibc 2.39+) are published on
-[GitHub Releases](https://github.com/zaks-io/trace-flow/releases) (latest release:
-`trace-flow-cli-v0.2.0`). The old `/install.sh` web route is not published; use the GitHub Release
-asset or build from source. For a desktop menu-bar installer, see
+[GitHub Releases](https://github.com/zaks-io/trace-flow/releases). CLI 0.3.0 includes Antigravity
+and Muse Code support. Use the release installer below or build from source. The old `/install.sh`
+web route is unavailable. For a desktop menu-bar installer, see
 [`apps/desktop/README.md`](../desktop/README.md).
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/zaks-io/trace-flow/releases/download/trace-flow-cli-v0.2.0/trace-flow-cli-installer.sh | sh
+  https://github.com/zaks-io/trace-flow/releases/download/trace-flow-cli-v0.3.0/trace-flow-cli-installer.sh | sh
 ```
 
 ### Build from source
 
-Build from source to pick up unreleased changes on `main` (including Antigravity and Muse Code
-support). On Linux the build needs `pkg-config` and the D-Bus headers for the optional Secret
-Service store (`sudo apt install pkg-config libdbus-1-dev` on Debian and Ubuntu).
+Build from source to pick up changes on `main`. On Linux the build needs `pkg-config` and the
+D-Bus headers for the optional Secret Service store (`sudo apt install pkg-config libdbus-1-dev`
+on Debian and Ubuntu).
 
 ```sh
 cargo install --path apps/cli --locked   # installs `trace-flow` into ~/.cargo/bin
@@ -243,8 +243,7 @@ The same Cargo checks are required by `.github/workflows/ci.yml` and the product
 ## Release workflow
 
 `.github/workflows/cli-release.yml` builds versioned release artifacts from a matching
-`trace-flow-cli-v*` tag and publishes them to GitHub Releases (`trace-flow-cli-v0.2.0` is the
-current published release; the old `/install.sh` web route is not used).
+`trace-flow-cli-v*` tag and publishes them to GitHub Releases.
 
 When publishing a new release, tag a commit reachable from `main`, push the tag, then dispatch the workflow from `main`:
 
