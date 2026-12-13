@@ -38,6 +38,8 @@ import {
   type AgentDeliveryCoordinatorStats,
   type AgentDeliveryReservation,
   type ReserveAgentDeliveryInput,
+  type SnapshotGroupingVersion,
+  validateSnapshotGroupingVersion,
 } from './agent-delivery-coordinator-contract';
 import {
   assertDirtyDayCapacity,
@@ -369,21 +371,29 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     return requestAgentSnapshot(this.ctx.storage, Date.now(), this.logDrainExpiration);
   }
 
-  beginSnapshot(input: { claimId: string }) {
-    assertExactKeys(input, ['claimId'], 'begin snapshot');
+  beginSnapshot(input: { claimId: string; groupingVersion?: SnapshotGroupingVersion }) {
+    const { groupingVersion = 1, ...claim } = input;
+    assertExactKeys(claim, ['claimId'], 'begin snapshot');
     this.assertIngestionNotErasing();
     return beginAgentSnapshot(
       this.ctx.storage,
-      validateSnapshotClaimId(input.claimId),
+      validateSnapshotClaimId(claim.claimId),
+      validateSnapshotGroupingVersion(groupingVersion),
       Date.now(),
       this.logDrainExpiration,
     );
   }
 
-  claimSnapshot(input: { claimId: string }) {
-    assertExactKeys(input, ['claimId'], 'claim snapshot');
+  claimSnapshot(input: { claimId: string; maxGroupingVersion?: SnapshotGroupingVersion }) {
+    const { maxGroupingVersion = 1, ...claim } = input;
+    assertExactKeys(claim, ['claimId'], 'claim snapshot');
     this.assertIngestionNotErasing();
-    return claimAgentSnapshot(this.ctx.storage, input.claimId, Date.now());
+    return claimAgentSnapshot(
+      this.ctx.storage,
+      claim.claimId,
+      validateSnapshotGroupingVersion(maxGroupingVersion),
+      Date.now(),
+    );
   }
 
   getSnapshotProgress(
@@ -661,11 +671,22 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
   }
 
   recordSnapshotCopyIntent(
-    input: AgentSnapshotCopyIntent & { claimId: string; copyIndex: number },
+    input: AgentSnapshotCopyIntent & {
+      claimId: string;
+      copyIndex: number;
+      groupingVersion?: SnapshotGroupingVersion;
+    },
   ) {
-    const { claimId, copyIndex, ...intent } = input;
+    const { claimId, copyIndex, groupingVersion = 1, ...intent } = input;
     this.assertIngestionNotErasing();
-    assertSnapshotCopyCursor(this.ctx.storage, { ...intent, claimId, copyIndex }, Date.now());
+    const progress = assertSnapshotCopyCursor(
+      this.ctx.storage,
+      { ...intent, claimId, copyIndex },
+      Date.now(),
+    );
+    if (validateSnapshotGroupingVersion(groupingVersion) !== progress.groupingVersion) {
+      throw new Error('snapshot Copy grouping version does not match its generation');
+    }
     return this.ctx.storage.transactionSync(() => {
       const result = recordSnapshotCopyIntent(this.ctx.storage, intent);
       startSnapshotCheck(this.ctx.storage, intent.generation, copyIndex, Date.now());

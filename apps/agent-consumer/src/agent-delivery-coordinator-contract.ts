@@ -56,7 +56,17 @@ export interface BeginAgentSnapshotResult {
   dirtyDays: string[];
 }
 
+// Version 1 preserves exact model keys. Version 2 groups Antigravity Gemini efforts.
+export type SnapshotGroupingVersion = 1 | 2;
+export const LATEST_SNAPSHOT_GROUPING_VERSION = 2;
+
+export function validateSnapshotGroupingVersion(value: unknown): SnapshotGroupingVersion {
+  if (value !== 1 && value !== 2) throw new Error('invalid snapshot grouping version');
+  return value;
+}
+
 export interface AgentSnapshotProgress extends BeginAgentSnapshotResult {
+  groupingVersion: SnapshotGroupingVersion;
   nextCopyIndex: number;
   totalCopies: number;
   claimId: string;

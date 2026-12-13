@@ -6,6 +6,8 @@ import {
   AGENT_SNAPSHOT_COPY_ATTEMPT_MULTIPLIER,
   isAgentSnapshotCopyAttempt,
   MAX_AGENT_SNAPSHOT_COPY_CHUNKS,
+  type SnapshotGroupingVersion,
+  validateSnapshotGroupingVersion,
 } from './agent-delivery-coordinator-contract';
 import { toClickhouseDateTime64 } from './rows';
 import type { AgentSnapshotCopyIntent } from './agent-ingestion-erasure';
@@ -22,6 +24,7 @@ export interface SnapshotPlan {
   orgId: string;
   generation: number;
   dirtyDays: string[];
+  groupingVersion: SnapshotGroupingVersion;
 }
 
 export interface SnapshotCopyPlan extends SnapshotPlan {
@@ -74,6 +77,14 @@ export function snapshotCopyAttempt(generation: number, chunkIndex?: number): nu
   return copyAttempt;
 }
 
+function groupsSnapshotModels(target: AgentSnapshotCopyIntent['target']): boolean {
+  return (
+    target === 'agent_usage_hourly_snapshots' ||
+    target === 'agent_usage_daily_snapshots' ||
+    target === 'agent_context_call_buckets_hourly_snapshots'
+  );
+}
+
 /** Every start has a durable intent so an uncertain response can be reconciled through jobs_log. */
 export async function startSnapshotCopy(
   env: SnapshotTinybirdEnv,
@@ -83,12 +94,15 @@ export async function startSnapshotCopy(
   if (!isAgentSnapshotCopyAttempt(plan.generation, plan.copyAttempt)) {
     throw new Error('snapshot CopyAttempt does not match its generation');
   }
+  const { groupingVersion = 1 } = plan;
+  validateSnapshotGroupingVersion(groupingVersion);
   const url = new URL(`/v0/pipes/repair_${target}/copy`, env.TINYBIRD_HOST);
   url.search = new URLSearchParams({
     org_id: plan.orgId,
     snapshot_days: plan.dirtyDays.join(','),
     snapshot_generation: String(plan.generation),
     copy_attempt: String(plan.copyAttempt),
+    ...(groupsSnapshotModels(target) ? { grouping_version: String(groupingVersion) } : {}),
     _mode: 'append',
   }).toString();
   const response = await fetch(url, {
@@ -117,8 +131,9 @@ export async function discoverSnapshotCopy(
   env: SnapshotTinybirdEnv,
   orgId: string,
   intent: AgentSnapshotCopyIntent,
+  groupingVersion?: SnapshotGroupingVersion,
 ): Promise<{ id: string; status: SnapshotJobStatus } | null> {
-  const jobs = await fetchPipe<{ job_id: string; status: string }>({
+  const jobs = await fetchPipe<{ job_id: string; status: string; grouping_version: string }>({
     baseUrl: env.TINYBIRD_HOST,
     token: env.TINYBIRD_AGENT_SNAPSHOT_TOKEN,
     pipe: 'agent_snapshot_copy_intent_jobs',
@@ -141,6 +156,13 @@ export async function discoverSnapshotCopy(
     (intent.jobId !== undefined && intent.jobId !== job.job_id)
   ) {
     throw new Error('Snapshot Copy discovery did not match its durable intent');
+  }
+  // Inspect every matching start before checking the rule so duplicates cannot hide behind a filter.
+  if (groupingVersion !== undefined && groupsSnapshotModels(intent.target)) {
+    const actual = job.grouping_version === '' ? '1' : job.grouping_version;
+    if (actual !== String(validateSnapshotGroupingVersion(groupingVersion))) {
+      throw new Error('Snapshot Copy discovery grouping version does not match its generation');
+    }
   }
   return { id: job.job_id, status: normalizeSnapshotJobStatus(job.status) };
 }

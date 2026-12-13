@@ -318,7 +318,10 @@ views 'Scenarios' {
     title 'Agent analytics / Write facts and publish a snapshot'
     description '''
       The Agent Consumer writes versioned facts for one delivery, then publishes a snapshot
-      generation after a per-organization debounce. Snapshot-backed dashboard queries read the published generation for each day.
+      generation after a per-organization debounce. The coordinator pins the model grouping
+      version when capturing days. Hourly and daily usage and hourly context Copies reuse
+      that version across claims and chunks. New generations group Antigravity Gemini efforts
+      after pricing. Dashboard queries also group legacy rows after retry deduplication.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/components/agent-consumer.md 'Agent Consumer spec'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md 'ADR 0019 · Derived signal read models'
@@ -340,7 +343,7 @@ views 'Scenarios' {
     traceflow.agentConsumer.coordinator -> traceflow.snapshotQueue 'publishes a snapshot request after the 60-second debounce'
     traceflow.snapshotQueue -> traceflow.agentConsumer.queueRouter 'delivers the snapshot request'
     traceflow.agentConsumer.queueRouter -> traceflow.agentConsumer.snapshotRunner 'runs the snapshot'
-    traceflow.agentConsumer.snapshotRunner -> traceflow.agentConsumer.coordinator 'claims the generation'
+    traceflow.agentConsumer.snapshotRunner -> traceflow.agentConsumer.coordinator 'claims the generation and reads its grouping version'
     traceflow.agentConsumer.snapshotRunner -> traceflow.agentConsumer.capacity 'acquires one of two slots'
     loop 'until every required Copy job completes' {
       traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird.copies 'starts and polls repair_agent_* jobs'

@@ -31,6 +31,7 @@ const env: SnapshotTinybirdEnv = {
 const plan: SnapshotPlan = {
   orgId: 'org-1',
   generation: 7,
+  groupingVersion: 2,
   dirtyDays: ['2026-09-11', '2026-09-12'],
 };
 const copyPlan = { ...plan, copyAttempt: plan.generation };
@@ -94,6 +95,60 @@ describe('snapshot Tinybird transport', () => {
       method: 'POST',
       headers: { Authorization: 'Bearer snapshot-token' },
     });
+  });
+
+  it.each([1, 2] as const)(
+    'sends grouping v%i only to model aggregation Copies',
+    async (groupingVersion) => {
+      const fetchMock = vi.fn(async (_url: URL) => Response.json({ job: { job_id: 'job-123' } }));
+      vi.stubGlobal('fetch', fetchMock);
+      for (const target of [
+        'agent_usage_hourly_snapshots',
+        'agent_usage_daily_snapshots',
+        'agent_context_call_buckets_hourly_snapshots',
+        'agent_session_summaries_snapshots',
+      ] as const) {
+        await startSnapshotCopy(env, target, { ...copyPlan, groupingVersion });
+      }
+      const version = String(groupingVersion);
+      expect(fetchMock.mock.calls.map(([url]) => url.searchParams.get('grouping_version'))).toEqual(
+        [version, version, version, null],
+      );
+    },
+  );
+
+  it('rejects an unknown grouping rule before starting a Copy', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      startSnapshotCopy(env, 'agent_usage_daily_snapshots', {
+        ...copyPlan,
+        groupingVersion: 3 as 2,
+      }),
+    ).rejects.toThrow('invalid snapshot grouping version');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['', 1],
+    ['1', 1],
+    ['2', 2],
+  ] as const)('checks recovered version "%s" against the generation', async (stored, expected) => {
+    vi.mocked(fetchPipe).mockResolvedValue([
+      { job_id: 'job-1', status: 'done', grouping_version: stored },
+    ] as never);
+    const intent = {
+      generation: 7,
+      copyAttempt: 7,
+      target: 'agent_usage_daily_snapshots' as const,
+      startedAt: Date.now(),
+    };
+    await expect(discoverSnapshotCopy(env, plan.orgId, intent, expected)).resolves.toMatchObject({
+      id: 'job-1',
+    });
+    await expect(
+      discoverSnapshotCopy(env, plan.orgId, intent, expected === 2 ? 1 : 2),
+    ).rejects.toThrow('grouping version does not match');
   });
 
   it('classifies only a 4xx response as a definitive rejected start', async () => {

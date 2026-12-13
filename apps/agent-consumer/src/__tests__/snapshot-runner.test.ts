@@ -128,6 +128,12 @@ describe('durable snapshot runner', () => {
     expect(publishSnapshotManifest).not.toHaveBeenCalled();
     expect(await f.finish()).toMatchObject({ status: 'complete' });
     expect(discoverSnapshotCopy).toHaveBeenCalledOnce();
+    expect(discoverSnapshotCopy).toHaveBeenCalledWith(
+      f.env,
+      f.orgId,
+      expect.objectContaining({ generation: 1 }),
+      2,
+    );
     expect(startSnapshotCopy).toHaveBeenCalledTimes(9);
     expect(snapshotJobStatus).toHaveBeenCalledWith(f.env, 'recovered-job');
   });
