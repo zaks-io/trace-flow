@@ -129,11 +129,7 @@ export function UsageOverTimeCell({
           </div>
           <p className="mb-3 mt-1 text-xs leading-relaxed text-muted-foreground">
             {format(chart.total)} total · {limited && `${days} days shown · `}
-            {period.range === 'last-month'
-              ? limited
-                ? 'Partial month'
-                : 'Full month'
-              : 'Includes today so far'}
+            Through {period.through}
             {cost && (
               <>
                 {' '}
@@ -171,7 +167,9 @@ export function UsageOverTimeCell({
               Other combines groups outside the top eight.
             </p>
           )}
-          {stats && !limited && <CostProjection stats={stats} days={days} />}
+          {stats && !limited && (
+            <CostProjection stats={stats} days={days} through={period.through} />
+          )}
         </>
       )}
     </BentoCell>

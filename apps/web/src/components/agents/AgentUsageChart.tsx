@@ -74,7 +74,6 @@ export function AgentUsageChart({
                     {weekly
                       ? `${dateLabel.format(point.date)} to ${dateLabel.format(point.end)} · ${point.count}d`
                       : dayLabel.format(point.date)}
-                    {point.partial && ' · Today so far'}
                   </strong>
                   {series.map(
                     (s) =>

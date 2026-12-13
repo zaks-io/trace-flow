@@ -9,7 +9,7 @@ import { useSearchParams } from 'next/navigation';
 import { Bot, X } from 'lucide-react';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { TIME_RANGES } from '@/components/usage/types';
-import { parseTinybirdDate } from '@/lib/format';
+import { formatCurrency, formatNumber, parseTinybirdDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useRepoDirectory } from '@/hooks/useRepoDirectory';
 import { SOURCE_LABELS } from './pivot';
@@ -29,7 +29,18 @@ import {
 
 export function AgentAnalytics() {
   const session = useQuery(api.app.sessionContext);
-  const visibilityDays = AGENT_VISIBILITY_DAYS[session?.subscription?.tier ?? 'hobby'];
+  if (session === undefined)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading agent analytics...
+      </p>
+    );
+  return (
+    <AgentDashboard visibilityDays={AGENT_VISIBILITY_DAYS[session.subscription?.tier ?? 'hobby']} />
+  );
+}
+
+function AgentDashboard({ visibilityDays }: { visibilityDays: number }) {
   const searchParams = useSearchParams();
   const {
     timeRange,
@@ -55,6 +66,8 @@ export function AgentAnalytics() {
   const [metric, setMetric] = useState<AgentMetric>('cost_usd');
   const {
     usage,
+    today,
+    todayLoading,
     priorSummary,
     summary,
     costDistribution,
@@ -83,12 +96,13 @@ export function AgentAnalytics() {
 
   // Resolve repo_fingerprint -> display name; loaded whenever there is data to show.
   const windowParams = useMemo(
-    () => ({ start_time_ms: period.priorStart, end_time_ms: period.end }),
+    () => ({ start_time_ms: period.priorStart, end_time_ms: period.liveEnd ?? period.end }),
     [period],
   );
   const repoLabelMap = useRepoDirectory(
     windowParams,
-    !isEmpty || Boolean(priorSummary?.message_count),
+    !period.unavailable &&
+      (period.liveEnd != null || !isEmpty || Boolean(priorSummary?.message_count)),
   );
   const labelFor = useMemo(
     () => (value: string) => repoLabelMap.get(value) ?? value.slice(0, 8),
@@ -100,7 +114,9 @@ export function AgentAnalytics() {
     return [...set];
   }, [repoLabelMap, repos]);
 
-  const discoveredModels = useAgentModelOptions(filterParams);
+  const discoveredModels = useAgentModelOptions(
+    period.liveEnd == null ? filterParams : { ...filterParams, end_time_ms: period.liveEnd },
+  );
   const modelOptions = useMemo(() => {
     const set = new Set(discoveredModels);
     for (const m of models) set.add(m);
@@ -142,7 +158,7 @@ export function AgentAnalytics() {
   // activity yet") when other surfaces loaded and the toolbar already explains the summary failure.
   const summaryFailed = failedSurfaces.some((failure) => failure.id === 'summary');
   const mainView = resolveAgentMainView({
-    isLoading: isLoading || session === undefined || (isEmpty && usage.loading),
+    isLoading: isLoading || (isEmpty && usage.loading),
     hasError: Boolean(hasError),
     hasAnyLoadedData,
     shouldShowEmptyState,
@@ -217,6 +233,29 @@ export function AgentAnalytics() {
         </div>
       </PageToolbar>
 
+      {period.liveEnd != null && (
+        <div
+          role="status"
+          className="mb-4 flex flex-wrap items-baseline gap-x-5 gap-y-1 rounded-xl bg-card/40 px-5 py-3 text-sm tabular-nums"
+        >
+          <strong className="font-semibold">Today so far</strong>
+          {todayLoading ? (
+            'Loading…'
+          ) : today ? (
+            <>
+              <span>
+                {formatCurrency(today.estimated_cost_usd)} est. cost
+                {today.coverage_pct != null && today.coverage_pct < 1 && ' (lower bound)'}
+              </span>
+              <span>{formatNumber(today.total_tokens)} tokens</span>
+              <span>{formatNumber(today.message_count)} turns</span>
+            </>
+          ) : (
+            'Could not load today’s usage. Refresh to try again.'
+          )}
+        </div>
+      )}
+
       {hasError && (
         <div
           className={cn(
@@ -232,26 +271,33 @@ export function AgentAnalytics() {
         </div>
       )}
 
-      {period.unavailable && session !== undefined ? (
+      {period.unavailable ? (
         <p className="rounded-xl bg-card/40 p-6 text-sm text-muted-foreground">
           This range is outside your {visibilityDays} days of available history. Choose a more
           recent range.
+        </p>
+      ) : !period.days ? (
+        <p className="text-sm text-muted-foreground">
+          Daily comparisons start after the first full day of the month.
         </p>
       ) : mainView === 'loading' ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           Loading agent analytics...
         </div>
-      ) : mainView === 'error' ? null : mainView === 'empty' || !summary ? (
+      ) : mainView === 'error' ? null : mainView === 'empty' && period.liveEnd != null ? (
+        <p className="text-sm text-muted-foreground">
+          No activity this month through {period.through}.
+        </p>
+      ) : mainView === 'empty' || !summary ? (
         <div className="flex flex-col items-center gap-4 rounded-xl bg-card/40 px-6 py-16 text-center">
           <Bot className="h-10 w-10 text-muted-foreground/40" />
           <div className="space-y-2">
             <p className="text-sm font-medium text-foreground">
-              {hasFilters ? 'No agent activity for these filters' : 'No collector activity yet'}
+              {hasFilters ? 'No agent activity for these filters' : 'No activity in this range'}
             </p>
             <p className="max-w-md text-sm text-muted-foreground">
-              Agent sessions appear here after Trace Flow syncs Claude Code, Codex CLI, Antigravity,
-              Muse Code, or macOS Cursor activity for this time range.
+              Through {period.through}. Select This Month to see today’s usage.
             </p>
           </div>
           {!hasFilters ? (

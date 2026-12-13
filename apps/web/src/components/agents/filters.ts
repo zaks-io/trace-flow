@@ -14,7 +14,7 @@ const RANGE_DAYS = { '7d': 7, '30d': 30, '90d': 90 };
 
 export type AgentWindow = ReturnType<typeof agentWindow>;
 
-/** Count dates, not 24-hour spans. Today's partial bucket occupies one calendar day. */
+/** Compare completed local dates. This Month also exposes today's usage separately. */
 export function agentWindow(range: TimeRange, visibilityDays: number, now = new Date()) {
   const year = now.getFullYear();
   const month = now.getMonth();
@@ -22,26 +22,23 @@ export function agentWindow(range: TimeRange, visibilityDays: number, now = new 
   const requestedDays = lastMonth
     ? new Date(year, month, 0).getDate()
     : range === 'this-month'
-      ? now.getDate()
+      ? now.getDate() - 1
       : RANGE_DAYS[range];
-  const requestedStart = lastMonth
-    ? new Date(year, month - 1, 1)
-    : localDay(now, 1 - requestedDays);
+  const requestedStart = lastMonth ? new Date(year, month - 1, 1) : localDay(now, -requestedDays);
   const cutoff = now.getTime() - visibilityDays * 86_400_000;
   // The retention boundary cuts through a day. Only compare fully visible dates.
   let skipped = 0;
   while (skipped < requestedDays && localDay(requestedStart, skipped).getTime() < cutoff) skipped++;
-  const unavailable = skipped === requestedDays;
-  const days = unavailable ? requestedDays : requestedDays - skipped;
-  const start = unavailable ? requestedStart : localDay(requestedStart, skipped);
-  const end = lastMonth
-    ? new Date(year, month, 1).getTime()
-    : Math.max(localDay(now).getTime() + 1, snapToMinute(now.getTime()));
+  const days = requestedDays - skipped;
+  const start = days ? localDay(requestedStart, skipped) : requestedStart;
+  const end = lastMonth ? new Date(year, month, 1).getTime() : localDay(now).getTime();
   const priorStart = localDay(start, -days).getTime();
   // Early in a month the previous equal period can be shorter than the rolling lookback.
   const historyStart = localDay(start, -Math.max(6, days)).getTime();
   return {
-    unavailable,
+    unavailable: requestedDays > 0 && days === 0,
+    liveEnd: range === 'this-month' ? Math.max(end + 1, snapToMinute(now.getTime())) : null,
+    through: new Date(end - 1).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
     limited: skipped > 0,
     range,
     days,
@@ -55,9 +52,7 @@ export function agentWindow(range: TimeRange, visibilityDays: number, now = new 
       ? `${days}d shown`
       : lastMonth
         ? start.toLocaleString('en-US', { month: 'short' })
-        : range === 'this-month'
-          ? 'To date'
-          : `Last ${days}d`,
+        : `Last ${days}d`,
     priorLabel: `Prior ${days}d`,
   };
 }

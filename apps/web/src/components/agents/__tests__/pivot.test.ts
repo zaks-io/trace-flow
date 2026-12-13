@@ -28,9 +28,9 @@ describe('agent calendar windows', () => {
     'keeps both seven-day windows on local midnights around %s',
     (now) => {
       const w = agentWindow('7d', 366, now);
-      expect(new Date(w.start)).toEqual(new Date(2026, now.getMonth(), now.getDate() - 6));
-      expect(new Date(w.priorStart)).toEqual(new Date(2026, now.getMonth(), now.getDate() - 13));
-      expect(w.end).toBe(now.getTime());
+      expect(new Date(w.start)).toEqual(new Date(2026, now.getMonth(), now.getDate() - 7));
+      expect(new Date(w.priorStart)).toEqual(new Date(2026, now.getMonth(), now.getDate() - 14));
+      expect(new Date(w.end)).toEqual(new Date(2026, now.getMonth(), now.getDate()));
       const chart = pivotByGroup({
         ...options,
         period: w,
@@ -38,7 +38,7 @@ describe('agent calendar windows', () => {
         history: [row(-7, 'old', 7, w), row(-1, 'new', 3, w)],
       });
       expect(chart.points.map((p) => p.reference)).toEqual([7, 0, 0, 0, 0, 0, 3]);
-      expect(chart.points[6]).toMatchObject({ total: 4, partial: true });
+      expect(chart.points[6].total).toBe(4);
     },
   );
 
@@ -47,19 +47,39 @@ describe('agent calendar windows', () => {
     const w = agentWindow('30d', 7, now);
     expect(w).toMatchObject({
       limited: true,
-      days: 7,
+      days: 6,
       unavailable: false,
       start: new Date(2026, 5, 9).getTime(),
     });
+    expect(w.end).toBe(new Date(2026, 5, 15).getTime());
+    expect(pivotByGroup({ ...options, period: w }).comparable).toBe(false);
     expect(agentWindow('last-month', 7, now).unavailable).toBe(true);
   });
 
-  it('includes the partial current day even in the first minute after midnight', () => {
-    const midnight = new Date(2026, 4, 1);
-    const w = agentWindow('30d', 366, new Date(midnight.getTime() + 10_000));
-    expect(w.end).toBeGreaterThan(midnight.getTime());
-    expect(w.start).toBe(new Date(2026, 3, 2).getTime());
-  });
+  it.each(['7d', '30d', '90d', 'this-month'] as const)(
+    'keeps steady usage flat at midday for %s, even on the second of the month',
+    (range) => {
+      const w = agentWindow(range, 366, new Date(2026, 11, 2, 12));
+      const days = range === 'this-month' ? 1 : parseInt(range);
+      expect(w.days).toBe(days);
+      expect(new Date(w.end)).toEqual(new Date(2026, 11, 2));
+      expect(new Date(w.priorStart)).toEqual(new Date(2026, 11, 2 - 2 * days));
+      const current = Array.from({ length: days }, (_, i) => row(i, 'claude', 24, w));
+      const history = Array.from({ length: Math.max(6, days) }, (_, i) =>
+        row(-1 - i, 'claude', 24, w),
+      );
+      const chart = pivotByGroup({
+        ...options,
+        period: w,
+        current: [...current, row(days, 'claude', 12, w)],
+        history,
+      });
+      expect(chart.total).toBe(24 * days);
+      expect(chart.series[0]).toMatchObject({ current: 24 * days, prior: 24 * days });
+      expect(chart.points.every((p) => p.total === 24 && p.reference === 24)).toBe(true);
+      expect(chart.points.at(-1)?.end).toEqual(new Date(2026, 11, 1));
+    },
+  );
 
   it('keeps the entire leap month and compares exactly 29 dates', () => {
     const w = agentWindow('last-month', 366, new Date(2024, 2, 1, 17));
@@ -67,11 +87,13 @@ describe('agent calendar windows', () => {
     expect(new Date(w.start)).toEqual(new Date(2024, 1, 1));
     expect(new Date(w.end)).toEqual(new Date(2024, 2, 1));
     expect(new Date(w.priorStart)).toEqual(new Date(2024, 0, 3));
-    expect(pivotByGroup({ ...options, period: w }).points.at(-1)?.partial).toBe(false);
+    expect(pivotByGroup({ ...options, period: w }).points.at(-1)?.end).toEqual(
+      new Date(2024, 1, 29),
+    );
   });
 
   it('fetches six days across New Year without counting extra days toward prior totals', () => {
-    const w = agentWindow('this-month', 366, new Date(2026, 0, 1, 10));
+    const w = agentWindow('this-month', 366, new Date(2026, 0, 2, 10));
     expect(new Date(w.historyStart)).toEqual(new Date(2025, 11, 26));
     const chart = pivotByGroup({
       ...options,
@@ -142,7 +164,7 @@ describe('usage comparisons', () => {
   });
 
   it('averages Monday weeks over visible dates and compares to the prior daily mean', () => {
-    const w = agentWindow('90d', 366, new Date(2026, 5, 10, 14)); // Friday to Wednesday
+    const w = agentWindow('90d', 366, new Date(2026, 5, 11, 14)); // Friday to Wednesday
     const chart = pivotByGroup({
       ...options,
       period: w,
@@ -150,9 +172,9 @@ describe('usage comparisons', () => {
       history: [row(-90, 'a', 180, w)],
     });
     expect(chart.points.map((p) => p.count).reduce((a, b) => a + b)).toBe(90);
-    expect(chart.points[0]).toMatchObject({ count: 3, total: 3, partial: false });
+    expect(chart.points[0]).toMatchObject({ count: 3, total: 3 });
     expect(chart.points[1]).toMatchObject({ count: 7, total: 2 });
-    expect(chart.points.at(-1)).toMatchObject({ count: 3, total: 2, partial: true });
+    expect(chart.points.at(-1)).toMatchObject({ count: 3, total: 2 });
     expect(chart.points.every((p) => p.reference === 2)).toBe(true);
     expect(chart.total).toBe(29);
   });

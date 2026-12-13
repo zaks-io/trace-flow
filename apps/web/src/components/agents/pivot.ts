@@ -22,7 +22,6 @@ type Day = { date: Date; total: number; values: Record<string, number> };
 export interface UsagePoint extends Day {
   end: Date;
   count: number;
-  partial: boolean;
   reference: number | null;
 }
 
@@ -68,7 +67,7 @@ export function pivotByGroup({
   metric: AgentMetric;
   labelFor: (repo: string) => string;
 }) {
-  const comparable = !historyFailed && period.priorStart >= period.cutoff;
+  const comparable = period.days > 0 && !historyFailed && period.priorStart >= period.cutoff;
   const weekly = period.range === '90d';
   const markers = period.range === '7d';
   const totals = new Map<string, { current: number; prior: number }>();
@@ -160,7 +159,6 @@ export function pivotByGroup({
       values,
       reference,
       total: bucket.reduce((sum, day) => sum + day.total, 0) / count,
-      partial: i + count === days.length && period.range !== 'last-month',
     });
     i += count;
   }

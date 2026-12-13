@@ -71,32 +71,42 @@ export function useAgentData({
     [filterParams, models],
   );
 
+  const enabled = period.days > 0;
+  const todayQuery = useTinybirdQuery<AgentSummaryRow>({
+    pipe: 'agent_usage_summary',
+    params: { ...usageParams, start_time_ms: period.end, end_time_ms: period.liveEnd ?? undefined },
+    enabled: period.liveEnd != null,
+  });
+
   // Explicit day grain re-buckets hourly snapshots at local midnight even for 90d.
   const daily = { ...usageParams, group_by: usageGroupBy, granularity: 'day', timezone };
   const currentQuery = useTinybirdQuery<AgentTimeseriesRow>({
+    enabled,
     pipe: 'agent_usage_timeseries',
     params: daily,
   });
   const historyQuery = useTinybirdQuery<AgentTimeseriesRow>({
     pipe: 'agent_usage_timeseries',
     params: { ...daily, start_time_ms: period.historyStart, end_time_ms: period.start },
-    enabled: period.start > period.cutoff,
+    enabled: enabled && period.start > period.cutoff,
   });
 
   // Only the summary can count distinct conversations across days and groups. Its built-in
-  // prior fields subtract elapsed milliseconds, which shifts the boundary for partial days.
+  // prior fields subtract elapsed milliseconds, which can shift the boundary across DST.
   const priorSummaryQuery = useTinybirdQuery<AgentSummaryRow>({
     pipe: 'agent_usage_summary',
     params: { ...usageParams, start_time_ms: period.priorStart, end_time_ms: period.start },
-    enabled: period.priorStart >= period.cutoff,
+    enabled: enabled && period.priorStart >= period.cutoff,
   });
 
   const summaryQuery = useTinybirdQuery<AgentSummaryRow>({
+    enabled,
     pipe: 'agent_usage_summary',
     params: usageParams,
   });
 
   const costDistributionQuery = useTinybirdQuery<AgentCostDistributionRow>({
+    enabled,
     pipe: 'agent_session_cost_distribution',
     params: usageParams,
   });
@@ -104,6 +114,7 @@ export function useAgentData({
   // Per-turn cost/context as conversations deepen (population view over turn_index). Model-scoped
   // like the other message-grain surfaces; one row per depth, fetched for every window.
   const costByDepthQuery = useTinybirdQuery<AgentCostByDepthRow>({
+    enabled,
     pipe: 'agent_cost_by_depth',
     params: usageParams,
   });
@@ -118,10 +129,11 @@ export function useAgentData({
   const topSessionsQuery = useTinybirdQuery<AgentSessionRow>({
     pipe: 'agent_sessions_browser',
     params: topSessionsParams,
-    enabled: spendDetailEnabled,
+    enabled: enabled && spendDetailEnabled,
   });
 
   const reviewUnitCostsQuery = useTinybirdQuery<AgentReviewUnitCostRow>({
+    enabled,
     pipe: 'agent_review_unit_costs',
     params: { ...usageParams, limit: 10 },
   });
@@ -133,16 +145,19 @@ export function useAgentData({
   );
 
   const notableTotalQuery = useTinybirdQuery<AgentNotableChangeRow>({
+    enabled,
     pipe: 'agent_notable_changes',
     params: usageParams,
   });
 
   const notableByRepoQuery = useTinybirdQuery<AgentNotableChangeRow>({
+    enabled,
     pipe: 'agent_notable_changes',
     params: notableByRepoParams,
   });
 
   const contextQuery = useTinybirdQuery<AgentContextHealthRow>({
+    enabled,
     pipe: 'agent_context_health',
     params: buildContextHealthParams({
       filterParams,
@@ -153,11 +168,13 @@ export function useAgentData({
   });
 
   const failuresQuery = useTinybirdQuery<FailureLeaderboardRow>({
+    enabled,
     pipe: 'agent_failure_leaderboard',
     params: { ...filterParams, limit: 100 },
   });
 
   const deltaQuery = useTinybirdQuery<ToolDeltaRow>({
+    enabled,
     pipe: 'agent_tool_period_delta',
     params: { ...filterParams, limit: 100 },
   });
@@ -238,6 +255,8 @@ export function useAgentData({
   const isPartial = summary?.coverage_pct != null && summary.coverage_pct < 1;
 
   return {
+    today: getFreshFirstRow(todayQuery),
+    todayLoading: todayQuery.isLoading,
     priorSummary,
     usage: {
       current,

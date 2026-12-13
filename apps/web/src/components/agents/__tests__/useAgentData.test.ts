@@ -3,23 +3,27 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TinybirdResponse } from '@/components/usage/types';
 import { useTinybirdQuery } from '@/hooks/useTinybirdQuery';
+import { AgentAnalytics } from '../AgentAnalytics';
 import { agentWindow } from '../filters';
 import { getFreshFirstRow, getFreshRows, useAgentData } from '../useAgentData';
 
+vi.mock('convex/react', () => ({ useQuery: () => undefined }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
+vi.mock('@/components/shared/PageToolbar', () => ({ PageToolbar: () => null }));
 vi.mock('@/hooks/useTinybirdQuery', () => ({ useTinybirdQuery: vi.fn() }));
 
 const period = agentWindow('90d', 366, new Date(2026, 4, 7, 16));
-function readAgentData() {
+function readAgentData(window = period) {
   let result: ReturnType<typeof useAgentData> | undefined;
   function Probe() {
     result = useAgentData({
       filterParams: {
-        start_time_ms: period.start,
-        end_time_ms: period.end,
+        start_time_ms: window.start,
+        end_time_ms: window.end,
         sources: 'codex',
         repos: 'example',
       },
-      period,
+      period: window,
       usageGroupBy: 'repo',
       models: ['gpt-5.5'],
       attentionThresholdTokens: 1000,
@@ -68,6 +72,44 @@ describe('useAgentData query failures', () => {
       refetch: vi.fn(),
       dataUpdatedAt: 0,
     });
+  });
+
+  it('waits for session resolution before mounting any analytics query', () => {
+    renderToStaticMarkup(createElement(AgentAnalytics));
+    expect(useTinybirdQuery).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 2])('keeps live usage separate on December %i at 09:00', (day) => {
+    const now = new Date(2026, 11, day, 9);
+    const w = agentWindow('this-month', 366, now);
+    readAgentData(w);
+    const queries = vi
+      .mocked(useTinybirdQuery)
+      .mock.calls.map(([q]) => q)
+      .filter((q) => q.enabled !== false);
+    const midnight = new Date(2026, 11, day).getTime();
+    const live = queries.filter((q) => Number(q.params?.end_time_ms) > midnight);
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({
+      pipe: 'agent_usage_summary',
+      params: {
+        start_time_ms: midnight,
+        end_time_ms: now.getTime(),
+        models: 'gpt-5.5',
+        sources: 'codex',
+        repos: 'example',
+      },
+    });
+    if (day === 1) {
+      expect(w.days).toBe(0);
+      expect(queries).toHaveLength(1);
+    } else {
+      const summaries = queries.filter((q) => q.pipe === 'agent_usage_summary' && q !== live[0]);
+      expect(summaries.map((q) => [q.params?.start_time_ms, q.params?.end_time_ms])).toEqual([
+        [new Date(2026, 10, 30).getTime(), new Date(2026, 11, 1).getTime()],
+        [new Date(2026, 11, 1).getTime(), midnight],
+      ]);
+    }
   });
 
   it('reports a priciest-conversations-only failure as the banner error', () => {
