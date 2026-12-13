@@ -86,6 +86,48 @@ describe('agent calendar windows', () => {
 });
 
 describe('usage comparisons', () => {
+  it('keeps source colors when ranges, measures and filters change contribution ranks', () => {
+    const week = agentWindow('7d', 366, new Date(period.end));
+    const month = pivotByGroup({
+      ...options,
+      current: [
+        row(0, 'claude', 5),
+        row(0, 'codex', 4),
+        row(0, 'antigravity', 3),
+        row(0, 'muse', 2),
+      ],
+      history: [row(-1, 'cursor', 1)],
+    });
+    const colors = Object.fromEntries(month.series.map((s) => [s.value, s.color]));
+    expect(colors).toEqual({
+      claude: 'var(--color-chart-1)',
+      codex: 'var(--color-chart-2)',
+      antigravity: 'var(--color-chart-3)',
+      muse: 'var(--color-chart-4)',
+      cursor: 'var(--color-chart-5)',
+    });
+    const current = [
+      row(0, 'antigravity', 1, week),
+      { ...row(0, 'muse', 5, week), total_tokens: 10 },
+    ];
+    const weekly = pivotByGroup({ ...options, period: week, current });
+    expect(weekly.series.map((s) => [s.value, s.color])).toEqual([
+      ['muse', colors.muse],
+      ['antigravity', colors.antigravity],
+    ]);
+    const tokens = pivotByGroup({ ...options, period: week, current, metric: 'total_tokens' });
+    expect(tokens.series.map((s) => [s.value, s.color])).toEqual([
+      ['antigravity', colors.antigravity],
+      ['muse', colors.muse],
+    ]);
+    const filtered = pivotByGroup({
+      ...options,
+      metric: 'message_count',
+      current: [row(1, 'cursor', 9)],
+    });
+    expect(filtered.series[0].color).toBe(colors.cursor);
+  });
+
   it('seeds rolling means, sums duplicate rows and includes idle days', () => {
     const chart = pivotByGroup({
       ...options,

@@ -34,6 +34,15 @@ export const SOURCE_LABELS = new Map([
   ['antigravity', 'Antigravity'],
 ]);
 
+// A source keeps its color even when its contribution moves to a different rank.
+const SOURCE_COLORS = new Map([
+  ['claude', AGENT_GROUP_COLORS[0]],
+  ['codex', AGENT_GROUP_COLORS[1]],
+  ['antigravity', AGENT_GROUP_COLORS[2]],
+  ['muse', AGENT_GROUP_COLORS[3]],
+  ['cursor', AGENT_GROUP_COLORS[4]],
+]);
+
 function usageLabel(value: string, group: AgentUsageGroupBy, labelFor: (repo: string) => string) {
   if (!value) return 'Unassigned';
   if (group === 'repo') return labelFor(value);
@@ -95,7 +104,10 @@ export function pivotByGroup({
     ...total,
     id: 'g' + i,
     name: usageLabel(value, groupBy, labelFor),
-    color: AGENT_GROUP_COLORS[i % AGENT_GROUP_COLORS.length],
+    color:
+      groupBy === 'source'
+        ? (SOURCE_COLORS.get(value) ?? 'var(--color-muted-foreground)')
+        : AGENT_GROUP_COLORS[i % AGENT_GROUP_COLORS.length],
   }));
   const ids = new Map(series.map((item) => [item.value, item.id]));
   if (ranked.length > keep) {
