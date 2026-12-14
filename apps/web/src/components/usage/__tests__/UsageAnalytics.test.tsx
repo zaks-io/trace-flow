@@ -256,6 +256,30 @@ describe('UsageAnalytics rendered states and interactive controls', () => {
     expect(container.textContent).toContain('Failed to load usage data. Please try refreshing.');
   });
 
+  it('shows ready totals with placeholders for pending comparisons and percentiles', async () => {
+    const original = vi.mocked(useTinybirdQuery).getMockImplementation()!;
+    let latestEnd = 0;
+    vi.mocked(useTinybirdQuery).mockImplementation((query) => {
+      if (query.pipe === 'llm_usage_summary') {
+        latestEnd = Math.max(latestEnd, Number(query.params?.end_time_ns));
+      }
+      if (
+        query.pipe === 'llm_request_stats' ||
+        (query.pipe === 'llm_usage_summary' && Number(query.params?.end_time_ns) < latestEnd)
+      )
+        return makeQueryResult({ data: null, isLoading: true });
+      return original(query);
+    });
+    await renderUsageAnalytics();
+    expect(container.textContent).toContain('$4.60');
+    expect(container.querySelector('[aria-label="Loading Requests comparison"]')).toBeTruthy();
+    expect(container.querySelector('[aria-label="Loading Duration percentiles"]')).toBeTruthy();
+    mockPopulatedQueries();
+    await renderUsageAnalytics();
+    expect(container.querySelector('[aria-label="Loading Requests comparison"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Loading Duration percentiles"]')).toBeNull();
+  });
+
   it('persists seen provider options across filter narrowing and preserves other filters when clearing', async () => {
     await renderUsageAnalytics();
 

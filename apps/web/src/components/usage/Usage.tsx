@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { Activity, useEffect } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
 import { useTinybirdQuery } from '@/hooks/useTinybirdQuery';
@@ -12,7 +12,7 @@ import { UsageAnalytics } from './UsageAnalytics';
 
 type TinybirdTraceListRow = { TraceId: string };
 
-export default function Usage() {
+export default function Usage({ active = true }: { active?: boolean }) {
   const sessionContext = useQuery(api.app.sessionContext);
   const apiKeys = useQuery(api.apiKeys.list);
   const onboardingCompleted = Boolean(sessionContext?.onboardingCompletedAt);
@@ -21,7 +21,7 @@ export default function Usage() {
   const firstTraceQuery = useTinybirdQuery<TinybirdTraceListRow>({
     pipe: 'traces_list',
     params: { limit: 1 },
-    enabled: Boolean(sessionContext?.user) && !onboardingCompleted,
+    enabled: active && Boolean(sessionContext?.user) && !onboardingCompleted,
     pollInterval: 10_000,
     staleTime: 0,
   });
@@ -31,7 +31,8 @@ export default function Usage() {
   const { primaryApiKey, createdDefaultKey, isCreatingDefaultKey, defaultKeyError } =
     useDefaultApiKey(
       apiKeys ?? [],
-      apiKeys !== undefined &&
+      active &&
+        apiKeys !== undefined &&
         shouldAutoCreateDefaultApiKeyOnUsage({
           hasUser: Boolean(sessionContext?.user),
           onboardingCompleted,
@@ -41,31 +42,33 @@ export default function Usage() {
     );
 
   useEffect(() => {
-    if (tinybirdHasTraces && !onboardingCompleted) {
+    if (active && tinybirdHasTraces && !onboardingCompleted) {
       completeOnboarding().catch((e) => console.error('Failed to complete onboarding:', e));
     }
-  }, [tinybirdHasTraces, onboardingCompleted, completeOnboarding]);
+  }, [active, tinybirdHasTraces, onboardingCompleted, completeOnboarding]);
 
   if (
     sessionContext === undefined ||
     (!onboardingCompleted && !tinybirdHasTraces && apiKeys === undefined)
   ) {
-    return <AnalyticsSkeleton label="API usage" className="rounded-xl bg-card/40 p-6" />;
+    return active && <AnalyticsSkeleton label="API usage" className="rounded-xl bg-card/40 p-6" />;
   }
 
   if (onboardingCompleted || tinybirdHasTraces) {
-    return <UsageAnalytics />;
+    return <UsageAnalytics active={active} />;
   }
 
   return (
-    <GettingStarted
-      apiKey={createdDefaultKey}
-      existingKeyPrefix={primaryApiKey?.keyPrefix ?? null}
-      isPreparingApiKey={isCreatingDefaultKey}
-      apiKeyError={defaultKeyError}
-      isWaitingForFirstTrace={
-        !firstTraceQuery.error && (firstTraceQuery.isFetching || firstTraceQuery.isLoading)
-      }
-    />
+    <Activity mode={active ? 'visible' : 'hidden'}>
+      <GettingStarted
+        apiKey={createdDefaultKey}
+        existingKeyPrefix={primaryApiKey?.keyPrefix ?? null}
+        isPreparingApiKey={isCreatingDefaultKey}
+        apiKeyError={defaultKeyError}
+        isWaitingForFirstTrace={
+          !firstTraceQuery.error && (firstTraceQuery.isFetching || firstTraceQuery.isLoading)
+        }
+      />
+    </Activity>
   );
 }

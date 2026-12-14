@@ -13,20 +13,22 @@ export default function DashboardPage() {
   return (
     <>
       <UsageNavigation agentsLink={api ? undefined : agentsHref(readAgentFilters(params, true))} />
-      <DashboardView active={!api}>
-        <AgentAnalytics overview />
-      </DashboardView>
-      <DashboardView active={api}>
-        <Usage />
-      </DashboardView>
+      <VisitedView active={!api}>
+        <Activity mode={api ? 'hidden' : 'visible'}>
+          <AgentAnalytics overview />
+        </Activity>
+      </VisitedView>
+      <VisitedView active={api}>
+        <Usage active={api} />
+      </VisitedView>
     </>
   );
 }
 
-// Wait for the first visit, then preserve local controls and pause effects when switching tabs.
-function DashboardView({ active, children }: { active: boolean; children: ReactNode }) {
+// Avoid starting subscriptions for tabs the user has never opened.
+function VisitedView({ active, children }: { active: boolean; children: ReactNode }) {
   const [visited, setVisited] = useState(active);
   if (!visited && !active) return null;
   if (!visited) setVisited(true);
-  return <Activity mode={active ? 'visible' : 'hidden'}>{children}</Activity>;
+  return children;
 }

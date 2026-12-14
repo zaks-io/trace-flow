@@ -118,6 +118,7 @@ export function AgentBentoGrid({
         <StatTile
           label="Tokens processed"
           loading={loading.summary}
+          deltaLoading={loading.priorSummary}
           value={summary ? formatNumber(summary.total_tokens) : 'Unavailable'}
           sub={
             generatedShare != null
@@ -130,6 +131,7 @@ export function AgentBentoGrid({
         <StatTile
           label="Conversations"
           loading={loading.summary}
+          deltaLoading={loading.priorSummary}
           value={summary ? formatNumber(summary.session_count) : 'Unavailable'}
           sub={
             stats

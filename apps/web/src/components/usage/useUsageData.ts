@@ -218,6 +218,7 @@ export function useUsageData({
 
   const loading = {
     summary: summaryQuery.isLoading,
+    prevSummary: prevSummaryQuery.isLoading,
     requestStats: requestStatsQuery.isLoading,
     timeseries: timeseriesQuery.isLoading,
     models: modelsQuery.isLoading,

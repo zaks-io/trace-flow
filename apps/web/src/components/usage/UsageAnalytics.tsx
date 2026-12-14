@@ -1,10 +1,20 @@
 'use client';
 
-import { Fragment, useState, useMemo, useRef } from 'react';
+import { Activity, Fragment, useState, useMemo, useRef } from 'react';
 import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
+import type { FunctionReturnType } from 'convex/server';
 import { useQuery } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
-import { Activity, DollarSign, Hash, Layers, Server, Cpu, Timer, Key } from 'lucide-react';
+import {
+  Activity as ActivityIcon,
+  DollarSign,
+  Hash,
+  Layers,
+  Server,
+  Cpu,
+  Timer,
+  Key,
+} from 'lucide-react';
 import { useApiKeyMap } from '@/hooks/useApiKeyMap';
 import {
   TIME_RANGES,
@@ -32,7 +42,7 @@ import { TokenRatioDriftTable } from './TokenRatioDriftTable';
 const METRIC_META = {
   cost: { label: 'Cost Over Time', icon: DollarSign, config: costChartConfig },
   tokens: { label: 'Tokens Over Time', icon: Hash, config: tokensChartConfig },
-  requests: { label: 'Requests Over Time', icon: Activity, config: requestsChartConfig },
+  requests: { label: 'Requests Over Time', icon: ActivityIcon, config: requestsChartConfig },
   duration: { label: 'Duration Over Time', icon: Timer, config: durationChartConfig },
 } satisfies Record<
   TimeseriesMetric,
@@ -43,8 +53,26 @@ const METRIC_META = {
   }
 >;
 
-export function UsageAnalytics() {
+// Keep account subscriptions alive across tab switches while pausing report queries.
+export function UsageAnalytics({ active = true }: { active?: boolean }) {
+  const apiKeys = useQuery(api.apiKeys.listAnalytics);
   const billingSummary = useQuery(api.billing.subscriptions.getBillingSummaryForCurrentUser);
+  return (
+    <Activity mode={active ? 'visible' : 'hidden'}>
+      <UsageReports apiKeys={apiKeys} billingSummary={billingSummary} />
+    </Activity>
+  );
+}
+
+function UsageReports({
+  apiKeys,
+  billingSummary,
+}: {
+  apiKeys: FunctionReturnType<typeof api.apiKeys.listAnalytics> | undefined;
+  billingSummary:
+    | FunctionReturnType<typeof api.billing.subscriptions.getBillingSummaryForCurrentUser>
+    | undefined;
+}) {
   const [timeRange, setTimeRange] = useState<TimeRange>('this-month');
   const [metric, setMetric] = useState<TimeseriesMetric>('cost');
   const [providerFilter, setProviderFilter] = useState('');
@@ -52,7 +80,6 @@ export function UsageAnalytics() {
   const [operationFilter, setOperationFilter] = useState('');
   const [apiKeyFilter, setApiKeyFilter] = useState('');
 
-  const apiKeys = useQuery(api.apiKeys.listAnalytics);
   const apiKeyMap = useApiKeyMap(apiKeys);
 
   const {

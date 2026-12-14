@@ -4,27 +4,37 @@ import Link from 'next/link';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { cn } from '@/lib/utils';
 
+export function useUsageLink(view: 'api' | 'agents') {
+  const search = useSearchParams();
+  const active = (search.get('view') === 'api') === (view === 'api');
+  const params = new URLSearchParams(search);
+  if (view === 'api') params.set('view', 'api');
+  else params.delete('view');
+  const query = params.toString();
+  const href = query ? '/app?' + query : '/app';
+  return {
+    href,
+    prefetch: false,
+    onNavigate(event: { preventDefault: () => void }) {
+      event.preventDefault();
+      if (!active) window.history.pushState(null, '', href);
+    },
+  };
+}
+
 export function UsageNavigation({ agentsLink }: { agentsLink?: string }) {
-  const api = !agentsLink;
-  const params = new URLSearchParams(useSearchParams());
-  params.delete('view');
-  const agentUrl = params.size ? '/app?' + params : '/app';
-  params.set('view', 'api');
+  const agentLink = useUsageLink('agents');
+  const apiLink = useUsageLink('api');
   return (
     <PageToolbar className="mb-4 flex-wrap gap-2 border-b border-border sm:gap-3">
       <nav aria-label="Dashboard" className="flex gap-3 sm:gap-5">
         {[
-          { label: 'Agent usage', href: agentUrl, active: !api },
-          { label: 'API usage', href: '/app?' + params, active: api },
-        ].map(({ label, href, active }) => (
+          { label: 'Agent usage', link: agentLink, active: !!agentsLink },
+          { label: 'API usage', link: apiLink, active: !agentsLink },
+        ].map(({ label, link, active }) => (
           <Link
             key={label}
-            prefetch={false}
-            onNavigate={(event) => {
-              event.preventDefault();
-              if (!active) window.history.pushState(null, '', href);
-            }}
-            href={href}
+            {...link}
             aria-current={active ? 'page' : undefined}
             className={cn(
               'border-b-2 py-3 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring',

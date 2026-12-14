@@ -18,6 +18,7 @@ export function StatTile({
   loading,
   sub,
   delta,
+  deltaLoading,
   deltaMode = 'percent',
   invertDelta,
   chip,
@@ -31,6 +32,7 @@ export function StatTile({
   sub?: ReactNode;
   /** Percent (deltaMode='percent') or ratio (deltaMode='ratio'); null = no prior baseline. */
   delta?: number | null;
+  deltaLoading?: boolean;
   deltaMode?: 'percent' | 'ratio';
   invertDelta?: boolean;
   chip?: string;
@@ -90,10 +92,18 @@ export function StatTile({
             )}
           </div>
           {sub && <p className="mt-1 text-xs text-muted-foreground">{sub}</p>}
-          {delta !== undefined && (
-            <div className="mt-2">
-              <DeltaBadge value={delta} mode={deltaMode} invert={invertDelta} />
-            </div>
+          {deltaLoading ? (
+            <AnalyticsSkeleton
+              variant="value"
+              label={label.toLowerCase() + ' comparison'}
+              className="mt-2 h-5 w-16"
+            />
+          ) : (
+            delta !== undefined && (
+              <div className="mt-2">
+                <DeltaBadge value={delta} mode={deltaMode} invert={invertDelta} />
+              </div>
+            )
           )}
         </>
       )}

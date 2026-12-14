@@ -10,6 +10,7 @@ import { Bot } from 'lucide-react';
 import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AgentUsageSkeleton } from './AgentUsageSkeleton';
+import { useUsageLink } from '@/components/usage/UsageNavigation';
 import { AgentToolbar } from './AgentToolbar';
 import { AgentOverview } from './AgentOverview';
 import { formatCurrency, formatNumber, parseTinybirdDate } from '@/lib/format';
@@ -62,6 +63,7 @@ function AgentDashboard({
   overview: boolean;
 }) {
   const searchParams = useSearchParams();
+  const apiLink = useUsageLink('api');
   const filters = useAgentFilters(visibilityDays, overview);
   const {
     models,
@@ -278,7 +280,7 @@ function AgentDashboard({
               </Link>
               {overview && (
                 <Link
-                  href="/app?view=api"
+                  {...apiLink}
                   className="rounded-lg px-3 py-2 text-xs font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   View API usage and setup
