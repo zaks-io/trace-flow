@@ -21,6 +21,7 @@ views 'Scenarios' {
     traceflow.convex.identity -> traceflow.convexDb.identityTables 'creates the user, personal organization and membership for a new self-serve account'
     traceflow.convex.identity -> traceflow.convex.notifications 'schedules the admin signup email'
     traceflow.convex.identity -> traceflow.convexDb.billingTables 'creates default billing'
+    user -> traceflow.web.usageViews 'opens API usage on the dashboard'
     opt 'no primary key' {
       traceflow.web.usageViews -> traceflow.convex.apiKeys 'creates the default key'
       traceflow.convex.apiKeys -> traceflow.convexDb.apiKeyTables 'stores the key'

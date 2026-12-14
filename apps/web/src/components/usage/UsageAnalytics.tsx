@@ -5,7 +5,6 @@ import { type Preloaded, usePreloadedQuery, useQuery } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
 import { Activity, DollarSign, Hash, Layers, Server, Cpu, Timer, Key } from 'lucide-react';
 import { useApiKeyMap } from '@/hooks/useApiKeyMap';
-import { PageToolbar } from '@/components/shared/PageToolbar';
 import {
   TIME_RANGES,
   costChartConfig,
@@ -116,11 +115,11 @@ export function UsageAnalytics({
 
   return (
     <div className="animate-fade-in">
-      <PageToolbar>
-        <p className="text-sm text-muted-foreground">LLM Request Analytics</p>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <h1 className="text-sm font-medium">LLM Request Analytics</h1>
         <div className="flex-1" />
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-lg border border-border bg-card">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap rounded-lg border border-border bg-card">
             {TIME_RANGES.map((range, i) => (
               <Fragment key={range.value}>
                 {i === 2 && <div className="my-1 w-px bg-border" />}
@@ -163,7 +162,7 @@ export function UsageAnalytics({
             labelMap={apiKeyMap}
           />
         </div>
-      </PageToolbar>
+      </div>
 
       {hasError && (
         <div className="mb-6 rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400">

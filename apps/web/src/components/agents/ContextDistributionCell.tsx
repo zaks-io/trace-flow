@@ -61,7 +61,13 @@ export function ContextDistributionCell({
 
           <ChartContainer config={CHART_CONFIG} className="mt-3 !aspect-auto h-[150px] w-full">
             <BarChart data={bins} margin={{ top: 20, right: 8, bottom: 0, left: 0 }}>
-              <XAxis dataKey="label" tick={{ fontSize: 10 }} tickMargin={6} interval={0} />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 10 }}
+                tickMargin={6}
+                minTickGap={8}
+                interval="preserveStartEnd"
+              />
               <YAxis tick={{ fontSize: 10 }} width={28} allowDecimals={false} />
               <ChartTooltip
                 content={

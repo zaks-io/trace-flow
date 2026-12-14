@@ -99,15 +99,16 @@ export function ConversationSizeHistogram({
                   tickMargin={6}
                   angle={-30}
                   textAnchor="end"
-                  interval={0}
-                  height={36}
+                  interval="preserveStartEnd"
+                  minTickGap={6}
+                  height={48}
                 />
                 <YAxis tick={{ fontSize: 10 }} width={52} tickFormatter={fmt} />
                 <ChartTooltip content={<BucketTooltip axis={axis} />} />
                 <Bar dataKey="total" radius={2}>
                   {bins.map((entry, i) => (
                     <Cell
-                      key={entry.label}
+                      key={i}
                       fill="var(--color-chart-1)"
                       fillOpacity={maxTotal > 0 ? 0.35 + 0.65 * (entry.total / maxTotal) : 0.5}
                       // Last band is the costly tail — flag it so the eye lands there.

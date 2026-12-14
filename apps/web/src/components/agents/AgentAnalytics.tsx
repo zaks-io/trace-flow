@@ -1,23 +1,20 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
 import { AGENT_VISIBILITY_DAYS } from '@trace-flow/types';
 import { useSearchParams } from 'next/navigation';
-import { Bot, X } from 'lucide-react';
-import { PageToolbar } from '@/components/shared/PageToolbar';
-import { TIME_RANGES } from '@/components/usage/types';
+import { Bot } from 'lucide-react';
+import { AgentToolbar } from './AgentToolbar';
+import { AgentOverview } from './AgentOverview';
 import { formatCurrency, formatNumber, parseTinybirdDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useRepoDirectory } from '@/hooks/useRepoDirectory';
-import { SOURCE_LABELS } from './pivot';
 import { useAgentFilters } from './useAgentFilters';
 import { useAgentData } from './useAgentData';
 import { useAgentModelOptions } from './useAgentModelOptions';
-import { AGENT_SOURCES, type AgentMetric, type AgentUsageGroupBy } from './types';
-import { MultiFilterDropdown } from './MultiFilterDropdown';
 import { AgentBentoGrid } from './AgentBentoGrid';
 import { resolveAttentionThreshold } from './contextHealth';
 import {
@@ -27,43 +24,58 @@ import {
   shouldShowAgentEmptyState,
 } from './agentAnalyticsState';
 
-export function AgentAnalytics() {
+export function AgentAnalytics({ overview = false }: { overview?: boolean }) {
   const session = useQuery(api.app.sessionContext);
-  if (session === undefined)
+  if (!session?.user)
     return (
       <p role="status" className="text-sm text-muted-foreground">
         Loading agent analytics...
       </p>
     );
   return (
-    <AgentDashboard visibilityDays={AGENT_VISIBILITY_DAYS[session.subscription?.tier ?? 'hobby']} />
+    <AgentDashboard
+      overview={overview}
+      visibilityDays={AGENT_VISIBILITY_DAYS[session.subscription?.tier ?? 'hobby']}
+    />
   );
 }
 
-function AgentDashboard({ visibilityDays }: { visibilityDays: number }) {
+function AgentDashboard({
+  visibilityDays,
+  overview,
+}: {
+  visibilityDays: number;
+  overview: boolean;
+}) {
   const searchParams = useSearchParams();
+  const filters = useAgentFilters(visibilityDays, overview);
   const {
-    timeRange,
-    setTimeRange,
-    sources,
-    toggleSource,
     models,
-    toggleModel,
     repos,
-    toggleRepo,
     period,
     hasFilters,
-    clearFilters,
     filterParams,
-  } = useAgentFilters(visibilityDays);
+    usageGroupBy,
+    setUsageGroupBy,
+    metric,
+    setMetric,
+    toggleUsageGroup,
+  } = filters;
   const attentionThresholdTokens = useMemo(
     () => resolveAttentionThreshold(searchParams.get('attention_threshold_tokens')),
     [searchParams],
   );
   // The priciest-conversations fetch runs only while the spend-concentration cell is expanded.
   const [spendDetailOpen, setSpendDetailOpen] = useState(false);
-  const [usageGroupBy, setUsageGroupBy] = useState<AgentUsageGroupBy>('source');
-  const [metric, setMetric] = useState<AgentMetric>('cost_usd');
+  const data = useAgentData({
+    filterParams,
+    period,
+    usageGroupBy,
+    models,
+    attentionThresholdTokens,
+    spendDetailEnabled: spendDetailOpen,
+    overview,
+  });
   const {
     usage,
     today,
@@ -85,15 +97,7 @@ function AgentDashboard({ visibilityDays }: { visibilityDays: number }) {
     failedSurfaces,
     isEmpty,
     timezone,
-  } = useAgentData({
-    filterParams,
-    period,
-    usageGroupBy,
-    models,
-    attentionThresholdTokens,
-    spendDetailEnabled: spendDetailOpen,
-  });
-
+  } = data;
   // Resolve repo_fingerprint -> display name; loaded whenever there is data to show.
   const windowParams = useMemo(
     () => ({ start_time_ms: period.priorStart, end_time_ms: period.liveEnd ?? period.end }),
@@ -122,15 +126,6 @@ function AgentDashboard({ visibilityDays }: { visibilityDays: number }) {
     for (const m of models) set.add(m);
     return [...set];
   }, [discoveredModels, models]);
-  const toggleUsageGroup = useCallback(
-    (value: string) => {
-      if (usageGroupBy === 'model') toggleModel(value);
-      else if (usageGroupBy === 'source') toggleSource(value);
-      else toggleRepo(value);
-    },
-    [usageGroupBy, toggleModel, toggleRepo, toggleSource],
-  );
-
   const timeseries = usage.current.length
     ? usage.current
     : usage.history.filter(
@@ -166,79 +161,31 @@ function AgentDashboard({ visibilityDays }: { visibilityDays: number }) {
     summaryFailed,
   });
 
+  const panel = {
+    usage,
+    metric,
+    onMetricChange: setMetric,
+    onGroupByChange: setUsageGroupBy,
+    onGroupToggle: toggleUsageGroup,
+    labelFor,
+  };
   return (
     <div className="animate-fade-in">
-      <PageToolbar className="flex-wrap gap-2">
-        <div className="min-w-0 flex-1 basis-60">
-          <h1 className="text-sm font-medium text-foreground">Agent Analytics</h1>
-          <p className="text-sm text-muted-foreground">
-            Estimated cost, tokens, and activity from coding-agent transcripts.
-          </p>
-        </div>
-        <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto">
-          {hasFilters && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <X className="h-3 w-3" />
-              Clear filters
-            </button>
-          )}
-          <MultiFilterDropdown
-            label="Source"
-            values={sources}
-            options={[...AGENT_SOURCES]}
-            labelMap={SOURCE_LABELS}
-            onToggle={toggleSource}
-            onClear={() => sources.forEach(toggleSource)}
-          />
-          <MultiFilterDropdown
-            label="Model"
-            values={models}
-            options={modelOptions}
-            onToggle={toggleModel}
-            onClear={() => models.forEach(toggleModel)}
-          />
-          <MultiFilterDropdown
-            label="Project"
-            values={repos}
-            options={repoOptions}
-            onToggle={toggleRepo}
-            onClear={() => repos.forEach(toggleRepo)}
-            labelMap={repoLabelMap}
-          />
-          <div
-            role="group"
-            aria-label="Time range"
-            className="flex max-w-full rounded-lg border border-border bg-card"
-          >
-            {TIME_RANGES.map((range) => (
-              <button
-                type="button"
-                key={range.value}
-                aria-pressed={timeRange === range.value}
-                onClick={() => setTimeRange(range.value)}
-                className={`px-2 sm:px-3 py-1.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
-                  timeRange === range.value
-                    ? 'bg-primary/10 text-primary'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {range.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </PageToolbar>
+      {overview && <h1 className="sr-only">Agent usage</h1>}
+      <AgentToolbar
+        overview={overview}
+        filters={filters}
+        modelOptions={modelOptions}
+        repoOptions={repoOptions}
+        repoLabelMap={repoLabelMap}
+      />
 
       {period.liveEnd != null && (
         <div
           role="status"
-          className="mb-4 flex flex-wrap items-baseline gap-x-5 gap-y-1 rounded-xl bg-card/40 px-5 py-3 text-sm tabular-nums"
+          className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-xl bg-card/40 px-4 py-3 text-xs tabular-nums sm:gap-x-5 sm:px-5 sm:text-sm"
         >
-          <strong className="font-semibold">Today so far</strong>
+          <strong className="w-full font-semibold sm:w-auto">Today so far</strong>
           {todayLoading ? (
             'Loading…'
           ) : today ? (
@@ -258,6 +205,7 @@ function AgentDashboard({ visibilityDays }: { visibilityDays: number }) {
 
       {hasError && (
         <div
+          role="alert"
           className={cn(
             'mb-6 rounded-lg border p-4 text-sm',
             hasAnyLoadedData
@@ -266,7 +214,7 @@ function AgentDashboard({ visibilityDays }: { visibilityDays: number }) {
           )}
         >
           {hasAnyLoadedData
-            ? `Could not load: ${failedSurfaceLabels}. Loaded sections are still shown.`
+            ? `Could not load ${failedSurfaceLabels}. Refresh to try again.`
             : 'Failed to load agent analytics. Please try refreshing.'}
         </div>
       )}
@@ -281,11 +229,13 @@ function AgentDashboard({ visibilityDays }: { visibilityDays: number }) {
           Daily comparisons start after the first full day of the month.
         </p>
       ) : mainView === 'loading' ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           Loading agent analytics...
         </div>
-      ) : mainView === 'error' ? null : mainView === 'empty' && period.liveEnd != null ? (
+      ) : mainView === 'error' ? null : mainView === 'empty' &&
+        period.liveEnd != null &&
+        !overview ? (
         <p className="text-sm text-muted-foreground">
           No activity this month through {period.through}.
         </p>
@@ -297,46 +247,40 @@ function AgentDashboard({ visibilityDays }: { visibilityDays: number }) {
               {hasFilters ? 'No agent activity for these filters' : 'No activity in this range'}
             </p>
             <p className="max-w-md text-sm text-muted-foreground">
-              Through {period.through}. Select This Month to see today’s usage.
+              Through {period.through}.{' '}
+              {period.liveEnd == null && 'Select This Month to see today’s usage.'}
             </p>
           </div>
-          {!hasFilters ? (
-            <>
-              <div className="flex flex-wrap justify-center gap-3">
-                <a
-                  href="https://downloads.zaks.sh/trace-flow/desktop/latest/trace-flow-desktop.dmg"
-                  className="rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-                >
-                  Download for macOS
-                </a>
-                <a
-                  href="https://downloads.zaks.sh/trace-flow/desktop/latest/trace-flow-desktop-setup.exe"
-                  className="rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  Download for Windows
-                </a>
-                <Link
-                  href="/docs/collector"
-                  className="rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  Collector guide
-                </Link>
-              </div>
-            </>
+          {!hasFilters && !todayLoading && !today?.message_count ? (
+            <div className="flex flex-wrap justify-center gap-3">
+              <a
+                href="https://downloads.zaks.sh/trace-flow/desktop/latest/trace-flow-desktop.dmg"
+                className="rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+              >
+                Download for macOS
+              </a>
+              <a
+                href="https://downloads.zaks.sh/trace-flow/desktop/latest/trace-flow-desktop-setup.exe"
+                className="rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Download for Windows
+              </a>
+              <Link
+                href="/docs/collector"
+                className="rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Collector guide
+              </Link>
+            </div>
           ) : null}
         </div>
+      ) : overview ? (
+        <AgentOverview filters={filters} panel={panel} data={data} summary={summary} />
       ) : (
         <AgentBentoGrid
           summary={summary}
           priorSummary={priorSummary}
-          panel={{
-            usage,
-            metric,
-            onMetricChange: setMetric,
-            onGroupByChange: setUsageGroupBy,
-            onGroupToggle: toggleUsageGroup,
-            labelFor,
-          }}
+          panel={panel}
           costDistribution={costDistribution}
           costByDepth={costByDepth}
           reviewUnitCosts={reviewUnitCosts}

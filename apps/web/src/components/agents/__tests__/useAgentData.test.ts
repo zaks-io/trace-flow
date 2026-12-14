@@ -1,4 +1,5 @@
 import { createElement } from 'react';
+import { useQuery } from 'convex/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TinybirdResponse } from '@/components/usage/types';
@@ -7,13 +8,13 @@ import { AgentAnalytics } from '../AgentAnalytics';
 import { agentWindow } from '../filters';
 import { getFreshFirstRow, getFreshRows, useAgentData } from '../useAgentData';
 
-vi.mock('convex/react', () => ({ useQuery: () => undefined }));
+vi.mock('convex/react', () => ({ useQuery: vi.fn() }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock('@/components/shared/PageToolbar', () => ({ PageToolbar: () => null }));
 vi.mock('@/hooks/useTinybirdQuery', () => ({ useTinybirdQuery: vi.fn() }));
 
 const period = agentWindow('90d', 366, new Date(2026, 4, 7, 16));
-function readAgentData(window = period) {
+function readAgentData(window = period, overview = false) {
   let result: ReturnType<typeof useAgentData> | undefined;
   function Probe() {
     result = useAgentData({
@@ -28,6 +29,7 @@ function readAgentData(window = period) {
       models: ['gpt-5.5'],
       attentionThresholdTokens: 1000,
       spendDetailEnabled: true,
+      overview,
     });
     return null;
   }
@@ -76,7 +78,41 @@ describe('useAgentData query failures', () => {
 
   it('waits for session resolution before mounting any analytics query', () => {
     renderToStaticMarkup(createElement(AgentAnalytics));
+    vi.mocked(useQuery).mockReturnValueOnce({ user: null, subscription: null });
+    renderToStaticMarkup(createElement(AgentAnalytics, { overview: true }));
     expect(useTinybirdQuery).not.toHaveBeenCalled();
+  });
+
+  it('limits the overview to the visible charts and separates today from the completed week', () => {
+    const now = new Date(2026, 11, 14, 10);
+    const window = agentWindow('7d', 366, now, true);
+    readAgentData(window, true);
+    const queries = vi
+      .mocked(useTinybirdQuery)
+      .mock.calls.map(([q]) => q)
+      .filter((q) => q.enabled !== false);
+    expect(queries.map((q) => q.pipe).sort()).toEqual([
+      'agent_context_health',
+      'agent_session_cost_distribution',
+      'agent_usage_summary',
+      'agent_usage_summary',
+      'agent_usage_summary',
+      'agent_usage_timeseries',
+      'agent_usage_timeseries',
+    ]);
+    expect(queries.filter((q) => Number(q.params?.end_time_ms) > window.end)).toMatchObject([
+      {
+        pipe: 'agent_usage_summary',
+        params: {
+          start_time_ms: new Date(2026, 11, 14).getTime(),
+          end_time_ms: now.getTime(),
+          models: 'gpt-5.5',
+          sources: 'codex',
+          repos: 'example',
+        },
+      },
+    ]);
+    expect(agentWindow('last-month', 366, now, true).liveEnd).toBeNull();
   });
 
   it.each([1, 2])('keeps live usage separate on December %i at 09:00', (day) => {
@@ -130,6 +166,18 @@ describe('useAgentData query failures', () => {
       { id: 'topSessions', label: 'priciest conversations', error },
     ]);
     expect(result.topSessions).toEqual([]);
+  });
+
+  it('ignores cached failures on Agents sections absent from the overview', () => {
+    vi.mocked(useTinybirdQuery).mockImplementation(({ enabled }) => ({
+      data: null,
+      error: enabled === false ? new Error('Previously failed') : null,
+      isLoading: false,
+      isFetching: false,
+      refetch: vi.fn(),
+      dataUpdatedAt: 0,
+    }));
+    expect(readAgentData(period, true).failedSurfaces).toEqual([]);
   });
 
   it('returns the first failed-surface Error when several queries fail', () => {

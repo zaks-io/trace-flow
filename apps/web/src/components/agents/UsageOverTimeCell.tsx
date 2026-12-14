@@ -9,7 +9,7 @@ import { SegmentedControl } from './SegmentedControl';
 import { UsageContributions } from './UsageContributions';
 import type { BurnRateStats } from './burnRate';
 import { computeDelta } from './delta';
-import { pivotByGroup } from './pivot';
+import { pivotByGroup, type UsageChartData } from './pivot';
 import { AGENT_GROUP_BY_LABEL, type AgentMetric, type AgentUsageGroupBy } from './types';
 import type { useAgentData } from './useAgentData';
 
@@ -43,13 +43,15 @@ export function UsageOverTimeCell({
   contextReference,
   stats,
   coverage,
+  overviewChart,
 }: UsagePanelProps & {
-  contextReference: AnalystPageContextReference;
+  overviewChart?: UsageChartData;
+  contextReference?: AnalystPageContextReference;
   stats: BurnRateStats | null;
   coverage: number | null;
 }) {
   const { period, groupBy, loading, failed, historyFailed, truncated } = usage;
-  const chart = pivotByGroup({ ...usage, metric, labelFor });
+  const chart = overviewChart ?? pivotByGroup({ ...usage, metric, labelFor });
   const delta = computeDelta(chart.total, chart.prior);
   const percent = delta == null ? null : Number(delta.toFixed(1));
   const cost = metric === 'cost_usd';
@@ -156,13 +158,15 @@ export function UsageOverTimeCell({
             formatDetail={formatDetail}
             onGroupClick={onGroupToggle}
           />
-          <UsageContributions
-            chart={chart}
-            format={format}
-            group={AGENT_GROUP_BY_LABEL[groupBy]}
-            period={period}
-            invert={cost}
-          />
+          {!overviewChart && (
+            <UsageContributions
+              chart={chart}
+              format={format}
+              group={AGENT_GROUP_BY_LABEL[groupBy]}
+              period={period}
+              invert={cost}
+            />
+          )}
           {chart.series.some((s) => s.value === null) && (
             <p className="text-xs text-muted-foreground">
               Other combines groups outside the top eight.

@@ -127,7 +127,7 @@ export function GettingStarted({
             </div>
             <div className="space-y-2">
               <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-                Connect your app before you ever see a chart.
+                Trace your first API request.
               </h1>
               <p className="max-w-xl text-sm text-muted-foreground sm:text-base">
                 Trace Flow is ready when your first real request is ready. We generated a default

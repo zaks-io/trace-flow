@@ -453,7 +453,6 @@ export default function ApiKeys({
         <SetupCallout
           title="No API keys yet"
           description="Trace Flow generates a default key automatically. If it does not show up here, return to getting started and finish the first-run setup."
-          primaryHref="/app"
           primaryLabel="Return to getting started"
           secondaryHref="/docs/quick-start"
           secondaryLabel="Open quick start"
@@ -566,7 +565,7 @@ export default function ApiKeys({
               <p>
                 Showing {sortedApiKeys.length} {sortedApiKeys.length === 1 ? 'key' : 'keys'}
               </p>
-              <Link className="text-primary hover:underline" href="/app">
+              <Link className="text-primary hover:underline" href="/app?view=api">
                 Back to getting started
               </Link>
             </div>
