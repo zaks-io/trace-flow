@@ -19,7 +19,7 @@
     "@trace-flow/logging": "workspace:*",
     "@trace-flow/types": "workspace:*",
     "@trace-flow/utils": "workspace:*",
-    "hono": "^4.13.23"
+    "hono": "^4.13.24"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.22.0",
@@ -27,7 +27,7 @@
     "@vitest/coverage-istanbul": "^4.1.12",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12",
-    "wrangler": "^4.171.0"
+    "wrangler": "^4.173.1"
   },
   "license": "Apache-2.0"
 }
