@@ -13,7 +13,7 @@ export function UsageContributions({
   period: AgentWindow;
   group: string;
   format: (value: number) => string;
-  /** When true an increase reads unfavorable, matching DeltaBadge on the page's stat tiles. */
+  /** When true an increase reads unfavorable (used for cost). */
   invert: boolean;
 }) {
   function cells(current: number, prior: number) {
