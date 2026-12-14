@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { AgentWindow } from './filters';
 import type { UsageChartData } from './pivot';
 
@@ -6,11 +7,14 @@ export function UsageContributions({
   period,
   group,
   format,
+  invert,
 }: {
   chart: UsageChartData;
   period: AgentWindow;
   group: string;
   format: (value: number) => string;
+  /** When true an increase reads unfavorable, matching DeltaBadge on the page's stat tiles. */
+  invert: boolean;
 }) {
   function cells(current: number, prior: number) {
     const change = Number((current - prior).toFixed(6));
@@ -18,7 +22,11 @@ export function UsageContributions({
       <>
         <td className="text-muted-foreground">{chart.comparable ? format(prior) : '—'}</td>
         <td>{format(current)}</td>
-        <td>{chart.comparable ? (change > 0 ? '+' : '') + format(change) : '—'}</td>
+        {chart.comparable ? (
+          <ChangeCell change={change} invert={invert} format={format} />
+        ) : (
+          <td className="text-muted-foreground">—</td>
+        )}
       </>
     );
   }
@@ -61,5 +69,27 @@ export function UsageContributions({
         </tfoot>
       </table>
     </div>
+  );
+}
+
+function ChangeCell({
+  change,
+  invert,
+  format,
+}: {
+  change: number;
+  invert: boolean;
+  format: (value: number) => string;
+}) {
+  if (change === 0) return <td className="text-muted-foreground">{format(0)}</td>;
+  const up = change > 0;
+  const Arrow = up ? ArrowUp : ArrowDown;
+  return (
+    <td className={up !== invert ? 'text-emerald-500' : 'text-red-400'}>
+      <span className="inline-flex items-center justify-end gap-0.5">
+        <Arrow aria-hidden className="size-3 shrink-0" />
+        {(up ? '+' : '') + format(change)}
+      </span>
+    </td>
   );
 }
