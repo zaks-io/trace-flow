@@ -1,5 +1,4 @@
 import type { TimeRange } from '@/components/usage/types';
-import { snapToMinute } from '@/lib/tinybird';
 
 /** Toggle a value in a multi-select list: add when absent, remove when present. */
 export function toggleInList<T>(list: readonly T[], value: T): T[] {
@@ -14,8 +13,13 @@ const RANGE_DAYS = { '7d': 7, '30d': 30, '90d': 90 };
 
 export type AgentWindow = ReturnType<typeof agentWindow>;
 
-/** Compare completed local dates. This Month also exposes today's usage separately. */
-export function agentWindow(range: TimeRange, visibilityDays: number, now = new Date()) {
+/** Compare completed local dates. The overview and This Month also expose today's usage separately. */
+export function agentWindow(
+  range: TimeRange,
+  visibilityDays: number,
+  now = new Date(),
+  overview = false,
+) {
   const year = now.getFullYear();
   const month = now.getMonth();
   const lastMonth = range === 'last-month';
@@ -37,7 +41,7 @@ export function agentWindow(range: TimeRange, visibilityDays: number, now = new 
   const historyStart = localDay(start, -Math.max(6, days)).getTime();
   return {
     unavailable: requestedDays > 0 && days === 0,
-    liveEnd: range === 'this-month' ? Math.max(end + 1, snapToMinute(now.getTime())) : null,
+    includesToday: !lastMonth && (overview || range === 'this-month'),
     through: new Date(end - 1).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
     limited: skipped > 0,
     range,

@@ -237,7 +237,6 @@ export default function Requests({ preloadedApiKeys }: RequestsProps) {
             <SetupCallout
               title="No requests yet"
               description="Send your first traced request from the getting started flow, then come back here to inspect individual calls."
-              primaryHref="/app"
               primaryLabel="Open getting started"
               secondaryHref="/docs/quick-start"
               secondaryLabel="Open quick start"

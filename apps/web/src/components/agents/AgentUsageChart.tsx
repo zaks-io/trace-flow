@@ -13,9 +13,17 @@ const dayLabel = new Intl.DateTimeFormat('en-US', {
 });
 const ink = 'var(--color-foreground)';
 
-function weekdayMarker({ cx, cy }: { cx?: number; cy?: number }) {
-  if (cx == null || cy == null) return <g />;
-  return <path d={`M ${cx - 9} ${cy} h 18`} stroke={ink} strokeWidth={3} strokeLinecap="round" />;
+function weekdayMarker({ cx, cy, index }: { cx?: number; cy?: number; index?: number }) {
+  if (cx == null || cy == null) return <g key={index} />;
+  return (
+    <path
+      key={index}
+      d={`M ${cx - 9} ${cy} h 18`}
+      stroke={ink}
+      strokeWidth={3}
+      strokeLinecap="round"
+    />
+  );
 }
 
 export function AgentUsageChart({
@@ -23,11 +31,13 @@ export function AgentUsageChart({
   format,
   formatDetail,
   onGroupClick,
+  drillDown,
 }: {
   chart: UsageChartData;
   format: (value: number) => string;
   formatDetail: (value: number) => string;
   onGroupClick: (value: string) => void;
+  drillDown?: boolean;
 }) {
   const { points, series, weekly, markers, referenceLabel } = chart;
   const references = points.filter((point) => point.reference != null);
@@ -37,7 +47,7 @@ export function AgentUsageChart({
     <>
       <ChartContainer
         config={config}
-        className="!aspect-auto h-56 w-full has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring sm:h-64"
+        className="!aspect-auto h-56 w-full has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring sm:h-64 xl:h-72"
       >
         <ComposedChart
           accessibilityLayer
@@ -151,7 +161,13 @@ export function AgentUsageChart({
             type="button"
             key={s.id}
             disabled={!s.value}
-            aria-label={s.value ? `Toggle filter for ${s.name}` : undefined}
+            aria-label={
+              s.value
+                ? drillDown
+                  ? `Explore ${s.name} in Agents`
+                  : `Toggle filter for ${s.name}`
+                : undefined
+            }
             onClick={() => {
               if (s.value) onGroupClick(s.value);
             }}

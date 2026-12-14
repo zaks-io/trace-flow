@@ -2,8 +2,7 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { Preloaded } from 'convex/react';
-import { api } from '@trace-flow/convex/_generated/api';
+import { getFunctionName, type FunctionReference } from 'convex/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { useTinybirdQuery } from '@/hooks/useTinybirdQuery';
@@ -16,8 +15,10 @@ const convexMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('convex/react', () => ({
-  usePreloadedQuery: () => convexMocks.apiKeys,
-  useQuery: () => convexMocks.billingSummary,
+  useQuery: (query: FunctionReference<'query'>) =>
+    getFunctionName(query) === 'apiKeys:listAnalytics'
+      ? convexMocks.apiKeys
+      : convexMocks.billingSummary,
 }));
 
 vi.mock('@/hooks/useTinybirdQuery', () => ({ useTinybirdQuery: vi.fn() }));
@@ -174,7 +175,7 @@ async function renderUsageAnalytics() {
   await act(async () => {
     root.render(
       <SidebarProvider>
-        <UsageAnalytics preloadedApiKeys={{} as Preloaded<typeof api.apiKeys.listAnalytics>} />
+        <UsageAnalytics />
       </SidebarProvider>,
     );
   });
@@ -223,10 +224,11 @@ function getRecordedCalls() {
 }
 
 describe('UsageAnalytics rendered states and interactive controls', () => {
-  it('renders populated panels and gates them behind loading and error states', async () => {
+  it('keeps other panels and controls mounted while one report loads or fails', async () => {
     await renderUsageAnalytics();
     const populatedText = container.textContent ?? '';
-    expect(populatedText).not.toContain('Loading usage analytics...');
+    const metric = findButton('tokens');
+    metric.focus();
     expect(populatedText).not.toContain('Failed to load usage data.');
     expect(populatedText).toContain('$4.60');
     expect(populatedText).toContain('all requests');
@@ -239,8 +241,11 @@ describe('UsageAnalytics rendered states and interactive controls', () => {
     );
     await renderUsageAnalytics();
     const loadingText = container.textContent ?? '';
-    expect(loadingText).toContain('Loading usage analytics...');
-    expect(loadingText).not.toContain('Request Cost Tail Risk');
+    expect(
+      container.querySelector('[role="status"][aria-label="Loading token ratio drift"]'),
+    ).toBeTruthy();
+    expect(loadingText).toContain('Request Cost Tail Risk');
+    expect(document.activeElement).toBe(metric);
 
     vi.mocked(useTinybirdQuery).mockImplementation(({ pipe }) =>
       makeQueryResult({
@@ -249,6 +254,30 @@ describe('UsageAnalytics rendered states and interactive controls', () => {
     );
     await renderUsageAnalytics();
     expect(container.textContent).toContain('Failed to load usage data. Please try refreshing.');
+  });
+
+  it('shows ready totals with placeholders for pending comparisons and percentiles', async () => {
+    const original = vi.mocked(useTinybirdQuery).getMockImplementation()!;
+    let latestEnd = 0;
+    vi.mocked(useTinybirdQuery).mockImplementation((query) => {
+      if (query.pipe === 'llm_usage_summary') {
+        latestEnd = Math.max(latestEnd, Number(query.params?.end_time_ns));
+      }
+      if (
+        query.pipe === 'llm_request_stats' ||
+        (query.pipe === 'llm_usage_summary' && Number(query.params?.end_time_ns) < latestEnd)
+      )
+        return makeQueryResult({ data: null, isLoading: true });
+      return original(query);
+    });
+    await renderUsageAnalytics();
+    expect(container.textContent).toContain('$4.60');
+    expect(container.querySelector('[aria-label="Loading Requests comparison"]')).toBeTruthy();
+    expect(container.querySelector('[aria-label="Loading Duration percentiles"]')).toBeTruthy();
+    mockPopulatedQueries();
+    await renderUsageAnalytics();
+    expect(container.querySelector('[aria-label="Loading Requests comparison"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Loading Duration percentiles"]')).toBeNull();
   });
 
   it('persists seen provider options across filter narrowing and preserves other filters when clearing', async () => {

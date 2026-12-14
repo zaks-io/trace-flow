@@ -2,6 +2,7 @@
 
 import type { AnalystPageContextReference } from '@/components/analyst/pageContext';
 import { formatCurrency, formatNumber, formatPercent } from '@/lib/format';
+import { AgentUsageSkeleton } from './AgentUsageSkeleton';
 import { AgentUsageChart } from './AgentUsageChart';
 import { BentoCell } from './BentoCell';
 import { CostProjection } from './CostProjection';
@@ -9,7 +10,7 @@ import { SegmentedControl } from './SegmentedControl';
 import { UsageContributions } from './UsageContributions';
 import type { BurnRateStats } from './burnRate';
 import { computeDelta } from './delta';
-import { pivotByGroup } from './pivot';
+import { pivotByGroup, type UsageChartData } from './pivot';
 import { AGENT_GROUP_BY_LABEL, type AgentMetric, type AgentUsageGroupBy } from './types';
 import type { useAgentData } from './useAgentData';
 
@@ -43,13 +44,15 @@ export function UsageOverTimeCell({
   contextReference,
   stats,
   coverage,
+  overviewChart,
 }: UsagePanelProps & {
-  contextReference: AnalystPageContextReference;
+  overviewChart?: UsageChartData;
+  contextReference?: AnalystPageContextReference;
   stats: BurnRateStats | null;
   coverage: number | null;
 }) {
   const { period, groupBy, loading, failed, historyFailed, truncated } = usage;
-  const chart = pivotByGroup({ ...usage, metric, labelFor });
+  const chart = overviewChart ?? pivotByGroup({ ...usage, metric, labelFor });
   const delta = computeDelta(chart.total, chart.prior);
   const percent = delta == null ? null : Number(delta.toFixed(1));
   const cost = metric === 'cost_usd';
@@ -69,15 +72,13 @@ export function UsageOverTimeCell({
   };
   const limited = period.limited;
   const days = period.days;
-  const message = loading
-    ? 'Loading usage…'
-    : failed
-      ? 'Could not load usage. Refresh to try again.'
-      : truncated
-        ? 'Too many results. Narrow your filters to see the full comparison.'
-        : chart.series.length === 0
-          ? 'No turns in this range.'
-          : null;
+  const message = failed
+    ? 'Could not load usage. Refresh to try again.'
+    : truncated
+      ? 'Too many results. Narrow your filters to see the full comparison.'
+      : chart.series.length === 0
+        ? 'No turns in this range.'
+        : null;
 
   return (
     <BentoCell
@@ -101,7 +102,9 @@ export function UsageOverTimeCell({
         </div>
       }
     >
-      {message ? (
+      {loading ? (
+        <AgentUsageSkeleton />
+      ) : message ? (
         <p role="status" className="py-12 text-sm text-muted-foreground">
           {message}
         </p>
@@ -155,14 +158,17 @@ export function UsageOverTimeCell({
             format={format}
             formatDetail={formatDetail}
             onGroupClick={onGroupToggle}
+            drillDown={Boolean(overviewChart)}
           />
-          <UsageContributions
-            chart={chart}
-            format={format}
-            group={AGENT_GROUP_BY_LABEL[groupBy]}
-            period={period}
-            invert={cost}
-          />
+          {!overviewChart && (
+            <UsageContributions
+              chart={chart}
+              format={format}
+              group={AGENT_GROUP_BY_LABEL[groupBy]}
+              period={period}
+              invert={cost}
+            />
+          )}
           {chart.series.some((s) => s.value === null) && (
             <p className="text-xs text-muted-foreground">
               Other combines groups outside the top eight.

@@ -28,6 +28,7 @@ type UseAgentDataParams = {
   attentionThresholdTokens: number;
   /** Gates the priciest-conversations fetch to the spend-concentration drill-down being open. */
   spendDetailEnabled: boolean;
+  overview?: boolean;
 };
 
 /** How many priciest conversations the spend drill-down fetches (raw facts, no aggregation). */
@@ -62,6 +63,7 @@ export function useAgentData({
   models,
   attentionThresholdTokens,
   spendDetailEnabled,
+  overview = false,
 }: UseAgentDataParams) {
   const timezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
 
@@ -72,10 +74,13 @@ export function useAgentData({
   );
 
   const enabled = period.days > 0;
+  const detailsEnabled = enabled && !overview;
   const todayQuery = useTinybirdQuery<AgentSummaryRow>({
     pipe: 'agent_usage_summary',
-    params: { ...usageParams, start_time_ms: period.end, end_time_ms: period.liveEnd ?? undefined },
-    enabled: period.liveEnd != null,
+    // The pipe resolves a zero end to server time on every fetch, keeping today's cache key stable.
+    params: { ...usageParams, start_time_ms: period.end, end_time_ms: 0 },
+    enabled: period.includesToday,
+    pollInterval: 60_000,
   });
 
   // Explicit day grain re-buckets hourly snapshots at local midnight even for 90d.
@@ -114,7 +119,7 @@ export function useAgentData({
   // Per-turn cost/context as conversations deepen (population view over turn_index). Model-scoped
   // like the other message-grain surfaces; one row per depth, fetched for every window.
   const costByDepthQuery = useTinybirdQuery<AgentCostByDepthRow>({
-    enabled,
+    enabled: detailsEnabled,
     pipe: 'agent_cost_by_depth',
     params: usageParams,
   });
@@ -129,11 +134,11 @@ export function useAgentData({
   const topSessionsQuery = useTinybirdQuery<AgentSessionRow>({
     pipe: 'agent_sessions_browser',
     params: topSessionsParams,
-    enabled: enabled && spendDetailEnabled,
+    enabled: detailsEnabled && spendDetailEnabled,
   });
 
   const reviewUnitCostsQuery = useTinybirdQuery<AgentReviewUnitCostRow>({
-    enabled,
+    enabled: detailsEnabled,
     pipe: 'agent_review_unit_costs',
     params: { ...usageParams, limit: 10 },
   });
@@ -145,13 +150,13 @@ export function useAgentData({
   );
 
   const notableTotalQuery = useTinybirdQuery<AgentNotableChangeRow>({
-    enabled,
+    enabled: detailsEnabled,
     pipe: 'agent_notable_changes',
     params: usageParams,
   });
 
   const notableByRepoQuery = useTinybirdQuery<AgentNotableChangeRow>({
-    enabled,
+    enabled: detailsEnabled,
     pipe: 'agent_notable_changes',
     params: notableByRepoParams,
   });
@@ -168,42 +173,49 @@ export function useAgentData({
   });
 
   const failuresQuery = useTinybirdQuery<FailureLeaderboardRow>({
-    enabled,
+    enabled: detailsEnabled,
     pipe: 'agent_failure_leaderboard',
     params: { ...filterParams, limit: 100 },
   });
 
   const deltaQuery = useTinybirdQuery<ToolDeltaRow>({
-    enabled,
+    enabled: detailsEnabled,
     pipe: 'agent_tool_period_delta',
     params: { ...filterParams, limit: 100 },
   });
 
   const summary = getFreshFirstRow(summaryQuery);
   const costDistribution = getFreshFirstRow(costDistributionQuery);
-  const costByDepth = getFreshRows(costByDepthQuery);
+  const costByDepth = detailsEnabled ? getFreshRows(costByDepthQuery) : EMPTY_ROWS;
   const topSessions = getFreshRows(topSessionsQuery);
-  const reviewUnitCosts = getFreshRows(reviewUnitCostsQuery);
+  const reviewUnitCosts = detailsEnabled ? getFreshRows(reviewUnitCostsQuery) : EMPTY_ROWS;
   const notableTotal = getFreshFirstRow(notableTotalQuery);
   const notableByRepo = getFreshRows(notableByRepoQuery);
   const contextHealth = getFreshFirstRow(contextQuery);
   const current = getFreshRows(currentQuery);
   const history = getFreshRows(historyQuery);
   const priorSummary = getFreshFirstRow(priorSummaryQuery);
-  const failures = getFreshRows(failuresQuery);
-  const deltas = getFreshRows(deltaQuery);
+  const failures = detailsEnabled ? getFreshRows(failuresQuery) : EMPTY_ROWS;
+  const deltas = detailsEnabled ? getFreshRows(deltaQuery) : EMPTY_ROWS;
 
-  const isLoading =
-    priorSummaryQuery.isLoading ||
-    summaryQuery.isLoading ||
-    costDistributionQuery.isLoading ||
-    costByDepthQuery.isLoading ||
-    reviewUnitCostsQuery.isLoading ||
-    notableTotalQuery.isLoading ||
-    notableByRepoQuery.isLoading ||
-    contextQuery.isLoading ||
-    failuresQuery.isLoading ||
-    deltaQuery.isLoading;
+  const loading = {
+    summary: summaryQuery.isLoading,
+    priorSummary: priorSummaryQuery.isLoading,
+    costDistribution: costDistributionQuery.isLoading,
+    context: contextQuery.isLoading,
+    costByDepth: detailsEnabled && costByDepthQuery.isLoading,
+    reviewUnitCosts: detailsEnabled && reviewUnitCostsQuery.isLoading,
+    notable:
+      detailsEnabled &&
+      [
+        summaryQuery,
+        contextQuery,
+        notableTotalQuery,
+        notableByRepoQuery,
+        failuresQuery,
+        deltaQuery,
+      ].some((query) => query.isLoading),
+  };
 
   const failureCandidates: Array<{ id: string; label: string; error: Error | null }> = [
     { id: 'summary', label: 'summary cards', error: summaryQuery.error },
@@ -214,28 +226,31 @@ export function useAgentData({
       error: costDistributionQuery.error,
     },
     {
-      id: 'costByDepth',
-      label: 'cost as conversations deepen',
-      error: costByDepthQuery.error,
-    },
-    {
-      id: 'reviewUnitCosts',
-      label: 'review unit costs',
-      error: reviewUnitCostsQuery.error,
-    },
-    { id: 'notableTotal', label: 'notable changes (total)', error: notableTotalQuery.error },
-    { id: 'notableByRepo', label: 'notable changes (by repo)', error: notableByRepoQuery.error },
-    {
       id: 'current',
       label: `usage by ${AGENT_GROUP_BY_LABEL[usageGroupBy].toLowerCase()}`,
       error: currentQuery.error,
     },
     { id: 'history', label: 'usage history', error: historyQuery.error },
     { id: 'context', label: 'context health', error: contextQuery.error },
-    { id: 'failures', label: 'tool failure leaderboard', error: failuresQuery.error },
-    { id: 'deltas', label: 'tool period-over-period comparison', error: deltaQuery.error },
-    { id: 'topSessions', label: 'priciest conversations', error: topSessionsQuery.error },
   ];
+  if (detailsEnabled)
+    failureCandidates.push(
+      {
+        id: 'costByDepth',
+        label: 'cost as conversations deepen',
+        error: costByDepthQuery.error,
+      },
+      {
+        id: 'reviewUnitCosts',
+        label: 'review unit costs',
+        error: reviewUnitCostsQuery.error,
+      },
+      { id: 'notableTotal', label: 'notable changes (total)', error: notableTotalQuery.error },
+      { id: 'notableByRepo', label: 'notable changes (by repo)', error: notableByRepoQuery.error },
+      { id: 'failures', label: 'tool failure leaderboard', error: failuresQuery.error },
+      { id: 'deltas', label: 'tool period-over-period comparison', error: deltaQuery.error },
+      { id: 'topSessions', label: 'priciest conversations', error: topSessionsQuery.error },
+    );
   const failedSurfaces: AgentDataFailure[] = failureCandidates.filter(
     (failure): failure is AgentDataFailure => failure.error instanceof Error,
   );
@@ -255,7 +270,7 @@ export function useAgentData({
   const isPartial = summary?.coverage_pct != null && summary.coverage_pct < 1;
 
   return {
-    today: getFreshFirstRow(todayQuery),
+    today: period.includesToday ? getFreshFirstRow(todayQuery) : null,
     todayLoading: todayQuery.isLoading,
     priorSummary,
     usage: {
@@ -280,7 +295,7 @@ export function useAgentData({
     contextHealth,
     failures,
     deltas,
-    isLoading,
+    loading,
     hasError,
     failedSurfaces,
     isEmpty,

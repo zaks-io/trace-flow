@@ -35,6 +35,8 @@ export function MultiFilterDropdown({
   const sortedOptions = useMemo(() => sortFilterOptions(options, labelMap), [options, labelMap]);
   const count = values.length;
   const hasValue = count > 0;
+  const selectedName = count === 1 ? (labelMap?.get(values[0]) ?? values[0]) : null;
+  const triggerLabel = hasValue ? `${label} · ${selectedName ?? count}` : label;
 
   return (
     <DropdownMenu>
@@ -45,7 +47,9 @@ export function MultiFilterDropdown({
           hasValue ? 'border-primary/30 bg-primary/10 text-primary' : 'text-foreground',
         )}
       >
-        <span className="max-w-[140px] truncate">{hasValue ? `${label} · ${count}` : label}</span>
+        <span title={triggerLabel} className="max-w-[180px] truncate">
+          {triggerLabel}
+        </span>
         <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-h-60 min-w-44 overflow-y-auto">
