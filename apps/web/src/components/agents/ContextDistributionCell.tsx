@@ -5,6 +5,7 @@ import { Bar, BarChart, Cell, ReferenceLine, XAxis, YAxis } from 'recharts';
 import type { AnalystPageContextReference } from '@/components/analyst/pageContext';
 import { formatNumber } from '@/lib/format';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
+import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
 import { BentoCell } from './BentoCell';
 import { computeDelta } from './delta';
 import { DeltaBadge } from './DeltaBadge';
@@ -24,10 +25,14 @@ const CHART_CONFIG = {
  */
 export function ContextDistributionCell({
   row,
+  loading,
+  failed,
   windowDays,
   contextReference,
 }: {
   row: AgentContextHealthRow | null;
+  loading?: boolean;
+  failed?: boolean;
   windowDays: number;
   contextReference?: AnalystPageContextReference;
 }) {
@@ -45,7 +50,13 @@ export function ContextDistributionCell({
       caveat={`Per-turn context includes input, cache reads and cache writes, rounded down to the nearest 1,000 tokens.${row ? ` High-context turns start at ${highContextMinimum(threshold).toLocaleString('en-US')} tokens.` : ''} Last ${windowDays} days.`}
       contextReference={contextReference}
     >
-      {hasData && row ? (
+      {loading ? (
+        <AnalyticsSkeleton label="context sizes" variant="chart" className="h-56 pb-4" />
+      ) : failed ? (
+        <p role="status" className="py-12 text-sm text-muted-foreground">
+          Could not load this chart. Refresh to try again.
+        </p>
+      ) : hasData && row ? (
         <div className="flex h-full flex-col">
           <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
             <Headline label="median" value={formatNumber(row.context_p50)} />

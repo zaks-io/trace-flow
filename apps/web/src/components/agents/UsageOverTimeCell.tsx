@@ -2,6 +2,7 @@
 
 import type { AnalystPageContextReference } from '@/components/analyst/pageContext';
 import { formatCurrency, formatNumber, formatPercent } from '@/lib/format';
+import { AgentUsageSkeleton } from './AgentUsageSkeleton';
 import { AgentUsageChart } from './AgentUsageChart';
 import { BentoCell } from './BentoCell';
 import { CostProjection } from './CostProjection';
@@ -71,15 +72,13 @@ export function UsageOverTimeCell({
   };
   const limited = period.limited;
   const days = period.days;
-  const message = loading
-    ? 'Loading usage…'
-    : failed
-      ? 'Could not load usage. Refresh to try again.'
-      : truncated
-        ? 'Too many results. Narrow your filters to see the full comparison.'
-        : chart.series.length === 0
-          ? 'No turns in this range.'
-          : null;
+  const message = failed
+    ? 'Could not load usage. Refresh to try again.'
+    : truncated
+      ? 'Too many results. Narrow your filters to see the full comparison.'
+      : chart.series.length === 0
+        ? 'No turns in this range.'
+        : null;
 
   return (
     <BentoCell
@@ -103,7 +102,9 @@ export function UsageOverTimeCell({
         </div>
       }
     >
-      {message ? (
+      {loading ? (
+        <AgentUsageSkeleton />
+      ) : message ? (
         <p role="status" className="py-12 text-sm text-muted-foreground">
           {message}
         </p>

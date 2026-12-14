@@ -1,9 +1,8 @@
-import { UsageNavigation } from '@/components/usage/UsageNavigation';
 import { X } from 'lucide-react';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { TIME_RANGES } from '@/components/usage/types';
 import { SOURCE_LABELS } from './pivot';
-import { agentsHref, type useAgentFilters } from './useAgentFilters';
+import type { useAgentFilters } from './useAgentFilters';
 import { AGENT_SOURCES } from './types';
 import { MultiFilterDropdown } from './MultiFilterDropdown';
 
@@ -90,13 +89,7 @@ export function AgentToolbar({
       </div>
     </div>
   );
-  if (overview)
-    return (
-      <>
-        <UsageNavigation agentsLink={agentsHref(filters)} />
-        <div className="mb-4">{controls}</div>
-      </>
-    );
+  if (overview) return <div className="mb-4">{controls}</div>;
   return (
     <PageToolbar className="flex-wrap gap-2">
       <div className="min-w-0 flex-1 basis-60">

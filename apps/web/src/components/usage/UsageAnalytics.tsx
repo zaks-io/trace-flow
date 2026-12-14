@@ -1,7 +1,8 @@
 'use client';
 
 import { Fragment, useState, useMemo, useRef } from 'react';
-import { type Preloaded, usePreloadedQuery, useQuery } from 'convex/react';
+import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
+import { useQuery } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
 import { Activity, DollarSign, Hash, Layers, Server, Cpu, Timer, Key } from 'lucide-react';
 import { useApiKeyMap } from '@/hooks/useApiKeyMap';
@@ -42,11 +43,7 @@ const METRIC_META = {
   }
 >;
 
-export function UsageAnalytics({
-  preloadedApiKeys,
-}: {
-  preloadedApiKeys: Preloaded<typeof api.apiKeys.listAnalytics>;
-}) {
+export function UsageAnalytics() {
   const billingSummary = useQuery(api.billing.subscriptions.getBillingSummaryForCurrentUser);
   const [timeRange, setTimeRange] = useState<TimeRange>('this-month');
   const [metric, setMetric] = useState<TimeseriesMetric>('cost');
@@ -55,7 +52,7 @@ export function UsageAnalytics({
   const [operationFilter, setOperationFilter] = useState('');
   const [apiKeyFilter, setApiKeyFilter] = useState('');
 
-  const apiKeys = usePreloadedQuery(preloadedApiKeys);
+  const apiKeys = useQuery(api.apiKeys.listAnalytics);
   const apiKeyMap = useApiKeyMap(apiKeys);
 
   const {
@@ -71,7 +68,7 @@ export function UsageAnalytics({
     forecast,
     tailRiskRows,
     tokenRatioRows,
-    isLoading,
+    loading,
     hasError,
   } = useUsageData({
     timeRange,
@@ -114,7 +111,7 @@ export function UsageAnalytics({
   }, [apiKeyFilter, operationFilter, modelFilter, apiKeyMap]);
 
   return (
-    <div className="animate-fade-in">
+    <div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <h1 className="text-sm font-medium">LLM Request Analytics</h1>
         <div className="flex-1" />
@@ -217,137 +214,163 @@ export function UsageAnalytics({
         </div>
       )}
 
-      {isLoading ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-          Loading usage analytics...
-        </div>
-      ) : (
-        <div className="space-y-8">
-          <SummaryCards
-            summary={summary}
-            prevSummary={prevSummary}
-            requestStats={requestStats}
-            forecast={forecast}
-          />
+      <div className="space-y-8">
+        <SummaryCards
+          loading={loading}
+          summary={summary}
+          prevSummary={prevSummary}
+          requestStats={requestStats}
+          forecast={forecast}
+        />
 
+        {loading.requestStats ? (
+          <AnalyticsSkeleton label="request cost distribution" variant="chart" className="h-64" />
+        ) : (
           <LlmCostDistributionCard
             requestStats={requestStats}
             dimensionLabel={distributionDimensionLabel}
           />
+        )}
 
-          <div className="grid gap-6 xl:grid-cols-2">
-            <div className="rounded-xl bg-card/40 p-6">
-              <div className="mb-4 flex items-center gap-2">
-                <DollarSign className="h-4 w-4 text-muted-foreground" />
-                <h2 className="text-base font-medium text-foreground">Request Cost Tail Risk</h2>
-              </div>
-              <CostTailRiskTable data={tailRiskRows} apiKeyMap={apiKeyMap} />
-            </div>
-
-            <div className="rounded-xl bg-card/40 p-6">
-              <div className="mb-4 flex items-center gap-2">
-                <Hash className="h-4 w-4 text-muted-foreground" />
-                <h2 className="text-base font-medium text-foreground">Token Ratio Drift</h2>
-              </div>
-              <TokenRatioDriftTable data={tokenRatioRows} />
-            </div>
-          </div>
-
+        <div className="grid gap-6 xl:grid-cols-2">
           <div className="rounded-xl bg-card/40 p-6">
-            <div className="mb-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <MetricIcon className="h-4 w-4 text-muted-foreground" />
-                <h2 className="text-base font-medium text-foreground">
-                  {METRIC_META[metric].label}
-                </h2>
-              </div>
-              <div className="flex rounded-lg border border-border bg-background">
-                {(['cost', 'tokens', 'requests', 'duration'] as TimeseriesMetric[]).map((m) => (
-                  <button
-                    key={m}
-                    onClick={() => setMetric(m)}
-                    className={`px-3 py-1 text-xs font-medium capitalize transition-colors ${
-                      metric === m
-                        ? 'bg-primary/10 text-primary'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    {m}
-                  </button>
-                ))}
-              </div>
+            <div className="mb-4 flex items-center gap-2">
+              <DollarSign className="h-4 w-4 text-muted-foreground" />
+              <h2 className="text-base font-medium text-foreground">Request Cost Tail Risk</h2>
             </div>
-            <div className="mb-3 flex flex-wrap gap-3 text-xs">
-              {Object.entries(METRIC_META[metric].config).map(([key, cfg]) => (
-                <span key={key} className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: cfg.color }} />
-                  <span className="text-muted-foreground">{String(cfg.label)}</span>
-                </span>
-              ))}
-            </div>
-            <CostTimeseriesChart data={timeseries} metric={metric} />
-          </div>
-
-          <div className="grid gap-6 lg:grid-cols-2">
-            <div className="rounded-xl bg-card/40 p-6">
-              <div className="mb-4 flex items-center gap-2">
-                <DollarSign className="h-4 w-4 text-muted-foreground" />
-                <h2 className="text-base font-medium text-foreground">Cost Breakdown</h2>
-              </div>
-              {summary ? (
-                <CostBreakdownChart summary={summary} />
-              ) : (
-                <p className="text-sm text-muted-foreground">No cost data available</p>
-              )}
-            </div>
-
-            <div className="rounded-xl bg-card/40 p-6">
-              <div className="mb-4 flex items-center gap-2">
-                <Layers className="h-4 w-4 text-muted-foreground" />
-                <h2 className="text-base font-medium text-foreground">By Operation</h2>
-              </div>
-              <OperationTable data={operations.slice(0, 10)} />
-            </div>
+            {loading.tailRisk || apiKeys === undefined ? (
+              <AnalyticsSkeleton label="request cost tail risk" />
+            ) : (
+              <CostTailRiskTable data={tailRiskRows} apiKeyMap={apiKeyMap} />
+            )}
           </div>
 
           <div className="rounded-xl bg-card/40 p-6">
             <div className="mb-4 flex items-center gap-2">
-              <Cpu className="h-4 w-4 text-muted-foreground" />
-              <h2 className="text-base font-medium text-foreground">Model Comparison</h2>
+              <Hash className="h-4 w-4 text-muted-foreground" />
+              <h2 className="text-base font-medium text-foreground">Token Ratio Drift</h2>
             </div>
-            <ModelComparisonTable data={models} />
+            {loading.tokenRatio ? (
+              <AnalyticsSkeleton label="token ratio drift" />
+            ) : (
+              <TokenRatioDriftTable data={tokenRatioRows} />
+            )}
           </div>
-
-          <div className="grid gap-6 lg:grid-cols-2">
-            <div className="rounded-xl bg-card/40 p-6">
-              <div className="mb-4 flex items-center gap-2">
-                <Server className="h-4 w-4 text-muted-foreground" />
-                <h2 className="text-base font-medium text-foreground">Provider Breakdown</h2>
-              </div>
-              <ProviderBreakdownChart data={providers} />
-            </div>
-
-            <div className="rounded-xl bg-card/40 p-6">
-              <div className="mb-4 flex items-center gap-2">
-                <Key className="h-4 w-4 text-muted-foreground" />
-                <h2 className="text-base font-medium text-foreground">By API Key</h2>
-              </div>
-              <ApiKeyBreakdownTable data={apiKeyRows} apiKeyMap={apiKeyMap} />
-            </div>
-          </div>
-
-          <UpstreamAccountSection
-            params={filterParams}
-            drilldownFilters={{
-              provider: providerFilter,
-              model: modelFilter,
-              operation: operationFilter,
-              apiKey: apiKeyFilter,
-            }}
-          />
         </div>
-      )}
+
+        <div className="rounded-xl bg-card/40 p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <MetricIcon className="h-4 w-4 text-muted-foreground" />
+              <h2 className="text-base font-medium text-foreground">{METRIC_META[metric].label}</h2>
+            </div>
+            <div className="flex flex-wrap rounded-lg border border-border bg-background">
+              {(['cost', 'tokens', 'requests', 'duration'] as TimeseriesMetric[]).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => setMetric(m)}
+                  className={`px-3 py-1 text-xs font-medium capitalize transition-colors ${
+                    metric === m
+                      ? 'bg-primary/10 text-primary'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mb-3 flex flex-wrap gap-3 text-xs">
+            {Object.entries(METRIC_META[metric].config).map(([key, cfg]) => (
+              <span key={key} className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: cfg.color }} />
+                <span className="text-muted-foreground">{String(cfg.label)}</span>
+              </span>
+            ))}
+          </div>
+          {loading.timeseries ? (
+            <AnalyticsSkeleton label="usage over time" variant="chart" className="h-64" />
+          ) : (
+            <CostTimeseriesChart data={timeseries} metric={metric} />
+          )}
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="rounded-xl bg-card/40 p-6">
+            <div className="mb-4 flex items-center gap-2">
+              <DollarSign className="h-4 w-4 text-muted-foreground" />
+              <h2 className="text-base font-medium text-foreground">Cost Breakdown</h2>
+            </div>
+            {loading.summary ? (
+              <AnalyticsSkeleton label="cost breakdown" />
+            ) : summary ? (
+              <CostBreakdownChart summary={summary} />
+            ) : (
+              <p className="text-sm text-muted-foreground">No cost data available</p>
+            )}
+          </div>
+
+          <div className="rounded-xl bg-card/40 p-6">
+            <div className="mb-4 flex items-center gap-2">
+              <Layers className="h-4 w-4 text-muted-foreground" />
+              <h2 className="text-base font-medium text-foreground">By Operation</h2>
+            </div>
+            {loading.operations ? (
+              <AnalyticsSkeleton label="operations" />
+            ) : (
+              <OperationTable data={operations.slice(0, 10)} />
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-card/40 p-6">
+          <div className="mb-4 flex items-center gap-2">
+            <Cpu className="h-4 w-4 text-muted-foreground" />
+            <h2 className="text-base font-medium text-foreground">Model Comparison</h2>
+          </div>
+          {loading.models ? (
+            <AnalyticsSkeleton label="model comparison" />
+          ) : (
+            <ModelComparisonTable data={models} />
+          )}
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="rounded-xl bg-card/40 p-6">
+            <div className="mb-4 flex items-center gap-2">
+              <Server className="h-4 w-4 text-muted-foreground" />
+              <h2 className="text-base font-medium text-foreground">Provider Breakdown</h2>
+            </div>
+            {loading.providers ? (
+              <AnalyticsSkeleton label="providers" />
+            ) : (
+              <ProviderBreakdownChart data={providers} />
+            )}
+          </div>
+
+          <div className="rounded-xl bg-card/40 p-6">
+            <div className="mb-4 flex items-center gap-2">
+              <Key className="h-4 w-4 text-muted-foreground" />
+              <h2 className="text-base font-medium text-foreground">By API Key</h2>
+            </div>
+            {loading.apiKeys || apiKeys === undefined ? (
+              <AnalyticsSkeleton label="API key usage" />
+            ) : (
+              <ApiKeyBreakdownTable data={apiKeyRows} apiKeyMap={apiKeyMap} />
+            )}
+          </div>
+        </div>
+
+        <UpstreamAccountSection
+          params={filterParams}
+          drilldownFilters={{
+            provider: providerFilter,
+            model: modelFilter,
+            operation: operationFilter,
+            apiKey: apiKeyFilter,
+          }}
+        />
+      </div>
     </div>
   );
 }

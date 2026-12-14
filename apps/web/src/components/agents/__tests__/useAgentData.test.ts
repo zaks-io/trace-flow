@@ -148,6 +148,26 @@ describe('useAgentData query failures', () => {
     }
   });
 
+  it('keeps ready totals and other charts independent from the group query', () => {
+    const summary = { message_count: 12, session_count: 4 };
+    vi.mocked(useTinybirdQuery).mockImplementation(({ pipe }) => ({
+      data:
+        pipe === 'agent_usage_timeseries'
+          ? null
+          : { data: pipe === 'agent_usage_summary' ? [summary] : [] },
+      error: null,
+      isLoading: pipe === 'agent_usage_timeseries',
+      isFetching: pipe === 'agent_usage_timeseries',
+      refetch: vi.fn(),
+      dataUpdatedAt: 0,
+    }));
+    const result = readAgentData(period, true);
+    expect(result.usage.loading).toBe(true);
+    expect(result.summary).toEqual(summary);
+    expect(result.isEmpty).toBe(false);
+    expect(Object.values(result.loading).some(Boolean)).toBe(false);
+  });
+
   it('reports a priciest-conversations-only failure as the banner error', () => {
     const error = new Error('Priciest conversations unavailable');
     vi.mocked(useTinybirdQuery).mockImplementation(({ pipe }) => ({

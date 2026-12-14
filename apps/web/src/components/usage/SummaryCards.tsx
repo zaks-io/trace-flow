@@ -1,5 +1,6 @@
 'use client';
 
+import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
 import { BarCard, formatCostCompact } from '@/components/shared/BarCard';
 import { TOKEN_TYPE_SERIES, buildTokenSegments } from '@/components/shared/tokenTypes';
 import { formatNumber, formatCurrency, formatDuration, formatPercent } from '@/lib/format';
@@ -14,6 +15,7 @@ import {
 import type { SummaryRow, RequestStatsRow, CostForecastRow } from './types';
 
 interface SummaryCardsProps {
+  loading: { summary: boolean; forecast: boolean };
   summary: SummaryRow | undefined;
   prevSummary: SummaryRow | undefined;
   requestStats: RequestStatsRow | undefined;
@@ -25,7 +27,13 @@ function computeDelta(current: number | undefined, previous: number | undefined)
   return ((current - previous) / previous) * 100;
 }
 
-export function SummaryCards({ summary, prevSummary, requestStats, forecast }: SummaryCardsProps) {
+export function SummaryCards({
+  loading,
+  summary,
+  prevSummary,
+  requestStats,
+  forecast,
+}: SummaryCardsProps) {
   const costUnknown = summary ? isCostUnknown(summary) : false;
   const costIncomplete = summary ? isCostIncomplete(summary) : false;
   const requestDelta = computeDelta(summary?.request_count, prevSummary?.request_count);
@@ -57,6 +65,32 @@ export function SummaryCards({ summary, prevSummary, requestStats, forecast }: S
         cacheImpactCostUsd: summary.cache_impact_cost_usd,
       })
     : null;
+
+  const projection = loading.forecast ? (
+    <AnalyticsSkeleton label="cost projection" className="min-w-0 rounded-xl bg-card/40 p-5" />
+  ) : (
+    <ProjectedCostCard forecast={forecast} />
+  );
+  if (loading.summary) {
+    return (
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        {['requests', 'cost', 'projection', 'cost per request', 'duration', 'caching'].map(
+          (label) =>
+            label === 'projection' ? (
+              <div key={label} className="contents">
+                {projection}
+              </div>
+            ) : (
+              <AnalyticsSkeleton
+                key={label}
+                label={label}
+                className="min-w-0 rounded-xl bg-card/40 p-5"
+              />
+            ),
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
@@ -161,7 +195,7 @@ export function SummaryCards({ summary, prevSummary, requestStats, forecast }: S
       />
 
       {/* Projected Cost */}
-      <ProjectedCostCard forecast={forecast} />
+      {projection}
 
       {/* Cost / Request */}
       <BarCard

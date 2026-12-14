@@ -7,6 +7,9 @@ import { api } from '@trace-flow/convex/_generated/api';
 import { AGENT_VISIBILITY_DAYS } from '@trace-flow/types';
 import { useSearchParams } from 'next/navigation';
 import { Bot } from 'lucide-react';
+import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
+import { Skeleton } from '@/components/ui/skeleton';
+import { AgentUsageSkeleton } from './AgentUsageSkeleton';
 import { AgentToolbar } from './AgentToolbar';
 import { AgentOverview } from './AgentOverview';
 import { formatCurrency, formatNumber, parseTinybirdDate } from '@/lib/format';
@@ -28,9 +31,20 @@ export function AgentAnalytics({ overview = false }: { overview?: boolean }) {
   const session = useQuery(api.app.sessionContext);
   if (!session?.user)
     return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Loading agent analytics...
-      </p>
+      <div className="space-y-4">
+        <Skeleton className="h-8 w-full max-w-2xl motion-reduce:animate-none" />
+        {overview && <Skeleton className="h-11 motion-reduce:animate-none" />}
+        <div className="grid gap-4 xl:grid-cols-3">
+          <div className="rounded-2xl border border-border/60 bg-card/40 p-5 xl:col-span-2">
+            <Skeleton className="mb-3 h-7 w-36 motion-reduce:animate-none" />
+            <AgentUsageSkeleton />
+          </div>
+          <AnalyticsSkeleton
+            label="agent totals"
+            className="rounded-2xl border border-border/60 bg-card/40 p-5"
+          />
+        </div>
+      </div>
     );
   return (
     <AgentDashboard
@@ -82,21 +96,13 @@ function AgentDashboard({
     todayLoading,
     priorSummary,
     summary,
-    costDistribution,
-    costByDepth,
-    reviewUnitCosts,
-    topSessions,
-    topSessionsLoading,
-    notableTotal,
-    notableByRepo,
     contextHealth,
     failures,
     deltas,
-    isLoading,
+    loading,
     hasError,
     failedSurfaces,
     isEmpty,
-    timezone,
   } = data;
   // Resolve repo_fingerprint -> display name; loaded whenever there is data to show.
   const windowParams = useMemo(
@@ -133,13 +139,17 @@ function AgentDashboard({
           row.message_count > 0 &&
           parseTinybirdDate(row.bucket_start).getTime() >= period.priorStart,
       );
-  const hasAnyLoadedData = hasLoadedAgentData({
-    summary,
-    timeseries,
-    contextHealth,
-    failures,
-    deltas,
-  });
+  const hasAnyLoadedData =
+    data.costDistribution != null ||
+    data.costByDepth.length > 0 ||
+    data.reviewUnitCosts.length > 0 ||
+    hasLoadedAgentData({
+      summary,
+      timeseries,
+      contextHealth,
+      failures,
+      deltas,
+    });
   const shouldShowEmptyState = shouldShowAgentEmptyState({
     isEmpty,
     hasError,
@@ -148,17 +158,11 @@ function AgentDashboard({
   });
   const failedSurfaceLabels =
     failedSurfaces.map((failure) => failure.label).join(', ') || 'one or more analytics sections';
-  // A summary FAILURE leaves `summary` null without meaning the workspace is empty. The bento grid
-  // needs a non-null summary, so it still can't render — but the empty state would lie ("No agent
-  // activity yet") when other surfaces loaded and the toolbar already explains the summary failure.
-  const summaryFailed = failedSurfaces.some((failure) => failure.id === 'summary');
   const mainView = resolveAgentMainView({
-    isLoading: isLoading || (isEmpty && (usage.loading || todayLoading)),
+    isLoading: Object.values(loading).some(Boolean) || usage.loading || todayLoading,
     hasError: Boolean(hasError),
     hasAnyLoadedData,
     shouldShowEmptyState,
-    hasSummary: Boolean(summary),
-    summaryFailed,
   });
 
   const panel = {
@@ -170,7 +174,7 @@ function AgentDashboard({
     labelFor,
   };
   return (
-    <div className="animate-fade-in">
+    <div>
       {overview && <h1 className="sr-only">Agent usage</h1>}
       <AgentToolbar
         overview={overview}
@@ -187,7 +191,11 @@ function AgentDashboard({
         >
           <strong className="w-full font-semibold sm:w-auto">Today so far</strong>
           {todayLoading ? (
-            'Loading…'
+            <AnalyticsSkeleton
+              label="today’s usage"
+              variant="value"
+              className="h-4 w-72 max-w-full"
+            />
           ) : today ? (
             <>
               <span>
@@ -228,11 +236,6 @@ function AgentDashboard({
         <p className="text-sm text-muted-foreground">
           Daily comparisons start after the first full day of the month.
         </p>
-      ) : mainView === 'loading' ? (
-        <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-          Loading agent analytics...
-        </div>
       ) : mainView === 'error' ? null : mainView === 'empty' && today?.message_count ? (
         <p className="text-sm text-muted-foreground">
           Today’s activity will appear in the daily charts tomorrow.
@@ -241,7 +244,7 @@ function AgentDashboard({
         <p className="text-sm text-muted-foreground">
           No activity this month through {period.through}.
         </p>
-      ) : mainView === 'empty' || !summary ? (
+      ) : mainView === 'empty' ? (
         <div className="flex flex-col items-center gap-4 rounded-xl bg-card/40 px-6 py-16 text-center">
           <Bot className="h-10 w-10 text-muted-foreground/40" />
           <div className="space-y-2">
@@ -285,25 +288,13 @@ function AgentDashboard({
           ) : null}
         </div>
       ) : overview ? (
-        <AgentOverview filters={filters} panel={panel} data={data} summary={summary} />
+        <AgentOverview filters={filters} panel={panel} data={data} />
       ) : (
         <AgentBentoGrid
-          summary={summary}
-          priorSummary={priorSummary}
           panel={panel}
-          costDistribution={costDistribution}
-          costByDepth={costByDepth}
-          reviewUnitCosts={reviewUnitCosts}
-          topSessions={topSessions}
-          topSessionsLoading={topSessionsLoading}
+          data={data}
           onSpendDetailToggle={setSpendDetailOpen}
-          notableTotal={notableTotal}
-          notableByRepo={notableByRepo}
-          contextHealth={contextHealth}
-          failures={failures}
-          deltas={deltas}
           filterParams={filterParams}
-          timezone={timezone}
         />
       )}
     </div>

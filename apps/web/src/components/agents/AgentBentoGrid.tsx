@@ -17,60 +17,41 @@ import { buildAttentionSignals } from './buildAttentionSignals';
 import { buildBurnRateStats, hasUsableBurnRateBuckets, type BurnRateStats } from './burnRate';
 import { computeDelta } from './delta';
 import { generatedTokenShare } from './agentSessionSizes';
-import type {
-  AgentContextHealthRow,
-  AgentCostByDepthRow,
-  AgentCostDistributionRow,
-  AgentNotableChangeRow,
-  AgentReviewUnitCostRow,
-  AgentSessionRow,
-  AgentSummaryRow,
-  FailureLeaderboardRow,
-  ToolDeltaRow,
-} from './types';
+import type { useAgentData } from './useAgentData';
+import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
+import { BentoCell } from './BentoCell';
 
 /** Only one drill-down is open at a time, except the always-present notable-changes strip. */
 type ExpandableCell = 'conversationSize' | 'spendConcentration';
 
 export function AgentBentoGrid({
-  summary,
-  priorSummary,
+  data,
   panel,
-  costDistribution,
-  costByDepth,
-  reviewUnitCosts,
-  topSessions,
-  topSessionsLoading,
   onSpendDetailToggle,
-  notableTotal,
-  notableByRepo,
-  contextHealth,
-  failures,
-  deltas,
   filterParams,
-  timezone,
 }: {
-  summary: AgentSummaryRow;
-  priorSummary: AgentSummaryRow | null;
+  data: ReturnType<typeof useAgentData>;
   panel: UsagePanelProps;
-  costDistribution: AgentCostDistributionRow | null;
-  /** Per-turn cost/context by conversation depth; one row per depth, always fetched. */
-  costByDepth: AgentCostByDepthRow[];
-  /** Direct-link review-unit costs; session-grain, fetched for every window. */
-  reviewUnitCosts: AgentReviewUnitCostRow[];
-  /** Priciest conversations behind the spend curve; fetched only while that cell is expanded. */
-  topSessions: AgentSessionRow[];
-  topSessionsLoading: boolean;
-  /** Lifts the spend-cell open state up so its drill-down fetch runs only while visible. */
   onSpendDetailToggle: (open: boolean) => void;
-  notableTotal: AgentNotableChangeRow | null;
-  notableByRepo: AgentNotableChangeRow[];
-  contextHealth: AgentContextHealthRow | null;
-  failures: FailureLeaderboardRow[];
-  deltas: ToolDeltaRow[];
   filterParams: Record<string, string | number>;
-  timezone: string;
 }) {
+  const {
+    summary,
+    priorSummary,
+    loading,
+    costDistribution,
+    costByDepth,
+    reviewUnitCosts,
+    topSessions,
+    topSessionsLoading,
+    notableTotal,
+    notableByRepo,
+    contextHealth,
+    failures,
+    deltas,
+    timezone,
+    failedSurfaces,
+  } = data;
   const [expanded, setExpanded] = useState<ExpandableCell | null>(null);
   const [notableOpen, setNotableOpen] = useState(false);
   const { usage, labelFor } = panel;
@@ -84,7 +65,7 @@ export function AgentBentoGrid({
   };
 
   const stats: BurnRateStats | null = useMemo(() => {
-    if (truncated || !hasUsableBurnRateBuckets(current)) return null;
+    if (!summary || truncated || !hasUsableBurnRateBuckets(current)) return null;
     return buildBurnRateStats({
       summary,
       currentRows: current,
@@ -107,12 +88,14 @@ export function AgentBentoGrid({
     [summary, contextHealth, notableTotal, failures],
   );
 
-  const tokensDelta = comparable
-    ? computeDelta(summary.total_tokens, priorSummary.total_tokens)
-    : undefined;
-  const sessionsDelta = comparable
-    ? computeDelta(summary.session_count, priorSummary.session_count)
-    : undefined;
+  const tokensDelta =
+    summary && comparable
+      ? computeDelta(summary.total_tokens, priorSummary.total_tokens)
+      : undefined;
+  const sessionsDelta =
+    summary && comparable
+      ? computeDelta(summary.session_count, priorSummary.session_count)
+      : undefined;
   const generatedShare = costDistribution ? generatedTokenShare(costDistribution) : null;
   const contextFor = (objectId: string, label: string): AnalystPageContextReference => ({
     surface: 'agents',
@@ -127,14 +110,15 @@ export function AgentBentoGrid({
       <UsageOverTimeCell
         {...panel}
         stats={stats}
-        coverage={summary.coverage_pct}
+        coverage={summary?.coverage_pct ?? null}
         contextReference={contextFor('usage-over-time', 'Usage over time')}
       />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:col-span-6 xl:col-span-4 xl:grid-cols-1">
         <StatTile
           label="Tokens processed"
-          value={formatNumber(summary.total_tokens)}
+          loading={loading.summary}
+          value={summary ? formatNumber(summary.total_tokens) : 'Unavailable'}
           sub={
             generatedShare != null
               ? `${Math.round(generatedShare * 100)}% generated, rest is cache read`
@@ -145,7 +129,8 @@ export function AgentBentoGrid({
         />
         <StatTile
           label="Conversations"
-          value={formatNumber(summary.session_count)}
+          loading={loading.summary}
+          value={summary ? formatNumber(summary.session_count) : 'Unavailable'}
           sub={
             stats
               ? `${formatNumber(Math.round(stats.sessionsPerActiveDay * 10) / 10)} / active day`
@@ -156,28 +141,35 @@ export function AgentBentoGrid({
         />
         <StatTile
           label="Active days"
+          loading={loading.summary || usage.loading}
           value={stats ? formatNumber(stats.activeDays) : '—'}
           sub={
             stats
               ? `of ${formatNumber(Math.round(stats.calendarDays))} in range`
-              : usage.loading
-                ? 'Loading activity…'
-                : 'No daily activity available'
+              : 'No daily activity available'
           }
           contextReference={contextFor('active-days', 'Active days')}
         />
         <div className="sm:col-span-3 xl:col-span-1">
-          <DailyActiveUsage
-            stats={stats}
-            comparable={comparable && !historyFailed}
-            contextReference={contextFor('daily-active-usage', 'Daily active usage')}
-          />
+          {loading.summary || usage.loading ? (
+            <BentoCell title="Daily active usage">
+              <AnalyticsSkeleton label="daily active usage" />
+            </BentoCell>
+          ) : (
+            <DailyActiveUsage
+              stats={stats}
+              comparable={comparable && !historyFailed}
+              contextReference={contextFor('daily-active-usage', 'Daily active usage')}
+            />
+          )}
         </div>
       </div>
 
       {/* Row 2 — Q4 cost-per-conversation distribution + Q3 per-turn context distribution */}
       <div className="lg:col-span-6 xl:col-span-6">
         <ConversationSizeHistogram
+          loading={loading.costDistribution}
+          failed={failedSurfaces.some((s) => s.id === 'costDistribution')}
           row={costDistribution}
           windowDays={windowDays}
           expanded={expanded === 'conversationSize'}
@@ -187,6 +179,8 @@ export function AgentBentoGrid({
       </div>
       <div className="lg:col-span-6 xl:col-span-6">
         <ContextDistributionCell
+          loading={loading.context}
+          failed={failedSurfaces.some((s) => s.id === 'context')}
           row={contextHealth}
           windowDays={windowDays}
           contextReference={contextFor('per-turn-context-size', 'Per-turn context size')}
@@ -195,53 +189,81 @@ export function AgentBentoGrid({
 
       {/* Row 3 — Q4b how per-turn cost & context grow as a conversation deepens */}
       <div className="lg:col-span-6 xl:col-span-12">
-        <CostByDepthCell
-          rows={costByDepth}
-          windowDays={windowDays}
-          contextReference={contextFor(
-            'cost-as-conversations-deepen',
-            'Cost as conversations deepen',
-          )}
-        />
+        {loading.costByDepth ? (
+          <BentoCell title="Cost as conversations deepen">
+            <AnalyticsSkeleton
+              label="cost as conversations deepen"
+              variant="chart"
+              className="h-56"
+            />
+          </BentoCell>
+        ) : (
+          <CostByDepthCell
+            rows={costByDepth}
+            windowDays={windowDays}
+            contextReference={contextFor(
+              'cost-as-conversations-deepen',
+              'Cost as conversations deepen',
+            )}
+          />
+        )}
       </div>
 
       {/* Row 4 — directly linked review units */}
       <div className="lg:col-span-6 xl:col-span-12">
-        <ReviewUnitCostsCell rows={reviewUnitCosts} labelFor={labelFor} />
+        {loading.reviewUnitCosts ? (
+          <BentoCell title="Review unit costs">
+            <AnalyticsSkeleton label="review unit costs" />
+          </BentoCell>
+        ) : (
+          <ReviewUnitCostsCell rows={reviewUnitCosts} labelFor={labelFor} />
+        )}
       </div>
 
       {/* Row 5 — Q5 where spend concentrates */}
       <div className="lg:col-span-6 xl:col-span-12">
-        <VelocityBar
-          row={costDistribution}
-          windowDays={windowDays}
-          expanded={expanded === 'spendConcentration'}
-          onToggleExpand={() => toggle('spendConcentration')}
-          contextReference={contextFor('where-spend-concentrates', 'Where spend concentrates')}
-          expandedContent={
-            <SpendConcentrationDetail
-              sessions={topSessions}
-              loading={topSessionsLoading}
-              labelFor={labelFor}
-            />
-          }
-        />
+        {loading.costDistribution ? (
+          <BentoCell title="Where spend concentrates">
+            <AnalyticsSkeleton label="where spend concentrates" variant="chart" className="h-56" />
+          </BentoCell>
+        ) : (
+          <VelocityBar
+            row={costDistribution}
+            windowDays={windowDays}
+            expanded={expanded === 'spendConcentration'}
+            onToggleExpand={() => toggle('spendConcentration')}
+            contextReference={contextFor('where-spend-concentrates', 'Where spend concentrates')}
+            expandedContent={
+              <SpendConcentrationDetail
+                sessions={topSessions}
+                loading={topSessionsLoading}
+                labelFor={labelFor}
+              />
+            }
+          />
+        )}
       </div>
 
       {/* Row 6 — Q6 notable changes, always present */}
       <div className="lg:col-span-6 xl:col-span-12">
-        <NotableChangesStrip
-          signals={signals}
-          notableTotal={notableTotal}
-          notableByRepo={notableByRepo}
-          deltas={deltas}
-          failures={failures}
-          windowDays={windowDays}
-          labelFor={labelFor}
-          expanded={notableOpen}
-          onToggleExpand={() => setNotableOpen((open) => !open)}
-          contextReference={contextFor('notable-changes', 'Notable changes')}
-        />
+        {loading.notable ? (
+          <BentoCell title="Notable changes">
+            <AnalyticsSkeleton label="notable changes" />
+          </BentoCell>
+        ) : (
+          <NotableChangesStrip
+            signals={signals}
+            notableTotal={notableTotal}
+            notableByRepo={notableByRepo}
+            deltas={deltas}
+            failures={failures}
+            windowDays={windowDays}
+            labelFor={labelFor}
+            expanded={notableOpen}
+            onToggleExpand={() => setNotableOpen((open) => !open)}
+            contextReference={contextFor('notable-changes', 'Notable changes')}
+          />
+        )}
       </div>
     </div>
   );

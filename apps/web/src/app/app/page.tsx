@@ -1,32 +1,32 @@
-import { preloadQuery } from 'convex/nextjs';
-import { api } from '@trace-flow/convex/_generated/api';
-import { getConvexToken } from '@/lib/convex';
+'use client';
+
+import { Activity, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { AgentAnalytics } from '@/components/agents/AgentAnalytics';
+import { agentsHref, readAgentFilters } from '@/components/agents/useAgentFilters';
 import { UsageNavigation } from '@/components/usage/UsageNavigation';
 import Usage from '@/components/usage/Usage';
 
-export default async function DashboardPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ view?: string | string[] }>;
-}) {
-  if ((await searchParams).view !== 'api') {
-    return <AgentAnalytics overview />;
-  }
-
-  const token = await getConvexToken();
-  const [preloadedApiKeys, preloadedAnalyticsApiKeys] = await Promise.all([
-    preloadQuery(api.apiKeys.list, {}, { token }),
-    preloadQuery(api.apiKeys.listAnalytics, {}, { token }),
-  ]);
-
+export default function DashboardPage() {
+  const params = useSearchParams();
+  const api = params.get('view') === 'api';
   return (
     <>
-      <UsageNavigation />
-      <Usage
-        preloadedApiKeys={preloadedApiKeys}
-        preloadedAnalyticsApiKeys={preloadedAnalyticsApiKeys}
-      />
+      <UsageNavigation agentsLink={api ? undefined : agentsHref(readAgentFilters(params, true))} />
+      <DashboardView active={!api}>
+        <AgentAnalytics overview />
+      </DashboardView>
+      <DashboardView active={api}>
+        <Usage />
+      </DashboardView>
     </>
   );
+}
+
+// Wait for the first visit, then preserve local controls and pause effects when switching tabs.
+function DashboardView({ active, children }: { active: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(active);
+  if (!visited && !active) return null;
+  if (!visited) setVisited(true);
+  return <Activity mode={active ? 'visible' : 'hidden'}>{children}</Activity>;
 }

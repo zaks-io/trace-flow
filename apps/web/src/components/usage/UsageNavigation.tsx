@@ -1,3 +1,4 @@
+import { useSearchParams } from 'next/navigation';
 import { ArrowUpRight } from 'lucide-react';
 import Link from 'next/link';
 import { PageToolbar } from '@/components/shared/PageToolbar';
@@ -5,15 +6,24 @@ import { cn } from '@/lib/utils';
 
 export function UsageNavigation({ agentsLink }: { agentsLink?: string }) {
   const api = !agentsLink;
+  const params = new URLSearchParams(useSearchParams());
+  params.delete('view');
+  const agentUrl = params.size ? '/app?' + params : '/app';
+  params.set('view', 'api');
   return (
     <PageToolbar className="mb-4 flex-wrap gap-2 border-b border-border sm:gap-3">
       <nav aria-label="Dashboard" className="flex gap-3 sm:gap-5">
         {[
-          { label: 'Agent usage', href: '/app', active: !api },
-          { label: 'API usage', href: '/app?view=api', active: api },
+          { label: 'Agent usage', href: agentUrl, active: !api },
+          { label: 'API usage', href: '/app?' + params, active: api },
         ].map(({ label, href, active }) => (
           <Link
-            key={href}
+            key={label}
+            prefetch={false}
+            onNavigate={(event) => {
+              event.preventDefault();
+              if (!active) window.history.pushState(null, '', href);
+            }}
             href={href}
             aria-current={active ? 'page' : undefined}
             className={cn(

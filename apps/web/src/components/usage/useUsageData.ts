@@ -216,19 +216,18 @@ export function useUsageData({
   const tailRiskRows = tailRiskQuery.data?.data ?? EMPTY_ROWS;
   const tokenRatioRows = tokenRatioQuery.data?.data ?? EMPTY_ROWS;
 
-  const isLoading = [
-    summaryQuery.isLoading,
-    prevSummaryQuery.isLoading,
-    requestStatsQuery.isLoading,
-    timeseriesQuery.isLoading,
-    modelsQuery.isLoading,
-    providersQuery.isLoading,
-    operationsQuery.isLoading,
-    apiKeysQuery.isLoading,
-    forecastQuery.isLoading,
-    tailRiskQuery.isLoading,
-    tokenRatioQuery.isLoading,
-  ].some(Boolean);
+  const loading = {
+    summary: summaryQuery.isLoading,
+    requestStats: requestStatsQuery.isLoading,
+    timeseries: timeseriesQuery.isLoading,
+    models: modelsQuery.isLoading,
+    providers: providersQuery.isLoading,
+    operations: operationsQuery.isLoading,
+    apiKeys: apiKeysQuery.isLoading,
+    forecast: forecastQuery.isLoading,
+    tailRisk: tailRiskQuery.isLoading,
+    tokenRatio: tokenRatioQuery.isLoading,
+  };
 
   const hasError =
     summaryQuery.error ??
@@ -256,7 +255,7 @@ export function useUsageData({
     forecast,
     tailRiskRows,
     tokenRatioRows,
-    isLoading,
+    loading,
     hasError,
   };
 }

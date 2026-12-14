@@ -184,9 +184,9 @@ export function useAgentData({
 
   const summary = getFreshFirstRow(summaryQuery);
   const costDistribution = getFreshFirstRow(costDistributionQuery);
-  const costByDepth = getFreshRows(costByDepthQuery);
+  const costByDepth = detailsEnabled ? getFreshRows(costByDepthQuery) : EMPTY_ROWS;
   const topSessions = getFreshRows(topSessionsQuery);
-  const reviewUnitCosts = getFreshRows(reviewUnitCostsQuery);
+  const reviewUnitCosts = detailsEnabled ? getFreshRows(reviewUnitCostsQuery) : EMPTY_ROWS;
   const notableTotal = getFreshFirstRow(notableTotalQuery);
   const notableByRepo = getFreshRows(notableByRepoQuery);
   const contextHealth = getFreshFirstRow(contextQuery);
@@ -196,20 +196,24 @@ export function useAgentData({
   const failures = detailsEnabled ? getFreshRows(failuresQuery) : EMPTY_ROWS;
   const deltas = detailsEnabled ? getFreshRows(deltaQuery) : EMPTY_ROWS;
 
-  const isLoading =
-    priorSummaryQuery.isLoading ||
-    summaryQuery.isLoading ||
-    (detailsEnabled &&
+  const loading = {
+    summary: summaryQuery.isLoading,
+    priorSummary: priorSummaryQuery.isLoading,
+    costDistribution: costDistributionQuery.isLoading,
+    context: contextQuery.isLoading,
+    costByDepth: detailsEnabled && costByDepthQuery.isLoading,
+    reviewUnitCosts: detailsEnabled && reviewUnitCostsQuery.isLoading,
+    notable:
+      detailsEnabled &&
       [
-        costDistributionQuery,
+        summaryQuery,
         contextQuery,
-        costByDepthQuery,
-        reviewUnitCostsQuery,
         notableTotalQuery,
         notableByRepoQuery,
         failuresQuery,
         deltaQuery,
-      ].some((query) => query.isLoading));
+      ].some((query) => query.isLoading),
+  };
 
   const failureCandidates: Array<{ id: string; label: string; error: Error | null }> = [
     { id: 'summary', label: 'summary cards', error: summaryQuery.error },
@@ -280,8 +284,6 @@ export function useAgentData({
     },
     summary,
     costDistribution,
-    costDistributionLoading: costDistributionQuery.isLoading,
-    contextLoading: contextQuery.isLoading,
     costByDepth,
     reviewUnitCosts,
     topSessions,
@@ -291,7 +293,7 @@ export function useAgentData({
     contextHealth,
     failures,
     deltas,
-    isLoading,
+    loading,
     hasError,
     failedSurfaces,
     isEmpty,

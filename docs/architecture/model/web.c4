@@ -330,7 +330,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/signup-onboarding.md 'Earlier user-level onboarding design'
 
         overview = route 'GET /app' {
-          summary 'Agent usage overview with filtered links to Agents. API usage opens setup or the request dashboard.'
+          summary 'Tabs switch in the browser. Agent panels load independently with filtered links to Agents. API usage queries accessible keys and opens setup or the request dashboard.'
           link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/page.tsx 'Source'
           metadata {
             methods ['GET']

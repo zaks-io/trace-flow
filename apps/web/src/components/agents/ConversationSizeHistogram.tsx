@@ -6,6 +6,7 @@ import type { AnalystPageContextReference } from '@/components/analyst/pageConte
 import { formatCurrency, formatNumber, formatPercent } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { ChartContainer, ChartTooltip } from '@/components/ui/chart';
+import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
 import { BentoCell } from './BentoCell';
 import {
   axisLabel,
@@ -31,12 +32,16 @@ const CHART_CONFIG = {
  */
 export function ConversationSizeHistogram({
   row,
+  loading,
+  failed,
   windowDays,
   expanded,
   onToggleExpand,
   contextReference,
 }: {
   row: AgentCostDistributionRow | null;
+  loading?: boolean;
+  failed?: boolean;
   windowDays: number;
   expanded: boolean;
   onToggleExpand: () => void;
@@ -77,7 +82,13 @@ export function ConversationSizeHistogram({
         ) : null
       }
     >
-      {hasData && row && percentiles && skew ? (
+      {loading ? (
+        <AnalyticsSkeleton label="conversation costs" variant="chart" className="h-56 pb-4" />
+      ) : failed ? (
+        <p role="status" className="py-12 text-sm text-muted-foreground">
+          Could not load this chart. Refresh to try again.
+        </p>
+      ) : hasData && row && percentiles && skew ? (
         <div className="flex h-full flex-col">
           <SkewHeadline axis={axis} percentiles={percentiles} skew={skew} windowDays={windowDays} />
 
