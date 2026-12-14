@@ -33,7 +33,7 @@ export function DailyActiveUsage({
             </p>
             {stats && comparable && (
               <div className="mt-1">
-                <DeltaBadge value={stats.tokenPerActiveDayDeltaPct} mode="ratio" invert />
+                <DeltaBadge value={stats.tokenPerActiveDayDeltaPct} mode="ratio" />
               </div>
             )}
           </div>
