@@ -153,7 +153,7 @@ function AgentDashboard({
   // activity yet") when other surfaces loaded and the toolbar already explains the summary failure.
   const summaryFailed = failedSurfaces.some((failure) => failure.id === 'summary');
   const mainView = resolveAgentMainView({
-    isLoading: isLoading || (isEmpty && usage.loading),
+    isLoading: isLoading || (isEmpty && (usage.loading || todayLoading)),
     hasError: Boolean(hasError),
     hasAnyLoadedData,
     shouldShowEmptyState,
@@ -233,9 +233,11 @@ function AgentDashboard({
           <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           Loading agent analytics...
         </div>
-      ) : mainView === 'error' ? null : mainView === 'empty' &&
-        period.liveEnd != null &&
-        !overview ? (
+      ) : mainView === 'error' ? null : mainView === 'empty' && today?.message_count ? (
+        <p className="text-sm text-muted-foreground">
+          Today’s activity will appear in the daily charts tomorrow.
+        </p>
+      ) : mainView === 'empty' && period.liveEnd != null && !overview ? (
         <p className="text-sm text-muted-foreground">
           No activity this month through {period.through}.
         </p>
@@ -251,7 +253,7 @@ function AgentDashboard({
               {period.liveEnd == null && 'Select This Month to see today’s usage.'}
             </p>
           </div>
-          {!hasFilters && !todayLoading && !today?.message_count ? (
+          {!hasFilters ? (
             <div className="flex flex-wrap justify-center gap-3">
               <a
                 href="https://downloads.zaks.sh/trace-flow/desktop/latest/trace-flow-desktop.dmg"
@@ -271,6 +273,14 @@ function AgentDashboard({
               >
                 Collector guide
               </Link>
+              {overview && (
+                <Link
+                  href="/app?view=api"
+                  className="rounded-lg px-3 py-2 text-xs font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  View API usage and setup
+                </Link>
+              )}
             </div>
           ) : null}
         </div>

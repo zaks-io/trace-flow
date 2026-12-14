@@ -157,6 +157,7 @@ export function UsageOverTimeCell({
             format={format}
             formatDetail={formatDetail}
             onGroupClick={onGroupToggle}
+            drillDown={Boolean(overviewChart)}
           />
           {!overviewChart && (
             <UsageContributions

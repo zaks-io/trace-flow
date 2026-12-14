@@ -31,11 +31,13 @@ export function AgentUsageChart({
   format,
   formatDetail,
   onGroupClick,
+  drillDown,
 }: {
   chart: UsageChartData;
   format: (value: number) => string;
   formatDetail: (value: number) => string;
   onGroupClick: (value: string) => void;
+  drillDown?: boolean;
 }) {
   const { points, series, weekly, markers, referenceLabel } = chart;
   const references = points.filter((point) => point.reference != null);
@@ -159,7 +161,13 @@ export function AgentUsageChart({
             type="button"
             key={s.id}
             disabled={!s.value}
-            aria-label={s.value ? `Toggle filter for ${s.name}` : undefined}
+            aria-label={
+              s.value
+                ? drillDown
+                  ? `Explore ${s.name} in Agents`
+                  : `Toggle filter for ${s.name}`
+                : undefined
+            }
             onClick={() => {
               if (s.value) onGroupClick(s.value);
             }}

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { BentoCell } from './BentoCell';
 import { ArrowUpRight } from 'lucide-react';
 import { formatCurrency, formatNumber, formatPercent } from '@/lib/format';
 import { ConversationSizeHistogram } from './ConversationSizeHistogram';
@@ -23,6 +25,7 @@ export function AgentOverview({
   summary: AgentSummaryRow;
   filters: ReturnType<typeof useAgentFilters>;
 }) {
+  const router = useRouter();
   const [expanded, setExpanded] = useState(false);
   const { priorSummary, contextHealth, costDistribution, failedSurfaces } = data;
   const { groupBy } = panel.usage;
@@ -34,6 +37,8 @@ export function AgentOverview({
     !panel.usage.truncated &&
     !panel.usage.failed &&
     chart.series.length > 0;
+  const distributionFailed = failedSurfaces.some((s) => s.id === 'costDistribution');
+  const contextFailed = failedSurfaces.some((s) => s.id === 'context');
   const totals = [
     { key: 'estimated_cost_usd', label: 'Est. cost', format: formatCurrency },
     { key: 'total_tokens', label: 'Tokens', format: formatNumber },
@@ -44,6 +49,7 @@ export function AgentOverview({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-6 xl:grid-cols-12">
       <UsageOverTimeCell
         {...panel}
+        onGroupToggle={(value) => router.push(groupHref(filters, value))}
         coverage={summary.coverage_pct}
         stats={null}
         overviewChart={chart}
@@ -120,10 +126,14 @@ export function AgentOverview({
           </div>
         )}
       </section>
-      <div className="min-w-0 lg:col-span-6 xl:col-span-6">
-        {data.costDistributionLoading ? (
-          <p role="status">Loading conversation costs…</p>
-        ) : failedSurfaces.some((s) => s.id === 'costDistribution') ? null : (
+      <div className="grid min-w-0 lg:col-span-6">
+        {data.costDistributionLoading || distributionFailed ? (
+          <BentoCell title="Cost per conversation" className="min-h-80">
+            <p role="status" className="py-12 text-sm text-muted-foreground">
+              {distributionFailed ? 'Could not load this chart. Refresh to try again.' : 'Loading…'}
+            </p>
+          </BentoCell>
+        ) : (
           <ConversationSizeHistogram
             row={costDistribution}
             windowDays={panel.usage.period.days}
@@ -132,10 +142,14 @@ export function AgentOverview({
           />
         )}
       </div>
-      <div className="min-w-0 lg:col-span-6 xl:col-span-6">
-        {data.contextLoading ? (
-          <p role="status">Loading context sizes…</p>
-        ) : failedSurfaces.some((s) => s.id === 'context') ? null : (
+      <div className="grid min-w-0 lg:col-span-6">
+        {data.contextLoading || contextFailed ? (
+          <BentoCell title="Per-turn context size" className="min-h-80">
+            <p role="status" className="py-12 text-sm text-muted-foreground">
+              {contextFailed ? 'Could not load this chart. Refresh to try again.' : 'Loading…'}
+            </p>
+          </BentoCell>
+        ) : (
           <ContextDistributionCell row={contextHealth} windowDays={panel.usage.period.days} />
         )}
       </div>
