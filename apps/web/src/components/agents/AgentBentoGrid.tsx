@@ -141,7 +141,6 @@ export function AgentBentoGrid({
               : 'input + output + cache read + cache write'
           }
           delta={tokensDelta}
-          invertDelta
           contextReference={contextFor('tokens-processed', 'Tokens processed')}
         />
         <StatTile

@@ -161,6 +161,7 @@ export function UsageOverTimeCell({
             format={format}
             group={AGENT_GROUP_BY_LABEL[groupBy]}
             period={period}
+            invert={cost}
           />
           {chart.series.some((s) => s.value === null) && (
             <p className="text-xs text-muted-foreground">
