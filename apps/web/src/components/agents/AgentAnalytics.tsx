@@ -106,15 +106,16 @@ function AgentDashboard({
     failedSurfaces,
     isEmpty,
   } = data;
-  // Resolve repo_fingerprint -> display name; loaded whenever there is data to show.
+  // The directory stores only the latest sighting. A project used again today still
+  // needs a name on the completed-day chart. Zero means the time of the request.
   const windowParams = useMemo(
-    () => ({ start_time_ms: period.priorStart, end_time_ms: period.liveEnd ?? period.end }),
-    [period],
+    () => ({ start_time_ms: period.priorStart, end_time_ms: 0 }),
+    [period.priorStart],
   );
   const repoLabelMap = useRepoDirectory(
     windowParams,
     !period.unavailable &&
-      (period.liveEnd != null || !isEmpty || Boolean(priorSummary?.message_count)),
+      (period.includesToday || !isEmpty || Boolean(priorSummary?.message_count)),
   );
   const labelFor = useMemo(
     () => (value: string) => repoLabelMap.get(value) ?? value.slice(0, 8),
@@ -127,7 +128,7 @@ function AgentDashboard({
   }, [repoLabelMap, repos]);
 
   const discoveredModels = useAgentModelOptions(
-    period.liveEnd == null ? filterParams : { ...filterParams, end_time_ms: period.liveEnd },
+    period.includesToday ? { ...filterParams, end_time_ms: 0 } : filterParams,
   );
   const modelOptions = useMemo(() => {
     const set = new Set(discoveredModels);
@@ -186,7 +187,7 @@ function AgentDashboard({
         repoLabelMap={repoLabelMap}
       />
 
-      {period.liveEnd != null && (
+      {period.includesToday && (
         <div
           role="status"
           className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-xl bg-card/40 px-4 py-3 text-xs tabular-nums sm:gap-x-5 sm:px-5 sm:text-sm"
@@ -242,7 +243,7 @@ function AgentDashboard({
         <p className="text-sm text-muted-foreground">
           Today’s activity will appear in the daily charts tomorrow.
         </p>
-      ) : mainView === 'empty' && period.liveEnd != null && !overview ? (
+      ) : mainView === 'empty' && period.includesToday && !overview ? (
         <p className="text-sm text-muted-foreground">
           No activity this month through {period.through}.
         </p>
@@ -255,7 +256,7 @@ function AgentDashboard({
             </p>
             <p className="max-w-md text-sm text-muted-foreground">
               Through {period.through}.{' '}
-              {period.liveEnd == null && 'Select This Month to see today’s usage.'}
+              {!period.includesToday && 'Select This Month to see today’s usage.'}
             </p>
           </div>
           {!hasFilters ? (

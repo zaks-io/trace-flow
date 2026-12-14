@@ -1,4 +1,7 @@
-import { createElement } from 'react';
+// @vitest-environment happy-dom
+
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { agentsHref, groupHref, readAgentFilters, useAgentFilters } from '../useAgentFilters';
@@ -31,6 +34,36 @@ describe('dashboard drill-down', () => {
     const byProject = follow(groupHref(byModel, 'provider/v1+large'));
     expect(byProject).toEqual({ ...byModel, usageGroupBy: 'repo' });
     expect(follow(groupHref(byProject, 'two'))).toEqual({ ...byModel, repos: ['two'] });
+  });
+
+  it('rolls completed days forward at local midnight without resetting the range', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 14, 23, 59, 0));
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const root = createRoot(document.createElement('div'));
+    let period!: ReturnType<typeof useAgentFilters>['period'];
+    function Probe() {
+      period = useAgentFilters(366, true).period;
+      return null;
+    }
+    try {
+      await act(async () => root.render(createElement(Probe)));
+      const initial = period;
+      await act(async () => {
+        vi.advanceTimersByTime(59_000);
+      });
+      expect(period.end).toBe(initial.end);
+      await act(async () => {
+        vi.advanceTimersByTime(2_000);
+      });
+      expect(period.end).toBe(new Date(2026, 11, 15).getTime());
+      expect(period.start).toBe(new Date(2026, 11, 8).getTime());
+      expect(period.includesToday).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keeps both selections when the next click precedes the router render', () => {

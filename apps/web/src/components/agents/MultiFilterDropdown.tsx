@@ -35,7 +35,7 @@ export function MultiFilterDropdown({
   const sortedOptions = useMemo(() => sortFilterOptions(options, labelMap), [options, labelMap]);
   const count = values.length;
   const hasValue = count > 0;
-  const selectedName = count === 1 ? (labelMap ? labelMap.get(values[0]) : values[0]) : null;
+  const selectedName = count === 1 ? (labelMap?.get(values[0]) ?? values[0]) : null;
   const triggerLabel = hasValue ? `${label} · ${selectedName ?? count}` : label;
 
   return (

@@ -77,8 +77,10 @@ export function useAgentData({
   const detailsEnabled = enabled && !overview;
   const todayQuery = useTinybirdQuery<AgentSummaryRow>({
     pipe: 'agent_usage_summary',
-    params: { ...usageParams, start_time_ms: period.end, end_time_ms: period.liveEnd ?? undefined },
-    enabled: period.liveEnd != null,
+    // The pipe resolves a zero end to server time on every fetch, keeping today's cache key stable.
+    params: { ...usageParams, start_time_ms: period.end, end_time_ms: 0 },
+    enabled: period.includesToday,
+    pollInterval: 60_000,
   });
 
   // Explicit day grain re-buckets hourly snapshots at local midnight even for 90d.
@@ -268,7 +270,7 @@ export function useAgentData({
   const isPartial = summary?.coverage_pct != null && summary.coverage_pct < 1;
 
   return {
-    today: getFreshFirstRow(todayQuery),
+    today: period.includesToday ? getFreshFirstRow(todayQuery) : null,
     todayLoading: todayQuery.isLoading,
     priorSummary,
     usage: {

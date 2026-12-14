@@ -1,5 +1,4 @@
 import type { TimeRange } from '@/components/usage/types';
-import { snapToMinute } from '@/lib/tinybird';
 
 /** Toggle a value in a multi-select list: add when absent, remove when present. */
 export function toggleInList<T>(list: readonly T[], value: T): T[] {
@@ -42,10 +41,7 @@ export function agentWindow(
   const historyStart = localDay(start, -Math.max(6, days)).getTime();
   return {
     unavailable: requestedDays > 0 && days === 0,
-    liveEnd:
-      !lastMonth && (overview || range === 'this-month')
-        ? Math.max(end + 1, snapToMinute(now.getTime()))
-        : null,
+    includesToday: !lastMonth && (overview || range === 'this-month'),
     through: new Date(end - 1).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
     limited: skipped > 0,
     range,

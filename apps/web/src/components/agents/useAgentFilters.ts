@@ -1,7 +1,7 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { TIME_RANGES, type TimeRange } from '@/components/usage/types';
-import { agentWindow, toggleInList } from './filters';
+import { agentWindow, localDay, toggleInList } from './filters';
 import { AGENT_SOURCES, type AgentMetric, type AgentUsageGroupBy } from './types';
 
 export function readAgentFilters(params: Pick<URLSearchParams, 'get'>, overview: boolean) {
@@ -50,9 +50,24 @@ export function useAgentFilters(visibilityDays: number, overview: boolean) {
   const params = useSearchParams();
   const state = useMemo(() => readAgentFilters(params, overview), [params, overview]);
   const { timeRange, sources, models, repos, usageGroupBy } = state;
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const refresh = () => setNow(new Date());
+    // Resuming a hidden dashboard after midnight must also advance the completed days.
+    const delay = localDay(now, 1).getTime() - Date.now();
+    const timeout = window.setTimeout(refresh, Math.max(0, delay) + 1);
+    const onVisibility = () => {
+      if (!document.hidden) refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(timeout);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [now]);
   const period = useMemo(
-    () => agentWindow(timeRange, visibilityDays, new Date(), overview),
-    [timeRange, visibilityDays, overview],
+    () => agentWindow(timeRange, visibilityDays, now, overview),
+    [timeRange, visibilityDays, now, overview],
   );
   const filterParams = useMemo(() => {
     const result: Record<string, string | number> = {

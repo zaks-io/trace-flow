@@ -100,19 +100,22 @@ describe('useAgentData query failures', () => {
       'agent_usage_timeseries',
       'agent_usage_timeseries',
     ]);
-    expect(queries.filter((q) => Number(q.params?.end_time_ms) > window.end)).toMatchObject([
+    expect(queries.filter((q) => q.params?.start_time_ms === window.end)).toMatchObject([
       {
         pipe: 'agent_usage_summary',
         params: {
           start_time_ms: new Date(2026, 11, 14).getTime(),
-          end_time_ms: now.getTime(),
+          end_time_ms: 0,
           models: 'gpt-5.5',
           sources: 'codex',
           repos: 'example',
         },
       },
     ]);
-    expect(agentWindow('last-month', 366, now, true).liveEnd).toBeNull();
+    expect(queries.filter((q) => q.pollInterval)).toMatchObject([
+      { pipe: 'agent_usage_summary', params: { start_time_ms: window.end }, pollInterval: 60_000 },
+    ]);
+    expect(agentWindow('last-month', 366, now, true).includesToday).toBe(false);
   });
 
   it.each([1, 2])('keeps live usage separate on December %i at 09:00', (day) => {
@@ -124,13 +127,13 @@ describe('useAgentData query failures', () => {
       .mock.calls.map(([q]) => q)
       .filter((q) => q.enabled !== false);
     const midnight = new Date(2026, 11, day).getTime();
-    const live = queries.filter((q) => Number(q.params?.end_time_ms) > midnight);
+    const live = queries.filter((q) => q.params?.start_time_ms === midnight);
     expect(live).toHaveLength(1);
     expect(live[0]).toMatchObject({
       pipe: 'agent_usage_summary',
       params: {
         start_time_ms: midnight,
-        end_time_ms: now.getTime(),
+        end_time_ms: 0,
         models: 'gpt-5.5',
         sources: 'codex',
         repos: 'example',
