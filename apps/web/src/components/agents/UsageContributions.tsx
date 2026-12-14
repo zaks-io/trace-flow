@@ -81,7 +81,10 @@ function ChangeCell({
   invert: boolean;
   format: (value: number) => string;
 }) {
-  if (change === 0) return <td className="text-muted-foreground">{format(0)}</td>;
+  // A change that rounds to zero at display precision reads as no change.
+  if (!/[1-9]/.test(format(Math.abs(change)))) {
+    return <td className="text-muted-foreground">{format(0)}</td>;
+  }
   const up = change > 0;
   const Arrow = up ? ArrowUp : ArrowDown;
   return (
