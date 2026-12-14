@@ -64,8 +64,11 @@ export function useAgentFilters(visibilityDays: number, overview: boolean) {
     return result;
   }, [period.start, period.end, sources, repos]);
 
-  const toggle = (key: 'sources' | 'models' | 'repos') => (value: string) =>
-    updateFilters({ [key]: toggleInList(state[key], value).join(',') });
+  const toggle = (key: 'sources' | 'models' | 'repos') => (value: string) => {
+    // A second selection can arrive before Next renders the first history update.
+    const selected = readAgentFilters(new URLSearchParams(window.location.search), overview)[key];
+    updateFilters({ [key]: toggleInList(selected, value).join(',') });
+  };
   return {
     ...state,
     setTimeRange: (range: TimeRange) => updateFilters({ range }),

@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { agentsHref, groupHref, readAgentFilters } from '../useAgentFilters';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { agentsHref, groupHref, readAgentFilters, useAgentFilters } from '../useAgentFilters';
+
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 
 const home = readAgentFilters(new URLSearchParams(), true);
 const follow = (href: string) =>
@@ -27,6 +31,32 @@ describe('dashboard drill-down', () => {
     const byProject = follow(groupHref(byModel, 'provider/v1+large'));
     expect(byProject).toEqual({ ...byModel, usageGroupBy: 'repo' });
     expect(follow(groupHref(byProject, 'two'))).toEqual({ ...byModel, repos: ['two'] });
+  });
+
+  it('keeps both selections when the next click precedes the router render', () => {
+    let toggleSource: (source: string) => void;
+    function Probe() {
+      toggleSource = useAgentFilters(366, true).toggleSource;
+      return null;
+    }
+    const browser = {
+      location: new URL('https://example.org/app?metric=message_count'),
+      history: {
+        replaceState(_state: null, _title: string, url: URL) {
+          browser.location = url;
+        },
+      },
+    };
+    vi.stubGlobal('window', browser);
+    try {
+      renderToStaticMarkup(createElement(Probe));
+      toggleSource!('claude');
+      toggleSource!('codex');
+      expect(browser.location.searchParams.get('sources')).toBe('claude,codex');
+      expect(browser.location.searchParams.get('metric')).toBe('message_count');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('limits chart parameters to supported options and deduplicates selections', () => {
