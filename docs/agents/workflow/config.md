@@ -400,8 +400,8 @@ workflow logic lives in the global skills from `zaks-io/skills`.
   context from `AGENTS.md`
 - Claude Code source of truth: `AGENTS.md`
 - Claude Code imports: `CLAUDE.md` imports `@AGENTS.md`
-- Remote Cursor environment: no checked-in background stack bootstrap. The former image
-  lacked Docker/Compose, required by either stack. Cursor editor rules remain;
+- Remote Cursor environment: `.cursor/environment.json` installs dependencies and
+  global workflow skills without starting a stack. For local editor worktrees,
   `.cursor/worktrees.json` runs `bash setup-worktree.sh`. Approved self-contained
   runs use `scripts/dev/local-stack.sh` on a Linux host with the documented prerequisites.
 - Remote worker gate enforcement: install path and Husky hooks are verified in
