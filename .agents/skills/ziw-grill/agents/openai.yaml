@@ -1,6 +1,0 @@
-interface:
-  display_name: "Grill"
-  short_description: "Resolve plans into ready specs"
-  default_prompt: "Use $ziw-grill to grill this plan with focused question rounds until it is a spec ready for slicing."
-policy:
-  allow_implicit_invocation: true

@@ -14,20 +14,8 @@ How shared agent instructions, skills, and local hooks are structured and update
   `apps/desktop/AGENTS.md`).
 - `docs/agents/` — durable workflow, tracker, environment, review-invariant, and navigation guides
   loaded on demand.
-- `.agents/skills/` — canonical directory for both repo-local skills and centrally managed `ziw-*`
-  skills.
-
-## Managing skills with `vercel-labs/skills`
-
-Shared `ziw-*` workflow skills are managed by `vercel-labs/skills`, configured by
-`skills.config.yaml` and pinned in `skills-lock.json` (sourced from `zaks-io/skills`):
-
-- `skills.config.yaml` pins `agents.default` (`claude-code`, `codex`, `cursor`, `antigravity`) so
-  `npx skills add` and `npx skills update -p -y` write canonical copies to `.agents/skills/` and
-  maintain `.claude/skills/` symlinks pointing into `.agents/skills/` without creating folders for
-  unrelated agents.
-- Do not hand-edit generated `ziw-*` files or add ad-hoc `.claude/skills/` symlinks outside
-  `npx skills`.
+- `.agents/skills/` — project-specific skills. For shared `ziw-*` workflows, follow the
+  [global installation instructions](workflow/config.md) on each worker.
 
 ## Hooks and session reloads
 

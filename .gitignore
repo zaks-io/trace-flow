@@ -53,7 +53,7 @@ bun-debug.log
 # Turborepo
 .turbo
 
-# Stray copies dropped by the skills installer; canonical copies live in .agents/skills/
+# Stray copies dropped by the skills installer; shared workflows are installed globally
 /agent/
 /skills/ziw-*
 

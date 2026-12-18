@@ -1,6 +1,0 @@
-interface:
-  display_name: "Debug"
-  short_description: "Diagnose failures and verify narrow fixes"
-  default_prompt: "Use $ziw-debug to debug this failure: reproduce it, test one hypothesis at a time, and prove the cause before any fix."
-policy:
-  allow_implicit_invocation: true

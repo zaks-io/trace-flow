@@ -1,6 +1,0 @@
-interface:
-  display_name: "Architecture"
-  short_description: "Assess architecture and design module interfaces"
-  default_prompt: "Use $ziw-architecture to assess this architecture area or design this module interface from real callers, and recommend the simplest change the evidence supports."
-policy:
-  allow_implicit_invocation: true

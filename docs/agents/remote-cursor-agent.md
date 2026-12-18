@@ -34,20 +34,9 @@ bun install --frozen-lockfile
 Approved self-contained runs use `scripts/dev/local-stack.sh` on a Linux host with Docker,
 Compose v2, Node 24, Bun 1.3.5, and the Tinybird CLI. See `local-environment.md`.
 
-## Repo-Local Skills
+## Workflow skills
 
-Canonical skill files live under `.agents/skills`. Claude Code reads
-`CLAUDE.md` (importing `@AGENTS.md`) and discovers skills via `.claude/skills/`
-symlinks managed by `vercel-labs/skills` (`skills.config.yaml`).
-
-- `.agents/skills/ziw-implement`
-- `.agents/skills/ziw-orchestrate`
-- `.agents/skills/ziw-code-review`
-- `.agents/skills/ziw-pr`
-- `.agents/skills/ziw-triage`
-- `.agents/skills/ziw-to-issues`
-- `.agents/skills/ziw-setup`
-
+Install the shared skills globally in the worker account using the command in the workflow config.
 Read `docs/agents/workflow/config.md` first for repo-specific values. Use
 `ziw-implement` for implementation. Before opening a PR, run or
 request `ziw-code-review` as a read-only review pass; it should load
