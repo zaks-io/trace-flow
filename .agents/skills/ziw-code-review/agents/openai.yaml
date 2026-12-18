@@ -1,6 +1,0 @@
-interface:
-  display_name: "Code Review"
-  short_description: "Review code changes"
-  default_prompt: "Use $ziw-code-review to review this code change for bugs, scope drift, and unmet acceptance criteria, and report a verdict without changing anything."
-policy:
-  allow_implicit_invocation: true

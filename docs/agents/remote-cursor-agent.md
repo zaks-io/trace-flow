@@ -21,9 +21,10 @@ tests/config for that area before editing.
 
 ## Environment Setup
 
-The checked-in Cursor background-stack bootstrap was removed because its image did not
-provide Docker or Compose, which both local stacks required. Cursor editor rules remain,
-and `.cursor/worktrees.json` runs `bash setup-worktree.sh` for installs and environment files.
+Cursor runs the install step in `.cursor/environment.json` before the cloud session.
+It installs dependencies and global workflow skills without starting a stack.
+The former image lacked Docker and Compose. For local editor worktrees,
+`.cursor/worktrees.json` runs `bash setup-worktree.sh` for installs and environment files.
 
 Use the pinned package manager:
 
@@ -34,20 +35,10 @@ bun install --frozen-lockfile
 Approved self-contained runs use `scripts/dev/local-stack.sh` on a Linux host with Docker,
 Compose v2, Node 24, Bun 1.3.5, and the Tinybird CLI. See `local-environment.md`.
 
-## Repo-Local Skills
+## Workflow skills
 
-Canonical skill files live under `.agents/skills`. Claude Code reads
-`CLAUDE.md` (importing `@AGENTS.md`) and discovers skills via `.claude/skills/`
-symlinks managed by `vercel-labs/skills` (`skills.config.yaml`).
-
-- `.agents/skills/ziw-implement`
-- `.agents/skills/ziw-orchestrate`
-- `.agents/skills/ziw-code-review`
-- `.agents/skills/ziw-pr`
-- `.agents/skills/ziw-triage`
-- `.agents/skills/ziw-to-issues`
-- `.agents/skills/ziw-setup`
-
+If Cursor has not discovered a skill, read `~/.agents/skills/<name>/SKILL.md` directly.
+If the file is missing, run the global install command in the workflow config.
 Read `docs/agents/workflow/config.md` first for repo-specific values. Use
 `ziw-implement` for implementation. Before opening a PR, run or
 request `ziw-code-review` as a read-only review pass; it should load

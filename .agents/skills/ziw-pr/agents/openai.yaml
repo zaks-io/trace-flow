@@ -1,6 +1,0 @@
-interface:
-  display_name: "Create PR"
-  short_description: "Create pull requests"
-  default_prompt: "Use $ziw-pr to commit, push, and open or update a draft pull request (PR) for the current branch, linked to its ticket."
-policy:
-  allow_implicit_invocation: true
