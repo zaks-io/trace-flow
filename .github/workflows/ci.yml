@@ -244,7 +244,7 @@ jobs:
           python3 scripts/ci/ubuntu_https_sources_test.py
           python3 -m unittest discover -s scripts/bench -p 'test_*.py'
           bash scripts/ci/deploy-agent-tinybird-tree.test.sh
-      - uses: devops-actions/actionlint@9fb9c192862f19e684586ca84b500461bcd8a541 # v0.1.12
+      - uses: devops-actions/actionlint@ec02b36684b2f574f1d219ad0a43b082e46bf3e4 # v0.1.13
 
   # Tinybird's recommended CI pattern (docs: forward/test-and-deploy/deployments/cicd): build + fixture
   # tests against a Tinybird Local service container (offline, no token), then a cloud deploy --check
