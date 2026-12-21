@@ -1,7 +1,10 @@
 # Agent Conversation Analytics
 
-The ingestion ledger, deduplication, and serving-rollup design below is superseded by
-[ADR 0024: Bounded agent ingestion](./0024-bounded-agent-ingestion.md).
+> [!NOTE]
+> [ADR 0024](./0024-bounded-agent-ingestion.md) supersedes the ingestion ledger, deduplication
+> and serving rollups below. [ADR 0025](./0025-remove-conversation-archive.md) removed the
+> Conversation Archive. The current collector uploads derived facts and keeps source transcripts
+> on the user's machine.
 
 Status: accepted
 
@@ -590,7 +593,7 @@ Verifiable outcomes for the v1 slice:
 - Enrollment requires an explicit **New conversations** or **Existing and new conversations** choice for each selected Source and covers every eligible conversation from the Desktop's archive-supported enabled Sources without Repo, Project, or individual-conversation filters. New-only permanently excludes every session in the enrollment baseline, including later appends, and excludes a later-discovered session whose post-enrollment boundary cannot be proven.
 - A Collector Enrollment authorizes only the archive Source types shown during consent. Shipping support for Cursor or any later Source does not begin capture until the User explicitly adds that Source and chooses its history boundary.
 - All-history enrollment captures newly created conversations first, then backfills baseline sessions from most recently active to oldest while preserving record order within each session. It remains incomplete until every eligible session checkpoint is durably acknowledged and reports any local session that disappears first.
-- Claude and Codex capture exact source bytes in bounded format-2 segments, including incomplete and malformed JSONL. A checkpoint identifies the durably captured byte prefix. Source rewrites and truncations start linked generations and retain every unacknowledged predecessor. Format-1 records remain readable. See [byte archive format](../guides/agent-conversation-analytics/archive-byte-format.md).
+- Claude and Codex capture exact source bytes in bounded format-2 segments, including incomplete and malformed JSONL. A checkpoint identifies the durably captured byte prefix. Source rewrites and truncations start linked generations and retain every unacknowledged predecessor. Format-1 records remain readable. See the [historical byte archive format](https://github.com/zaks-io/trace-flow/blob/3339d24b8b09f0c907e4c152697707ea1e3b2f44/docs/guides/agent-conversation-analytics/archive-byte-format.md).
 - Claude and Codex fixtures survive Archive JSONL export and re-import byte-for-byte at the Source-native payload boundary.
 - Cursor is shown as unsupported for archive capture and does not block the first Conversation Archive release. Its later archive implementation must order relevant `cursorDiskKV` rows by key, hash every selected value, retain changed bytes under an existing key even when composer count and newest timestamp are unchanged, and preserve non-JSON values byte-for-byte through export and re-import.
 - Retrying the same captured request is idempotent. Format-2 collectors own independent capture streams because their observed bytes and segment boundaries may differ. A second collector can retain another byte-identical copy; preservation takes precedence over cross-collector deduplication. Source rewrites add linked generations without modifying existing objects.

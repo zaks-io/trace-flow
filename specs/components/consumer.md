@@ -50,16 +50,14 @@ For LLM requests, the consumer builds a hierarchical trace structure following O
 
 ## Sharding Strategy
 
-Traces are sharded by API key to ensure ordering guarantees within a single customer's data while allowing parallel processing across customers.
+[The consumer](../../apps/proxy-consumer/src/index.ts) chooses a shard key for each delivery.
+Model requests and ordinary OTLP exports use the analytics key identifier. Imported executions
+use the organization ID so [retries under different keys](../../apps/proxy-consumer/src/__tests__/index.integration.test.ts)
+reach the same ledger.
 
-The sharding uses consistent hashing: `hash(apiKey) % NUM_SHARDS`. This ensures the same API key always routes to the same Durable Object, maintaining ordering. The default configuration uses 10 shards.
-
-Why shard by API key:
-
-- Guarantees per-customer ordering without global serialization
-- Distributes load across multiple Durable Objects
-- Allows independent scaling per shard
-- Simplifies retry logic since failures are isolated to a shard
+[Hashing the key](../../apps/proxy-consumer/src/sharding.ts) modulo the shard count selects a
+TraceBatcher instance. The default is ten shards. This keeps retries on the same shard while the
+shard count stays fixed. Messages can arrive out of order.
 
 ## TraceBatcher Durable Object
 
@@ -68,11 +66,9 @@ The TraceBatcher accumulates traces in SQLite storage and flushes them to Tinybi
 **Batching Thresholds**:
 
 - Size-based: Flushes at 10,000 traces
-- Time-based: Flushes every 5 seconds (with random jitter to prevent thundering herd)
+- Time-based: [Schedules a flush](../../apps/proxy-consumer/src/batcher.ts) after 60 seconds plus up to one second of jitter
 
 **SQLite Storage**: Uses the Durable Object's built-in SQLite to persist traces between flushes. This ensures traces survive worker restarts or Tinybird temporary failures.
-
-**Alarm-Based Flushing**: Uses Cloudflare alarms to schedule time-based flushes. Jitter (0-1000ms) prevents all shards from flushing simultaneously.
 
 ## Pricing Calculation
 
@@ -131,10 +127,10 @@ Common failure scenarios:
 
 ## Key Files
 
-- `apps/proxy-consumer/src/index.ts` - Queue handler and message routing
-- `apps/proxy-consumer/src/batcher.ts` - TraceBatcher Durable Object
-- `apps/proxy-consumer/src/traces.ts` - OpenTelemetry trace construction
-- `apps/proxy-consumer/src/sharding.ts` - Consistent hashing for shards
-- `apps/proxy-consumer/src/pricing.ts` - Cost calculation logic
-- `apps/proxy-consumer/src/openrouter-pricing.ts` - Published OpenRouter catalog reader
-- `apps/proxy-consumer/src/tinybird.ts` - Tinybird API client with retry
+- [Queue handling and acknowledgement](../../apps/proxy-consumer/src/index.ts)
+- [SQLite staging, batching and recovery](../../apps/proxy-consumer/src/batcher.ts)
+- [OpenTelemetry span construction](../../apps/proxy-consumer/src/spans.ts)
+- [Shard selection](../../apps/proxy-consumer/src/sharding.ts)
+- [OpenRouter catalog lookup](../../apps/proxy-consumer/src/openrouter-pricing.ts)
+- [Tinybird writes](../../apps/proxy-consumer/src/tinybird.ts)
+- [Cost calculation](../../packages/pricing/src/pricing.ts)

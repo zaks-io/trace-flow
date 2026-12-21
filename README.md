@@ -1,282 +1,200 @@
 # Trace Flow
 
-**Keep a history of your AI work. See what it costs.**
-
 [![CI](https://github.com/zaks-io/trace-flow/actions/workflows/ci.yml/badge.svg)](https://github.com/zaks-io/trace-flow/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 [![CLI Release](https://img.shields.io/github/v/release/zaks-io/trace-flow?label=CLI%20release)](https://github.com/zaks-io/trace-flow/releases)
 
-[Docs](https://trace-flow.dev/docs) · [Architecture Map](https://specs.trace-flow.dev) · [Releases](https://github.com/zaks-io/trace-flow/releases) · [Contributing](./CONTRIBUTING.md) · [Code of Conduct](./CODE_OF_CONDUCT.md) · [Security](./SECURITY.md)
+Trace Flow helps developers investigate model API calls and coding-agent sessions. Find a request
+that failed after streaming began, see how much of a prompt came from cache, or track how tool
+failures and estimated costs change as a conversation grows.
 
-Trace Flow is a model API and coding-agent observability platform built on Cloudflare Workers, Convex, Tinybird, and Rust. Route your existing SDKs through the edge gateway to track model API traffic, or run the local desktop or CLI collector to analyze coding-agent sessions without uploading raw transcripts. Investigate spend, context growth, latency, and tool failures in the web dashboard, through the MCP server, or with Trace Flow Analyst on Pro.
+A **Cloudflare Worker** sits between your SDK and the model provider. A separate **Rust collector**
+reads coding-agent history on your machine and uploads usage and tool activity. You can use either
+path independently and query both through the dashboard or the read-only MCP server.
 
-> **Project status:** Trace Flow grew out of Zaks.io's internal tooling and is available in private alpha. The source is published under [Apache-2.0](./LICENSE). Expect evolving features and setup work; there is no support SLA.
+[Product overview](https://trace-flow.dev/#product) · [Documentation](https://trace-flow.dev/docs) · [Architecture map](https://specs.trace-flow.dev) · [Security](./SECURITY.md) · [Contributing](./CONTRIBUTING.md)
 
-## Contents
+Trace Flow began as internal tooling at Zaks.io. The hosted service is in **private alpha**.
+See the [remaining production checks](./docs/guides/agent-conversation-analytics/ROADMAP.md)
+for coding-agent analytics.
 
-- [What Trace Flow observes](#what-trace-flow-observes)
-  - [Model API requests](#model-api-requests)
-  - [Coding-agent sessions](#coding-agent-sessions)
-  - [Dashboard, alerts, MCP, and Analyst](#dashboard-alerts-mcp-and-analyst)
-- [Data retention and security](#data-retention-and-security)
-- [Architecture](#architecture)
-- [Repository structure](#repository-structure)
-- [Development](#development)
-- [CI, releases, and deployment](#ci-releases-and-deployment)
-- [Hosted deployment](#hosted-deployment)
-- [Contributing and security](#contributing-and-security)
-- [License](#license)
+## Reproduce a failure after HTTP 200
 
-## What Trace Flow observes
+The [first test](./apps/proxy/src/__tests__/stream-outcome.test.ts) simulates an Anthropic
+Messages stream. The provider returns HTTP 200, reports 120 input tokens, then sends an
+`overloaded_error`. Trace Flow marks the transaction as failed while preserving the HTTP
+status, model and token count. Counting HTTP errors alone would miss it.
 
-### Model API requests
+Run the tests from the root of a Git clone with **Node.js 24** and **Bun 1.3.5**.
+They use the local Workers runtime and synthetic data. No API keys, Docker or live model calls
+are required.
 
-Applications keep their existing provider SDK and provider API key, point the SDK base URL at the Trace Flow gateway, and add an organization-scoped Trace Flow API key header. The gateway forwards provider credentials untouched and streams the upstream response back to the caller while capturing timing, token usage, W3C trace context (`traceparent`, `tracestate`, `baggage`), and optional request and response bodies. The Proxy Consumer estimates cost from model pricing and records provider-reported cost when available (such as OpenRouter).
-
-Implemented provider routes:
-
-| Provider   | Base URL                                       | Proxies to                                   |
-| ---------- | ---------------------------------------------- | -------------------------------------------- |
-| OpenAI     | `https://gateway.trace-flow.dev/openai/v1`     | `api.openai.com/v1/*`                        |
-| Anthropic  | `https://gateway.trace-flow.dev/anthropic/v1`  | `api.anthropic.com/v1/*`                     |
-| Google     | `https://gateway.trace-flow.dev/google/v1beta` | `generativelanguage.googleapis.com/v1beta/*` |
-| Meta       | `https://gateway.trace-flow.dev/meta/v1`       | `api.meta.ai/v1/*`                           |
-| OpenRouter | `https://gateway.trace-flow.dev/openrouter/v1` | `openrouter.ai/api/v1/*`                     |
-| Groq       | `https://gateway.trace-flow.dev/groq/v1`       | `api.groq.com/openai/v1/*`                   |
-| TypeSafe   | `https://gateway.trace-flow.dev/typesafe/v1`   | `api.typesafe.ai/v1/*`                       |
-
-The gateway also records TypeSafe Jev decision calls through `/typesafe/v1/systemone`, `/openrouter/v1/systemone`, and `/openrouter/alpha/decisions`.
-
-```typescript
-import { createOpenAI } from '@ai-sdk/openai';
-import { generateText } from 'ai';
-
-const openai = createOpenAI({
-  baseURL: 'https://gateway.trace-flow.dev/openai/v1',
-  apiKey: process.env.OPENAI_API_KEY,
-  headers: {
-    'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY,
-  },
-});
-
-const result = await generateText({
-  model: openai(process.env.OPENAI_MODEL!),
-  prompt: 'Hello, world!',
-});
+```bash
+bun install --frozen-lockfile
+bun run --filter @trace-flow/proxy test stream-outcome.test.ts --reporter=verbose
 ```
 
-Set `X-Trace-Flow-Omit-Body: true` to record metrics and trace metadata without storing request or response bodies. When body storage is enabled, the proxy runs best-effort PII redaction on the stored copy and encrypts it before writing to R2.
-
-The gateway also accepts OpenTelemetry traces over OTLP/HTTP at `POST https://gateway.trace-flow.dev/v1/traces`, authenticated with `X-Trace-Flow-Api-Key`. Both generic OTLP spans and metadata-only CLIProxyAPI v2 execution exports are supported.
-
-- [Quick Start](https://trace-flow.dev/docs/quick-start)
-- [SDK Reference](https://trace-flow.dev/docs/sdk-reference)
-- [OpenTelemetry guide](https://trace-flow.dev/docs/opentelemetry)
-- [CLIProxyAPI imported execution contract](./docs/guides/imported-executions.md)
-
-### Coding-agent sessions
-
-The local collector reads supported coding-agent stores on the user's machine, derives redacted typed facts, and uploads them with a Collector Credential that is separate from gateway API keys. Message facts carry IDs, roles, models, token counts, and repository metadata, never message text. Tool facts carry redacted command excerpts (up to 1 KB), redacted error excerpts (up to 4 KB), repository-relative file paths, and navigation hints. Capability snapshots and directly linked pull-request references are extracted locally. Raw transcripts are never uploaded, and Agent Ingest re-redacts free-text excerpts before enqueueing.
-
-| Source      | Local store                                                      | Platform support                               |
-| ----------- | ---------------------------------------------------------------- | ---------------------------------------------- |
-| Claude Code | `~/.claude/projects`                                             | macOS and Windows desktop, macOS and Linux CLI |
-| Codex CLI   | `~/.codex/sessions`                                              | macOS and Windows desktop, macOS and Linux CLI |
-| Antigravity | `~/.gemini/antigravity*/brain/.../logs/transcript.jsonl`         | macOS and Windows desktop, macOS and Linux CLI |
-| Muse Code   | `~/.muse/share/muse/sessions` and `~/.local/share/muse/sessions` | macOS and Windows desktop, macOS and Linux CLI |
-| Cursor      | macOS global `state.vscdb` (read in place, read-only)            | macOS only                                     |
-
-Two local clients share the same Rust `collector-embedder` crate:
-
-- **Trace Flow Desktop** (macOS arm64 and Windows x64) runs in the system tray, stores credentials in the OS keychain, supports signed automatic updates, and gates the first upload behind an explicit **Start syncing** action.
-- **Collector CLI (`trace-flow`)** publishes prebuilt macOS (Apple Silicon and Intel) and Linux (x86_64 and ARM64) binaries plus a shell installer on [GitHub Releases](https://github.com/zaks-io/trace-flow/releases). CLI 0.3.0 includes Antigravity and Muse Code support. Build from source with `cargo install --git https://github.com/zaks-io/trace-flow --locked trace-flow-cli` (or `cargo install --path apps/cli --locked` from a local checkout). The CLI also supports headless sign-in (`trace-flow login --no-browser`) and running as a Linux systemd service, per user or host-wide (`--system`).
-
-The **Agents** dashboard reports cost, token, and usage trends with cost projection, per-turn context size, cost as conversations deepen, tool failure rates, spend concentration, and estimated authoring costs for directly linked pull requests and merge requests. Results filter by source, model, and repository.
-
-Agent Conversation Analytics is not production-ready until its [roadmap gates](./docs/guides/agent-conversation-analytics/ROADMAP.md) are complete.
-
-- [Collector guide](https://trace-flow.dev/docs/collector)
-- [CLI guide and Linux systemd setup](./apps/cli/README.md)
-- [Desktop architecture and release notes](./apps/desktop/README.md)
-
-### Dashboard, alerts, MCP, and Analyst
-
-- **Web dashboard:** Covers traces and spans, requests, usage rollups and upstream-account views, per-operation usage, model pricing, API keys, alerts, billing, and coding-agent analytics.
-- **Cost alerts:** Notify by email or webhook on absolute spend thresholds, projected monthly spend, expensive single requests, hourly spend spikes, and use of models outside an approved list. Webhooks configured with a secret are signed with `X-Trace-Flow-Signature` and enforce public-IP and redirect protections. See the [webhook security guide](./docs/guides/cost-alert-webhooks.md).
-- **MCP server:** `https://mcp.trace-flow.dev/mcp` supports OAuth for interactive assistants and scoped API keys with **MCP read access** (`Authorization: Bearer <key>`) for headless sandboxes. It exposes 11 read-only tools covering traces, grouped trace summaries, spans, span events, usage summaries, per-operation and per-model usage, agent analytics discovery and queries, and API key listing. MCP tools never return request or response bodies and perform no write operations. See the [MCP guide](https://trace-flow.dev/docs/mcp).
-- **Trace Flow Analyst:** In-app sidebar chat for asking questions about collected analytics. Requires an active Pro subscription (unavailable on Hobby). Threads stay private to their creator and can attach page objects as context. The Convex-hosted Analyst Runtime invokes shared tools from `@trace-flow/mcp-core` using the caller's permissions and subscription, while tracking its own model usage and cost.
-
-## Data retention and security
-
-| Data category              | Operational retention         | Query visibility window       |
-| -------------------------- | ----------------------------- | ----------------------------- |
-| Individual model traces    | 7 days (Hobby), 30 days (Pro) | 7 days (Hobby), 30 days (Pro) |
-| Hourly model usage totals  | 90 days                       | 7 days (Hobby), 30 days (Pro) |
-| Daily model usage totals   | 2 years                       | 7 days (Hobby), 30 days (Pro) |
-| Monthly model usage totals | 5 years                       | 7 days (Hobby), 30 days (Pro) |
-| Coding-agent analytics     | 1 year                        | 7 days (Hobby), 1 year (Pro)  |
-
-Key security properties:
-
-- **Encryption at rest:** Stored request and response Body Objects in R2 are encrypted with per-organization AES-256-GCM keys derived via HKDF-SHA-256 from a Worker-only root key.
-- **Credential separation:** Proxy API keys (`X-Trace-Flow-Api-Key`), MCP read permissions, and hidden Collector Credentials are strictly separated. Upstream provider credentials pass through the gateway without being persisted.
-- **Worker isolation:** Body decryption keys (`apps/api`) and Tinybird Pipe forwarding (`apps/pipes-api`) run in separate Workers ([ADR 0020](./docs/adr/0020-read-side-secret-boundaries.md)). Tinybird reads use short-lived, tenant-scoped JWTs minted by Convex.
-
-See the [security threat profile](./specs/security/threat-model.md), [security boundary diagrams](https://specs.trace-flow.dev/view/securityBoundaries/), [privacy policy](https://trace-flow.dev/privacy), [security overview](https://trace-flow.dev/security), and [SECURITY.md](./SECURITY.md).
+Follow the event from the [Anthropic parser](./packages/llm-providers/src/providers/anthropic.ts)
+through [stream completion checks](./packages/llm-providers/src/providers/stream-failure.ts) to
+[the recorded transaction](./apps/proxy/src/transaction.ts). The
+[span builder](./apps/proxy-consumer/src/spans.ts) uses the transaction error to set the
+OpenTelemetry span status. The suite also covers missing terminal events and client cancellation.
 
 ## Architecture
 
-Explore the interactive LikeC4 architecture map at [specs.trace-flow.dev](https://specs.trace-flow.dev) for client, application, and data layers, user journeys, data schemas, security boundaries, and linked ADRs and specs. Its source and update instructions live in [docs/architecture](./docs/architecture/README.md).
-
-Two ingress paths feed one control plane and one data plane:
-
-- **Control plane (Convex):** Owns users and organizations (authenticated through Auth0), API keys, Collector Credentials, Stripe subscriptions, Splitch feature flags, session ownership, cost alerts, MCP OAuth and API-key authorization, scoped Tinybird Pipe Token minting, and the Analyst Runtime ([ADR 0022](./docs/adr/0022-trace-flow-analyst-convex-runtime.md)).
-- **Data plane (Tinybird and R2):** Tinybird stores OpenTelemetry spans, usage rollups, and coding-agent facts and snapshots. Cloudflare R2 stores encrypted Body Objects and in-flight delivery envelopes.
-- **Cloudflare Workers (8 runtime apps):** Each ingress path separates edge intake from queue consumption (Proxy and Proxy Consumer for model calls; Agent Ingest and Agent Consumer for collector uploads) so capture never blocks on Tinybird writes ([ADR 0007](./docs/adr/0007-queue-based-processing.md), [ADR 0024](./docs/adr/0024-bounded-agent-ingestion.md)). Reads split across Raw API and Pipes API ([ADR 0020](./docs/adr/0020-read-side-secret-boundaries.md)). MCP queries Tinybird directly with Convex-minted tokens and never touches bodies. Web is a Next.js app deployed to Workers via OpenNext.
-- **Rust workspace:** Contains the collector CLI, Tauri desktop app, transcript parsers, and sync engine.
+The two ingestion paths share an analytics store. Convex manages organizations, access and
+billing. The [Next.js dashboard](./apps/web/) reads analytics through the Pipes API and fetches
+stored bodies separately.
 
 ```mermaid
-flowchart LR
-  subgraph ModelPath["Model API and OTLP capture"]
-    App["App SDK or OTLP exporter"] --> Proxy["Proxy Worker"]
-    Proxy --> ProxyEnv["R2 Delivery Envelope"]
-    ProxyEnv --> ReqQ["Request Queue"]
-    ReqQ --> ProxyConsumer["Proxy Consumer"]
-    ProxyConsumer --> Tinybird["Tinybird (spans, rollups, agent facts)"]
-    ProxyConsumer --> BodyR2["R2 Body Objects (AES-256-GCM)"]
-  end
-
-  subgraph AgentPath["Coding-agent capture"]
-    Collector["Desktop or CLI Collector"] --> AgentIngest["Agent Ingest Worker"]
-    AgentIngest --> AgentConsumer["Agent Consumer (R2 staging, queue, snapshots)"]
-    AgentConsumer --> Tinybird
-  end
-
-  subgraph ReadPath["Control plane and read surfaces"]
-    Convex["Convex (Auth0, keys, billing, alerts, Analyst)"]
-    Web["Web Dashboard (Next.js)"] --> Convex
-    Web --> PipesAPI["Pipes API Worker"] --> Tinybird
-    Web --> RawAPI["Raw API Worker"] --> BodyR2
-    MCP["MCP Server"] --> Convex
-    MCP --> Tinybird
-    Convex --> Tinybird
-  end
+flowchart TD
+  SDK["SDK or OTLP exporter"] --> Proxy["Proxy Worker"]
+  Proxy -->|R2 and queue| Consumer["Proxy Consumer"]
+  Consumer --> Batcher["TraceBatcher"]
+  Batcher -->|Spans| Tinybird["Tinybird"]
+  Collector["Desktop or CLI"] --> Ingest["Agent Ingest"]
+  Ingest -->|RPC| Agent["Agent Consumer"]
+  Agent -->|R2 and queue| Writer["Fact writer"]
+  Writer -->|Versioned facts| Tinybird
 ```
 
-The proxy consumes both branches of each `ReadableStream.tee()` and withholds terminal EOF until the encrypted delivery envelope is durable in R2; a scheduled sweep republishes stale references, and failed or uncertain Tinybird writes stay available for reconciliation. Agent Ingest checks admission capacity with Agent Consumer before accepting uploads, and Agent Consumer stages encrypted deliveries and acknowledges queue messages only after durable writes succeed. See [delivery guarantees and recovery](./docs/guides/trace-delivery-recovery.md) and [repo navigation](./docs/agents/repo-navigation.md).
+### When is a captured request durable?
 
-## Repository structure
+The [proxy](./apps/proxy/src/index.ts) buffers up to 10 MiB of request data before forwarding
+and runs the recording decision alongside the provider call. For a recorded response, the
+[stream transform](./apps/proxy/src/streaming/capture.ts) holds back the last byte and end of
+stream until R2 accepts the trace metadata and optional encrypted bodies. This adds storage
+latency at completion. A failed write breaks the stream, even if the client received earlier bytes.
 
-```text
-apps/                 Cloudflare Workers, Next.js Web, Collector CLI, Tauri Desktop
-packages/             Shared TypeScript packages, Convex backend, Rust collector crates
-datasources/          Tinybird datasource schemas
-materializations/     Tinybird materialized views
-pipes/                Tinybird query endpoints
-copies/               Tinybird copy pipes for snapshots and baseline repair
-tests/                Tinybird data-project tests
-fixtures/             Synthetic sample facts, spans, and contract vectors
-skills/               Public Trace Flow agent skill served by Web
-docs/adr/             Architecture decision records
-docs/architecture/    LikeC4 architecture map published at specs.trace-flow.dev
-docs/guides/          Operational and feature guides
-docs/agents/          Coding-agent workflow and navigation docs
-scripts/              Local environment, CI, verification, and recovery scripts
-specs/                Component and feature specifications
+The queue carries a reference to the stored data. If publication fails, a scheduled sweep can
+publish it again. The [consumer](./apps/proxy-consumer/src/index.ts) copies any encrypted body,
+stages spans in a SQLite-backed Durable Object and removes the envelope before acknowledging
+the message. The Durable Object batches writes to Tinybird.
+
+[Streaming sequence](https://specs.trace-flow.dev/view/llmRequestCapture/) · [Final byte test](./apps/proxy/src/__tests__/streaming/capture.test.ts) · [Consumer retry tests](./apps/proxy-consumer/src/__tests__/index.integration.test.ts) · [Recovery guarantees and limits](./docs/guides/trace-delivery-recovery.md)
+
+### Why run storage and quota checks in parallel?
+
+For OpenTelemetry spans sent to `POST /v1/traces`, the [OTLP handler](./apps/proxy/src/otlp/index.ts)
+starts a provisional R2 write while it checks quota. The response can finish once both operations
+succeed. The tradeoff is [extra recovery logic](./apps/proxy/src/otlp/__tests__/provisional-sweep.integration.test.ts)
+to keep the sweep from publishing an export that exceeded quota.
+
+In [two 48-hour production windows](./docs/guides/proxy-latency-report-2026-12-11.md), the
+estimated p95 time from handler entry through storage and quota checks fell from **866 ms to
+433 ms** for accepted exports. The same release added an authorization cache, so the comparison
+includes both changes. It measures trace ingestion and excludes model inference.
+
+### How many tokens belong to one agent turn?
+
+Claude Code can write several records for one assistant message. Summing their usage would
+overcount tokens. The [Rust parser](./packages/collector-parser/src/claude_usage.rs) groups records
+by message ID and keeps the latest usage snapshot in the original turn order. One test repeats
+a record eight times and checks that it contributes once.
+
+With stable Rust, run the accounting tests and the collector's redaction checks from the repository root.
+
+```bash
+cargo test --locked -p collector-parser claude_usage
+cargo test --locked -p collector-parser --test redaction_canary
 ```
 
-See [CONTEXT.md](./CONTEXT.md) for the canonical domain vocabulary.
+The [Rust collector](./packages/collector-parser/tests/redaction_canary.rs) and
+[TypeScript ingest Worker](./apps/agent-ingest/src/__tests__/redaction.test.ts) check their
+redaction rules against the same synthetic examples. See the [upload envelope](./packages/collector-contracts/src/envelope.rs)
+and [individual fields](./packages/collector-contracts/src/facts.rs).
+
+## Connect a data source
+
+### Model API requests
+
+Keep your provider key, point your SDK at a [gateway route](https://trace-flow.dev/docs/sdk-reference)
+and add your organization's `X-Trace-Flow-Api-Key` header. For example, the gateway forwards
+`POST /anthropic/v1/messages` to `https://api.anthropic.com/v1/messages`. The proxy keeps
+Trace Flow credentials and W3C trace context out of the upstream request.
+
+The gateway supports Anthropic, OpenAI, Google, Meta, OpenRouter, Groq and TypeSafe. The
+consumer estimates cost from [model pricing](./packages/pricing/src/) and records provider-reported
+cost when available. Set **`X-Trace-Flow-Omit-Body: true`** to keep metrics and trace metadata
+without storing request or response bodies. Otherwise the proxy applies best-effort redaction
+to the stored copy and encrypts it with a per-organization key.
+
+[Quick start](https://trace-flow.dev/docs/quick-start) · [OpenTelemetry](https://trace-flow.dev/docs/opentelemetry) · [CLIProxyAPI exports](./docs/guides/imported-executions.md)
+
+### Coding-agent sessions
+
+The [CLI](./apps/cli/README.md) and [desktop app](./apps/desktop/README.md) share a
+[Rust sync engine](./packages/collector-embedder/). They support Claude Code, Codex CLI,
+Antigravity and Muse Code, plus Cursor on macOS. Desktop runs on macOS arm64 and Windows x64.
+The CLI runs on macOS and Linux and supports headless login and systemd.
+
+The collector uses a separate Collector Credential. Source transcripts stay on the machine.
+Message records contain identifiers, repository metadata, roles, models and usage counts. Tool
+activity can include repository-relative paths, redacted command excerpts up to 1 KiB and redacted
+error excerpts up to 4 KiB. **Redaction is best effort.** Review the [collector guide](https://trace-flow.dev/docs/collector)
+before connecting a source.
+
+### Explore the results
+
+- The [dashboard](https://trace-flow.dev) shows traces, usage, costs and agent sessions. Configure
+  email or [webhook alerts](./docs/guides/cost-alert-webhooks.md) for unusual spend.
+- The [MCP server](https://trace-flow.dev/docs/mcp) at `https://mcp.trace-flow.dev/mcp` accepts
+  OAuth or API keys with MCP read access. Tools can query analytics and trace metadata. They
+  cannot retrieve request or response bodies.
+- [Trace Flow Analyst](./docs/adr/0022-trace-flow-analyst-convex-runtime.md) uses the same
+  [tool implementations](./packages/mcp-core/) from a private dashboard conversation on Pro.
+
+## Data retention and security
+
+The dashboard uses separate Workers for [analytics queries](./apps/pipes-api/) and
+[body reads](./apps/api/). Convex authorizes both. Only the body reader needs decryption keys
+on the read path. See the [threat model](./specs/security/threat-model.md) and
+[security diagrams](https://specs.trace-flow.dev/view/securityBoundaries/).
+
+| Data                       | Stored for                      | Visible on Hobby | Visible on Pro |
+| -------------------------- | ------------------------------- | ---------------- | -------------- |
+| Individual model traces    | 7 days on Hobby, 30 days on Pro | 7 days           | 30 days        |
+| Hourly model usage totals  | 90 days                         | 7 days           | 30 days        |
+| Daily model usage totals   | 2 years                         | 7 days           | 30 days        |
+| Monthly model usage totals | 5 years                         | 7 days           | 30 days        |
+| Coding-agent analytics     | 1 year                          | 7 days           | 1 year         |
 
 ## Development
 
-### Prerequisites
+Start with the [system overview](./specs/architecture/overview.md), [repository map](./docs/agents/repo-navigation.md)
+or [architecture decisions](./docs/adr/). The [interactive map](./docs/architecture/README.md)
+links components to source, data stores, failure paths and deployment environments.
 
-- **Bun 1.3.5** (pinned by `packageManager` in `package.json`)
-- **Node.js 24** (`>=24 <25`)
-- **Stable Rust toolchain** for collector CLI or desktop work (Linux builds also need system headers; see [apps/cli/README.md](./apps/cli/README.md) and [apps/desktop/README.md](./apps/desktop/README.md))
-- **Docker, Compose v2, and the Tinybird CLI** for the self-contained local stack and Tinybird tests
+| Task                                                              | From the repository root after installing dependencies |
+| ----------------------------------------------------------------- | ------------------------------------------------------ |
+| Browse the architecture map locally                               | `bun run dev:architecture`                             |
+| Run a package's tests                                             | `bun run --filter @trace-flow/llm-providers test`      |
+| Check scripts, imports, formatting, lint, types, tests and builds | `bun run ci:check`                                     |
+| Test Rust clients and libraries                                   | `cargo test --workspace --locked`                      |
+| Check Tinybird schemas and fixtures with Tinybird Local           | `bun run test:tinybird`                                |
 
-> **Self-hosting and forks:** Checked-in configuration and CI workflows contain Zaks.io resource names, domains, and deployment IDs. A fork requires its own service accounts, cloud resources, secrets, and Wrangler/CI configuration. Review `.mcp.json` before enabling its checked-in agent connection, as it points to a company service. Collector binaries embed production defaults; set `TRACE_FLOW_INGEST_URL`, `TRACE_FLOW_CONVEX_SITE_URL`, and `TRACE_FLOW_WEB_URL` before connecting to another deployment.
+For web development, follow [SETUP.md](./SETUP.md) to configure `apps/web/.env.local`, then
+run `bun run dev:web` against the deployed development services. The
+[self-contained stack](./docs/agents/local-environment.md) has separate prerequisites and mock sign-in.
 
-### Everyday web development
+Forks need their own resources, secrets and deployment configuration. Review `.mcp.json` before
+enabling the company connection. Collector binaries default to production. Set
+`TRACE_FLOW_INGEST_URL`, `TRACE_FLOW_CONVEX_SITE_URL` and, for desktop, `TRACE_FLOW_WEB_URL`
+to [development endpoints](./CONTEXT.md#environments) before testing.
 
-In the standard development setup, only Web runs locally and talks to deployed dev Workers, Convex dev, and Tinybird dev:
+[CI](./.github/workflows/ci.yml) checks pull requests. The owner dispatches
+[previews](./.github/workflows/preview.yml) manually. Merges to `main` trigger
+[production deployment](./.github/workflows/deploy.yml). Download the
+[CLI releases](https://github.com/zaks-io/trace-flow/releases) or the desktop installer for
+[macOS](https://downloads.zaks.sh/trace-flow/desktop/latest/trace-flow-desktop.dmg) or
+[Windows](https://downloads.zaks.sh/trace-flow/desktop/latest/trace-flow-desktop-setup.exe).
 
-```bash
-bun install --frozen-lockfile
-cp apps/web/.env.local.example apps/web/.env.local   # fill in your dev environment values (see SETUP.md)
-bun run dev:web
-```
+## Contributing and license
 
-Point local CLI and desktop collector runs at the dev endpoints listed in [CONTEXT.md](./CONTEXT.md#environments).
+Use synthetic fixtures in issues and pull requests. Report suspected vulnerabilities privately
+through [SECURITY.md](./SECURITY.md). See [Contributing](./CONTRIBUTING.md) and the
+[Code of Conduct](./CODE_OF_CONDUCT.md).
 
-### Self-contained local stack
-
-`scripts/dev/local-stack.sh` runs a disposable local stack with mock sign-in, Local Workers, a Docker Convex backend, Tinybird Local, and Web using no cloud credentials. It requires at least 8 GiB of available memory.
-
-```bash
-bun install --frozen-lockfile
-scripts/dev/local-stack.sh --help
-scripts/dev/local-stack.sh doctor
-scripts/dev/local-stack.sh up
-scripts/dev/local-stack.sh login-url
-scripts/dev/local-stack.sh smoke --tinybird-only
-scripts/dev/local-stack.sh down
-```
-
-See [local-environment.md](./docs/agents/local-environment.md) for seeding, port overrides, private runtime state, resource tuning, and limitations.
-
-### Verification
-
-```bash
-bun run ci:check                   # full local gate: script tests, duplicates, imports, format, lint, types, tests, build
-bun run test:tinybird              # Tinybird contract checks, local build, and fixture tests
-cargo fmt --all -- --check
-cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-```
-
-Targeted JavaScript workspace tasks run through Turborepo:
-
-```bash
-bun run type-check
-bun run test
-bun run lint
-bun run build
-bun run dev:architecture           # browse the LikeC4 architecture map locally
-```
-
-When the self-contained local stack is running, `scripts/dev/local-stack.sh smoke` exercises the local OTLP/queue/Tinybird path (with `TRACE_FLOW_SMOKE_API_KEY`, or `--tinybird-only` without a key) and `scripts/dev/local-stack.sh verify` runs local Tinybird build/tests alongside repository type checks and tests.
-
-## CI, releases, and deployment
-
-- **Pull request CI (`.github/workflows/ci.yml`):** Runs formatting, unused-code (`knip`), import-boundary (`dependency-cruiser`), duplicate-code (`jscpd`), affected Turborepo lint/type-check/test/build, architecture map coverage, Tinybird Local schema and fixture tests, workflow linting, and cross-platform Rust checks (Linux, macOS, Windows).
-- **Production deploys (`.github/workflows/deploy.yml`):** Automated on merge to `main`. Runs checks, deploys the Tinybird schema before consumers, deploys Convex and the Proxy Consumer, deploys the remaining Workers in dependency order (verifying live Tinybird resources between Agent Consumer and Agent Ingest), and publishes the architecture map to `specs.trace-flow.dev`. Maintainers deploy production exclusively through CI, never manually.
-- **PR previews (`.github/workflows/preview.yml`):** Manually dispatched by the repository owner for reviewed pull requests.
-- **Desktop and CLI releases:** `.github/workflows/desktop-release.yml` signs and notarizes macOS arm64 builds, builds Windows x64 installers, and publishes Tauri updater artifacts. `.github/workflows/cli-release.yml` builds and publishes versioned `trace-flow-cli-v*` GitHub Releases on manual dispatch.
-
-See [SETUP.md](./SETUP.md) for Cloudflare resource ownership, secrets, and environment configuration.
-
-## Hosted deployment
-
-These URLs belong to Zaks.io's deployment. Publishing the source code does not grant access to it or imply availability or support. Use your own endpoints and credentials for an independent deployment.
-
-- **Dashboard:** <https://trace-flow.dev>
-- **Documentation:** <https://trace-flow.dev/docs>
-- **Agent bootstrap:** <https://trace-flow.dev/agents.md>
-- **LLM documentation index:** <https://trace-flow.dev/llms.txt>
-- **Architecture map:** <https://specs.trace-flow.dev>
-- **Gateway:** <https://gateway.trace-flow.dev>
-- **MCP server:** <https://mcp.trace-flow.dev/mcp>
-- **Desktop downloads:** [macOS arm64](https://downloads.zaks.sh/trace-flow/desktop/latest/trace-flow-desktop.dmg) · [Windows x64](https://downloads.zaks.sh/trace-flow/desktop/latest/trace-flow-desktop-setup.exe)
-- **CLI releases:** [GitHub Releases](https://github.com/zaks-io/trace-flow/releases)
-
-## Contributing and security
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for contribution guidelines, local verification expectations, and the CI-enforced architecture map rules. Participation in this repository is governed by [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md). Report suspected security vulnerabilities privately following [SECURITY.md](./SECURITY.md) (`security@trace-flow.dev`).
-
-Never include real prompts, transcripts, credentials, or customer data in GitHub issues or pull requests; use synthetic fixtures.
-
-## License
-
-Original project code and documentation are licensed under the [Apache License, Version 2.0](./LICENSE). See [NOTICE](./NOTICE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for attribution. Third-party components retain their own licenses. The license does not grant rights to company or provider trademarks.
+Original code and documentation are licensed under [Apache 2.0](./LICENSE).
+See [NOTICE](./NOTICE) and [third-party notices](./THIRD_PARTY_NOTICES.md) for attribution.
+Third-party components retain their own licenses. The license does not grant trademark rights.
