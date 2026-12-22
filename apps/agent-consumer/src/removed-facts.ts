@@ -12,7 +12,7 @@ export interface FactRemovalRefusal {
 }
 
 /** How long a day must go without an upload before facts can be removed from it. */
-export const UPLOAD_SETTLE_MS = 15 * 60 * 1000;
+const UPLOAD_SETTLE_MS = 15 * 60 * 1000;
 const REMOVAL_DELIVERY_KEY = 'fact_removal_delivery_id';
 
 /**
