@@ -15,6 +15,20 @@ per working session or task hand-off. Copy the template.
 
 ---
 
+## 2026-12-21 Forked Claude sessions counted once chore/verify-prod-data-fleet-hosts
+
+**Status:** in review
+**Changed:** Forking a Claude session copies the parent's records into the new transcript with the
+fork's `sessionId`, a new `uuid` and a `forkedFrom` object. Facts are identified by session, so each
+fork reported its parent's messages, tokens and tool calls again. The parser now drops records with
+`forkedFrom`, and a fork reports its own start time and branch. Parser version is `0.4.0`, so known
+transcripts are parsed again. Ingest never retracts omitted facts, so copies already in production
+need a separate cleanup.
+**Verified:** collector-parser, collector-sync and collector-embedder tests. Over five days of real
+transcripts, assistant facts equal distinct `message.id`s every day (2026-12-20: 1,729 facts, against
+12,838 in production before the fix).
+**Next / blockers:** clean up existing production copies; update collectors after merge.
+
 ## 2026-12-06 Pro sees a year of agent facts fix/agent-analytics-90d-cost
 
 **Status:** in review

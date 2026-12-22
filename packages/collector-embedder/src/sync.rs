@@ -47,7 +47,8 @@ use crate::sources::{cursor_db_path, ingestable_sources, SourceHomes};
 /// content changes, so known transcripts are re-parsed and quarantined units retried.
 /// 0.3.0: Claude compact-boundary re-appends dropped; Codex continuation pages scoped and their
 /// inherited cumulative tokens no longer recounted.
-pub const PARSER_VERSION: &str = "0.3.0";
+/// 0.4.0: history a Claude fork copied from its parent session dropped.
+pub const PARSER_VERSION: &str = "0.4.0";
 
 /// How far back a sync reaches.
 #[derive(Debug, Clone, Copy)]
