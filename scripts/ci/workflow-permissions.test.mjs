@@ -79,7 +79,7 @@ describe('automation caller authorization', () => {
   ];
 
   test.each(pullEvents)('%s refuses forks even for trusted callers', async (event, payload) => {
-    for (const actor of ['maintainer', 'useotto[bot]']) {
+    for (const actor of ['maintainer', 'blacksmith-sh[bot]']) {
       for (const repo of [{ full_name: 'contributor/trace-flow' }, null]) {
         const { outputs, run } = await checkCaller('admin', actor, event, { payload, repo });
         await run;
@@ -121,7 +121,7 @@ describe('automation caller authorization', () => {
   });
 
   test.each([
-    ['useotto[bot]', 'issues', true],
+    ['blacksmith-sh[bot]', 'issues', true],
     ['useotto-dev[bot]', 'issues', false],
     ['useotto-dev[bot]', 'issue_comment', true],
     ['untrusted[bot]', 'issue_comment', false],

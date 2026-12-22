@@ -177,10 +177,9 @@ For web development, follow [SETUP.md](./SETUP.md) to configure `apps/web/.env.l
 run `bun run dev:web` against the deployed development services. The
 [self-contained stack](./docs/agents/local-environment.md) has separate prerequisites and mock sign-in.
 
-Forks need their own resources, secrets and deployment configuration. Review `.mcp.json` before
-enabling the company connection. Collector binaries default to production. Set
-`TRACE_FLOW_INGEST_URL`, `TRACE_FLOW_CONVEX_SITE_URL` and, for desktop, `TRACE_FLOW_WEB_URL`
-to [development endpoints](./CONTEXT.md#environments) before testing.
+Forks need their own resources, secrets and deployment configuration. Collector binaries default to
+production. Set `TRACE_FLOW_INGEST_URL`, `TRACE_FLOW_CONVEX_SITE_URL` and, for desktop,
+`TRACE_FLOW_WEB_URL` to [development endpoints](./CONTEXT.md#environments) before testing.
 
 [CI](./.github/workflows/ci.yml) checks pull requests. The owner dispatches
 [previews](./.github/workflows/preview.yml) manually. Merges to `main` trigger
