@@ -13,6 +13,7 @@
 //!
 //! Source coverage:
 //! - **Claude Code** emits messages, tool events, file events, and PR links from the records left after
+//!   [`drop_fork_copies`] removes history copied from a forked session's parent and
 //!   [`drop_reappended_records`] removes the compact-boundary tail copies. It has no capability
 //!   snapshots — that signal is Codex `session_meta`-only — so `capability_snapshots` is empty by
 //!   design, not a missing emitter.
@@ -25,7 +26,7 @@ use collector_contracts::enums::AgentSource;
 use collector_contracts::envelope::AgentIngestFacts;
 use serde_json::Value;
 
-use crate::claude_records::drop_reappended_records;
+use crate::claude_records::{drop_fork_copies, drop_reappended_records};
 use crate::emit_antigravity::antigravity_message_facts;
 use crate::emit_antigravity_files::antigravity_file_facts;
 use crate::emit_antigravity_tools::antigravity_tool_facts;
@@ -57,7 +58,8 @@ pub fn session_facts(
 ) -> AgentIngestFacts {
     match source {
         AgentSource::Claude => {
-            let records = drop_reappended_records(records);
+            let own = drop_fork_copies(records);
+            let records = drop_reappended_records(&own);
             AgentIngestFacts {
                 messages: claude_message_facts(&records, ctx),
                 tool_events: claude_tool_facts(&records, ctx),
