@@ -6,7 +6,7 @@
   expected_http_status: 200
   parameters: org_id=org_test&category=file_events&day=2026-05-20&session_pks=s1,other&fact_pks=fe_1,fe_2
   expected_result: |
-    {"DeliverySequence":1,"ContentHash":"c78a6379d98c8b9fa56e1e9ccadde182c90126ec27b5cf3443164cbf5093916c","IsDeleted":0,"OrgId":"org_test","UserId":"user_1","CollectorId":"col_1","CollectorCredentialId":"cred_1","session_pk":"s1","file_event_pk":"fe_1","repo_fingerprint":"repo_abc","repo_source":"remote","source":"claude","parser_version":"v1","EventAt":"2026-05-20 10:00:00.000","IngestedAt":"2026-05-20 12:00:00.000","vendor_session_id":"s1","vendor_message_id":"vmsg_f1","source_block_index":0,"normalized_repo_path":"src/file_0.ts","operation":"edit","dropped_sensitive":0}
+    {"DeliverySequence":1,"ContentHash":"c78a6379d98c8b9fa56e1e9ccadde182c90126ec27b5cf3443164cbf5093916c","IsDeleted":0,"OrgId":"org_test","UserId":"user_1","CollectorId":"col_1","CollectorCredentialId":"cred_1","session_pk":"s1","file_event_pk":"fe_1","repo_fingerprint":"repo_abc","repo_source":"remote","source":"claude","parser_version":"v1","EventAt":"2026-05-20 10:00:00.000","IngestedAt":"2026-05-20 12:00:00.000","vendor_session_id":"s1","vendor_message_id":"vmsg_f1","source_block_index":0,"normalized_repo_path":"src\/file_0.ts","operation":"edit","dropped_sensitive":0}
 
 - name: other_day
   description: other day

@@ -24,8 +24,11 @@ messages, tool events or file events for one day, and names the original of each
 delivery: it holds the organization's write permit, verifies that every original is live and matches,
 writes tombstones and marks the day for a new snapshot. One bad entry refuses the whole list. The new
 `agent_fact_removal_rows` pipe supplies the live rows.
-**Verified:** Agent Consumer tests, recovery bridge tests and the Tinybird contract check.
-**Next / blockers:** test in dev; production removal needs a frozen list, an export and approval.
+A removal is refused for 15 minutes after an upload to its day, and a user prompt needs a copied
+response from the same two sessions in its request.
+**Verified:** Agent Consumer tests, recovery bridge tests, the Tinybird contract check, and an
+end-to-end removal in dev.
+**Next / blockers:** production removal needs a frozen list, an export and approval.
 
 ## 2026-12-21 Forked Claude sessions counted once chore/verify-prod-data-fleet-hosts
 

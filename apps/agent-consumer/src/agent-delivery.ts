@@ -38,8 +38,8 @@ import {
   factRemovalDelivery,
   verifyFactRemoval,
   type FactRemoval,
-  type FactRemovalRefusal,
 } from './fact-removal';
+import type { FactRemovalRefusal } from './removed-facts';
 
 export interface AgentDeliveryEnv {
   AGENT_QUEUE: Queue<AgentDeliveryReference>;
@@ -123,9 +123,12 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
   registerRemoval(
     reference: AgentDeliveryStagedReference,
     removal: FactRemoval,
-  ): Promise<number | null> {
+  ): Promise<{ reference: AgentDeliveryStagedReference; revision: number | null }> {
     return this.exclusive(async () => {
-      if ((await this.ctx.storage.get('receipt')) === undefined) {
+      // An identical request can arrive first with an earlier creation time. Continue that one.
+      const existing = await this.ctx.storage.get<DeliveryState>('receipt');
+      const registered = existing?.reference ?? reference;
+      if (!existing) {
         const receipt: DeliveryState = {
           reference,
           days: [removal.day],
@@ -133,9 +136,14 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
           phase: 'registered',
           sentryTraceHeader: null,
         };
-        await this.ctx.storage.put({ receipt, removal });
+        // The alarm finishes a registration that is interrupted from here on.
+        await this.ctx.storage.transaction(async (transaction) => {
+          await transaction.put({ receipt, removal });
+          await transaction.setAlarm(Date.now() + 60_000);
+        });
       }
-      return this.registerInner(reference, [removal.day]);
+      const revision = await this.registerInner(registered, [removal.day]);
+      return { reference: registered, revision };
     });
   }
 
@@ -535,13 +543,12 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
     );
     const refused =
       mismatched ??
-      (
-        await this.coordinator(reference.org_id).claimFactRemoval({
-          deliveryId: reference.key,
-          payloadSha256: reference.sha256,
-          claims: factRemovalClaims(removal),
-        })
-      ).map((index) => ({ index, reason: 'the original was already removed' }));
+      (await this.coordinator(reference.org_id).claimFactRemoval({
+        deliveryId: reference.key,
+        payloadSha256: reference.sha256,
+        day: removal.day,
+        claims: factRemovalClaims(removal),
+      }));
     if (refused.length > 0) {
       state.removalRefused = refused;
       Sentry.captureMessage('agent_consumer.fact_removal_refused', {

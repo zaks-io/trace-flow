@@ -282,9 +282,9 @@ transcript that no longer exists cannot be collected again. Before any productio
 
 1. Update every Collector that still holds the affected transcripts. An older one uploads the
    copies again.
-2. Build the list from the live rows. Keep the session that sent the message first. List a user
-   prompt only when its two sessions also share a response `vendor_message_id`, because sessions
-   started together can have prompts with the same time and position.
+2. Build the list from the live rows. Keep the session that sent the message first. Put a user prompt
+   in the same request as a copied response from the same two sessions, or it is refused. Unrelated
+   sessions started together can have prompts with the same time and position.
 3. Export every listed row to a private file. There is no restore command; the export is the only
    remaining record of what was deleted.
 4. Get explicit approval for the exact list and its totals. Start with the smallest day and check
@@ -324,8 +324,12 @@ or tool id, or for prompts and file touches the same time and position. The orig
 least as many tokens as the copy. The delivery repeats this check while it holds the organization's
 write permit. Tinybird can confirm a deletion before queries see it, so the organization's coordinator
 also remembers removed facts for four days and refuses a request that relies on one as an original.
-Two requests therefore cannot delete both sides of a pair. A `refused` delivery deletes
-nothing and does not hold up later uploads.
+Two requests therefore cannot delete both sides of a pair. For the same reason, a request is refused
+while its day has received an upload in the last 15 minutes. Earlier removals do not count.
+
+A `refused` delivery deletes nothing and does not hold up later uploads. When the response has a
+`revision`, that refusal is final for the exact request. Change its `reason` to submit the list again.
+Days within four days of leaving retention are rejected, because a waiting removal could outlast them.
 
 A removal waits its turn like an upload and marks its day for a new snapshot. Dashboards show the
 change after that snapshot is published.

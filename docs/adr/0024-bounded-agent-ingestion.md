@@ -45,8 +45,11 @@ A tombstone without a live replacement is allowed only for an operator's explici
 facts, each naming a live matching original. It uses the same revision, write permit and dirty-date
 path as an upload, and the check runs again under the permit. Tinybird can confirm an insert before
 queries see it, so the coordinator also records removed facts for four days and refuses a later list
-that names one of them as an original. A failed check completes as an empty
-delivery so that it cannot hold the organization's queue until the delivery expires.
+that names one of them as an original. It also records when each date last received an upload and
+refuses a removal for 15 minutes after that, so a lookup cannot miss a newer version of a listed fact.
+User prompts carry no provider id, so each needs a copied response from the same two sessions in its
+request. A failed check completes as an empty delivery so that it cannot hold the organization's queue
+until the delivery expires.
 
 Nine snapshot targets are rebuilt from canonical facts with scoped `FINAL` reads. Snapshot jobs
 filter the organization and captured dates before aggregation and use `max_threads = 1`. Canonical

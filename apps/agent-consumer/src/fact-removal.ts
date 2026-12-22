@@ -3,7 +3,8 @@ import { MAX_AGENT_DELIVERY_AGE_MS, agentDeliveryIdentityId, sha256Hex } from '@
 import { fetchPipe } from '@trace-flow/tinybird-client/read';
 import { MAX_PRICED_DELIVERY_BYTES, type DeliveryRows } from './delivery-rows';
 import { ROW_IDENTITY_FIELDS, emptyAccumulator, factPartitionKey } from './facts';
-import type { FactRemovalClaim } from './removed-facts';
+import { retainedDayBounds } from './agent-delivery-coordinator-validation';
+import type { FactRemovalClaim, FactRemovalRefusal } from './removed-facts';
 import { factCopyMismatch, type RemovableCategory } from './fact-copy-match';
 import { toClickhouseDateTime64 } from './rows';
 
@@ -23,12 +24,6 @@ export interface FactRemoval {
   copies: CopiedFact[];
 }
 
-export interface FactRemovalRefusal {
-  /** Position in `copies`, or null when the whole request is refused. */
-  index: number | null;
-  reason: string;
-}
-
 export type FactRemovalVerification =
   | { refused: FactRemovalRefusal[]; copies: null }
   | { refused: null; copies: Record<string, unknown>[] };
@@ -44,7 +39,7 @@ const CATEGORIES: readonly RemovableCategory[] = ['messages', 'tool_events', 'fi
 const COPY_FIELDS = ['factPk', 'keptFactPk', 'keptSessionPk', 'sessionPk'];
 const FACT_PK_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 
-export function validateFactRemoval(value: unknown): FactRemoval {
+export function validateFactRemoval(value: unknown, now: number): FactRemoval {
   const input = exactRecord(value, ['category', 'copies', 'day', 'reason'], 'fact removal');
   if (!CATEGORIES.includes(input.category as RemovableCategory))
     throw new Error('Fact removal category must be messages, tool_events or file_events');
@@ -56,6 +51,13 @@ export function validateFactRemoval(value: unknown): FactRemoval {
     new Date(`${day}T00:00:00.000Z`).toISOString().slice(0, 10) !== day
   )
     throw new Error('Fact removal day must use YYYY-MM-DD');
+  // A removal can wait until its delivery expires. A day that leaves retention first would hold up
+  // every later upload, because its write plan could never be accepted.
+  if (
+    day < retainedDayBounds(now + MAX_AGENT_DELIVERY_AGE_MS).oldestDirtyDay ||
+    day > retainedDayBounds(now).todayDirtyDay
+  )
+    throw new Error('Fact removal day is outside the retained window or about to leave it');
   const reason = input.reason;
   if (typeof reason !== 'string' || reason.trim().length < 8 || reason.length > 512)
     throw new Error('Fact removal requires a reason');
@@ -71,7 +73,9 @@ export function validateFactRemoval(value: unknown): FactRemoval {
       if (typeof copy[field] !== 'string' || !FACT_PK_PATTERN.test(copy[field]))
         throw new Error(`Copied fact has an invalid ${field}`);
     }
-    return copy as unknown as CopiedFact;
+    const { sessionPk, factPk, keptSessionPk, keptFactPk } = copy as unknown as CopiedFact;
+    // A fixed key order, because the request's identity is a hash of this list.
+    return { sessionPk, factPk, keptSessionPk, keptFactPk };
   });
   const removed = new Set(copies.map((copy) => factKey(copy.sessionPk, copy.factPk)));
   if (removed.size !== copies.length) throw new Error('Fact removal lists a copy twice');
@@ -116,7 +120,7 @@ export async function verifyFactRemoval(
   const live = await readLiveFacts(env, orgId, removal);
   const refused: FactRemovalRefusal[] = [];
   const copies: Record<string, unknown>[] = [];
-  removal.copies.forEach((entry, index) => {
+  const checked = removal.copies.map((entry) => {
     const copy = live.get(factKey(entry.sessionPk, entry.factPk));
     const original = live.get(factKey(entry.keptSessionPk, entry.keptFactPk));
     const reason = !copy
@@ -124,7 +128,21 @@ export async function verifyFactRemoval(
       : !original
         ? 'the original is not live on this day'
         : factCopyMismatch(removal.category, copy, original);
-    if (reason) refused.push({ index, reason });
+    const isPrompt = removal.category === 'messages' && copy?.role !== 'assistant';
+    return { copy, reason, isPrompt, sessions: factKey(entry.sessionPk, entry.keptSessionPk) };
+  });
+  // Unrelated sessions started together can have prompts with the same time and position. Only a
+  // copied response proves that one session is a fork of the other.
+  const forks = new Set(
+    checked.filter(({ reason, isPrompt }) => !reason && !isPrompt).map(({ sessions }) => sessions),
+  );
+  checked.forEach(({ copy, reason, isPrompt, sessions }, index) => {
+    const problem =
+      reason ??
+      (isPrompt && !forks.has(sessions)
+        ? 'a prompt needs a copied response from the same two sessions in this request'
+        : null);
+    if (problem) refused.push({ index, reason: problem });
     else copies.push(copy!);
   });
   // Leave room for the revision, hash and envelope fields added to each stored row.

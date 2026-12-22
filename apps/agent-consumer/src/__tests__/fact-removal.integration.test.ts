@@ -1,8 +1,9 @@
 import { env } from 'cloudflare:workers';
-import { createExecutionContext, runInDurableObject } from 'cloudflare:test';
+import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentDeliveryReference } from '@trace-flow/types';
-import { MAX_COPIES_PER_REMOVAL } from '../fact-removal';
+import { agentAnalyticsDayBounds } from '@trace-flow/utils';
+import { MAX_COPIES_PER_REMOVAL, factRemovalReference, validateFactRemoval } from '../fact-removal';
 import { TraceRecovery } from '../index';
 
 type Row = Record<string, unknown>;
@@ -65,7 +66,7 @@ function service() {
 }
 
 const request = (copies = [copy], overrides: Row = {}) => ({
-  category: 'messages',
+  category: 'messages' as const,
   day,
   reason: 'Copied by a session fork',
   copies,
@@ -163,6 +164,22 @@ describe('copied fact removal', () => {
     expect(writes).toHaveLength(1);
   });
 
+  it('treats reordered fields and a simultaneous request as the same removal', async () => {
+    const reordered = Object.fromEntries(Object.entries(copy).reverse()) as typeof copy;
+    const first = await factRemovalReference(
+      orgId,
+      validateFactRemoval(request(), Date.now()),
+      Date.now(),
+    );
+    const removal = validateFactRemoval(request([reordered]), Date.now());
+    const second = await factRemovalReference(orgId, removal, Date.now() + 5);
+    expect(second.key).toBe(first.key);
+    const host = env.AGENT_DELIVERY.getByName(first.key);
+    const registered = await host.registerRemoval(first, removal);
+    expect(await host.registerRemoval(second, removal)).toEqual(registered);
+    expect(registered.reference).toEqual(first);
+  });
+
   it('checks without writing or registering anything', async () => {
     const before = await stats();
     expect(await service().checkFactRemoval(orgId, request())).toEqual({
@@ -250,6 +267,149 @@ describe('copied fact removal', () => {
       phase: 'complete',
       refused: null,
     });
+  });
+
+  /** Commits an upload whose rows the lookup may not show yet. */
+  async function upload(uploadDay = day) {
+    const coordinator = env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`);
+    const now = Date.now();
+    const delivery = {
+      deliveryId: `agent-deliveries/${orgId}/${crypto.randomUUID()}`,
+      payloadSha256: 'b'.repeat(64),
+    };
+    await coordinator.reserve({
+      ...delivery,
+      dirtyDays: [uploadDay],
+      createdAtMs: now,
+      expiresAtMs: now + 86_400_000,
+    });
+    await coordinator.complete(delivery);
+  }
+
+  const settleUploads = () =>
+    runInDurableObject(
+      env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`),
+      (_instance, state) => {
+        state.storage.sql.exec('UPDATE day_uploads SET written_at_ms = 1');
+      },
+    );
+
+  const recentUpload = {
+    index: null,
+    reason: 'this day received an upload in the last 15 minutes',
+  };
+
+  it('waits for a recent upload to the same day to settle', async () => {
+    const otherDay = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+    await upload(otherDay);
+    expect(await service().checkFactRemoval(orgId, request())).toMatchObject({ refused: null });
+    await upload();
+    expect(await service().checkFactRemoval(orgId, request())).toMatchObject({
+      refused: [recentUpload],
+    });
+    // Nothing is registered, so the same request works once the day settles.
+    expect(await service().removeCopiedFacts(orgId, request())).toMatchObject({
+      phase: 'refused',
+      revision: null,
+      refused: [recentUpload],
+    });
+    await settleUploads();
+    await service().removeCopiedFacts(orgId, request());
+    await expect(processNext()).resolves.toBe('complete');
+    expect(live()).toEqual(['parent']);
+  });
+
+  it('refuses when an upload ahead of it commits to the same day', async () => {
+    const coordinator = env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`);
+    const now = Date.now();
+    const ahead = { deliveryId: `agent-deliveries/${orgId}/ahead`, payloadSha256: 'b'.repeat(64) };
+    await coordinator.reserve({
+      ...ahead,
+      dirtyDays: [day],
+      createdAtMs: now,
+      expiresAtMs: now + 86_400_000,
+    });
+    await service().removeCopiedFacts(orgId, request());
+    await coordinator.complete(ahead);
+    await expect(processNext()).resolves.toBe('complete');
+    expect(writes).toHaveLength(0);
+    expect(await service().removeCopiedFacts(orgId, request())).toMatchObject({
+      phase: 'refused',
+      refused: [recentUpload],
+    });
+  });
+
+  it('does not make later removals wait for earlier ones', async () => {
+    await service().removeCopiedFacts(orgId, request());
+    await processNext();
+    table.push(
+      message('parent', { message_pk: 'm2', vendor_message_id: 'msg_2' }),
+      message('fork', { message_pk: 'm2', vendor_message_id: 'msg_2' }),
+    );
+    const next = { ...copy, factPk: 'm2', keptFactPk: 'm2' };
+    expect(await service().checkFactRemoval(orgId, request([next]))).toMatchObject({
+      refused: null,
+    });
+  });
+
+  it('removes a prompt only with a copied response from the same two sessions', async () => {
+    const prompt = { message_pk: 'u1', role: 'user', model: '' };
+    table.push(
+      message('parent', { ...prompt, vendor_message_id: 'uuid-1' }),
+      message('fork', { ...prompt, vendor_message_id: 'uuid-2' }),
+      message('unrelated', { ...prompt, vendor_message_id: 'uuid-3' }),
+    );
+    const promptCopy = { ...copy, factPk: 'u1', keptFactPk: 'u1' };
+    const reason = 'a prompt needs a copied response from the same two sessions in this request';
+    expect(await service().checkFactRemoval(orgId, request([promptCopy]))).toMatchObject({
+      refused: [{ index: 0, reason }],
+    });
+    expect(
+      await service().checkFactRemoval(
+        orgId,
+        request([copy, { ...promptCopy, sessionPk: 'unrelated' }]),
+      ),
+    ).toMatchObject({ refused: [{ index: 1, reason }] });
+    expect(await service().checkFactRemoval(orgId, request([promptCopy, copy]))).toMatchObject({
+      refused: null,
+    });
+  });
+
+  it('removes nothing once organization erasure starts', async () => {
+    staleTable = [...table];
+    await service().removeCopiedFacts(orgId, request());
+    const reversed = { ...copy, sessionPk: 'parent', keptSessionPk: 'fork' };
+    await service().removeCopiedFacts(orgId, request([reversed]));
+    await processNext();
+    await env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`).beginErasure({});
+    await expect(processNext()).resolves.toBe('complete');
+    expect(live()).toEqual(['parent']);
+    expect(await stats()).toMatchObject({ activeDeliveries: 0 });
+  });
+
+  it('keeps a recovery alarm when registration is interrupted', async () => {
+    const reference = await factRemovalReference(orgId, request(), Date.now());
+    const host = env.AGENT_DELIVERY.getByName(reference.key);
+    await runInDurableObject(host, async (instance, state) => {
+      const target = instance as unknown as { registerInner: () => Promise<number | null> };
+      const interrupted = vi
+        .spyOn(target, 'registerInner')
+        .mockRejectedValueOnce(new Error('interrupted'));
+      await expect(instance.registerRemoval(reference, request())).rejects.toThrow('interrupted');
+      expect(await state.storage.getAlarm()).not.toBeNull();
+      interrupted.mockRestore();
+    });
+    expect(await host.removalStatus(orgId)).toMatchObject({ revision: null });
+    await runDurableObjectAlarm(host);
+    expect(await host.removalStatus(orgId)).toMatchObject({ revision: 2 });
+  });
+
+  it('rejects a day that could leave retention before the removal finishes', async () => {
+    const nearlyExpired = agentAnalyticsDayBounds(Date.now()).oldestDay;
+    await expect(
+      service().removeCopiedFacts(orgId, request([copy], { day: nearlyExpired })),
+    ).rejects.toThrow('retained window');
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('forgets removed facts when organization erasure starts', async () => {
