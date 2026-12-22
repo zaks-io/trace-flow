@@ -19,6 +19,15 @@ import {
   readSnapshotFailure,
   recordSnapshotFailure,
 } from './snapshot-failure';
+import {
+  claimFactRemoval,
+  clearRemovedFacts,
+  initializeRemovedFacts,
+  recentUploadRefusal,
+  recordDayUploads,
+  type FactRemovalClaim,
+  type FactRemovalRefusal,
+} from './removed-facts';
 import * as Sentry from '@sentry/cloudflare';
 import { recordSnapshotProducer, snapshotProducerHeaders } from './snapshot-tracing';
 import { TRACE_FLOW_PROPAGATION_TARGETS } from '@trace-flow/utils/sentry-tracing';
@@ -127,6 +136,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     initializeAgentSnapshotProgress(this.ctx.storage);
     initializeSnapshotChecks(this.ctx.storage);
     initializeSnapshotFailure(this.ctx.storage);
+    initializeRemovedFacts(this.ctx.storage);
     // Older versions could reopen a clean gate before the alarm cleared its dirty timestamp.
     if (
       this.ctx.storage.kv.get('snapshot_dirty_since_ms') !== undefined &&
@@ -227,6 +237,34 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     });
   }
 
+  /** Whether uploads to this day are too recent to trust a lookup. Records nothing. */
+  checkRecentUpload(input: { day: string }): FactRemovalRefusal[] {
+    assertExactKeys(input, ['day'], 'check recent upload');
+    return recentUploadRefusal(this.ctx.storage, input.day, Date.now());
+  }
+
+  /** Returns why the removal is refused, or an empty list once it is recorded. */
+  claimFactRemoval(input: {
+    deliveryId: string;
+    payloadSha256: string;
+    day: string;
+    claims: FactRemovalClaim[];
+  }): FactRemovalRefusal[] {
+    assertExactKeys(input, ['claims', 'day', 'deliveryId', 'payloadSha256'], 'claim fact removal');
+    const { deliveryId, payloadSha256, day, claims } = input;
+    if (!this.acquireWrite({ deliveryId, payloadSha256 })) {
+      throw new AgentDeliveryCoordinatorRetryableError(
+        'active delivery does not hold write permit',
+      );
+    }
+    // Erasure clears the removal records and deletes these facts anyway.
+    if (agentIngestionErasureStarted(this.ctx.storage))
+      return [{ index: null, reason: 'the organization is being erased' }];
+    return this.ctx.storage.transactionSync(() =>
+      claimFactRemoval(this.ctx.storage, { deliveryId, day, claims }, Date.now()),
+    );
+  }
+
   linkDirtyDays(input: { deliveryId: string; payloadSha256: string; links: AgentDirtyDayLink[] }): {
     linkedEdges: number;
   } {
@@ -249,6 +287,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
       const reservation = requireStoredReservation(this.ctx.storage, deliveryId, payloadSha256);
       const dirtyDays = readDeliveryDays(this.ctx.storage, deliveryId);
       markDirtyDays(this.ctx.storage, dirtyDays, false);
+      recordDayUploads(this.ctx.storage, deliveryId, dirtyDays, Date.now());
       recordSnapshotProducer(this.ctx.storage, dirtyDays);
       deleteReservation(this.ctx.storage, deliveryId);
       const clearedAll = pruneRetainedDayMetadata(this.ctx.storage, Date.now());
@@ -330,6 +369,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
         throw new Error('active delivery has not expired');
       const dirtyDays = readDeliveryDays(this.ctx.storage, deliveryId);
       markDirtyDays(this.ctx.storage, dirtyDays, true);
+      recordDayUploads(this.ctx.storage, deliveryId, dirtyDays, Date.now());
       deleteReservation(this.ctx.storage, deliveryId);
       pruneRetainedDayMetadata(this.ctx.storage, Date.now());
       return { deliverySequence: reservation.delivery_sequence, dirtyDays };
@@ -654,6 +694,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     assertExactKeys(input, [], 'begin agent ingestion erasure');
     this.recoverCoordinatorMetadata();
     const state = beginAgentIngestionErasure(this.ctx.storage, Date.now());
+    clearRemovedFacts(this.ctx.storage);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.delete('snapshot_org_id');
     return state;

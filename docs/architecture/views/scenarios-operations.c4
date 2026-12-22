@@ -134,6 +134,36 @@ views 'Scenarios' {
     }
   }
 
+  dynamic view copiedFactRemoval {
+    title 'Operations / Remove copied agent facts'
+    description '''
+      An operator deletes facts that a forked Claude session reported twice. The request is an
+      explicit list, and each entry names the original that must stay. One bad entry refuses the
+      whole list.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/runbook.md 'Ingestion and snapshot runbook'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/fact-removal.ts 'Removal contract'
+    order 6
+    variant sequence
+
+    operator -> traceflow.agentConsumer.recoveryRpc 'checkFactRemoval, then removeCopiedFacts'
+    traceflow.agentConsumer.recoveryRpc -> traceflow.tinybird.deliveryPipes 'reads the live copies and originals'
+    traceflow.agentConsumer.recoveryRpc -> traceflow.agentConsumer.delivery 'registers the list under a key derived from its content'
+    traceflow.agentConsumer.recoveryRpc -> traceflow.agentQueue 'queues the delivery reference'
+    traceflow.agentQueue -> traceflow.agentConsumer.queueRouter 'delivers the reference'
+    traceflow.agentConsumer.queueRouter -> traceflow.agentConsumer.delivery 'processes the removal'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'takes the organization write permit'
+    traceflow.agentConsumer.delivery -> traceflow.tinybird.deliveryPipes 'repeats the check' {
+      notes 'If any entry no longer matches, the delivery completes without deleting anything.'
+    }
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'claims the list, refused after a recent upload to the day or if an original was removed' {
+      notes 'Tinybird can confirm an insert before queries see it, so the coordinator remembers recent removals and uploads.'
+    }
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.factWriter 'writes one tombstone per copy'
+    traceflow.agentConsumer.factWriter -> traceflow.tinybird.agentFacts 'inserts the tombstones'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'finishes and marks the day for a new snapshot'
+  }
+
   dynamic view traceCorrelation {
     title 'Operations / Follow an LLM Request in Sentry'
     description '''

@@ -180,7 +180,7 @@ test('fails without writing an export when deployed scopes are not exact', async
 
 test('adds every missing datafile binding without changing existing bytes or tokens', async () => {
   const { root, expectedBase } = await datafileFixture();
-  expect(await ensureAgentTinybirdTokenDatafiles(root)).toEqual({ added: 29, present: 0 });
+  expect(await ensureAgentTinybirdTokenDatafiles(root)).toEqual({ added: 30, present: 0 });
   const inventory = await validateAgentTinybirdTokenDatafiles(root);
   expect(inventory).toEqual(
     Object.fromEntries(AGENT_TINYBIRD_TOKENS.map(({ name, scopes }) => [name, [...scopes].sort()])),
@@ -199,7 +199,7 @@ test('keeps one existing exact datafile binding byte-for-byte', async () => {
   const before = await Promise.all(
     [...expectedBase.keys()].map(async (path) => [path, await readFile(path, 'utf8')]),
   );
-  expect(await ensureAgentTinybirdTokenDatafiles(root)).toEqual({ added: 0, present: 29 });
+  expect(await ensureAgentTinybirdTokenDatafiles(root)).toEqual({ added: 0, present: 30 });
   for (const [path, contents] of before) expect(await readFile(path, 'utf8')).toBe(contents);
 });
 

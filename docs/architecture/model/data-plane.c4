@@ -122,10 +122,11 @@ model {
 
       deliveryPipes = pipeSet 'Agent delivery helper pipes' {
         #agent-analytics
-        summary 'agent_delivery_receipt, agent_fact_identity_day_batch and agent_snapshot_copy_intent_jobs, read only by the Agent Consumer'
+        summary 'agent_delivery_receipt, agent_fact_identity_day_batch, agent_fact_removal_rows and agent_snapshot_copy_intent_jobs, read only by the Agent Consumer'
         technology 'Tinybird pipes'
         link https://github.com/zaks-io/trace-flow/blob/main/pipes/agent_delivery_receipt.pipe 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/pipes/agent_fact_identity_day_batch.pipe 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/pipes/agent_fact_removal_rows.pipe 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/pipes/agent_snapshot_copy_intent_jobs.pipe 'Source'
       }
 

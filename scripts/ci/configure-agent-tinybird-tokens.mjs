@@ -27,7 +27,11 @@ export const AGENT_TINYBIRD_TOKENS = [
   {
     name: 'trace_flow_agent_delivery_read',
     variable: 'TINYBIRD_AGENT_DELIVERY_READ_TOKEN',
-    scopes: ['PIPES:READ:agent_delivery_receipt', 'PIPES:READ:agent_fact_identity_day_batch'],
+    scopes: [
+      'PIPES:READ:agent_delivery_receipt',
+      'PIPES:READ:agent_fact_identity_day_batch',
+      'PIPES:READ:agent_fact_removal_rows',
+    ],
   },
   {
     name: 'trace_flow_agent_snapshot_worker',

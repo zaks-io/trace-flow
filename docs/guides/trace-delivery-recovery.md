@@ -271,8 +271,9 @@ POST it to `/reconcileRecovery`. The reason and resolution are retained for audi
 For the proxy pipeline only, replay a DLQ record by posting the same shape without
 `action` to `/replayDlq` after fixing the underlying failure. A failed replay remains
 blocked. Do not repeatedly replay unchanged malformed messages. The agent pipeline
-offers `listRecovery`, `reconcileRecovery`, `inspectDeliveryStatus`, and `resumeSnapshot`;
-it rejects `/replayDlq`. All mutations require `"confirm": "apply-recovery"`.
+offers `listRecovery`, `reconcileRecovery`, `inspectDeliveryStatus`, `resumeSnapshot`,
+`checkFactRemoval`, and `removeCopiedFacts` (see the
+[agent runbook](agent-conversation-analytics/runbook.md#removing-copied-facts)); it rejects `/replayDlq`. All mutations require `"confirm": "apply-recovery"`.
 
 Inspect blocked recovery counts even when the normal queue is draining. A healthy
 queue depth does not mean all historical deliveries were committed. Never delete
