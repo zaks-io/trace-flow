@@ -24,6 +24,11 @@ its own delivery. Reserved members can reach the queue while other members wait 
 7. Marks affected dates dirty and schedules snapshot work.
 8. Acknowledges a reference only after its delivery completes.
 
+`TraceRecovery.removeCopiedFacts` lets an operator delete an explicit list of copied Claude facts. The
+request becomes a delivery with its own revision. Under the write permit it verifies that every copy
+has a live matching original, then writes only tombstones. A failed check deletes nothing and
+completes, so it cannot block uploads.
+
 The separate snapshot queue runs bounded Copy jobs. A manifest publishes captured dates only after
 all nine snapshot targets succeed. Product endpoints read the latest published generation per date.
 
@@ -54,7 +59,7 @@ all its storage; no legacy records are carried into the new dead-letter store.
 | `AGENT_SNAPSHOT_CAPACITY`            | Durable Object | Global snapshot admission                      |
 | `AGENT_DEAD_LETTERS`                 | Durable Object | Shared dead-letter preservation and recovery   |
 | `TINYBIRD_TOKEN`                     | Secret         | Tinybird Events API append token               |
-| `TINYBIRD_AGENT_DELIVERY_READ_TOKEN` | Secret         | Identity and receipt lookups                   |
+| `TINYBIRD_AGENT_DELIVERY_READ_TOKEN` | Secret         | Identity, receipt and removal lookups          |
 | `TINYBIRD_AGENT_SNAPSHOT_TOKEN`      | Secret         | Snapshot Copy starts, discovery, and manifests |
 | `TINYBIRD_AGENT_SNAPSHOT_JOBS_TOKEN` | Secret         | Copy job status reads                          |
 | `TINYBIRD_HOST`                      | Variable       | Tinybird regional API host                     |
@@ -79,6 +84,8 @@ all its storage; no legacy records are carried into the new dead-letter store.
 - `apps/agent-consumer/src/agent-delivery.ts`: Delivery receipts and retry coordination
 - `apps/agent-consumer/src/agent-delivery-coordinator.ts`: Organization write and snapshot coordination
 - `apps/agent-consumer/src/delivery-rows.ts`: Immutable priced row plans
+- `apps/agent-consumer/src/fact-removal.ts`: Operator removal of copied facts
+- `apps/agent-consumer/src/fact-copy-match.ts`: Proof that two facts are the same event
 - `apps/agent-consumer/src/pricing.ts`: Model-cost lookup and calculation
 - `apps/agent-consumer/src/rows.ts`: Tinybird row mapping
 - `apps/agent-consumer/src/dead-letters.ts`: Shared dead-letter preservation and recovery

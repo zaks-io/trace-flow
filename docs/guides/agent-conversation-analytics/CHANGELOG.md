@@ -15,6 +15,18 @@ per working session or task hand-off. Copy the template.
 
 ---
 
+## 2026-12-21 Operator removal of copied facts feat/remove-copied-agent-facts
+
+**Status:** in review
+**Changed:** Added `checkFactRemoval` and `removeCopiedFacts` to the Agent Consumer's `TraceRecovery`
+entrypoint and the localhost recovery bridge. A removal takes an explicit list of copied Claude
+messages, tool events or file events for one day, and names the original of each. It runs as a normal
+delivery: it holds the organization's write permit, verifies that every original is live and matches,
+writes tombstones and marks the day for a new snapshot. One bad entry refuses the whole list. The new
+`agent_fact_removal_rows` pipe supplies the live rows.
+**Verified:** Agent Consumer tests, recovery bridge tests and the Tinybird contract check.
+**Next / blockers:** test in dev; production removal needs a frozen list, an export and approval.
+
 ## 2026-12-21 Forked Claude sessions counted once chore/verify-prod-data-fleet-hosts
 
 **Status:** in review

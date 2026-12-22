@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { prepareDeliveryPartitions } from '../delivery-partitions';
+import { deliveryPartitionLinks, prepareDeliveryPartitions } from '../delivery-partitions';
 import { CATEGORIES, ROW_IDENTITY_FIELDS, emptyAccumulator } from '../facts';
 import type { DeliveryRows } from '../delivery-rows';
 
@@ -247,5 +247,13 @@ describe('delivery partition corrections', () => {
       await expect(prepareDeliveryPartitions(env, plan)).rejects.toThrow();
       expect(plan.rows.messages).toHaveLength(1);
     }
+  });
+
+  it('accepts a tombstone without a replacement only from an explicit removal', () => {
+    const plan = delivery();
+    (plan.rows.messages[0] as Record<string, unknown>).IsDeleted = 1;
+    expect(() => deliveryPartitionLinks(plan)).toThrow('no replacement');
+    expect(deliveryPartitionLinks({ ...plan, removal: true })).toEqual([]);
+    expect(() => deliveryPartitionLinks({ ...delivery(), removal: true })).toThrow('live row');
   });
 });

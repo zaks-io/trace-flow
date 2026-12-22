@@ -222,3 +222,34 @@ test('guards local JSON requests and rejects unknown methods', async () => {
     400,
   );
 });
+
+test('checks a fact removal freely but applies it only with confirmation', async () => {
+  const calls = [];
+  const env = {
+    AGENT_RECOVERY: {
+      checkFactRemoval: async (org, options) => {
+        calls.push(['check', org, options]);
+        return { copies: 1, refused: null };
+      },
+      removeCopiedFacts: async (org, options) => {
+        calls.push(['remove', org, options]);
+        return { phase: 'registered' };
+      },
+    },
+  };
+  const options = { category: 'messages', day: '2026-12-16', reason: 'Copied by a fork' };
+  const body = { pipeline: 'agent', shardId: 'org-test', options };
+  assert.equal((await worker.fetch(request('checkFactRemoval', body), env)).status, 200);
+  assert.equal((await worker.fetch(request('removeCopiedFacts', body), env)).status, 400);
+  const confirmed = { ...body, confirm: 'apply-recovery' };
+  assert.equal(
+    (await worker.fetch(request('removeCopiedFacts', { ...confirmed, pipeline: 'proxy' }), env))
+      .status,
+    400,
+  );
+  assert.equal((await worker.fetch(request('removeCopiedFacts', confirmed), env)).status, 200);
+  assert.deepEqual(calls, [
+    ['check', 'org-test', options],
+    ['remove', 'org-test', options],
+  ]);
+});

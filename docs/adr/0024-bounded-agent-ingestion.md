@@ -41,6 +41,11 @@ accepted before migration keep that source ordering: older facts cannot replace 
 facts, and ambiguous equal-time conflicts fail for operator review. Receipt materializations permit
 uncertain inserts to be reconciled without blindly inserting again.
 
+A tombstone without a live replacement is allowed only for an operator's explicit list of copied
+facts, each naming a live matching original. It uses the same revision, write permit and dirty-date
+path as an upload, and the check runs again under the permit. A failed check completes as an empty
+delivery so that it cannot hold the organization's queue until the delivery expires.
+
 Nine snapshot targets are rebuilt from canonical facts with scoped `FINAL` reads. Snapshot jobs
 filter the organization and captured dates before aggregation and use `max_threads = 1`. Canonical
 facts and snapshots use monthly physical partitions to avoid the Copy partition limit across a full

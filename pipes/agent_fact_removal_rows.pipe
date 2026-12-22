@@ -1,0 +1,69 @@
+DESCRIPTION >
+    Live rows for up to 512 exact fact identities of one organization, category and event day, read
+    before an operator removes copied facts. session_pks[i] names the session of fact_pks[i]. Free
+    text is blanked because the caller only compares identities and writes tombstones.
+    PREWHERE uses only sorting-key columns, which every version of an identity shares, so FINAL
+    merges just the requested identities.
+
+NODE endpoint
+SQL >
+    %
+    {% if category == 'messages' %}
+    SELECT *
+    FROM agent_message_fact_versions FINAL
+    PREWHERE OrgId = {{ String(org_id) }}
+      AND toDate(EventAt) = {{ Date(day) }}
+      AND (session_pk, message_pk) IN (
+          SELECT fact.1, fact.2
+          FROM (
+              SELECT arrayJoin(arrayZip(
+                  {{ Array(session_pks, 'String') }},
+                  {{ Array(fact_pks, 'String') }}
+              )) AS fact
+          )
+      )
+    WHERE IsDeleted = 0
+    ORDER BY session_pk, message_pk
+    LIMIT 512
+    {% elif category == 'tool_events' %}
+    SELECT * REPLACE ('' AS command_excerpt, '' AS error_excerpt)
+    FROM agent_tool_event_fact_versions FINAL
+    PREWHERE OrgId = {{ String(org_id) }}
+      AND toDate(EventAt) = {{ Date(day) }}
+      AND (session_pk, tool_use_pk) IN (
+          SELECT fact.1, fact.2
+          FROM (
+              SELECT arrayJoin(arrayZip(
+                  {{ Array(session_pks, 'String') }},
+                  {{ Array(fact_pks, 'String') }}
+              )) AS fact
+          )
+      )
+    WHERE IsDeleted = 0
+    ORDER BY session_pk, tool_use_pk
+    LIMIT 512
+    {% elif category == 'file_events' %}
+    SELECT *
+    FROM agent_file_event_fact_versions FINAL
+    PREWHERE OrgId = {{ String(org_id) }}
+      AND toDate(EventAt) = {{ Date(day) }}
+      AND (session_pk, file_event_pk) IN (
+          SELECT fact.1, fact.2
+          FROM (
+              SELECT arrayJoin(arrayZip(
+                  {{ Array(session_pks, 'String') }},
+                  {{ Array(fact_pks, 'String') }}
+              )) AS fact
+          )
+      )
+    WHERE IsDeleted = 0
+    ORDER BY session_pk, file_event_pk
+    LIMIT 512
+    {% else %}
+    {{ error('category must be messages, tool_events or file_events') }}
+    {% end %}
+
+TYPE ENDPOINT
+
+TOKEN agent_consumer_versions_append READ
+TOKEN trace_flow_agent_delivery_read READ

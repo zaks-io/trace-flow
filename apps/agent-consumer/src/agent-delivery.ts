@@ -33,6 +33,12 @@ import {
 } from './delivery-rows';
 import { deliveryCategoryIsPresent, writeDeliveryCategory } from './delivery-write';
 import { deliveryPartitionLinks, prepareDeliveryPartitions } from './delivery-partitions';
+import {
+  factRemovalDelivery,
+  verifyFactRemoval,
+  type FactRemoval,
+  type FactRemovalRefusal,
+} from './fact-removal';
 
 export interface AgentDeliveryEnv {
   AGENT_QUEUE: Queue<AgentDeliveryReference>;
@@ -60,6 +66,15 @@ interface DeliveryState {
   sentryTraceHeader?: string | null;
   categories: Partial<Record<Category, 'attempting' | 'done'>>;
   phase: 'registered' | 'committing' | 'complete' | 'expired';
+  /** A removal that failed its check under the write permit and deleted nothing. */
+  removalRefused?: FactRemovalRefusal[];
+}
+
+export interface FactRemovalStatus {
+  reference: AgentDeliveryStagedReference;
+  phase: DeliveryState['phase'] | 'refused';
+  revision: number | null;
+  refused: FactRemovalRefusal[] | null;
 }
 
 /** One bounded receipt per delivery. Fact bodies exist only in encrypted, expiring R2 objects. */
@@ -87,6 +102,40 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
 
   register(reference: AgentDeliveryStagedReference, days: string[]): Promise<number | null> {
     return this.exclusive(() => this.registerInner(reference, days));
+  }
+
+  removalStatus(orgId: string): Promise<FactRemovalStatus | null> {
+    return this.exclusive(async () => {
+      const state = await this.ctx.storage.get<DeliveryState>('receipt');
+      if (!state) return null;
+      if (state.reference.org_id !== orgId) throw new Error('Delivery receipt tenant mismatch');
+      return {
+        reference: state.reference,
+        phase: state.removalRefused ? 'refused' : state.phase,
+        revision: state.revision ?? null,
+        refused: state.removalRefused ?? null,
+      };
+    });
+  }
+
+  /** The list holds only fact keys, so it stays in this receipt instead of an encrypted R2 body. */
+  registerRemoval(
+    reference: AgentDeliveryStagedReference,
+    removal: FactRemoval,
+  ): Promise<number | null> {
+    return this.exclusive(async () => {
+      if ((await this.ctx.storage.get('receipt')) === undefined) {
+        const receipt: DeliveryState = {
+          reference,
+          days: [removal.day],
+          categories: {},
+          phase: 'registered',
+          sentryTraceHeader: null,
+        };
+        await this.ctx.storage.put({ receipt, removal });
+      }
+      return this.registerInner(reference, [removal.day]);
+    });
   }
 
   private async registerInner(
@@ -275,8 +324,11 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
     const rowsKey = this.rowsKey(reference.key);
     let delivery: DeliveryRows;
     if (!state.rowsSha256) {
-      const priced = await this.priceQueueDelivery(reference, source);
-      await prepareDeliveryPartitions(this.env, priced);
+      const removal = await this.ctx.storage.get<FactRemoval>('removal');
+      const priced = removal
+        ? await this.planRemoval(state, reference, removal)
+        : await this.priceQueueDelivery(reference, source);
+      if (!removal) await prepareDeliveryPartitions(this.env, priced);
       state.rowsSha256 = await storeDeliveryRows(this.env, rowsKey, priced);
       await this.ctx.storage.put('receipt', state);
       delivery = priced;
@@ -467,6 +519,28 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
       reference.expires_at,
       this.env.MODEL_PRICING,
     );
+  }
+
+  /** A refusal completes as an empty delivery, because an error would hold up every later upload. */
+  private async planRemoval(
+    state: DeliveryState,
+    reference: AgentDeliveryReference,
+    removal: FactRemoval,
+  ): Promise<DeliveryRows> {
+    const { refused, copies } = await verifyFactRemoval(this.env, reference.org_id, removal);
+    if (refused) {
+      state.removalRefused = refused;
+      Sentry.captureMessage('agent_consumer.fact_removal_refused', {
+        level: 'error',
+        extra: { orgId: reference.org_id, key: reference.key, refused: refused.slice(0, 10) },
+      });
+    }
+    return factRemovalDelivery(removal, copies ?? [], {
+      orgId: reference.org_id,
+      revision: reference.delivery_revision,
+      expiresAt: reference.expires_at,
+      createdAt: reference.created_at,
+    });
   }
 
   private rowsKey(key: string): string {

@@ -64,6 +64,11 @@ export async function prepareDeliveryPartitions(
 export function deliveryPartitionLinks(
   delivery: DeliveryRows,
 ): { oldDay: string; newDay: string }[] {
+  if (delivery.removal) {
+    if (CATEGORIES.some((category) => delivery.rows[category].some((row) => !isTombstone(row))))
+      throw new Error('Fact removal contains a live row');
+    return [];
+  }
   const links = new Map<string, { oldDay: string; newDay: string }>();
   for (const category of CATEGORIES) {
     const rows = delivery.rows[category] as Record<string, unknown>[];
@@ -83,4 +88,8 @@ export function deliveryPartitionLinks(
     }
   }
   return [...links.values()];
+}
+
+function isTombstone(row: unknown): boolean {
+  return (row as Record<string, unknown>).IsDeleted === 1;
 }

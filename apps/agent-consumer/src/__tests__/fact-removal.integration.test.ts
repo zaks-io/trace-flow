@@ -1,0 +1,285 @@
+import { env } from 'cloudflare:workers';
+import { createExecutionContext, runInDurableObject } from 'cloudflare:test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentDeliveryReference } from '@trace-flow/types';
+import { MAX_COPIES_PER_REMOVAL } from '../fact-removal';
+import { TraceRecovery } from '../index';
+
+type Row = Record<string, unknown>;
+
+const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+const copy = { sessionPk: 'fork', factPk: 'm1', keptSessionPk: 'parent', keptFactPk: 'm1' };
+let table: Row[] = [];
+let writes: Row[][] = [];
+let sent: AgentDeliveryReference[] = [];
+let orgId = '';
+
+function message(sessionPk: string, overrides: Row = {}): Row {
+  return {
+    OrgId: orgId,
+    UserId: 'user',
+    session_pk: sessionPk,
+    message_pk: 'm1',
+    source: 'claude',
+    role: 'assistant',
+    model: 'claude-opus-5-6',
+    vendor_message_id: 'msg_1',
+    EventAt: `${day} 10:00:00.000`,
+    IngestedAt: `${day} 10:01:00.000`,
+    turn_index: 1,
+    input_tokens: 1,
+    output_tokens: 2,
+    cache_read_tokens: 3,
+    cache_creation_tokens: 4,
+    reasoning_tokens: 0,
+    cost_usd: 0.5,
+    DeliverySequence: 0,
+    IsDeleted: 0,
+    ContentHash: 'a'.repeat(64),
+    ...overrides,
+  };
+}
+
+function liveRows(): Row[] {
+  const latest = new Map<string, Row>();
+  for (const row of table) {
+    const key = `${String(row.session_pk)}/${String(row.message_pk)}`;
+    const previous = latest.get(key);
+    if (!previous || Number(row.DeliverySequence) >= Number(previous.DeliverySequence))
+      latest.set(key, row);
+  }
+  return [...latest.values()].filter((row) => row.IsDeleted === 0);
+}
+
+const live = () => liveRows().map((row) => row.session_pk);
+
+function service() {
+  return new TraceRecovery(createExecutionContext(), {
+    ...env,
+    AGENT_QUEUE: {
+      send: async (reference: AgentDeliveryReference) => void sent.push(reference),
+    },
+  } as unknown as typeof env);
+}
+
+const request = (copies = [copy], overrides: Row = {}) => ({
+  category: 'messages',
+  day,
+  reason: 'Copied by a session fork',
+  copies,
+  ...overrides,
+});
+
+const processNext = () => {
+  const reference = sent.shift()!;
+  return env.AGENT_DELIVERY.getByName(reference.key).process(reference);
+};
+
+const stats = () => env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`).getStats({});
+
+beforeEach(() => {
+  orgId = `test-${crypto.randomUUID()}`;
+  table = [message('parent'), message('fork')];
+  writes = [];
+  sent = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v0/pipes/agent_fact_removal_rows.json') {
+        const body = init!.body as URLSearchParams;
+        const facts = body.get('fact_pks')!.split(',');
+        const requested = new Set(
+          body
+            .get('session_pks')!
+            .split(',')
+            .map((session, index) => `${session}/${facts[index]}`),
+        );
+        return Response.json({
+          data: liveRows().filter(
+            (row) =>
+              row.OrgId === body.get('org_id') &&
+              String(row.EventAt).startsWith(body.get('day')!) &&
+              requested.has(`${String(row.session_pk)}/${String(row.message_pk)}`),
+          ),
+        });
+      }
+      if (url.pathname === '/v0/events') {
+        const rows = String(init?.body)
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line) as Row);
+        writes.push(rows);
+        table.push(...rows);
+        return Response.json({ successful_rows: rows.length, quarantined_rows: 0 });
+      }
+      throw new Error(`Unexpected test request ${url.pathname}`);
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('copied fact removal', () => {
+  it('deletes only the listed copy and republishes its day', async () => {
+    const status = await service().removeCopiedFacts(orgId, request());
+    expect(status).toMatchObject({ phase: 'registered', refused: null });
+    expect(live()).toEqual(['parent', 'fork']);
+
+    await expect(processNext()).resolves.toBe('complete');
+
+    expect(live()).toEqual(['parent']);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toHaveLength(1);
+    expect(writes[0]![0]).toMatchObject({
+      session_pk: 'fork',
+      message_pk: 'm1',
+      EventAt: `${day} 10:00:00.000`,
+      DeliverySequence: status.revision,
+      IsDeleted: 1,
+    });
+    expect(writes[0]![0]!.ContentHash).not.toBe('a'.repeat(64));
+    expect(await stats()).toMatchObject({ activeDeliveries: 0, dirtyDays: 1, dirtyDayLinks: 0 });
+    expect(await env.AGENT_DELIVERIES.head(status.reference.key)).toBeNull();
+  });
+
+  it('returns the same delivery for a repeated request', async () => {
+    const first = await service().removeCopiedFacts(orgId, request());
+    const second = await service().removeCopiedFacts(orgId, request());
+    expect(second).toEqual(first);
+    expect(sent).toHaveLength(1);
+    await processNext();
+    expect(await service().removeCopiedFacts(orgId, request())).toMatchObject({
+      phase: 'complete',
+      refused: null,
+    });
+    expect(sent).toHaveLength(0);
+    expect(writes).toHaveLength(1);
+  });
+
+  it('checks without writing or registering anything', async () => {
+    const before = await stats();
+    expect(await service().checkFactRemoval(orgId, request())).toEqual({
+      copies: 1,
+      refused: null,
+    });
+    table = [message('fork')];
+    expect(await service().checkFactRemoval(orgId, request())).toEqual({
+      copies: 1,
+      refused: [{ index: 0, reason: 'the original is not live on this day' }],
+    });
+    expect(sent).toHaveLength(0);
+    expect(writes).toHaveLength(0);
+    expect(await stats()).toEqual(before);
+  });
+
+  it('refuses the whole list when one entry has no matching original', async () => {
+    table.push(message('fork', { message_pk: 'm2', vendor_message_id: 'msg_2' }));
+    const status = await service().removeCopiedFacts(
+      orgId,
+      request([copy, { ...copy, factPk: 'm2' }]),
+    );
+    expect(status).toMatchObject({
+      phase: 'refused',
+      revision: null,
+      refused: [{ index: 1, reason: 'vendor_message_id differs from the original' }],
+    });
+    expect(sent).toHaveLength(0);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('never lets two requests delete both sides of a pair', async () => {
+    await service().removeCopiedFacts(orgId, request());
+    const reversed = { ...copy, sessionPk: 'parent', keptSessionPk: 'fork' };
+    // Both pass the first check because neither has been written yet.
+    const second = await service().removeCopiedFacts(orgId, request([reversed]));
+    expect(second.phase).toBe('registered');
+    const [first, last] = sent;
+    await env.AGENT_DELIVERY.getByName(first!.key).process(first!);
+    await env.AGENT_DELIVERY.getByName(last!.key).process(last!);
+
+    expect(live()).toEqual(['parent']);
+    expect(writes).toHaveLength(1);
+    expect(await service().removeCopiedFacts(orgId, request([reversed]))).toMatchObject({
+      phase: 'refused',
+      refused: [{ index: 0, reason: 'the original is not live on this day' }],
+    });
+    // The refused delivery releases its place, so later uploads continue.
+    expect(await stats()).toMatchObject({ activeDeliveries: 0 });
+  });
+
+  it('finishes an interrupted removal from its stored plan', async () => {
+    await service().removeCopiedFacts(orgId, request());
+    const transport = vi.mocked(fetch).getMockImplementation()!;
+    let interrupted = false;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (pathname.endsWith('/agent_delivery_receipt.json'))
+        return Response.json({
+          data: writes.flat().map((row) => ({
+            FactIdentity: `${orgId}\x1f${String(row.session_pk)}\x1f${String(row.message_pk)}`,
+            EventDay: day,
+            IsDeleted: 1,
+            ContentHash: row.ContentHash,
+          })),
+        });
+      const response = await transport(input, init);
+      if (pathname !== '/v0/events' || interrupted) return response;
+      interrupted = true;
+      return Response.json({}, { status: 202 });
+    });
+    const reference = sent[0]!;
+    const host = env.AGENT_DELIVERY.getByName(reference.key);
+    await runInDurableObject(host, async (instance) => {
+      await expect(instance.process(reference)).rejects.toThrow();
+      await expect(instance.process(reference)).resolves.toBe('complete');
+    });
+    expect(writes).toHaveLength(1);
+    expect(live()).toEqual(['parent']);
+    expect(await service().removeCopiedFacts(orgId, request())).toMatchObject({
+      phase: 'complete',
+      refused: null,
+    });
+  });
+
+  it('does not remove facts from another organization', async () => {
+    const other = `test-${crypto.randomUUID()}`;
+    expect(await service().checkFactRemoval(other, request())).toMatchObject({
+      refused: [{ index: 0, reason: 'the copy is not live on this day' }],
+    });
+  });
+
+  it.each([
+    ['an unsupported category', { category: 'pull_request_links' }, 'category'],
+    ['an invalid day', { day: '2026-02-30' }, 'YYYY-MM-DD'],
+    ['no reason', { reason: ' ' }, 'requires a reason'],
+    ['an empty list', { copies: [] }, 'copies'],
+    ['an unknown option', { force: true }, 'Invalid fact removal'],
+    ['a repeated copy', { copies: [copy, copy] }, 'twice'],
+    ['an original in the same session', { copies: [{ ...copy, keptSessionPk: 'fork' }] }, 'differ'],
+    ['a key that breaks the lookup', { copies: [{ ...copy, factPk: 'a,b' }] }, 'factPk'],
+    [
+      'an original that is also listed',
+      { copies: [copy, { ...copy, sessionPk: 'parent', keptSessionPk: 'third' }] },
+      'relies on',
+    ],
+    [
+      'too many copies',
+      {
+        copies: Array.from({ length: MAX_COPIES_PER_REMOVAL + 1 }, (_, index) => ({
+          ...copy,
+          factPk: `m${index}`,
+        })),
+      },
+      'copies',
+    ],
+  ])('rejects %s', async (_label, overrides, expected) => {
+    await expect(service().removeCopiedFacts(orgId, request([copy], overrides))).rejects.toThrow(
+      expected,
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});

@@ -339,7 +339,7 @@ model {
       }
 
       recoveryRpc = component 'TraceRecovery entrypoint' {
-        summary 'listRecovery and reconcileRecovery (retire-dead-letter) for the __dlq__ shard, plus inspectDeliveryStatus and resumeSnapshot per organization'
+        summary 'listRecovery and reconcileRecovery (retire-dead-letter) for the __dlq__ shard, plus inspectDeliveryStatus, resumeSnapshot, checkFactRemoval and removeCopiedFacts per organization'
         technology 'WorkerEntrypoint RPC'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/index.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/tinybird-client/src/recovery.ts 'Recovery contract'
@@ -349,7 +349,7 @@ model {
         summary 'Per-delivery receipt: reserves its revision, validates the reference, decrypts the envelope, prices and stages rows, writes facts, and requeues itself or the next pending delivery'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-delivery.ts 'Source'
         metadata {
-          storageKeys ['receipt']
+          storageKeys ['receipt', 'removal']
         }
       }
 
@@ -443,6 +443,9 @@ model {
         navigateTo deadLetterRecovery
       }
       recoveryRpc -[rpc]-> coordinator 'inspects delivery status and resumes snapshots'
+      recoveryRpc -[rpc]-> delivery 'registers a copied-fact removal and reads its status' {
+        navigateTo copiedFactRemoval
+      }
       ingestionRpc -[rpc]-> deadLetters 'discards the organization\'s dead letters during erasure' {
         navigateTo organizationDeletion
       }
@@ -605,6 +608,15 @@ model {
     navigateTo agentSnapshotPublish
   }
   traceflow.agentConsumer.factWriter -> traceflow.tinybird.deliveryPipes 'reads receipts and identity days'
+  traceflow.agentConsumer.recoveryRpc -> traceflow.tinybird.deliveryPipes 'checks that listed copies and their originals are live' {
+    navigateTo copiedFactRemoval
+  }
+  traceflow.agentConsumer.delivery -> traceflow.tinybird.deliveryPipes 'repeats the removal check under the write permit' {
+    navigateTo copiedFactRemoval
+  }
+  traceflow.agentConsumer.recoveryRpc -[async]-> traceflow.agentQueue 'queues a registered removal' {
+    navigateTo copiedFactRemoval
+  }
   traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird.copies 'starts and polls Copy jobs' {
     #agent-analytics
     technology 'Tinybird Copy and Jobs APIs'
@@ -615,7 +627,7 @@ model {
     navigateTo agentSnapshotPublish
   }
   traceflow.agentConsumer.snapshotRunner -> traceflow.tinybird.deliveryPipes 'discovers uncertain Copy starts'
-  operator -[rpc]-> traceflow.agentConsumer.recoveryRpc 'reviews dead letters and resumes snapshots' {
+  operator -[rpc]-> traceflow.agentConsumer.recoveryRpc 'reviews dead letters, resumes snapshots and removes copied facts' {
     technology 'scripts/ingest-recovery local Worker, remote service binding'
     navigateTo deadLetterRecovery
   }

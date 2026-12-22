@@ -270,6 +270,64 @@ days, and records a failure with the operator's reason. It does not submit anoth
 failure, then use ordinary `/resumeSnapshot` for that failed generation to schedule a new generation.
 The retired generation can never be published, even if a late provider job appears.
 
+## Removing Copied Facts
+
+A forked Claude session copies its parent's history into a new transcript. Collectors with a parser
+older than `0.4.0` reported that history again under the fork, and ingest never retracts a fact on
+its own. `removeCopiedFacts` deletes such copies from an explicit list. It cannot delete by session,
+date range or query.
+
+Deleting facts from production is permanent. Tinybird eventually discards the deleted rows, and a
+transcript that no longer exists cannot be collected again. Before any production removal:
+
+1. Update every Collector that still holds the affected transcripts. An older one uploads the
+   copies again.
+2. Build the list from the live rows. Keep the session that sent the message first. List a user
+   prompt only when its two sessions also share a response `vendor_message_id`, because sessions
+   started together can have prompts with the same time and position.
+3. Export every listed row to a private file. There is no restore command; the export is the only
+   remaining record of what was deleted.
+4. Get explicit approval for the exact list and its totals. Start with the smallest day and check
+   the totals before continuing.
+
+Each request covers one category (`messages`, `tool_events` or `file_events`) on one UTC event day,
+with at most 200 copies:
+
+```json
+{
+  "pipeline": "agent",
+  "shardId": "<org-id>",
+  "confirm": "apply-recovery",
+  "options": {
+    "category": "messages",
+    "day": "2026-12-16",
+    "reason": "Copied by session forks before parser 0.4.0",
+    "copies": [
+      {
+        "sessionPk": "<fork session_pk>",
+        "factPk": "<fork message_pk, tool_use_pk or file_event_pk>",
+        "keptSessionPk": "<original session_pk>",
+        "keptFactPk": "<original key>"
+      }
+    ]
+  }
+}
+```
+
+POST it to `/checkFactRemoval` first, which writes nothing. Then POST it to `/removeCopiedFacts` and
+repeat the same request until `phase` is `complete`. A repeated request returns the current status
+and never runs twice.
+
+Both calls read the live rows and refuse the whole request, with the position and reason of each bad
+entry, unless every copy matches a live original in another session: the same user and Claude message
+or tool id, or for prompts and file touches the same time and position. The original must have at
+least as many tokens as the copy. The delivery repeats this check while it holds the organization's
+write permit, so two requests cannot delete both sides of a pair. A `refused` delivery deletes
+nothing and does not hold up later uploads.
+
+A removal waits its turn like an upload and marks its day for a new snapshot. Dashboards show the
+change after that snapshot is published.
+
 ## Release Gate
 
 A production release is valid only if all checks pass:
