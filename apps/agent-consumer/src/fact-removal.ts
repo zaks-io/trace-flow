@@ -3,6 +3,7 @@ import { MAX_AGENT_DELIVERY_AGE_MS, agentDeliveryIdentityId, sha256Hex } from '@
 import { fetchPipe } from '@trace-flow/tinybird-client/read';
 import { MAX_PRICED_DELIVERY_BYTES, type DeliveryRows } from './delivery-rows';
 import { ROW_IDENTITY_FIELDS, emptyAccumulator, factPartitionKey } from './facts';
+import type { FactRemovalClaim } from './removed-facts';
 import { factCopyMismatch, type RemovableCategory } from './fact-copy-match';
 import { toClickhouseDateTime64 } from './rows';
 
@@ -104,8 +105,8 @@ export async function factRemovalReference(
 
 /**
  * Reads the listed facts and their originals from the canonical tables. One bad entry refuses the
- * whole request. The caller must hold the organization's write permit for the answer to stay true
- * until the tombstones are written.
+ * whole request. These reads can miss a very recent removal, so the delivery also claims the list
+ * from the organization's coordinator before it writes.
  */
 export async function verifyFactRemoval(
   env: FactRemovalEnv,
@@ -130,6 +131,13 @@ export async function verifyFactRemoval(
   if (new TextEncoder().encode(JSON.stringify(copies)).byteLength > MAX_PRICED_DELIVERY_BYTES / 2)
     refused.push({ index: null, reason: 'the rows are too large; list fewer copies' });
   return refused.length > 0 ? { refused, copies: null } : { refused: null, copies };
+}
+
+export function factRemovalClaims(removal: FactRemoval): FactRemovalClaim[] {
+  return removal.copies.map((copy) => ({
+    removed: `${removal.category}\x1f${factKey(copy.sessionPk, copy.factPk)}`,
+    kept: `${removal.category}\x1f${factKey(copy.keptSessionPk, copy.keptFactPk)}`,
+  }));
 }
 
 /** Tombstones for verified copies. An empty list is a delivery that writes nothing. */

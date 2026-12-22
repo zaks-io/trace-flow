@@ -156,6 +156,9 @@ views 'Scenarios' {
     traceflow.agentConsumer.delivery -> traceflow.tinybird.deliveryPipes 'repeats the check' {
       notes 'If any entry no longer matches, the delivery completes without deleting anything.'
     }
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'claims the list, refused if an earlier removal took an original' {
+      notes 'Tinybird can confirm an insert before queries see it, so the coordinator remembers recent removals.'
+    }
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.factWriter 'writes one tombstone per copy'
     traceflow.agentConsumer.factWriter -> traceflow.tinybird.agentFacts 'inserts the tombstones'
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'finishes and marks the day for a new snapshot'

@@ -26,7 +26,8 @@ its own delivery. Reserved members can reach the queue while other members wait 
 
 `TraceRecovery.removeCopiedFacts` lets an operator delete an explicit list of copied Claude facts. The
 request becomes a delivery with its own revision. Under the write permit it verifies that every copy
-has a live matching original, then writes only tombstones. A failed check deletes nothing and
+has a live matching original, and the coordinator confirms that no recent removal took that original.
+It then writes only tombstones. A failed check deletes nothing and
 completes, so it cannot block uploads.
 
 The separate snapshot queue runs bounded Copy jobs. A manifest publishes captured dates only after

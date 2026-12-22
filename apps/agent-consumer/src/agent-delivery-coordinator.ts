@@ -19,6 +19,12 @@ import {
   readSnapshotFailure,
   recordSnapshotFailure,
 } from './snapshot-failure';
+import {
+  claimFactRemoval,
+  clearRemovedFacts,
+  initializeRemovedFacts,
+  type FactRemovalClaim,
+} from './removed-facts';
 import * as Sentry from '@sentry/cloudflare';
 import { recordSnapshotProducer, snapshotProducerHeaders } from './snapshot-tracing';
 import { TRACE_FLOW_PROPAGATION_TARGETS } from '@trace-flow/utils/sentry-tracing';
@@ -127,6 +133,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     initializeAgentSnapshotProgress(this.ctx.storage);
     initializeSnapshotChecks(this.ctx.storage);
     initializeSnapshotFailure(this.ctx.storage);
+    initializeRemovedFacts(this.ctx.storage);
     // Older versions could reopen a clean gate before the alarm cleared its dirty timestamp.
     if (
       this.ctx.storage.kv.get('snapshot_dirty_since_ms') !== undefined &&
@@ -225,6 +232,24 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
       assertDirtyDayCapacity(this.ctx.storage);
       return { dirtyDays: readDeliveryDays(this.ctx.storage, deliveryId) };
     });
+  }
+
+  /** Returns the positions whose original an earlier removal deleted. */
+  claimFactRemoval(input: {
+    deliveryId: string;
+    payloadSha256: string;
+    claims: FactRemovalClaim[];
+  }): number[] {
+    assertExactKeys(input, ['claims', 'deliveryId', 'payloadSha256'], 'claim fact removal');
+    const { deliveryId, payloadSha256, claims } = input;
+    if (!this.acquireWrite({ deliveryId, payloadSha256 })) {
+      throw new AgentDeliveryCoordinatorRetryableError(
+        'active delivery does not hold write permit',
+      );
+    }
+    return this.ctx.storage.transactionSync(() =>
+      claimFactRemoval(this.ctx.storage, claims, Date.now()),
+    );
   }
 
   linkDirtyDays(input: { deliveryId: string; payloadSha256: string; links: AgentDirtyDayLink[] }): {
@@ -654,6 +679,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     assertExactKeys(input, [], 'begin agent ingestion erasure');
     this.recoverCoordinatorMetadata();
     const state = beginAgentIngestionErasure(this.ctx.storage, Date.now());
+    clearRemovedFacts(this.ctx.storage);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.delete('snapshot_org_id');
     return state;

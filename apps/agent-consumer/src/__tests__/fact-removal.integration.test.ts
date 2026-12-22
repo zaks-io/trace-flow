@@ -10,6 +10,8 @@ type Row = Record<string, unknown>;
 const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 const copy = { sessionPk: 'fork', factPk: 'm1', keptSessionPk: 'parent', keptFactPk: 'm1' };
 let table: Row[] = [];
+/** Rows the lookup pipe shows, when a confirmed insert is not visible to queries yet. */
+let staleTable: Row[] | null = null;
 let writes: Row[][] = [];
 let sent: AgentDeliveryReference[] = [];
 let orgId = '';
@@ -40,9 +42,9 @@ function message(sessionPk: string, overrides: Row = {}): Row {
   };
 }
 
-function liveRows(): Row[] {
+function liveRows(rows = table): Row[] {
   const latest = new Map<string, Row>();
-  for (const row of table) {
+  for (const row of rows) {
     const key = `${String(row.session_pk)}/${String(row.message_pk)}`;
     const previous = latest.get(key);
     if (!previous || Number(row.DeliverySequence) >= Number(previous.DeliverySequence))
@@ -80,6 +82,7 @@ const stats = () => env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`).get
 beforeEach(() => {
   orgId = `test-${crypto.randomUUID()}`;
   table = [message('parent'), message('fork')];
+  staleTable = null;
   writes = [];
   sent = [];
   vi.stubGlobal(
@@ -96,7 +99,7 @@ beforeEach(() => {
             .map((session, index) => `${session}/${facts[index]}`),
         );
         return Response.json({
-          data: liveRows().filter(
+          data: liveRows(staleTable ?? table).filter(
             (row) =>
               row.OrgId === body.get('org_id') &&
               String(row.EventAt).startsWith(body.get('day')!) &&
@@ -191,7 +194,11 @@ describe('copied fact removal', () => {
     expect(writes).toHaveLength(0);
   });
 
-  it('never lets two requests delete both sides of a pair', async () => {
+  it.each([
+    ['visible', 'the original is not live on this day'],
+    ['not visible yet', 'the original was already removed'],
+  ])('keeps one side of a pair when the first deletion is %s', async (visibility, reason) => {
+    if (visibility !== 'visible') staleTable = [...table];
     await service().removeCopiedFacts(orgId, request());
     const reversed = { ...copy, sessionPk: 'parent', keptSessionPk: 'fork' };
     // Both pass the first check because neither has been written yet.
@@ -205,7 +212,7 @@ describe('copied fact removal', () => {
     expect(writes).toHaveLength(1);
     expect(await service().removeCopiedFacts(orgId, request([reversed]))).toMatchObject({
       phase: 'refused',
-      refused: [{ index: 0, reason: 'the original is not live on this day' }],
+      refused: [{ index: 0, reason }],
     });
     // The refused delivery releases its place, so later uploads continue.
     expect(await stats()).toMatchObject({ activeDeliveries: 0 });
@@ -243,6 +250,23 @@ describe('copied fact removal', () => {
       phase: 'complete',
       refused: null,
     });
+  });
+
+  it('forgets removed facts when organization erasure starts', async () => {
+    await service().removeCopiedFacts(orgId, request());
+    await processNext();
+    const coordinator = env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`);
+    const remembered = () =>
+      runInDurableObject(
+        coordinator,
+        (_instance, state) =>
+          state.storage.sql
+            .exec<{ count: number }>('SELECT COUNT(*) AS count FROM removed_facts')
+            .one().count,
+      );
+    expect(await remembered()).toBe(1);
+    await coordinator.beginErasure({});
+    expect(await remembered()).toBe(0);
   });
 
   it('does not remove facts from another organization', async () => {

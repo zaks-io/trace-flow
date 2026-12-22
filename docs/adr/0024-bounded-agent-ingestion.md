@@ -43,7 +43,9 @@ uncertain inserts to be reconciled without blindly inserting again.
 
 A tombstone without a live replacement is allowed only for an operator's explicit list of copied
 facts, each naming a live matching original. It uses the same revision, write permit and dirty-date
-path as an upload, and the check runs again under the permit. A failed check completes as an empty
+path as an upload, and the check runs again under the permit. Tinybird can confirm an insert before
+queries see it, so the coordinator also records removed facts for four days and refuses a later list
+that names one of them as an original. A failed check completes as an empty
 delivery so that it cannot hold the organization's queue until the delivery expires.
 
 Nine snapshot targets are rebuilt from canonical facts with scoped `FINAL` reads. Snapshot jobs

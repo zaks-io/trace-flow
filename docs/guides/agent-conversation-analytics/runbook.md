@@ -322,7 +322,9 @@ Both calls read the live rows and refuse the whole request, with the position an
 entry, unless every copy matches a live original in another session: the same user and Claude message
 or tool id, or for prompts and file touches the same time and position. The original must have at
 least as many tokens as the copy. The delivery repeats this check while it holds the organization's
-write permit, so two requests cannot delete both sides of a pair. A `refused` delivery deletes
+write permit. Tinybird can confirm a deletion before queries see it, so the organization's coordinator
+also remembers removed facts for four days and refuses a request that relies on one as an original.
+Two requests therefore cannot delete both sides of a pair. A `refused` delivery deletes
 nothing and does not hold up later uploads.
 
 A removal waits its turn like an upload and marks its day for a new snapshot. Dashboards show the

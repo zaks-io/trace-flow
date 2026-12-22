@@ -34,6 +34,7 @@ import {
 import { deliveryCategoryIsPresent, writeDeliveryCategory } from './delivery-write';
 import { deliveryPartitionLinks, prepareDeliveryPartitions } from './delivery-partitions';
 import {
+  factRemovalClaims,
   factRemovalDelivery,
   verifyFactRemoval,
   type FactRemoval,
@@ -527,15 +528,28 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
     reference: AgentDeliveryReference,
     removal: FactRemoval,
   ): Promise<DeliveryRows> {
-    const { refused, copies } = await verifyFactRemoval(this.env, reference.org_id, removal);
-    if (refused) {
+    const { refused: mismatched, copies } = await verifyFactRemoval(
+      this.env,
+      reference.org_id,
+      removal,
+    );
+    const refused =
+      mismatched ??
+      (
+        await this.coordinator(reference.org_id).claimFactRemoval({
+          deliveryId: reference.key,
+          payloadSha256: reference.sha256,
+          claims: factRemovalClaims(removal),
+        })
+      ).map((index) => ({ index, reason: 'the original was already removed' }));
+    if (refused.length > 0) {
       state.removalRefused = refused;
       Sentry.captureMessage('agent_consumer.fact_removal_refused', {
         level: 'error',
         extra: { orgId: reference.org_id, key: reference.key, refused: refused.slice(0, 10) },
       });
     }
-    return factRemovalDelivery(removal, copies ?? [], {
+    return factRemovalDelivery(removal, refused.length > 0 ? [] : copies!, {
       orgId: reference.org_id,
       revision: reference.delivery_revision,
       expiresAt: reference.expires_at,
