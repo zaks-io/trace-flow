@@ -866,4 +866,56 @@ describe('CI security and runner guardrails', () => {
     );
     expect(turboConfig.globalDependencies).toContain('bunfig.toml');
   });
+
+  test('CI concurrency isolates pull requests from main pushes and cancels only pull requests', () => {
+    expect(ci.concurrency).toEqual({
+      group:
+        '${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}',
+      'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+    });
+
+    const evalExpr = (template, github) =>
+      template.replace(/\$\{\{\s*(.+?)\s*\}\}/g, (_match, expr) => {
+        const jsExpr = expr.replace(/\.([a-zA-Z_]\w*)/g, '?.$1');
+        return String(new Function('github', `return (${jsExpr});`)(github));
+      });
+
+    const pushCtx = {
+      workflow: 'CI',
+      event_name: 'push',
+      ref: 'refs/heads/main',
+      event: {},
+    };
+    const postMergeEditCtx = {
+      workflow: 'CI',
+      event_name: 'pull_request',
+      ref: 'refs/heads/main',
+      event: { pull_request: { number: 729 } },
+    };
+    const prSyncCtx = {
+      workflow: 'CI',
+      event_name: 'pull_request',
+      ref: 'refs/pull/729/merge',
+      event: { pull_request: { number: 729 } },
+    };
+
+    expect(evalExpr(ci.concurrency.group, pushCtx)).toBe('CI-push-refs/heads/main');
+    expect(evalExpr(ci.concurrency.group, postMergeEditCtx)).toBe('CI-pull_request-729');
+    expect(evalExpr(ci.concurrency.group, prSyncCtx)).toBe('CI-pull_request-729');
+    expect(evalExpr(ci.concurrency.group, postMergeEditCtx)).not.toBe(
+      evalExpr(ci.concurrency.group, pushCtx),
+    );
+    expect(evalExpr(ci.concurrency['cancel-in-progress'], pushCtx)).toBe('false');
+    expect(evalExpr(ci.concurrency['cancel-in-progress'], postMergeEditCtx)).toBe('true');
+
+    // No other workflow cancels push runs from a pull_request event.
+    for (const wf of [claude, preview, deploy, desktopRelease, cliRelease]) {
+      const blocks = [wf.concurrency, ...Object.values(wf.jobs).map((j) => j.concurrency)].filter(
+        Boolean,
+      );
+      for (const block of blocks) {
+        expect(block['cancel-in-progress']).toBe(false);
+      }
+    }
+  });
 });
