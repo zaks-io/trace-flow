@@ -10,6 +10,7 @@ import { startRecordingPolicy } from '../recordingPolicy';
 import type { TracingDecision } from '../context';
 import { applyTierToTraces, transformOTLPToTraces } from './transform';
 import { decodeOTLPProtobuf, readOTLPBody, OTLPProtoDecodeError } from './decode';
+import { deliveryErrorDiagnostics } from './delivery-diagnostics';
 import type { OTLPExportTraceServiceRequest, OTLPExportTraceServiceResponse } from './types';
 import { validateOTLPRequest } from './validation';
 import { IMPORTED_EXECUTION } from '@trace-flow/otel-conventions';
@@ -549,6 +550,7 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
     usageCheck.status === 'allowed' && usageCheck.provisionalAccepted === true;
   let deliveryKey: string;
   let pendingCommittedKey: string | undefined;
+  let persistStep: 'provisional' | 'committed' | 'committed_after_gc_window' = 'provisional';
   try {
     if (provisionalDelivery && provisionalKey && provisionalAccepted) {
       const candidateKey = await provisionalDelivery;
@@ -556,6 +558,7 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
         // The parallel R2 put approached or exceeded the GC grace margin, so UsageTracker's alarm
         // could have already pruned acceptance. Fall back to a committed envelope before returning
         // 200 and clean up the stale provisional envelope in the background.
+        persistStep = 'committed_after_gc_window';
         pendingCommittedKey = createTraceDeliveryKey(c.env.TRACE_DELIVERY_NAMESPACE);
         deliveryKey = await persistDelivery(decision.tier, undefined, pendingCommittedKey);
         scheduleBackgroundDiscard(true);
@@ -563,6 +566,7 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
         deliveryKey = candidateKey;
       }
     } else {
+      persistStep = 'committed';
       // Either no provisional write was started, or UsageTracker is running a pre-upgrade version
       // during a rolling deploy that did not confirm provisional acceptance. Persist a committed
       // envelope before acknowledging 200 and discard any unused provisional envelope.
@@ -573,10 +577,15 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
       deliveryKey = await persistDelivery(decision.tier, undefined, pendingCommittedKey);
     }
   } catch (err) {
-    orgLogger.error('otlp.delivery_persist_failed', undefined, { traceCount: traces.length });
+    const diagnostics = { persistStep, ...deliveryErrorDiagnostics(err) };
+    orgLogger.error('otlp.delivery_persist_failed', undefined, {
+      traceCount: traces.length,
+      ...diagnostics,
+    });
     captureSafeException(err, {
       message: 'OTLP delivery persistence failed',
       operation: 'otlp.delivery_persist',
+      diagnostics: { type: diagnostics.errorType, context: diagnostics, stackFilenames: [] },
     });
     const cleanupTasks: Promise<void>[] = [];
     if (pendingCommittedKey) {
