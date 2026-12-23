@@ -1,7 +1,12 @@
 import { captureMessage } from '@sentry/cloudflare';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type * as SentryCloudflare from '@sentry/cloudflare';
-import { createExecutionContext, env, runInDurableObject } from 'cloudflare:test';
+import {
+  createExecutionContext,
+  env,
+  evictDurableObject,
+  runInDurableObject,
+} from 'cloudflare:test';
 import type {
   QueueMessage,
   QueueMessageUnion,
@@ -39,6 +44,9 @@ vi.mock('@sentry/cloudflare', async (importOriginal) => ({
 }));
 
 describe('Queue Handler Integration', () => {
+  const touchedBatcherNames = new Set<string>();
+  let originalIdFromName: typeof env.TRACE_BATCHER.idFromName;
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -46,11 +54,29 @@ describe('Queue Handler Integration', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     env.NUM_SHARDS = 2;
+
+    touchedBatcherNames.clear();
+    originalIdFromName = env.TRACE_BATCHER.idFromName.bind(env.TRACE_BATCHER);
+    env.TRACE_BATCHER.idFromName = (name: string) => {
+      touchedBatcherNames.add(name);
+      return originalIdFromName(name);
+    };
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.useRealTimers();
+    env.TRACE_BATCHER.idFromName = originalIdFromName;
     delete env.NUM_SHARDS;
+
+    for (const name of touchedBatcherNames) {
+      const stub = env.TRACE_BATCHER.get(originalIdFromName(name));
+      await runInDurableObject(stub, async (_instance, state) => {
+        await state.storage.deleteAlarm();
+        await state.storage.deleteAll();
+      });
+      await evictDurableObject(stub);
+    }
+    touchedBatcherNames.clear();
   });
 
   const createMockQueueMessage = (requestId: string, apiKey: string): QueueMessage => ({
@@ -278,7 +304,7 @@ describe('Queue Handler Integration', () => {
 
   it('stages accepted provisional OTLP envelopes, retries only a failed delete, and never stages a discarded one', async () => {
     env.NUM_SHARDS = 97;
-    const apiKey = `otlp-provisional-handoff-${crypto.randomUUID()}`;
+    const apiKey = 'otlp-provisional-handoff-key';
     const acceptedKeys = [
       buildTraceDeliveryKey('provisional-dev-handoff-1'),
       buildTraceDeliveryKey('provisional-dev-handoff-2'),
@@ -743,10 +769,11 @@ describe('Queue Handler Integration', () => {
     } as unknown as DurableObjectStub<TraceBatcherInstance>;
 
     env.TRACE_BATCHER.get = () => mockDOStub;
-
-    await worker.queue(batch, env, createExecutionContext());
-
-    env.TRACE_BATCHER.get = originalGet;
+    try {
+      await worker.queue(batch, env, createExecutionContext());
+    } finally {
+      env.TRACE_BATCHER.get = originalGet;
+    }
 
     expect(retryCalled.value).toBe(true);
     expect(ackCalled.value).toBe(false);
