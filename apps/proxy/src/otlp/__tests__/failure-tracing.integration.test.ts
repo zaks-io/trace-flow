@@ -147,7 +147,7 @@ describe('OTLP caught errors in the real Sentry runtime', () => {
         .flatMap(([, init]) => JSON.parse(String(init?.body)));
       const failure = records.find((record) => record.event === 'otlp.delivery_persist_failed');
       expect(failure?.data).toEqual({ traceCount: 1, persistStep, errorType });
-      expect(failure).not.toHaveProperty('org_id');
+      expect(failure).toHaveProperty('org_id', 'org-otlp');
       expect(JSON.stringify(failure)).not.toContain('trace-deliveries/');
       expect(JSON.stringify(failure)).not.toContain(PRIVATE_MESSAGE);
       expect(JSON.stringify(events)).not.toContain(PRIVATE_MESSAGE);

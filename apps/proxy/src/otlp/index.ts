@@ -578,7 +578,7 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
     }
   } catch (err) {
     const diagnostics = { persistStep, errorType: deliveryErrorType(err) };
-    logger.error('otlp.delivery_persist_failed', undefined, {
+    orgLogger.error('otlp.delivery_persist_failed', undefined, {
       traceCount: traces.length,
       ...diagnostics,
     });
