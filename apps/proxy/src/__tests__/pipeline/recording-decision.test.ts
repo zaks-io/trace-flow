@@ -49,34 +49,59 @@ describe('proxy recording decision', () => {
     await _clearAll();
     _clearUsageCache();
   });
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    await _clearAll();
+    _clearUsageCache();
   });
 
   it('forwards to the provider while the usage check is still in flight', async () => {
-    let allowUsage!: () => void;
+    let allowUsage: (() => void) | undefined;
+    let usageResolved = false;
+    let upstreamSawInFlightUsage = false;
     const { env, usageFetch, storagePut } = makeEnv({
       usageResponse: () =>
         new Promise((resolve) => {
-          allowUsage = () => resolve(Response.json({ allowed: true }));
+          allowUsage = () => {
+            usageResolved = true;
+            resolve(Response.json({ allowed: true }));
+          };
         }),
     });
-    const upstream = vi.fn(async () => Response.json({ id: 'chatcmpl-1', choices: [] }));
+    const upstream = vi.fn(async () => {
+      upstreamSawInFlightUsage = !usageResolved;
+      return Response.json({ id: 'chatcmpl-1', choices: [] });
+    });
     stubTransport(upstream);
     const ctx = createExecutionContext();
 
-    const pending = proxyChat(env, ctx);
-    await vi.waitFor(() => expect(upstream).toHaveBeenCalledTimes(1));
-    expect(usageFetch).toHaveBeenCalledTimes(1);
-    allowUsage();
-    const response = await pending;
+    const pending = Promise.resolve(proxyChat(env, ctx));
+    let settled = false;
+    void pending.then(() => {
+      settled = true;
+    });
 
-    expect(response.status).toBe(200);
-    expect(response.headers.get('X-Trace-Flow-Recording')).toBe('true');
-    await response.text();
-    await waitOnExecutionContext(ctx);
-    expect(storagePut).toHaveBeenCalledTimes(1);
+    try {
+      await vi.waitFor(() => {
+        expect(upstream).toHaveBeenCalledTimes(1);
+        expect(usageFetch).toHaveBeenCalledTimes(1);
+      });
+      expect(upstreamSawInFlightUsage).toBe(true);
+      expect(settled).toBe(false);
+      allowUsage!();
+      const response = await pending;
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('X-Trace-Flow-Recording')).toBe('true');
+      await response.text();
+      await waitOnExecutionContext(ctx);
+      expect(storagePut).toHaveBeenCalledTimes(1);
+    } finally {
+      allowUsage?.();
+      await pending.catch(() => undefined);
+      await waitOnExecutionContext(ctx).catch(() => undefined);
+    }
   });
 
   it('still serves the request, unrecorded, when the recording policy fails', async () => {
