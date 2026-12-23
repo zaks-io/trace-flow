@@ -856,4 +856,14 @@ describe('CI security and runner guardrails', () => {
       readFileSync(new URL('../../dist-workspace.toml', import.meta.url), 'utf8'),
     ).not.toContain('blacksmith-');
   });
+
+  test('CI reruns on PR base edits without job-level skip filters and hashes bunfig.toml in Turbo', () => {
+    expect(ci.on.pull_request?.types).toEqual(['opened', 'synchronize', 'reopened', 'edited']);
+    expect(ci.jobs.changes.if).toBeUndefined();
+    expect(ci.jobs.affected.if).toBeUndefined();
+    const turboConfig = JSON.parse(
+      readFileSync(new URL('../../turbo.json', import.meta.url), 'utf8'),
+    );
+    expect(turboConfig.globalDependencies).toContain('bunfig.toml');
+  });
 });
