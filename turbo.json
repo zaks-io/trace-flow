@@ -109,6 +109,7 @@
     "tsconfig.json",
     "eslint.config.js",
     "package.json",
+    "bunfig.toml",
     "patches/**",
     ".github/actions/setup/**"
   ]

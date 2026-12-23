@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches:
       - main
@@ -78,6 +79,7 @@ jobs:
               - '.github/actions/setup/**'
               - 'patches/**'
               - 'bun.lock'
+              - 'bunfig.toml'
               - 'turbo.json'
               - 'eslint.config.js'
               - '.jscpd.json'
@@ -182,8 +184,12 @@ jobs:
           const graph = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/turbo-affected.json`, 'utf8'));
           console.log(`agent_ingest=${graph.packages.includes('@trace-flow/agent-ingest')}`);
           console.log(`agent_consumer=${graph.packages.includes('@trace-flow/agent-consumer')}`);
+          console.log(`api=${graph.packages.includes('@trace-flow/api')}`);
           console.log(`architecture=${graph.packages.includes('@trace-flow/architecture')}`);
           console.log(`mcp=${graph.packages.includes('@trace-flow/mcp')}`);
+          console.log(`pipes_api=${graph.packages.includes('@trace-flow/pipes-api')}`);
+          console.log(`proxy=${graph.packages.includes('@trace-flow/proxy')}`);
+          console.log(`proxy_consumer=${graph.packages.includes('@trace-flow/proxy-consumer')}`);
           console.log(`types=${graph.packages.includes('@trace-flow/types')}`);
           console.log(`web=${graph.packages.includes('@trace-flow/web')}`);
           NODE
@@ -217,6 +223,35 @@ jobs:
           bunx wrangler deploy --env="" --dry-run
           bunx wrangler deploy --env preview --dry-run
           bunx wrangler deploy --env production --dry-run
+      - name: Dry-run affected Worker bundles
+        env:
+          CHECK_API: ${{ steps.graph.outputs.api }}
+          CHECK_PIPES_API: ${{ steps.graph.outputs.pipes_api }}
+          CHECK_PROXY: ${{ steps.graph.outputs.proxy }}
+          CHECK_PROXY_CONSUMER: ${{ steps.graph.outputs.proxy_consumer }}
+          CHECK_AGENT_INGEST: ${{ steps.graph.outputs.agent_ingest }}
+          CHECK_AGENT_CONSUMER: ${{ steps.graph.outputs.agent_consumer }}
+          CHECK_ARCHITECTURE: ${{ steps.graph.outputs.architecture }}
+        run: |
+          set -euo pipefail
+          dry_run() {
+            local flag="$1"
+            local dir="$2"
+            local out="$3"
+            if [[ "$flag" != "true" ]]; then
+              return 0
+            fi
+            echo "::group::wrangler dry-run ($dir, --env production)"
+            (cd "$dir" && bunx wrangler deploy --env production --dry-run --outdir "$RUNNER_TEMP/wrangler-dry-run/$out")
+            echo "::endgroup::"
+          }
+          dry_run "$CHECK_API" apps/api api
+          dry_run "$CHECK_PIPES_API" apps/pipes-api pipes-api
+          dry_run "$CHECK_PROXY" apps/proxy proxy
+          dry_run "$CHECK_PROXY_CONSUMER" apps/proxy-consumer proxy-consumer
+          dry_run "$CHECK_AGENT_INGEST" apps/agent-ingest agent-ingest
+          dry_run "$CHECK_AGENT_CONSUMER" apps/agent-consumer agent-consumer
+          dry_run "$CHECK_ARCHITECTURE" docs/architecture architecture
 
   actionlint:
     name: Lint GitHub Actions
@@ -393,6 +428,8 @@ jobs:
     name: CI Status
     runs-on: ubuntu-latest
     if: always()
+    permissions:
+      contents: read
     needs:
       - changes
       - affected
@@ -402,13 +439,75 @@ jobs:
       - rust
     steps:
       - name: Check job statuses
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          AFFECTED_RESULT: ${{ needs.affected.result }}
+          ACTIONLINT_RESULT: ${{ needs.actionlint.result }}
+          TINYBIRD_RESULT: ${{ needs.tinybird-schema-check.result }}
+          DUPLICATES_RESULT: ${{ needs.duplicates.result }}
+          RUST_RESULT: ${{ needs.rust.result }}
+          WORKFLOWS_CHANGED: ${{ needs.changes.outputs.workflows }}
+          TINYBIRD_CHANGED: ${{ needs.changes.outputs.tinybird }}
+          DUPLICATES_CHANGED: ${{ needs.changes.outputs.duplicates }}
+          RUST_CHANGED: ${{ needs.changes.outputs.rust }}
+          ROOT_CHANGED: ${{ needs.changes.outputs.root }}
         run: |
-          if [[ "${{ contains(needs.*.result, 'failure') }}" == "true" ]]; then
-            echo "One or more jobs failed"
-            exit 1
-          elif [[ "${{ contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
-            echo "One or more jobs were cancelled"
-            exit 1
-          else
-            echo "All jobs completed successfully"
+          set -euo pipefail
+          failed=0
+
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "::error::Detect Changes job did not succeed (result: $CHANGES_RESULT)"
+            failed=1
           fi
+
+          if [[ "$AFFECTED_RESULT" != "success" ]]; then
+            echo "::error::Affected Package Checks job did not succeed (result: $AFFECTED_RESULT)"
+            failed=1
+          fi
+
+          check_conditional() {
+            local label="$1"
+            local expected="$2"
+            local result="$3"
+
+            if [[ "$result" == "success" ]]; then
+              echo "$label: passed"
+            elif [[ "$result" == "skipped" && "$CHANGES_RESULT" == "success" && "$expected" == "false" ]]; then
+              echo "$label: skipped (filtered)"
+            elif [[ "$result" == "skipped" ]]; then
+              echo "::error::$label was skipped unexpectedly (expected=$expected, changes=$CHANGES_RESULT)"
+              failed=1
+            else
+              echo "::error::$label did not succeed (result: $result)"
+              failed=1
+            fi
+          }
+
+          expected_or_unknown() {
+            local any_true="false"
+            local val
+            for val in "$@"; do
+              if [[ "$val" == "true" ]]; then
+                any_true="true"
+              elif [[ "$val" != "false" ]]; then
+                echo "unknown"
+                return 0
+              fi
+            done
+            echo "$any_true"
+          }
+
+          run_actionlint="$(expected_or_unknown "$WORKFLOWS_CHANGED")"
+          run_tinybird="$(expected_or_unknown "$TINYBIRD_CHANGED" "$ROOT_CHANGED")"
+          run_duplicates="$(expected_or_unknown "$DUPLICATES_CHANGED" "$ROOT_CHANGED")"
+          run_rust="$(expected_or_unknown "$RUST_CHANGED")"
+
+          check_conditional "Lint GitHub Actions" "$run_actionlint" "$ACTIONLINT_RESULT"
+          check_conditional "Tinybird Schema Check" "$run_tinybird" "$TINYBIRD_RESULT"
+          check_conditional "Duplicate Code Check" "$run_duplicates" "$DUPLICATES_RESULT"
+          check_conditional "Rust Collector" "$run_rust" "$RUST_RESULT"
+
+          if [[ "$failed" -ne 0 ]]; then
+            exit 1
+          fi
+          echo "All required checks succeeded"
