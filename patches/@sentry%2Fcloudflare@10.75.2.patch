@@ -14,12 +14,12 @@ index bf50caf916b7c2b7a6ac2d0f46c24880d9aa87e3..996723f8e0b3b8cd1ebea8a5ec8e90f5
      const scopes = asyncStorage.getStore();
      if (scopes) {
 diff --git a/build/esm/async.js b/build/esm/async.js
-index 17dbd65c111db6359161bff05a5d44291ee01229..59b8202910046e01bc23e554352f740326a59828 100644
+index 7f8241e39f7e9f1b9c6e2f5b4450d34a1b7a7c12..8a5219d23b6e5e9a3d2b9c7a889c0e6b3f9d5a01 100644
 --- a/build/esm/async.js
 +++ b/build/esm/async.js
 @@ -1,8 +1,9 @@
  import { AsyncLocalStorage } from 'node:async_hooks';
- import { setAsyncContextStrategy, _INTERNAL_createTracingChannelBinding, getDefaultIsolationScope, getDefaultCurrentScope } from '@sentry/core';
+ import { setAsyncContextStrategy, _INTERNAL_createTracingChannelBinding, getDefaultIsolationScope, getDefaultCurrentScope, isContinuingTrace, _INTERNAL_safeMathRandom, generateTraceId } from '@sentry/core';
  
 +const asyncStorage = new AsyncLocalStorage();
 +
