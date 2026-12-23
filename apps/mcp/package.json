@@ -17,17 +17,17 @@
     "@trace-flow/logging": "workspace:*",
     "@trace-flow/mcp-core": "workspace:*",
     "@trace-flow/utils": "workspace:*",
-    "hono": "^4.13.27",
-    "jose": "^6.3.1"
+    "hono": "4.13.27",
+    "jose": "6.3.1"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.13.0",
-    "@cloudflare/workers-types": "^4.20260702.1",
-    "@types/node": "^22.20.8",
-    "@vitest/coverage-istanbul": "^4.1.12",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.12",
-    "wrangler": "^4.176.0"
+    "@cloudflare/vitest-plugin": "1.13.0",
+    "@cloudflare/workers-types": "4.20260702.1",
+    "@types/node": "22.20.8",
+    "@vitest/coverage-istanbul": "4.1.12",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12",
+    "wrangler": "4.176.0"
   },
   "license": "Apache-2.0"
 }

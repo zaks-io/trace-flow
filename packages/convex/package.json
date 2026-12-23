@@ -10,11 +10,11 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@convex-dev/agent": "^0.6.4",
-    "@convex-dev/rate-limiter": "^0.3.2",
-    "@openrouter/ai-sdk-provider": "^2.10.0",
-    "@react-email/components": "^1.0.12",
-    "@splitch/convex": "^0.2.1",
+    "@convex-dev/agent": "0.6.4",
+    "@convex-dev/rate-limiter": "0.3.2",
+    "@openrouter/ai-sdk-provider": "2.10.0",
+    "@react-email/components": "1.0.12",
+    "@splitch/convex": "0.2.1",
     "@trace-flow/emails": "workspace:*",
     "@trace-flow/logging": "workspace:*",
     "@trace-flow/mcp-core": "workspace:*",
@@ -22,21 +22,21 @@
     "@trace-flow/tinybird-client": "workspace:*",
     "@trace-flow/types": "workspace:*",
     "@trace-flow/utils": "workspace:*",
-    "ai": "^6.0.351",
+    "ai": "6.0.351",
     "convex": "1.51.1",
     "convex-helpers": "0.1.138",
-    "hono": "^4.13.27",
-    "jose": "^6.3.1",
-    "react": "^19.3.1",
-    "resend": "^6.50.0",
-    "stripe": "^20.4.1",
-    "zod": "^4.6.7",
+    "hono": "4.13.27",
+    "jose": "6.3.1",
+    "react": "19.3.1",
+    "resend": "6.50.0",
+    "stripe": "20.4.1",
+    "zod": "4.6.7",
     "@sentry/core": "10.75.2"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.12",
+    "@vitest/coverage-v8": "4.1.12",
     "convex-test": "0.0.76",
-    "vitest": "^4.1.12"
+    "vitest": "4.1.12"
   },
   "license": "Apache-2.0"
 }
