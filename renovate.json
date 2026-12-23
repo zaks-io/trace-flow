@@ -1,0 +1,147 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>zaks-io/.github//presets/renovate/v1/automerge#b0ec436bd3b7bd1db09e5ebdb15fbbb52b388bbe"
+  ],
+  "timezone": "America/Los_Angeles",
+  "automergeSchedule": ["* 8-16 * * 1-4"],
+  "lockFileMaintenance": {
+    "automerge": false
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dependencies to review",
+      "automerge": false
+    },
+    {
+      "description": "Hold login, auth, JWT, signing, middleware, and sign-in cookie packages (and their parents and pinned transitive deps) for manual review",
+      "matchPackageNames": [
+        "/^@auth/",
+        "/^@clerk\\//",
+        "jose",
+        "jsonwebtoken",
+        "next-auth",
+        "better-auth",
+        "lucia",
+        "oauth4webapi",
+        "openid-client",
+        "@edge-runtime/cookies",
+        "@panva/hkdf",
+        "next",
+        "hono"
+      ],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dependencies to review",
+      "automerge": false
+    },
+    {
+      "description": "Never automerge login, auth, JWT, signing, middleware, or sign-in cookie updates of any type (including security alerts)",
+      "matchPackageNames": [
+        "/^@auth/",
+        "/^@clerk\\//",
+        "jose",
+        "jsonwebtoken",
+        "next-auth",
+        "better-auth",
+        "lucia",
+        "oauth4webapi",
+        "openid-client",
+        "@edge-runtime/cookies",
+        "@panva/hkdf",
+        "next",
+        "hono"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Hold payment packages for manual review",
+      "matchPackageNames": ["stripe", "/^@stripe\\//"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dependencies to review",
+      "automerge": false
+    },
+    {
+      "description": "Never automerge payment updates of any type",
+      "matchPackageNames": ["stripe", "/^@stripe\\//"],
+      "automerge": false
+    },
+    {
+      "description": "Hold database, Convex, Wrangler, OpenNext, and Tauri release/migration packages (and pinned Convex transitive deps) for manual review",
+      "matchPackageNames": [
+        "convex",
+        "convex-helpers",
+        "convex-test",
+        "/^@convex-dev\\//",
+        "@splitch/convex",
+        "@splitch/sdk",
+        "@asteasolutions/zod-to-openapi",
+        "openapi3-ts",
+        "wrangler",
+        "@opennextjs/cloudflare",
+        "@tauri-apps/cli"
+      ],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dependencies to review",
+      "automerge": false
+    },
+    {
+      "description": "Never automerge database, Convex, Wrangler, OpenNext, or Tauri release/migration updates of any type",
+      "matchPackageNames": [
+        "convex",
+        "convex-helpers",
+        "convex-test",
+        "/^@convex-dev\\//",
+        "@splitch/convex",
+        "@splitch/sdk",
+        "@asteasolutions/zod-to-openapi",
+        "openapi3-ts",
+        "wrangler",
+        "@opennextjs/cloudflare",
+        "@tauri-apps/cli"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Hold packages pinned by exact root overrides so manifests and installed versions stay in sync",
+      "matchPackageNames": [
+        "react",
+        "react-dom",
+        "@types/react",
+        "@types/react-dom",
+        "terser",
+        "ws",
+        "sharp"
+      ],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dependencies to review",
+      "automerge": false
+    },
+    {
+      "description": "Never automerge packages pinned by exact root overrides",
+      "matchPackageNames": [
+        "react",
+        "react-dom",
+        "@types/react",
+        "@types/react-dom",
+        "terser",
+        "ws",
+        "sharp"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Hold Sentry packages because @sentry/cloudflare is patched locally and siblings must match",
+      "matchPackageNames": ["/^@sentry\\//"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dependencies to review",
+      "automerge": false
+    },
+    {
+      "description": "Never automerge Sentry updates of any type",
+      "matchPackageNames": ["/^@sentry\\//"],
+      "automerge": false
+    }
+  ]
+}
