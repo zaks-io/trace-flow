@@ -10,7 +10,7 @@ import { startRecordingPolicy } from '../recordingPolicy';
 import type { TracingDecision } from '../context';
 import { applyTierToTraces, transformOTLPToTraces } from './transform';
 import { decodeOTLPProtobuf, readOTLPBody, OTLPProtoDecodeError } from './decode';
-import { deliveryErrorType } from './delivery-diagnostics';
+import { deliveryErrorDiagnostics } from './delivery-diagnostics';
 import type { OTLPExportTraceServiceRequest, OTLPExportTraceServiceResponse } from './types';
 import { validateOTLPRequest } from './validation';
 import { IMPORTED_EXECUTION } from '@trace-flow/otel-conventions';
@@ -566,18 +566,18 @@ export async function handleOTLPTraces(c: Context<{ Bindings: Env }>): Promise<R
         deliveryKey = candidateKey;
       }
     } else {
+      persistStep = 'committed';
       // Either no provisional write was started, or UsageTracker is running a pre-upgrade version
       // during a rolling deploy that did not confirm provisional acceptance. Persist a committed
       // envelope before acknowledging 200 and discard any unused provisional envelope.
       if (provisionalDelivery && provisionalKey) {
         scheduleBackgroundDiscard(false);
       }
-      persistStep = 'committed';
       pendingCommittedKey = createTraceDeliveryKey(c.env.TRACE_DELIVERY_NAMESPACE);
       deliveryKey = await persistDelivery(decision.tier, undefined, pendingCommittedKey);
     }
   } catch (err) {
-    const diagnostics = { persistStep, errorType: deliveryErrorType(err) };
+    const diagnostics = { persistStep, ...deliveryErrorDiagnostics(err) };
     orgLogger.error('otlp.delivery_persist_failed', undefined, {
       traceCount: traces.length,
       ...diagnostics,
