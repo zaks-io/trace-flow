@@ -706,27 +706,92 @@ describe('CI security and runner guardrails', () => {
     }
   });
 
+  test('dependency files and every deployed Worker are covered by CI checks', () => {
+    const filters = YAML.parse(
+      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
+    );
+    expect(filters.root).toEqual(
+      expect.arrayContaining(['package.json', 'bun.lock', 'bunfig.toml']),
+    );
+    expect(filters.rust).toEqual(expect.arrayContaining(['Cargo.toml', 'Cargo.lock']));
+
+    const dryRunStep = ci.jobs.affected.steps.find(
+      (step) => step.name === 'Dry-run affected Worker bundles',
+    );
+    expect(dryRunStep).toBeDefined();
+    for (const dir of [
+      'apps/api',
+      'apps/pipes-api',
+      'apps/proxy',
+      'apps/proxy-consumer',
+      'apps/agent-ingest',
+      'apps/agent-consumer',
+      'docs/architecture',
+    ]) {
+      expect(dryRunStep.run).toContain(dir);
+    }
+    expect(
+      ci.jobs.affected.steps.some((step) => step.name === 'Validate affected MCP environments'),
+    ).toBe(true);
+    expect(
+      ci.jobs.affected.steps.some((step) => step.name === 'Verify affected web Worker build'),
+    ).toBe(true);
+  });
+
   test.each([
-    ['success', 'success', 0],
-    ['success', 'failure', 1],
-    ['success', 'cancelled', 1],
-    ['failure', 'skipped', 1],
-    ['cancelled', 'skipped', 1],
-  ])('CI Status handles changes=%s and affected=%s', (changes, affected, exitCode) => {
+    ['all filtered jobs skipped cleanly', {}, 0],
+    ['affected failed', { AFFECTED_RESULT: 'failure' }, 1],
+    ['affected cancelled', { AFFECTED_RESULT: 'cancelled' }, 1],
+    ['affected unexpectedly skipped', { AFFECTED_RESULT: 'skipped' }, 1],
+    ['changes failed', { CHANGES_RESULT: 'failure', AFFECTED_RESULT: 'skipped' }, 1],
+    ['changes cancelled', { CHANGES_RESULT: 'cancelled', AFFECTED_RESULT: 'skipped' }, 1],
+    ['changes skipped', { CHANGES_RESULT: 'skipped', AFFECTED_RESULT: 'skipped' }, 1],
+    ['required actionlint skipped', { WORKFLOWS_CHANGED: 'true', ACTIONLINT_RESULT: 'skipped' }, 1],
+    [
+      'required actionlint succeeded',
+      { WORKFLOWS_CHANGED: 'true', ACTIONLINT_RESULT: 'success' },
+      0,
+    ],
+    ['required rust skipped', { RUST_CHANGED: 'true', RUST_RESULT: 'skipped' }, 1],
+    ['required rust failed', { RUST_CHANGED: 'true', RUST_RESULT: 'failure' }, 1],
+    ['required rust succeeded', { RUST_CHANGED: 'true', RUST_RESULT: 'success' }, 0],
+    [
+      'root change requires tinybird and duplicates (skipped fails)',
+      { ROOT_CHANGED: 'true', TINYBIRD_RESULT: 'skipped', DUPLICATES_RESULT: 'success' },
+      1,
+    ],
+    [
+      'root change requires tinybird and duplicates (both pass)',
+      { ROOT_CHANGED: 'true', TINYBIRD_RESULT: 'success', DUPLICATES_RESULT: 'success' },
+      0,
+    ],
+    ['missing changes output fails closed', { RUST_CHANGED: '', RUST_RESULT: 'skipped' }, 1],
+    ['unexpected conditional job failure', { RUST_CHANGED: 'false', RUST_RESULT: 'failure' }, 1],
+  ])('CI Status gate: %s', (_label, overrides, exitCode) => {
     expect(ci.jobs.status.name).toBe('CI Status');
     expect(ci.jobs.status.if).toBe('always()');
     expect(ci.jobs.status.needs).toContain('changes');
     expect(ci.jobs.status.needs).toContain('affected');
-    const results = ci.jobs.status.needs.map((name) => {
-      if (name === 'changes') return changes;
-      if (name === 'affected') return affected;
-      return 'skipped';
+    const env = {
+      PATH: process.env.PATH,
+      CHANGES_RESULT: 'success',
+      AFFECTED_RESULT: 'success',
+      ACTIONLINT_RESULT: 'skipped',
+      TINYBIRD_RESULT: 'skipped',
+      DUPLICATES_RESULT: 'skipped',
+      RUST_RESULT: 'skipped',
+      WORKFLOWS_CHANGED: 'false',
+      TINYBIRD_CHANGED: 'false',
+      DUPLICATES_CHANGED: 'false',
+      RUST_CHANGED: 'false',
+      ROOT_CHANGED: 'false',
+      ...overrides,
+    };
+    const result = spawnSync('bash', ['-euo', 'pipefail', '-c', ci.jobs.status.steps[0].run], {
+      env,
+      encoding: 'utf8',
     });
-    const script = ci.jobs.status.steps[0].run.replace(
-      /\$\{\{ contains\(needs\.\*\.result, '(failure|cancelled)'\) \}\}/g,
-      (_, state) => String(results.includes(state)),
-    );
-    expect(spawnSync('bash', ['-euo', 'pipefail', '-c', script]).status).toBe(exitCode);
+    expect(result.status).toBe(exitCode);
   });
 
   test('only the existing guarded Tinybird cloud check receives an explicit secret', () => {
