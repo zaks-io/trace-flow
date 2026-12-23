@@ -11,7 +11,7 @@ Worker/Durable Object RPC. This implements the user's clarified goal to combine
 identity. The earlier recommendation to separate customer and internal traces
 and the blanket prohibition on Convex headers are superseded.
 
-Keep Sentry SDK 10.73.0. A v11 migration is deferred because it changes configuration,
+Keep Sentry SDK 10.75.2. A v11 migration is deferred because it changes configuration,
 privacy defaults and instrumentation ownership without solving native ID equality.
 Official documentation and practitioner reports are linked in
 [research](trace-correlation-research.md).
@@ -83,13 +83,13 @@ Sparse or unsampled work may have trace IDs without a complete exported span tre
 
 ## Pinned SDK context correction
 
-The independent Opus review identified a root SDK defect: SDK 10.73 constructs a
+The independent Opus review identified a root SDK defect: SDK 10.75.2 constructs a
 new AsyncLocalStorage every time an instrumented Durable Object initializes.
 Cloudflare can host multiple objects in an isolate, so another cold object can
 clear the apparent context of an overlapping request. `getTraceData()` then falls
 back to a shared default-scope ID, silently joining unrelated work.
 
-The tracked [Bun patch](../../patches/@sentry%252Fcloudflare@10.73.0.patch) moves storage
+The tracked [Bun patch](../../patches/@sentry%252Fcloudflare@10.75.2.patch) moves storage
 allocation to module scope in both ESM and CJS builds. It keeps one storage instance
 for the SDK module and retains the pinned package version. Package metadata and
 lockfile register the patch. Frozen install verifies it applies without version
