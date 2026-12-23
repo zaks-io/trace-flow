@@ -857,3 +857,7 @@ describe('CI security and runner guardrails', () => {
     ).not.toContain('blacksmith-');
   });
 });
+
+test('throwaway deliberate failure to prove CI Status fails red', () => {
+  expect('red-gate-proof').toBe('deliberate-failure');
+});
