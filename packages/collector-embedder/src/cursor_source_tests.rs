@@ -138,6 +138,26 @@ async fn an_idle_cursor_db_is_not_reread_until_cursor_commits_or_replay_asks() {
 }
 
 #[tokio::test]
+async fn a_legacy_cursor_read_is_invalidated_once_even_on_the_same_parser() {
+    let h = CursorHarness::new().await;
+    assert_eq!(cursor_report(&h.sync(0, false).await).advanced, 1);
+
+    let store = super::tests::cursor_store(h.state.path());
+    let legacy = format!(
+        "parser {} {}",
+        super::PARSER_VERSION,
+        collector_sync::cursor_db_state(&h.db).unwrap()
+    );
+    store
+        .mark_cursor_db_synced(&legacy, NOW_MS - 86_400_000)
+        .unwrap();
+    h.forget_c1_content();
+    assert_eq!(cursor_report(&h.sync(1, false).await).advanced, 1);
+    h.forget_c1_content();
+    assert_eq!(cursor_report(&h.sync(2, false).await).selected, 0);
+}
+
+#[tokio::test]
 async fn a_failed_cursor_pass_is_retried_even_though_the_db_did_not_change() {
     let h = CursorHarness::new().await;
     h.accept.store(false, Ordering::SeqCst);

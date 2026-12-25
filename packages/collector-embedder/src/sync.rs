@@ -427,9 +427,9 @@ fn assemble_cursor_source_units(
     // relied on an earlier read. A pass that finds the gate held reads Cursor and records nothing.
     let read = match paths.try_lock_cursor_gate(cfg.org_id)? {
         Some(gate) => {
-            // A parser upgrade can change what a composer yields, so it invalidates the recorded state.
+            // Invalidate reads that used content-only composer hashes, even on parser 0.4.0.
             let db_state = format!(
-                "parser {PARSER_VERSION} {}",
+                "composer-v2 parser {PARSER_VERSION} {}",
                 cursor_db_state(&db).context("read cursor db state")?
             );
             if !cfg.replay
@@ -1327,7 +1327,14 @@ mod tests {
             .mark_complete_sync(upgrade - 60_000, first_sync)
             .unwrap();
 
-        let migrated = run_fact_sync(home.path(), state.path(), ingest_url, false, upgrade).await;
+        let migrated = run_fact_sync(
+            home.path(),
+            state.path(),
+            ingest_url.clone(),
+            false,
+            upgrade,
+        )
+        .await;
         let claude = migrated
             .reports
             .iter()
@@ -1339,10 +1346,13 @@ mod tests {
         assert_eq!(claude.selected, 1);
         assert_eq!(migrated.files_read, 1);
         assert_eq!(claude.advanced, 1);
+        let next = run_fact_sync(home.path(), state.path(), ingest_url, false, upgrade + 1).await;
+        assert_eq!(next.files_read, 0);
         let uploads = uploads.lock().unwrap();
         assert_eq!(uploads.len(), 2);
         let corrected = &uploads[1].facts.tool_events;
         assert_eq!(corrected.len(), 1);
+        assert_eq!(corrected[0].vendor_session_id, "known");
         assert_eq!(corrected[0].tool_use_id.as_deref(), Some("t1"));
         assert_eq!(corrected[0].command_program, "git");
         assert_eq!(corrected[0].command_subcommand, "status");

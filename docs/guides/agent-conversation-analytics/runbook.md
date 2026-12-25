@@ -215,9 +215,14 @@ body does not name the session and no other session from the same source was acc
 pass, the session counts as failed instead, because that points at the client or server. Desktop
 logs each quarantined vendor session id once.
 
-The first sync with parser 0.4.0 rechecks previously accepted transcripts and Cursor composers
-for changes to tool command redaction and classification. Corrected tool events reuse their stable
-identities and receive a new delivery revision. This requires the source to remain on the device.
+After a parser upgrade, ordinary sync rechecks known transcripts and Cursor composers and retries
+sessions quarantined under an older parser, even outside the discovery window. The source must
+still be on the device. The window still applies to previously unseen sessions.
+
+Collectors already on parser `0.4.0` reread Cursor once to replace content-only composer hashes
+with hashes that include the parser version. This change does not trigger another file import.
+Accepted fact hashes filter out unchanged facts except for required session context. Corrections
+to tool command classification reuse the original event identity.
 
 Ordinary snapshot batches wait one minute, then check each Copy through the Tinybird Jobs API after
 15 seconds, with subsequent checks after 30 and then 60 seconds. Two generations may run globally.

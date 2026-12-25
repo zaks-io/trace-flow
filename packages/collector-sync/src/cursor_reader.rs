@@ -366,7 +366,8 @@ fn in_window(window: ImportWindow, session_start: Option<i64>, max_bubble: Optio
 }
 
 /// Discover changed composers in the snapshot and assemble each into a [`SyncUnit`]. Previously unseen
-/// composers must fall inside `window`. Known composers compare their hash regardless of `createdAt`,
+/// composers must fall inside `window`. A parser change also retries previously quarantined composers
+/// without an accepted cursor. Known composers compare their hash regardless of `createdAt`,
 /// which is a creation timestamp rather than a modification timestamp. Replay additionally selects known,
 /// unchanged composers inside the requested window. Sync (no async): the reader does no git shell-out.
 ///
@@ -930,10 +931,10 @@ mod tests {
         write_db(&db_path, &rows);
 
         let mut store = CursorStore::open_in_memory("org").unwrap();
-        // 0.3.0 fingerprints contained only the bubbles, even though quarantine stored a version.
+        // Older Collectors hashed only the bubbles, even after the move to 0.4.0.
         let legacy = assemble_cursor_units(&db_path, &store, open_window(), false).unwrap();
         store.set_active_parser_version("0.3.0");
-        for unit in legacy {
+        let record = |store: &CursorStore, unit: &SyncUnit| {
             let UnitCursor::Composer(cursor) = &unit.next_cursor else {
                 panic!("expected composer")
             };
@@ -942,31 +943,35 @@ mod tests {
                 "quarantined" => store
                     .quarantine_unit(AgentSource::Cursor, &unit.next_cursor)
                     .unwrap(),
-                _ => {}
+                "unknown" => {}
+                _ => panic!("unexpected composer"),
             }
+        };
+        for unit in &legacy {
+            record(&store, unit);
         }
 
-        store.set_active_parser_version("0.4.0");
         let recent = ImportWindow::first_incremental(9_000_000_000_000);
-        let migrated = assemble_cursor_units(&db_path, &store, recent, false).unwrap();
-        let mut ids: Vec<_> = migrated
-            .iter()
-            .map(|unit| unit.ctx.vendor_session_id.as_str())
-            .collect();
-        ids.sort_unstable();
-        assert_eq!(ids, ["accepted", "quarantined"]);
-        for unit in migrated {
-            let UnitCursor::Composer(cursor) = &unit.next_cursor else {
-                panic!("expected composer")
-            };
-            store.advance_composer(AgentSource::Cursor, cursor).unwrap();
-            store
-                .clear_quarantine(AgentSource::Cursor, &unit.next_cursor)
-                .unwrap();
+        // Exercise both a legacy hash and a versioned hash from a previous successful pass.
+        for version in ["0.4.0", "0.5.0"] {
+            store.set_active_parser_version(version);
+            let migrated = assemble_cursor_units(&db_path, &store, recent, false).unwrap();
+            let mut ids: Vec<_> = migrated
+                .iter()
+                .map(|unit| unit.ctx.vendor_session_id.as_str())
+                .collect();
+            ids.sort_unstable();
+            assert_eq!(ids, ["accepted", "quarantined"]);
+            for unit in &migrated {
+                assert!(!store
+                    .is_quarantined(AgentSource::Cursor, &unit.next_cursor)
+                    .unwrap());
+                record(&store, unit);
+            }
+            assert!(assemble_cursor_units(&db_path, &store, recent, false)
+                .unwrap()
+                .is_empty());
         }
-        assert!(assemble_cursor_units(&db_path, &store, recent, false)
-            .unwrap()
-            .is_empty());
     }
 
     #[test]
