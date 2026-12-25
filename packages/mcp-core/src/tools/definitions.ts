@@ -483,7 +483,7 @@ export const TOOL_DEFINITIONS_BY_NAME = {
         },
         attention_threshold_tokens: {
           type: 'number',
-          description: `For view="context_health", context-token threshold for attention pressure (default ${DEFAULT_ATTENTION_THRESHOLD_TOKENS}, min ${MIN_ATTENTION_THRESHOLD_TOKENS}, max ${MAX_ATTENTION_THRESHOLD_TOKENS}).`,
+          description: `For view="context_health", a turn counts when its context size rounded down to the nearest 1,000 tokens exceeds this threshold (default ${DEFAULT_ATTENTION_THRESHOLD_TOKENS}, min ${MIN_ATTENTION_THRESHOLD_TOKENS}, max ${MAX_ATTENTION_THRESHOLD_TOKENS}).`,
         },
         min_events: {
           type: 'number',

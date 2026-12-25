@@ -1,0 +1,13 @@
+- name: request_dimensions_across_months
+  description: reads one set of typed request dimensions across monthly partitions and excludes child dimensions
+  expected_http_status: 200
+  parameters: api_keys=test-request-facts
+  expected_result: |
+    {"providers":["fixture-provider"],"models":["fixture-model"],"statuses":["STATUS_CODE_OK"],"operations":["fixture-operation"],"api_keys":["test-request-facts"]}
+
+- name: api_key_scope
+  description: excludes dimensions when the authorization sentinel supplies no keys
+  expected_http_status: 200
+  parameters: api_keys=__NO_KEYS__
+  expected_result: |
+    {"providers":[],"models":[],"statuses":[],"operations":[],"api_keys":[]}

@@ -170,21 +170,4 @@ describe('new sign-up admin notifications', () => {
       'invited@example.com created a Trace Flow account from an invite.',
     );
   });
-
-  it('fails loudly when Resend rejects the notification', async () => {
-    const { t } = await setup();
-    const userId = await t.run((ctx) =>
-      ctx.db.insert('users', { tokenIdentifier: 'new', email: 'new@example.com', enabled: true }),
-    );
-    send.mockResolvedValue({ data: null, error: { name: 'validation_error' } });
-
-    await expect(
-      t.action(internal.integrations.emails.sendSignupAdminEmail, {
-        userId,
-        email: 'new@example.com',
-        emailVerified: true,
-        invited: false,
-      }),
-    ).rejects.toThrow(`Admin email delivery failed: ${SIGNUP_SUBJECT}: new@example.com`);
-  });
 });

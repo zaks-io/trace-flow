@@ -21,7 +21,16 @@ export interface PendingRecordingPolicy {
    * must undo that work when `evaluation` declines to record.
    */
   provisionalTier?: SubscriptionTier;
+  /**
+   * The provisional delivery key sent alongside the usage check so UsageTracker atomically
+   * marks it accepted if and only if quota allows the export.
+   */
+  provisionalDeliveryKey?: string;
   evaluation: Promise<RecordingPolicyEvaluation>;
+}
+
+export interface StartRecordingPolicyOptions {
+  createProvisionalKey?: () => string;
 }
 
 /**
@@ -49,6 +58,7 @@ export async function startRecordingPolicy(
   orgId: string,
   count: number,
   logger?: Logger,
+  options?: StartRecordingPolicyOptions,
 ): Promise<PendingRecordingPolicy> {
   const billing = await checkBillingStatus(env, orgId, logger);
 
@@ -63,12 +73,18 @@ export async function startRecordingPolicy(
   }
 
   const awaitingUsage = cachedUsageCheck(orgId) === undefined;
+  const provisionalTier = awaitingUsage ? billing.subscription?.tier : undefined;
+  const provisionalDeliveryKey =
+    provisionalTier !== undefined ? options?.createProvisionalKey?.() : undefined;
   return {
-    provisionalTier: awaitingUsage ? billing.subscription?.tier : undefined,
-    evaluation: checkUsage(env, orgId, count, billing.subscription).then((usageCheck) => ({
-      decision: decisionFor(usageCheck),
-      usageCheck,
-    })),
+    provisionalTier,
+    provisionalDeliveryKey,
+    evaluation: checkUsage(env, orgId, count, billing.subscription, provisionalDeliveryKey).then(
+      (usageCheck) => ({
+        decision: decisionFor(usageCheck),
+        usageCheck,
+      }),
+    ),
   };
 }
 

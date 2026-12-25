@@ -1,5 +1,5 @@
 import type { Context } from 'hono';
-import { getCurrentTimestamp, TRACE_CONTEXT_HEADERS } from '@trace-flow/utils';
+import { getCurrentTimestamp, scrubUrl, TRACE_CONTEXT_HEADERS } from '@trace-flow/utils';
 import type { ProxyEnv } from '../context';
 import type { ValidatedRequest } from './validateRequest';
 
@@ -9,6 +9,7 @@ import type { ValidatedRequest } from './validateRequest';
  */
 export interface ForwardedExchange {
   validated: ValidatedRequest;
+  /** Upstream URL for capture metadata, with query, fragment, and userinfo removed. */
   targetUrl: string;
   streamToCapture: ReadableStream | null;
   response: Response;
@@ -81,7 +82,8 @@ export async function forwardToUpstream(
   const requestStart = getCurrentTimestamp();
 
   const query = new URL(c.req.url).search;
-  const targetUrl = validated.route.targetUrl + query;
+  const outboundUrl = validated.route.targetUrl + query;
+  const targetUrl = scrubUrl(validated.route.targetUrl);
 
   const body = validated.requestBody;
   const streamToCapture = body.byteLength > 0 ? new Blob([body]).stream() : null;
@@ -92,7 +94,7 @@ export async function forwardToUpstream(
 
   let response: Response;
   try {
-    response = await fetch(targetUrl, {
+    response = await fetch(outboundUrl, {
       method: c.req.method,
       headers,
       body: body.byteLength > 0 ? body : null,

@@ -10,6 +10,13 @@
 //! only by `turn_index`/`source_block_index`, and file events whose positional identity made the copy
 //! a second, double-counted row. [`drop_reappended_records`] keeps the first record per `uuid`, so
 //! every emitter sees each record once at its original position.
+//!
+//! Forking a session writes a new transcript that starts with the parent's whole history. Each copied
+//! record carries the fork's `sessionId`, a new `uuid`, and a `forkedFrom` object naming the record it
+//! came from, but keeps its `message.id`, usage and timestamp. Facts are identified by session, so the
+//! copies would count the parent's messages, tokens and tool calls again in every fork.
+//! [`drop_fork_copies`] removes them; the parent's own transcript reports that history. A parent whose
+//! transcript was never synced loses it here, because ingest never retracts a fact once it is sent.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -18,6 +25,26 @@ use serde_json::Value;
 
 fn record_uuid(record: &Value) -> Option<&str> {
     record.get("uuid").and_then(Value::as_str)
+}
+
+/// True when Claude Code copied `record` from another session while forking it (see the module docs).
+pub fn is_fork_copy(record: &Value) -> bool {
+    record.get("forkedFrom").is_some_and(Value::is_object)
+}
+
+/// The records this session produced itself, without the history copied from the session it was forked
+/// from. Borrows when nothing was copied, which is the common case.
+pub fn drop_fork_copies(records: &[Value]) -> Cow<'_, [Value]> {
+    if !records.iter().any(is_fork_copy) {
+        return Cow::Borrowed(records);
+    }
+    Cow::Owned(
+        records
+            .iter()
+            .filter(|record| !is_fork_copy(record))
+            .cloned()
+            .collect(),
+    )
 }
 
 /// The records with every repeat of an already-seen `uuid` removed, keeping the first occurrence.
@@ -54,6 +81,29 @@ mod tests {
             drop_reappended_records(&records),
             Cow::Borrowed(_)
         ));
+    }
+
+    #[test]
+    fn a_session_that_was_not_forked_is_borrowed_unchanged() {
+        let records = [
+            json!({ "uuid": "a" }),
+            json!({ "forkedFrom": null }),
+            json!({}),
+        ];
+        assert!(matches!(drop_fork_copies(&records), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn drops_only_the_records_copied_from_the_parent() {
+        let records = [
+            json!({ "type": "summary" }),
+            json!({ "uuid": "copy", "forkedFrom": { "sessionId": "parent", "messageUuid": "a" } }),
+            json!({ "uuid": "own" }),
+        ];
+        assert_eq!(
+            drop_fork_copies(&records).as_ref(),
+            [json!({ "type": "summary" }), json!({ "uuid": "own" })]
+        );
     }
 
     #[test]

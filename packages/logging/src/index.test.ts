@@ -242,7 +242,7 @@ describe('batch transport', () => {
     expect(errors[0]).toContain('axiom_ingest_failed');
   });
 
-  it('child loggers share the same buffer', async () => {
+  it('child and parent loggers share the same buffer regardless of which flushes', async () => {
     const logger = createLogger({
       service: 'test',
       runtime: 'node',
@@ -250,9 +250,9 @@ describe('batch transport', () => {
       axiom: { token: 'test-token', dataset: 'test-ds' },
     });
 
-    const child = logger.child({ component: 'child' });
+    const child = logger.child({ component: 'child', requestId: 'req_1' });
     logger.info('parent.event');
-    child.info('child.event');
+    child.error('child.error', new Error('boom'));
 
     await child.flush();
 
@@ -260,29 +260,19 @@ describe('batch transport', () => {
     const sent = JSON.parse(fetchCalls[0]!.body) as LogRecord[];
     expect(sent).toHaveLength(2);
     expect(sent[0]!.event).toBe('parent.event');
-    expect(sent[1]!.event).toBe('child.event');
-    expect(sent[1]!.component).toBe('child');
-  });
-
-  it('flush from child flushes all records including parent', async () => {
-    const logger = createLogger({
-      service: 'test',
-      runtime: 'node',
-      emitToConsole: false,
-      axiom: { token: 'test-token', dataset: 'test-ds' },
+    expect(sent[1]).toMatchObject({
+      event: 'child.error',
+      component: 'child',
+      request_id: 'req_1',
+      error_message: 'boom',
     });
 
-    logger.info('before.child');
-    const child = logger.child({ requestId: 'req_1' });
-    child.error('child.error', new Error('boom'));
-
-    // Flush from parent — should include all records
+    child.info('child.after');
     await logger.flush();
 
-    expect(fetchCalls).toHaveLength(1);
-    const sent = JSON.parse(fetchCalls[0]!.body) as LogRecord[];
-    expect(sent).toHaveLength(2);
-    expect(sent[1]!.error_message).toBe('boom');
+    expect(fetchCalls).toHaveLength(2);
+    const second = JSON.parse(fetchCalls[1]!.body) as LogRecord[];
+    expect(second.map((r) => r.event)).toEqual(['child.after']);
   });
 
   it('flush without axiom config resolves immediately', async () => {
@@ -397,49 +387,6 @@ describe('batch transport', () => {
     const secondBatch = JSON.parse(fetchCalls[1]!.body) as LogRecord[];
     expect(secondBatch).toHaveLength(1);
     expect(secondBatch[0]!.event).toBe('event.two');
-  });
-
-  it('three concurrent flush calls serialize correctly', async () => {
-    let resolveFirst: () => void;
-    let callCount = 0;
-
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      callCount++;
-      if (callCount === 1) {
-        await new Promise<void>((resolve) => {
-          resolveFirst = resolve;
-        });
-      }
-      fetchCalls.push({
-        url: String(input),
-        body: typeof init?.body === 'string' ? init.body : '',
-      });
-      return new Response(null, { status: 200 });
-    };
-
-    const logger = createLogger({
-      service: 'test',
-      runtime: 'node',
-      emitToConsole: false,
-      axiom: { token: 'test-token', dataset: 'test-ds' },
-    });
-
-    logger.info('event.one');
-    const flush1 = logger.flush();
-
-    logger.info('event.two');
-    const flush2 = logger.flush();
-    const flush3 = logger.flush();
-
-    resolveFirst!();
-    await Promise.all([flush1, flush2, flush3]);
-
-    // flush1 sends event.one, flush2 sends event.two, flush3 hits empty buffer (no-op)
-    expect(fetchCalls).toHaveLength(2);
-
-    const allSent = fetchCalls.flatMap((call) => JSON.parse(call.body) as LogRecord[]);
-    const events = allSent.map((r) => r.event);
-    expect(events).toEqual(['event.one', 'event.two']);
   });
 
   it('preserves order when records enqueued during a failing fetch', async () => {

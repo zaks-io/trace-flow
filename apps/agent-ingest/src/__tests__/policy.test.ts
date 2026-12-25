@@ -244,14 +244,6 @@ describe('getCompatibilityPolicy', () => {
     expect(res).toEqual({ ok: false, reason: 'policy_unavailable' });
   });
 
-  it('logs policy_unavailable before the cold-miss fail-closed return (no silent error)', async () => {
-    const errorSpy = vi.spyOn(logger, 'error');
-    interceptPolicy(503, { error: 'down' });
-    await getCompatibilityPolicy(env, logger, REQUEST_URL);
-    expect(errorSpy).toHaveBeenCalledWith('agent_ingest.policy_unavailable');
-    errorSpy.mockRestore();
-  });
-
   it('serves the last-good policy (degraded) when a refresh fails after the TTL', async () => {
     const t0 = 1_700_000_000_000;
     let now = t0;

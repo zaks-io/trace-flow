@@ -19,9 +19,11 @@
 //! / `agentId` / `cwd` / `gitBranch` on every line; the freeze cache keys on the first `cwd`, so
 //! picking the first here matches it). `vendor_started_at` is the *earliest* parseable `timestamp`, so
 //! it is correct even if a leading summary record is undated or the file is not strictly time-ordered.
+//! Records a fork copied from its parent are ignored, so a fork reports its own start, not the parent's.
 
 use serde_json::Value;
 
+use collector_parser::claude_records::drop_fork_copies;
 use collector_parser::timestamp::rfc3339_to_epoch_ms;
 
 /// The session-identity fields carried by a Claude transcript's records (as opposed to the git facts,
@@ -41,12 +43,13 @@ pub struct ClaudeSessionFields {
 /// Extract the per-session identity fields from one Claude transcript's `records`. Pure: see the module
 /// docs for the first-value / earliest-timestamp rules.
 pub fn claude_session_fields(records: &[Value]) -> ClaudeSessionFields {
+    let records = drop_fork_copies(records);
     ClaudeSessionFields {
-        vendor_session_id: first_nonempty_str(records, "sessionId").unwrap_or_default(),
-        agent_id: first_nonempty_str(records, "agentId").unwrap_or_default(),
-        vendor_started_at: earliest_timestamp(records),
-        cwd: first_nonempty_str(records, "cwd"),
-        git_branch: first_nonempty_str(records, "gitBranch"),
+        vendor_session_id: first_nonempty_str(&records, "sessionId").unwrap_or_default(),
+        agent_id: first_nonempty_str(&records, "agentId").unwrap_or_default(),
+        vendor_started_at: earliest_timestamp(&records),
+        cwd: first_nonempty_str(&records, "cwd"),
+        git_branch: first_nonempty_str(&records, "gitBranch"),
     }
 }
 
@@ -130,6 +133,21 @@ mod tests {
             claude_session_fields(&recs).vendor_started_at,
             Some(1_779_813_539_892)
         );
+    }
+
+    #[test]
+    fn a_fork_reports_its_own_start_and_branch() {
+        let copied = json!({ "sessionId": "parent", "messageUuid": "a" });
+        let recs = records(json!([
+            { "sessionId": "fork", "cwd": "/work/repo", "gitBranch": "main",
+              "timestamp": "2026-05-25T10:00:00.000Z", "forkedFrom": copied },
+            { "sessionId": "fork", "cwd": "/work/repo", "gitBranch": "feature",
+              "timestamp": "2026-05-26T16:38:59.892Z" }
+        ]));
+        let fields = claude_session_fields(&recs);
+        assert_eq!(fields.vendor_session_id, "fork");
+        assert_eq!(fields.git_branch.as_deref(), Some("feature"));
+        assert_eq!(fields.vendor_started_at, Some(1_779_813_539_892));
     }
 
     #[test]

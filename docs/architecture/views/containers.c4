@@ -58,8 +58,9 @@ views 'Containers' {
     title 'Agent analytics path'
     description '''
       The Collector parses coding-agent transcripts on the user\'s machine and uploads redacted
-      typed facts. [[traceflow.agentIngest|Agent Ingest]] stages encrypted deliveries and the
-      [[traceflow.agentConsumer|Agent Consumer]] writes versioned facts and publishes snapshots.
+      typed facts. [[traceflow.agentIngest|Agent Ingest]] validates each upload and sends it to
+      [[traceflow.agentConsumer|Agent Consumer]] for encrypted staging and queue publication.
+      Agent Consumer processes the queued references, writes versioned facts and publishes snapshots.
       Separately, any [[otelExporter|OpenTelemetry exporter]] can send spans to the
       [[traceflow.proxy|Proxy]]\'s generic `POST /v1/traces` endpoint with an org API Key; select
       Proxy to follow [[view:llmCapturePath]] into Tinybird `otel_*` tables (separate from

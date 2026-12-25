@@ -181,7 +181,7 @@ How long data is physically stored before deletion. Proxy Spans: Tier-based (hob
 _Avoid_: "TTL" as the user-facing name; conflating with **Visibility Window**.
 
 **Visibility Window**:
-How far back a Subscription Tier may query, enforced at read-time. Can be shorter than what is retained, so upgrading a Tier reveals already-stored history without re-ingesting. For proxy Spans it equals the Retention Window; for agent facts a hobby org sees only the last week of a longer-retained store.
+How far back a Subscription Tier may query, enforced at read-time. Can be shorter than what is retained, so upgrading a Tier reveals already-stored history without re-ingesting. For proxy Spans and user-filtered LLM usage it equals the 7-day Hobby or 30-day Pro Retention Window. For LLM usage rollups it is 7 days on Hobby and 365 days on Pro. For agent facts a Hobby organization sees only the last week of a longer-retained store.
 _Avoid_: "retention" when you mean what a Tier can see.
 
 ### Environments

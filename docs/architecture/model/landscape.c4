@@ -16,9 +16,11 @@ model {
     description '''
       Open [[view:containers|all containers]] or one product path: [[view:llmCapturePath]],
       [[view:agentAnalyticsPath]] or [[view:readPath]]. See where data lives in [[view:dataStores]],
-      check [[view:scheduledWork|scheduled work]], or find a Worker in [[view:production|production]].
+      review [[view:securityBoundaries|security boundaries]], check [[view:scheduledWork|scheduled work]],
+      or find a Worker in [[view:production|production]].
     '''
     link https://github.com/zaks-io/trace-flow 'Repository'
+    link https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md 'Security threat profile'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/overview.md 'System architecture spec'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/README.md 'Spec index'
     link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0003-naming-conventions.md 'ADR 0003 · Resource naming'

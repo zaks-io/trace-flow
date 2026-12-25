@@ -4,6 +4,7 @@ DESCRIPTION >
 
 NODE extract
 SQL >
+    WITH JSONExtract(SpanAttributes, 'Tuple(`gen_ai.operation.name` String, `gen_ai.system` String, `gen_ai.request.model` String, `baggage.operation` String, `trace_flow.source` String)') AS attributes
     SELECT
         ReceivedAt,
         Timestamp,
@@ -20,21 +21,16 @@ SQL >
         StatusCode,
         StatusMessage,
         ApiKey,
-        `Events.Timestamp`,
-        `Events.Name`,
-        `Events.Attributes`,
-        `Links.TraceId`,
-        `Links.SpanId`,
-        `Links.TraceState`,
-        `Links.Attributes`,
         -- Extract GenAI attributes using OTel semantic conventions
-        coalesce(nullIf(JSONExtractString(SpanAttributes, 'gen_ai.operation.name'), ''), '') AS OperationName,
-        coalesce(nullIf(JSONExtractString(SpanAttributes, 'gen_ai.system'), ''), '') AS Provider,
-        coalesce(nullIf(JSONExtractString(SpanAttributes, 'gen_ai.request.model'), ''), '') AS Model,
-        coalesce(nullIf(JSONExtractString(SpanAttributes, 'baggage.operation'), ''), '') AS BaggageOperation,
+        getSubcolumn(attributes, 'gen_ai.operation.name') AS OperationName,
+        getSubcolumn(attributes, 'gen_ai.system') AS Provider,
+        getSubcolumn(attributes, 'gen_ai.request.model') AS Model,
+        getSubcolumn(attributes, 'baggage.operation') AS BaggageOperation,
         TierAtIngestion,
-        RetentionExpiresAt
+        RetentionExpiresAt,
+        getSubcolumn(attributes, 'trace_flow.source') AS Source
     FROM otel_trace_spans
+    WHERE Source IN ('proxy', 'imported_execution')
 
 TYPE MATERIALIZED
 DATASOURCE otel_genai_spans

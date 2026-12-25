@@ -34,3 +34,16 @@
   parameters: api_keys=sha256:738da5e810608b272d19e7fd5f2cea06b33cb9b5f1bb23f84f5ebd6126bdb16a&start_time_ns=1790812800000000000&retention_days=3650&limit=1&offset=0
   expected_result: |
     {"trace_id":"aaaaaaaaaaaa4aaa8aaaaaaaaaaaaab1","timestamp":"2026-10-01T12:00:00.000Z","duration_ms":1000,"status":"unset","provider":"anthropic","model":"claude-opus-4-8","prompt_tokens":100,"completion_tokens":50,"total_tokens":150,"cost_usd":0.01,"total_count":1}
+
+- name: sub_microdollar_imported_cost
+  description: paginates by unrounded cost and excludes child spans
+  expected_http_status: 200
+  parameters: api_keys=test-request-facts&retention_days=3650&sort_by=cost_usd&order=desc&limit=1
+  expected_result: |
+    {"trace_id":"f5170000000040008000000000000002","timestamp":"2030-02-01T12:00:00.000Z","duration_ms":1000,"status":"ok","provider":"fixture-provider","model":"fixture-model","prompt_tokens":10,"completion_tokens":5,"total_tokens":17,"cost_usd":1.25e-7,"total_count":3}
+
+- name: empty_key_grant
+  description: returns no facts when the token carries the no-keys sentinel
+  expected_http_status: 200
+  parameters: api_keys=__NO_KEYS__&retention_days=3650
+  expected_result: ''

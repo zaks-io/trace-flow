@@ -3,7 +3,10 @@ import { captureSnapshotException, type SnapshotStage } from './snapshot-diagnos
 import { linkSnapshotProducers, traceSnapshotRpc } from './snapshot-tracing';
 import { SNAPSHOT_CAPACITY_NAME } from './snapshot-capacity';
 import type { AgentConsumerEnv } from './context';
-import type { AgentSnapshotProgress } from './agent-delivery-coordinator-contract';
+import {
+  LATEST_SNAPSHOT_GROUPING_VERSION,
+  type AgentSnapshotProgress,
+} from './agent-delivery-coordinator-contract';
 import {
   AGENT_SNAPSHOT_RUN_DEADLINE_MS,
   AGENT_SNAPSHOT_WORK_DEADLINE_MS,
@@ -92,7 +95,10 @@ async function executeAgentSnapshot(
   if (schedule.wakeAtMs !== null && schedule.wakeAtMs > Date.now()) return { status: 'scheduled' };
   let progress: AgentSnapshotProgress;
   if (initial.gatePhase === 'snapshot') {
-    const claimed = await coordinator.claimSnapshot({ claimId });
+    const claimed = await coordinator.claimSnapshot({
+      claimId,
+      maxGroupingVersion: LATEST_SNAPSHOT_GROUPING_VERSION,
+    });
     if (claimed === null) return { status: 'retry', reason: 'gate-active' };
     progress = claimed;
   } else {
@@ -106,7 +112,10 @@ async function executeAgentSnapshot(
     }
     if (activeDeliveries > 0) return { status: 'retry', reason: 'deliveries-draining' };
     try {
-      const snapshot = await coordinator.beginSnapshot({ claimId });
+      const snapshot = await coordinator.beginSnapshot({
+        claimId,
+        groupingVersion: LATEST_SNAPSHOT_GROUPING_VERSION,
+      });
       if (snapshot === null) {
         const current = await coordinator.getStats({});
         return {
@@ -130,6 +139,7 @@ async function executeAgentSnapshot(
     orgId,
     generation: progress.generation,
     dirtyDays: progress.dirtyDays,
+    groupingVersion: progress.groupingVersion,
   };
   const tracedProgress = await coordinator.getSnapshotProgress(
     { generation: progress.generation, claimId },
@@ -188,7 +198,11 @@ async function executeAgentSnapshot(
         if (Date.now() >= workDeadlineAt) return await continueRun(progress);
         // The continuation alarm is already durable. Scheduling here could strand an unsubmitted intent.
         stage = 'record-copy-intent';
-        await coordinator.recordSnapshotCopyIntent({ ...key, startedAt: Date.now() });
+        await coordinator.recordSnapshotCopyIntent({
+          ...key,
+          groupingVersion: copy.groupingVersion,
+          startedAt: Date.now(),
+        });
         try {
           // Once the intent exists, submit even if its persistence crossed the work deadline.
           stage = 'start-copy';
@@ -231,7 +245,7 @@ async function executeAgentSnapshot(
         let found: { id: string; status: SnapshotJobStatus } | null;
         try {
           found = await beforeSnapshotDeadline(
-            () => discoverSnapshotCopy(env, orgId, intent),
+            () => discoverSnapshotCopy(env, orgId, intent, copy.groupingVersion),
             workDeadlineAt,
             'recover snapshot Copy receipt',
           );

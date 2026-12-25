@@ -25,11 +25,13 @@ describe('transformOTLPToTraces', () => {
                 {
                   traceId: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4',
                   spanId: '1234567890abcdef',
+                  parentSpanId: 'parent1234567890',
+                  traceState: 'vendor1=value1,vendor2=value2',
                   name: 'test-span',
                   kind: 3, // CLIENT
                   startTimeUnixNano: '1000000000000', // 1ms in nanoseconds
                   endTimeUnixNano: '2000000000000', // 2ms in nanoseconds
-                  status: { code: 1, message: '' },
+                  status: { code: 2, message: 'Connection refused' },
                 },
               ],
             },
@@ -44,42 +46,18 @@ describe('transformOTLPToTraces', () => {
     expect(traces[0]).toMatchObject({
       TraceId: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4',
       SpanId: '1234567890abcdef',
-      ParentSpanId: '',
+      ParentSpanId: 'parent1234567890',
+      TraceState: 'vendor1=value1,vendor2=value2',
       SpanName: 'test-span',
       SpanKind: 'SPAN_KIND_CLIENT',
       ServiceName: 'my-service',
-      StatusCode: 'STATUS_CODE_OK',
+      Timestamp: 1000000000000,
+      Duration: 1000000000000,
+      ReceivedAt: receivedAt,
+      StatusCode: 'STATUS_CODE_ERROR',
+      StatusMessage: 'Connection refused',
       ApiKey: apiKey,
     });
-  });
-
-  it('should keep timestamps in nanoseconds', () => {
-    const request: OTLPExportTraceServiceRequest = {
-      resourceSpans: [
-        {
-          scopeSpans: [
-            {
-              spans: [
-                {
-                  traceId: 'abcdef1234567890abcdef1234567890',
-                  spanId: 'fedcba0987654321',
-                  name: 'timing-test',
-                  startTimeUnixNano: '1000000', // 1,000,000 nanoseconds
-                  endTimeUnixNano: '2000000', // 2,000,000 nanoseconds
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    };
-
-    const traces = transformOTLPToTraces(request, apiKey, receivedAt);
-    const trace = getTrace(traces, 0);
-
-    expect(trace.Timestamp).toBe(1000000); // Stays in nanoseconds
-    expect(trace.Duration).toBe(1000000); // Duration in nanoseconds
-    expect(trace.ReceivedAt).toBe(receivedAt); // ReceivedAt is set
   });
 
   it('should transform span attributes to string record', () => {
@@ -157,79 +135,6 @@ describe('transformOTLPToTraces', () => {
       'service.version': '1.2.3',
       'deployment.environment': 'production',
     });
-  });
-
-  it('should map span kind integers to strings', () => {
-    const kinds = [
-      { kind: 0, expected: 'SPAN_KIND_UNSPECIFIED' },
-      { kind: 1, expected: 'SPAN_KIND_INTERNAL' },
-      { kind: 2, expected: 'SPAN_KIND_SERVER' },
-      { kind: 3, expected: 'SPAN_KIND_CLIENT' },
-      { kind: 4, expected: 'SPAN_KIND_PRODUCER' },
-      { kind: 5, expected: 'SPAN_KIND_CONSUMER' },
-    ];
-
-    for (const { kind, expected } of kinds) {
-      const request: OTLPExportTraceServiceRequest = {
-        resourceSpans: [
-          {
-            scopeSpans: [
-              {
-                spans: [
-                  {
-                    traceId: 'abcdef1234567890abcdef1234567890',
-                    spanId: 'fedcba0987654321',
-                    name: 'kind-test',
-                    kind,
-                    startTimeUnixNano: '1000000000',
-                    endTimeUnixNano: '2000000000',
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      };
-
-      const traces = transformOTLPToTraces(request, apiKey, receivedAt);
-      const trace = getTrace(traces, 0);
-      expect(trace.SpanKind).toBe(expected);
-    }
-  });
-
-  it('should map status codes to strings', () => {
-    const statuses = [
-      { code: 0, expected: 'STATUS_CODE_UNSET' },
-      { code: 1, expected: 'STATUS_CODE_OK' },
-      { code: 2, expected: 'STATUS_CODE_ERROR' },
-    ];
-
-    for (const { code, expected } of statuses) {
-      const request: OTLPExportTraceServiceRequest = {
-        resourceSpans: [
-          {
-            scopeSpans: [
-              {
-                spans: [
-                  {
-                    traceId: 'abcdef1234567890abcdef1234567890',
-                    spanId: 'fedcba0987654321',
-                    name: 'status-test',
-                    startTimeUnixNano: '1000000000',
-                    endTimeUnixNano: '2000000000',
-                    status: { code, message: '' },
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      };
-
-      const traces = transformOTLPToTraces(request, apiKey, receivedAt);
-      const trace = getTrace(traces, 0);
-      expect(trace.StatusCode).toBe(expected);
-    }
   });
 
   it('should transform span events to parallel arrays', () => {
@@ -312,62 +217,6 @@ describe('transformOTLPToTraces', () => {
     expect(trace['Links.SpanId']).toEqual(['linked-span-1234']);
     expect(trace['Links.TraceState']).toEqual(['vendor=value']);
     expect(trace['Links.Attributes']).toEqual(['{"link.type":"parent"}']);
-  });
-
-  it('should handle parent span ID', () => {
-    const request: OTLPExportTraceServiceRequest = {
-      resourceSpans: [
-        {
-          scopeSpans: [
-            {
-              spans: [
-                {
-                  traceId: 'abcdef1234567890abcdef1234567890',
-                  spanId: 'fedcba0987654321',
-                  parentSpanId: 'parent1234567890',
-                  name: 'child-span',
-                  startTimeUnixNano: '1000000000',
-                  endTimeUnixNano: '2000000000',
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    };
-
-    const traces = transformOTLPToTraces(request, apiKey, receivedAt);
-    const trace = getTrace(traces, 0);
-
-    expect(trace.ParentSpanId).toBe('parent1234567890');
-  });
-
-  it('should handle trace state', () => {
-    const request: OTLPExportTraceServiceRequest = {
-      resourceSpans: [
-        {
-          scopeSpans: [
-            {
-              spans: [
-                {
-                  traceId: 'abcdef1234567890abcdef1234567890',
-                  spanId: 'fedcba0987654321',
-                  traceState: 'vendor1=value1,vendor2=value2',
-                  name: 'state-test',
-                  startTimeUnixNano: '1000000000',
-                  endTimeUnixNano: '2000000000',
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    };
-
-    const traces = transformOTLPToTraces(request, apiKey, receivedAt);
-    const trace = getTrace(traces, 0);
-
-    expect(trace.TraceState).toBe('vendor1=value1,vendor2=value2');
   });
 
   it('should handle multiple spans across multiple scopes', () => {
@@ -500,34 +349,5 @@ describe('transformOTLPToTraces', () => {
     const traces = transformOTLPToTraces(request, apiKey, receivedAt);
 
     expect(traces).toHaveLength(0);
-  });
-
-  it('should handle status message', () => {
-    const request: OTLPExportTraceServiceRequest = {
-      resourceSpans: [
-        {
-          scopeSpans: [
-            {
-              spans: [
-                {
-                  traceId: 'abcdef1234567890abcdef1234567890',
-                  spanId: 'fedcba0987654321',
-                  name: 'error-span',
-                  startTimeUnixNano: '1000000000',
-                  endTimeUnixNano: '2000000000',
-                  status: { code: 2, message: 'Connection refused' },
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    };
-
-    const traces = transformOTLPToTraces(request, apiKey, receivedAt);
-    const trace = getTrace(traces, 0);
-
-    expect(trace.StatusCode).toBe('STATUS_CODE_ERROR');
-    expect(trace.StatusMessage).toBe('Connection refused');
   });
 });

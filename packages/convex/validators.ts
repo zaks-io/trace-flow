@@ -31,7 +31,6 @@ export const subscriptionValidator = v.object({
   currentPeriodEnd: v.number(),
   currentPeriodOverageSpentCents: v.number(),
   addonPurchaseCount: v.number(),
-  stripeCustomerId: v.optional(v.string()),
   stripeSubscriptionId: v.optional(v.string()),
   stripePlanItemId: v.optional(v.string()),
   cancelAtPeriodEnd: v.optional(v.boolean()),

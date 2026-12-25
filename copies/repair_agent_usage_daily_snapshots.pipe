@@ -4,11 +4,18 @@ DESCRIPTION >
 NODE snapshot
 SQL >
     %
+    {% if defined(grouping_version) and grouping_version != '1' and grouping_version != '2' %}
+    {{ error('Invalid snapshot grouping version', 400) }}
+    {% end %}
+    -- Match resolveCatalogModelAlias after pricing, before forming the snapshot replacement key.
+    WITH if({{ String(grouping_version, '1') }} = '2' AND source = 'antigravity',
+        replaceRegexpOne(agent_message_fact_versions.model, '^(gemini-.+)-(low|medium|high|xhigh)$', '\\1'),
+        agent_message_fact_versions.model) AS usage_model
     SELECT
         toStartOfDay(toDateTime(EventAt)) AS BucketStart,
         OrgId,
         source,
-        model,
+        usage_model AS model,
         repo_fingerprint,
         countState() AS MessageCount,
         uniqState(session_pk) AS SessionCount,
@@ -28,7 +35,7 @@ SQL >
       AND toDate(EventAt) IN {{ Array(snapshot_days, 'Date') }}
       AND IsDeleted = 0
       AND role = 'assistant'
-    GROUP BY BucketStart, OrgId, source, model, repo_fingerprint, SnapshotDay
+    GROUP BY BucketStart, OrgId, source, usage_model, repo_fingerprint, SnapshotDay
     SETTINGS max_threads = 1
 
 TYPE COPY

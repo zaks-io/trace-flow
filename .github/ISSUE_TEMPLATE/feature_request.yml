@@ -1,0 +1,60 @@
+name: Feature request
+description: Propose a new capability or discuss a substantial change before building
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For substantial changes, please open an issue before writing code. Trace Flow evolves primarily around Zaks.io's internal needs; we cannot promise review timelines or acceptance (see [CONTRIBUTING.md](https://github.com/zaks-io/trace-flow/blob/main/CONTRIBUTING.md)).
+
+        **Never include real prompts, transcripts, credentials, or customer data.**
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of Trace Flow does this relate to?
+      options:
+        - Gateway / Proxy (providers, OTLP, capture)
+        - Coding-agent Collector (Desktop / CLI / sources)
+        - Web Dashboard / Analytics
+        - MCP Server / Trace Flow Analyst
+        - Cost Alerts
+        - Local development / Self-hosting
+        - Documentation / Architecture map
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What problem are you trying to solve, and why do current capabilities fall short?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, API, or UX you have in mind.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Mention any workarounds or alternative designs you considered.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: data_safety
+    attributes:
+      label: Privacy check
+      options:
+        - label: I confirm this proposal contains no real prompts, transcripts, credentials, or customer data.
+          required: true

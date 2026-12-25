@@ -51,6 +51,23 @@ describe('buildSpans core trace generation', () => {
       expect(rootSpan.SpanAttributes['trace_flow.proxy_overhead_ms']).toBe('100');
       expect(rootSpan.SpanAttributes['trace_flow.upstream_ttfb_ms']).toBe('50');
     });
+
+    it('wires tier retention expiration and baggage attributes onto spans', () => {
+      const receivedAt = 1_700_000_000_000_000_000;
+      const hobby = buildSpans({
+        ...baseQueueMessage,
+        receivedAt,
+        tier: 'hobby',
+        baggage: { feature: 'beta' },
+      });
+      const pro = buildSpans({ ...baseQueueMessage, receivedAt, tier: 'pro' });
+
+      expect(hobby[0]!.TierAtIngestion).toBe('hobby');
+      expect(hobby[0]!.RetentionExpiresAt).toBe(receivedAt + 7 * 86_400_000_000_000);
+      expect(hobby[0]!.SpanAttributes['baggage.feature']).toBe('beta');
+      expect(pro[0]!.TierAtIngestion).toBe('pro');
+      expect(pro[0]!.RetentionExpiresAt).toBe(receivedAt + 30 * 86_400_000_000_000);
+    });
   });
 
   describe('token usage', () => {
@@ -99,78 +116,7 @@ describe('buildSpans core trace generation', () => {
       expect(outputSpan.SpanAttributes['gen_ai.content.type']).toBe('decision');
     });
 
-    it('should include token usage in root span when provided', () => {
-      const message: QueueMessage = {
-        ...baseQueueMessage,
-        tokens: {
-          promptTokens: 100,
-          uncachedInputTokens: 75,
-          completionTokens: 50,
-          totalTokens: 150,
-        },
-      };
-
-      const traces = buildSpans(message);
-      const rootSpan = traces[0]!;
-
-      expect(rootSpan.SpanAttributes['gen_ai.usage.input_tokens']).toBe('100');
-      expect(rootSpan.SpanAttributes['gen_ai.usage.input_tokens_uncached']).toBe('75');
-      expect(rootSpan.SpanAttributes['gen_ai.usage.output_tokens']).toBe('50');
-    });
-
-    it('should include cached tokens count when present (OpenAI)', () => {
-      const message: QueueMessage = {
-        ...baseQueueMessage,
-        tokens: {
-          promptTokens: 100,
-          completionTokens: 50,
-          totalTokens: 150,
-          cacheReadTokens: 25,
-        },
-      };
-
-      const traces = buildSpans(message);
-      const rootSpan = traces[0]!;
-
-      expect(rootSpan.SpanAttributes['gen_ai.usage.cache_read_input_tokens']).toBe('25');
-    });
-
-    it('should include reasoning tokens when present', () => {
-      const message: QueueMessage = {
-        ...baseQueueMessage,
-        tokens: {
-          promptTokens: 100,
-          completionTokens: 50,
-          totalTokens: 150,
-          reasoningTokens: 20,
-        },
-      };
-
-      const traces = buildSpans(message);
-      const rootSpan = traces[0]!;
-
-      expect(rootSpan.SpanAttributes['gen_ai.usage.reasoning_tokens']).toBe('20');
-    });
-
-    it('should include Anthropic cache tokens when present', () => {
-      const message: QueueMessage = {
-        ...baseQueueMessage,
-        tokens: {
-          promptTokens: 100,
-          completionTokens: 50,
-          cacheReadTokens: 30,
-          cacheCreationTokens: 10,
-        },
-      };
-
-      const traces = buildSpans(message);
-      const rootSpan = traces[0]!;
-
-      expect(rootSpan.SpanAttributes['gen_ai.usage.cache_read_input_tokens']).toBe('30');
-      expect(rootSpan.SpanAttributes['gen_ai.usage.cache_creation_input_tokens']).toBe('10');
-    });
-
-    it('should include cache baseline and impact costs when pricing is available', () => {
+    it('wires token usage, upstream cost, and cache cost attributes when present', () => {
       const message: QueueMessage = {
         ...baseQueueMessage,
         tokens: {
@@ -179,78 +125,39 @@ describe('buildSpans core trace generation', () => {
           completionTokens: 50,
           cacheReadTokens: 70,
           cacheCreationTokens: 10,
+          cacheCreation5mTokens: 6,
+          cacheCreation1hTokens: 4,
+          reasoningTokens: 15,
+          upstreamCost: 0.06713,
         },
       };
 
-      const traces = buildSpans(message, {
+      const rootSpan = buildSpans(message, {
         promptCostPerMillion: 3_000_000,
         completionCostPerMillion: 15_000_000,
         cacheReadCostPerMillion: 300_000,
         cacheWriteCostPerMillion: 3_750_000,
         updatedAt: Date.now(),
         source: 'manual',
+      })[0]!;
+
+      expect(rootSpan.SpanAttributes).toMatchObject({
+        'gen_ai.usage.input_tokens': '100',
+        'gen_ai.usage.input_tokens_uncached': '20',
+        'gen_ai.usage.output_tokens': '50',
+        'gen_ai.usage.cache_read_input_tokens': '70',
+        'gen_ai.usage.cache_creation_input_tokens': '10',
+        'gen_ai.usage.cache_creation_5m_input_tokens': '6',
+        'gen_ai.usage.cache_creation_1h_input_tokens': '4',
+        'gen_ai.usage.reasoning_tokens': '15',
+        'gen_ai.cost.upstream': '0.06713',
+        'gen_ai.cost.prompt_baseline': '0.0003',
+        'gen_ai.cost.cache_impact': '0.000181',
       });
-      const rootSpan = traces[0]!;
-
-      expect(rootSpan.SpanAttributes['gen_ai.cost.prompt_baseline']).toBe('0.0003');
-      expect(rootSpan.SpanAttributes['gen_ai.cost.cache_impact']).toBe('0.000181');
     });
 
-    it('should include cache creation 5m/1h breakdown when present', () => {
-      const message: QueueMessage = {
-        ...baseQueueMessage,
-        tokens: {
-          promptTokens: 100,
-          completionTokens: 50,
-          cacheCreationTokens: 556,
-          cacheCreation5mTokens: 456,
-          cacheCreation1hTokens: 100,
-        },
-      };
-
-      const traces = buildSpans(message);
-      const rootSpan = traces[0]!;
-
-      expect(rootSpan.SpanAttributes['gen_ai.usage.cache_creation_input_tokens']).toBe('556');
-      expect(rootSpan.SpanAttributes['gen_ai.usage.cache_creation_5m_input_tokens']).toBe('456');
-      expect(rootSpan.SpanAttributes['gen_ai.usage.cache_creation_1h_input_tokens']).toBe('100');
-    });
-
-    it('should include upstream cost when present (OpenRouter)', () => {
-      const message: QueueMessage = {
-        ...baseQueueMessage,
-        tokens: {
-          promptTokens: 100,
-          completionTokens: 50,
-          upstreamCost: 0.06713,
-        },
-      };
-
-      const traces = buildSpans(message);
-      const rootSpan = traces[0]!;
-
-      expect(rootSpan.SpanAttributes['gen_ai.cost.upstream']).toBe('0.06713');
-    });
-
-    it('should handle partial token usage', () => {
-      const message: QueueMessage = {
-        ...baseQueueMessage,
-        tokens: {
-          promptTokens: 100,
-        },
-      };
-
-      const traces = buildSpans(message);
-      const rootSpan = traces[0]!;
-
-      expect(rootSpan.SpanAttributes['gen_ai.usage.input_tokens']).toBe('100');
-      expect(rootSpan.SpanAttributes['gen_ai.usage.output_tokens']).toBeUndefined();
-    });
-
-    it('should handle no token usage', () => {
-      const traces = buildSpans(baseQueueMessage);
-      const rootSpan = traces[0]!;
-
+    it('omits absent token usage attributes', () => {
+      const rootSpan = buildSpans(baseQueueMessage)[0]!;
       expect(rootSpan.SpanAttributes['gen_ai.usage.input_tokens']).toBeUndefined();
       expect(rootSpan.SpanAttributes['gen_ai.usage.output_tokens']).toBeUndefined();
     });
@@ -454,49 +361,6 @@ describe('buildSpans core trace generation', () => {
       const traceIds = traces.map((t) => t.TraceId);
       expect(new Set(traceIds).size).toBe(1);
       expect(traceIds[0]).toBe('test-request-123');
-    });
-  });
-
-  describe('different providers', () => {
-    it('should handle Anthropic provider', () => {
-      const message: QueueMessage = {
-        ...baseQueueMessage,
-        targetUrl: 'https://api.anthropic.com/v1/messages',
-        request: {
-          ...baseQueueMessage.request,
-          provider: 'anthropic',
-        },
-        response: {
-          ...baseQueueMessage.response,
-          provider: 'anthropic',
-        },
-      };
-
-      const traces = buildSpans(message);
-      const rootSpan = traces[0]!;
-
-      expect(rootSpan.SpanAttributes['gen_ai.system']).toBe('anthropic');
-      expect(rootSpan.SpanAttributes['http.url']).toBe('https://api.anthropic.com/v1/messages');
-    });
-
-    it('should handle Google provider', () => {
-      const message: QueueMessage = {
-        ...baseQueueMessage,
-        targetUrl: 'https://generativelanguage.googleapis.com/v1/models',
-        request: {
-          ...baseQueueMessage.request,
-          provider: 'google',
-        },
-        response: {
-          ...baseQueueMessage.response,
-          provider: 'google',
-        },
-      };
-
-      const traces = buildSpans(message);
-      const rootSpan = traces[0]!;
-
-      expect(rootSpan.SpanAttributes['gen_ai.system']).toBe('google');
     });
   });
 

@@ -3,6 +3,7 @@ DESCRIPTION >
 
 NODE extract
 SQL >
+    WITH JSONExtract(SpanAttributes, 'Map(String, Nullable(String))') AS attributes
     SELECT
         ReceivedAt,
         TraceId,
@@ -13,16 +14,16 @@ SQL >
         -- traces_list and traces_grouped build the same key; keep them in sync.
         concat(
             lower(JSONExtractString(ResourceAttributes, 'cliproxyapi.installation.id')), '/',
-            JSONExtractString(SpanAttributes, 'gen_ai.system'), '/',
-            JSONExtractString(SpanAttributes, 'cliproxyapi.account.coverage'), '/',
-            JSONExtractString(SpanAttributes, 'cliproxyapi.account.ref')
+            ifNull(attributes['gen_ai.system'], ''), '/',
+            ifNull(attributes['cliproxyapi.account.coverage'], ''), '/',
+            ifNull(attributes['cliproxyapi.account.ref'], '')
         ) AS AccountKey,
-        toInt64(round(toFloat64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.server.time_to_first_token')) * 1000000)) AS TtftNano,
-        toUInt8(JSONHas(SpanAttributes, 'gen_ai.server.time_to_first_token')) AS TtftPresent,
+        toInt64(round(toFloat64OrZero(ifNull(attributes['gen_ai.server.time_to_first_token'], '')) * 1000000)) AS TtftNano,
+        toUInt8(mapContains(attributes, 'gen_ai.server.time_to_first_token')) AS TtftPresent,
         TierAtIngestion,
         RetentionExpiresAt
     FROM otel_trace_spans
-    WHERE JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution'
+    WHERE ifNull(attributes['trace_flow.source'], '') = 'imported_execution'
 
 TYPE MATERIALIZED
 DATASOURCE llm_execution_accounts

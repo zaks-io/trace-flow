@@ -269,7 +269,7 @@ View-specific parameters:
 - `granularity`: for `timeseries`, `auto`, `hour`, or `day`
 - `dimension`: for `breakdown`, `source`, `model`, or `repo`
 - `order_by`: for `breakdown`, `cost_usd`, `total_tokens`, `message_count`, or `session_count`; for `review_units`, `estimated_cost_usd`, `session_count`, `message_count`, or `recent`
-- `attention_threshold_tokens`: for `context_health`, the context-token threshold for attention pressure. Defaults to 140000
+- `attention_threshold_tokens`: for `context_health`, each turn’s context size is rounded down to the nearest 1,000 tokens before comparison. With the default threshold of 140,000, turns count at 141,000 tokens or more.
 - `min_events`: for `tool_failures`, the minimum tool events before a row is returned
 - `limit` / `offset`: bounded row paging for every multi-row view. Defaults to 25 rows and caps at 100, except `timeseries`, which defaults to and caps at 50 rows per page.
 

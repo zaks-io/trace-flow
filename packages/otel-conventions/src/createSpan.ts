@@ -39,9 +39,8 @@ export interface SpanVariant {
 
 /**
  * Repack ms-based span events into Tinybird's parallel `Events.*` arrays.
- * Exposed for direct testing; called internally by `createSpan`.
  */
-export function packEvents(events: SpanEventInput[]): {
+function packEvents(events: SpanEventInput[]): {
   Timestamp: number[];
   Name: string[];
   Attributes: string[];

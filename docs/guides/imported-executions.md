@@ -105,7 +105,7 @@ Adding the plan keeps contract version 2. It is optional and additive: exports w
 
 ### Shared vectors
 
-[The identity vectors](../../fixtures/cliproxyapi-account-identity-v1.json) use fabricated secrets and IDs. Each case lists its evidence, the expected coverage, the exact `id` string, and the reference. They cover two members of one Codex workspace, token refresh and credential relocation for one member, the same member under a second installation, Claude organization and account pairs, missing member, account, and fallback inputs, an unversioned provider identity, two compatible providers sharing an `auth_id`, and JSON escaping of control characters, line separators, HTML-sensitive characters, and literal backslash text. `apps/proxy/src/otlp/__tests__/imported.accountIdentity.test.ts` recomputes every `id` and reference and sends each coverage through the v2 validator. The exporter's tests must produce identical `id` bytes and references from the same file.
+[The identity vectors](../../fixtures/cliproxyapi-account-identity-v1.json) use fabricated secrets and IDs. Each case lists its evidence, the expected coverage, the exact `id` string, and the reference. They cover two members of one Codex workspace, token refresh and credential relocation for one member, the same member under a second installation, Claude organization and account pairs, missing member, account, and fallback inputs, an unversioned provider identity, two compatible providers sharing an `auth_id`, and JSON escaping of control characters, line separators, HTML-sensitive characters, and literal backslash text. The exporter's tests must produce identical `id` bytes and references from the same file.
 
 ## Server-side cost estimates
 

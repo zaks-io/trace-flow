@@ -34,15 +34,17 @@ Client → Proxy Worker → LLM Provider
               ↓
     Web Dashboard ← Pipes API (queries) + Raw API (bodies)
 
-Collector CLI/Desktop → Agent Ingest Worker → Agent Queue
-                              ↓
-                      Agent Consumer Worker
-                              ↓
-                      Tinybird agent_*
-                              ↓
-                         /app/agents
+Collector CLI/Desktop → Agent Ingest Worker → Agent Consumer (RPC)
+                                                   ↓
+                                           R2 + Agent Queue
+                                                   ↓
+                                          Agent Consumer (queue)
+                                                   ↓
+                                           Tinybird agent_*
+                                                   ↓
+                                              /app/agents
 
-MCP → Convex OAuth → Pipes API → Tinybird
+MCP → Convex for scoped tokens → Tinybird Pipes
 ```
 
 ## Documentation
@@ -65,7 +67,8 @@ Why we chose specific technologies and patterns.
 - [Queue-Based Processing](../docs/adr/0007-queue-based-processing.md) - Decoupling proxy from observability
 - [R2 Body Storage](../docs/adr/0008-r2-body-storage.md) - Separate storage for request/response bodies
 - [OpenTelemetry Conventions](../docs/adr/0005-otel-semantic-conventions.md) - GenAI semantic conventions
-- [JWT Tinybird Auth](../docs/adr/0002-jwt-tinybird-auth.md) - Frontend-direct queries with scoped tokens
+- [JWT Tinybird Auth](../docs/adr/0002-jwt-tinybird-auth.md) - Original direct-query design
+- [Read-side secret boundaries](../docs/adr/0020-read-side-secret-boundaries.md) explains the split between analytics and body reads
 - [Next.js + OpenNext Frontend](../docs/adr/0004-nextjs-opennext-frontend.md) - Next.js on Cloudflare Workers
 - [Proxy KV Caching](../docs/adr/0006-proxy-kv-caching.md) - Two-layer cache for KV/DO cost control
 
@@ -75,15 +78,23 @@ What each part of the system does.
 
 - [Proxy](components/proxy.md) - Streaming LLM proxy worker
 - [Proxy Consumer](components/consumer.md) - LLM trace queue consumer and trace builder
-- [Agent Ingest](components/agent-ingest.md) - Collector credential auth, validation, session claims, and queue enqueue
+- [Agent Ingest](components/agent-ingest.md) - Collector credential auth, validation, session claims and submission to Agent Consumer
 - [Agent Consumer](components/agent-consumer.md) - Agent fact pricing, dedupe, and Tinybird writes
 - [API](components/api.md) - Body retrieval service
 - [Web](components/web.md) - Dashboard frontend
 - [Convex](components/convex.md) - Backend services
 
-Pipes API, MCP, and Analyst Sandbox are implemented services but do not yet have standalone files in
-`specs/components/`. Their current boundaries are defined in [CONTEXT.md](../CONTEXT.md),
-[AGENTS.md](../AGENTS.md), and the source entrypoints under `apps/`.
+Pipes API and MCP are implemented services without standalone files in `specs/components/`. Their
+current boundaries are defined in [threat-model.md](security/threat-model.md),
+[CONTEXT.md](../CONTEXT.md), [AGENTS.md](../AGENTS.md), and the source entrypoints under `apps/`.
+
+### Security
+
+Canonical threat model and encryption/credential boundaries.
+
+- [Security Threat Profile](security/threat-model.md) - Protected assets, adversaries, trust boundaries tied to LikeC4 views, non-goals, and automated guardrails
+- [Encryption at Rest](security/encryption-at-rest.md) - AES-256-GCM / HKDF-SHA-256 body, agent-delivery, and Convex field encryption
+- [API Key Sanitization (historical)](security/api-key-sanitization.md) - Pre-SHA-256 cutover design; superseded by [analytics-credentials.md](../docs/guides/analytics-credentials.md) and the threat profile
 
 ### Features
 

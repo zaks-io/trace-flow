@@ -10,40 +10,40 @@ SQL >
         SELECT
             TraceId AS trace_id,
             min(Timestamp) AS first_timestamp_ns,
-            max(Timestamp + Duration) AS last_end_ns,
+            max(Timestamp + DurationNano) AS last_end_ns,
             max(ReceivedAt) AS latest_received_at_ns,
             countDistinct(SpanId) AS span_count,
             countIf(StatusCode = 'STATUS_CODE_ERROR') AS error_count,
             groupArray(DISTINCT
-                if(JSONExtractString(SpanAttributes, 'gen_ai.system') != '',
+                if(Provider != '',
                     concat(
-                        JSONExtractString(SpanAttributes, 'gen_ai.system'),
+                        Provider,
                         '/',
                         if(
-                            position(JSONExtractString(SpanAttributes, 'gen_ai.request.model'), '/') > 0,
+                            position(Model, '/') > 0,
                             substringUTF8(
-                                JSONExtractString(SpanAttributes, 'gen_ai.request.model'),
-                                position(JSONExtractString(SpanAttributes, 'gen_ai.request.model'), '/') + 1
+                                Model,
+                                position(Model, '/') + 1
                             ),
-                            JSONExtractString(SpanAttributes, 'gen_ai.request.model')
+                            toString(Model)
                         )
                     ),
-                    JSONExtractString(SpanAttributes, 'gen_ai.request.model')
+                    toString(Model)
                 )
             ) AS models,
-            groupArray(DISTINCT JSONExtractString(SpanAttributes, 'baggage.operation')) AS operations,
-            sum(toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.input_tokens'))) AS prompt_tokens,
-            sum(toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.output_tokens'))) AS completion_tokens,
+            groupArray(DISTINCT toString(BaggageOperation)) AS operations,
+            sum(ReportedInputTokens) AS prompt_tokens,
+            sum(ReportedOutputTokens) AS completion_tokens,
             sum(if(
-                JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution',
-                toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.total_tokens')),
-                toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.input_tokens')) +
-                toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.output_tokens'))
+                Source = 'imported_execution',
+                ReportedTotalTokens,
+                ReportedInputTokens +
+                ReportedOutputTokens
             )) AS total_tokens,
-            max(toFloat64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.server.time_to_first_token'))) AS max_ttft_ms,
-            sum(toFloat64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.cost.total'))) AS total_cost_usd
-        FROM otel_trace_spans
-        WHERE JSONExtractString(SpanAttributes, 'trace_flow.source') IN ('proxy', 'imported_execution')
+            max(TtftMs) AS max_ttft_ms,
+            sum(ReportedCostUsd) AS total_cost_usd
+        FROM llm_request_facts
+        WHERE Source IN ('proxy', 'imported_execution')
             AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
             AND ReceivedAt >= toInt64(toUnixTimestamp(now() - toIntervalDay({{ Int32(retention_days, 7) }}))) * 1000000000
             AND ReceivedAt >= {{ Int64(start_time_ns, 0) }}
@@ -53,13 +53,13 @@ SQL >
         GROUP BY TraceId
         HAVING 1 = 1
             {% if defined(provider) %}
-            AND max(JSONExtractString(SpanAttributes, 'gen_ai.system') = {{ String(provider) }}) = 1
+            AND max(Provider = {{ String(provider) }}) = 1
             {% end %}
             {% if defined(model) %}
-            AND max(JSONExtractString(SpanAttributes, 'gen_ai.request.model') = {{ String(model) }}) = 1
+            AND max(Model = {{ String(model) }}) = 1
             {% end %}
             {% if defined(operation) %}
-            AND max(JSONExtractString(SpanAttributes, 'baggage.operation') = {{ String(operation) }}) = 1
+            AND max(BaggageOperation = {{ String(operation) }}) = 1
             {% end %}
             {% if defined(status) and status == 'STATUS_CODE_ERROR' %}
             AND error_count > 0

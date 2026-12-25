@@ -89,36 +89,40 @@ export type DataModel = {
     searchIndexes: {};
     vectorIndexes: {};
   };
-  alerts: {
+  agentSnapshotCleanupState: {
     document: {
-      createdAt: number;
-      enabled: boolean;
-      field: string;
-      name: string;
-      operator: string;
-      severity: string;
+      activeBatchSchedulerId?: Id<"_scheduled_functions">;
+      cursor?: string;
+      key: "singleton";
+      nextPageSchedulerId?: Id<"_scheduled_functions">;
+      pendingDeleteDatasource?: string;
+      pendingDeleteJobId?: string;
+      pendingDeleteLeaseExpiresAt?: number;
+      pendingDeleteOwner?: string;
+      pendingDeleteStartedAt?: number;
+      pendingDeleteStatus?: "submitting" | "running" | "uncertain";
       updatedAt: number;
-      userId: Id<"users">;
-      value: number | string | boolean;
-      _id: Id<"alerts">;
+      _id: Id<"agentSnapshotCleanupState">;
       _creationTime: number;
     };
     fieldPaths:
       | "_creationTime"
       | "_id"
-      | "createdAt"
-      | "enabled"
-      | "field"
-      | "name"
-      | "operator"
-      | "severity"
-      | "updatedAt"
-      | "userId"
-      | "value";
+      | "activeBatchSchedulerId"
+      | "cursor"
+      | "key"
+      | "nextPageSchedulerId"
+      | "pendingDeleteDatasource"
+      | "pendingDeleteJobId"
+      | "pendingDeleteLeaseExpiresAt"
+      | "pendingDeleteOwner"
+      | "pendingDeleteStartedAt"
+      | "pendingDeleteStatus"
+      | "updatedAt";
     indexes: {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
-      by_user_id: ["userId", "_creationTime"];
+      by_key: ["key", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};
@@ -351,6 +355,30 @@ export type DataModel = {
       by_org: ["orgId", "_creationTime"];
       by_thread: ["analystThreadId", "_creationTime"];
       by_thread_agent: ["analystThreadId", "agent", "_creationTime"];
+    };
+    searchIndexes: {};
+    vectorIndexes: {};
+  };
+  apiKeyErasures: {
+    document: {
+      analyticsKeyId: string;
+      createdAt: number;
+      orgId: Id<"organizations">;
+      secondPassAt: number;
+      _id: Id<"apiKeyErasures">;
+      _creationTime: number;
+    };
+    fieldPaths:
+      | "_creationTime"
+      | "_id"
+      | "analyticsKeyId"
+      | "createdAt"
+      | "orgId"
+      | "secondPassAt";
+    indexes: {
+      by_id: ["_id"];
+      by_creation_time: ["_creationTime"];
+      by_org_id: ["orgId", "_creationTime"];
     };
     searchIndexes: {};
     vectorIndexes: {};
@@ -1119,7 +1147,7 @@ export type DataModel = {
       convexDeleted: {
         addonPurchases: number;
         agentSessionOwners: number;
-        alerts: number;
+        alerts?: number;
         analystUsage: number;
         apiKeys: number;
         collectorCredentials: number;
@@ -1230,7 +1258,6 @@ export type DataModel = {
       orgId: Id<"organizations">;
       overageCapCents?: number;
       status: "active" | "grace" | "suspended" | "canceled";
-      stripeCustomerId?: string;
       stripePlanItemId?: string;
       stripeSubscriptionId?: string;
       tier: "hobby" | "pro";
@@ -1254,7 +1281,6 @@ export type DataModel = {
       | "orgId"
       | "overageCapCents"
       | "status"
-      | "stripeCustomerId"
       | "stripePlanItemId"
       | "stripeSubscriptionId"
       | "tier";
@@ -1262,7 +1288,6 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_org_id: ["orgId", "_creationTime"];
-      by_stripe_customer_id: ["stripeCustomerId", "_creationTime"];
       by_stripe_subscription_id: ["stripeSubscriptionId", "_creationTime"];
     };
     searchIndexes: {};

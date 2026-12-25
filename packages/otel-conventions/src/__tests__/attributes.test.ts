@@ -1,71 +1,53 @@
 import { describe, it, expect } from 'vitest';
-import type { QueueMessage, LLMTokenUsage } from '@trace-flow/types';
+import type { LLMTokenUsage, QueueMessage } from '@trace-flow/types';
 import {
   requestAttributes,
   tokenAttributes,
   costAttributes,
   upstreamCostAttribute,
   responseMetadataAttributes,
-  errorAttributes,
   timingAttributes,
-  ttftAttributes,
-  baggageAttributes,
   inputMessageEvents,
   outputBlockEvents,
   contentBlockSpanAttributes,
   toolCallBracketEvents,
 } from '../index';
 
-function makeMessage(): QueueMessage {
-  return {
-    requestId: 'req-1',
-    apiKey: 'key',
-    targetUrl: 'https://api.openai.com/v1/chat/completions',
-    request: { id: 'r', provider: 'openai', model: 'gpt-4', messages: [], timestamp: 0 },
-    response: { id: 'r', provider: 'openai', status: 200, timestamp: 0, latency: 0 },
-    timing: { requestStart: 0, requestSent: 0, responseReceived: 0, responseComplete: 0 },
-    receivedAt: 0,
-  };
-}
-
 describe('requestAttributes', () => {
-  it('emits provider, model, route, operation, streaming, source', () => {
-    const attrs = requestAttributes(makeMessage(), { isStreaming: true, operationName: 'chat' });
-    expect(attrs).toEqual({
-      'trace_flow.source': 'proxy',
-      'gen_ai.request_id': 'req-1',
-      'gen_ai.system': 'openai',
-      'gen_ai.request.model': 'gpt-4',
-      'http.url': 'https://api.openai.com/v1/chat/completions',
-      'http.response.status_code': '200',
-      'gen_ai.streaming': 'true',
-      'gen_ai.operation.name': 'chat',
-    });
+  it('scrubs the http.url attribute for legacy queue messages', () => {
+    const message: QueueMessage = {
+      requestId: 'request-1',
+      apiKey: 'key-id',
+      targetUrl: 'https://user:pass@api.openai.com/v1/chat/completions?key=secret-value#frag',
+      request: { id: 'request-1', provider: 'openai', model: 'gpt-4o', messages: [], timestamp: 0 },
+      response: { id: 'request-1', provider: 'openai', status: 200, timestamp: 1, latency: 1 },
+      timing: {
+        requestStart: 0,
+        requestSent: 0,
+        responseReceived: 1,
+        firstTokenReceived: undefined,
+        responseComplete: 1,
+      },
+      receivedAt: 1,
+    };
+
+    expect(
+      requestAttributes(message, { isStreaming: false, operationName: 'chat' })['http.url'],
+    ).toBe('https://api.openai.com/v1/chat/completions');
   });
 });
 
 describe('tokenAttributes', () => {
-  it('emits every populated field, including zero values', () => {
+  it('preserves explicit zero fields while omitting undefined ones', () => {
     const tokens: LLMTokenUsage = {
       promptTokens: 100,
-      uncachedInputTokens: 75,
       completionTokens: 0,
       reasoningTokens: 0,
-      cacheReadTokens: 25,
     };
-    const attrs = tokenAttributes(tokens);
-    expect(attrs).toEqual({
+    expect(tokenAttributes(tokens)).toEqual({
       'gen_ai.usage.input_tokens': '100',
-      'gen_ai.usage.input_tokens_uncached': '75',
       'gen_ai.usage.output_tokens': '0',
       'gen_ai.usage.reasoning_tokens': '0',
-      'gen_ai.usage.cache_read_input_tokens': '25',
-    });
-  });
-
-  it('skips undefined fields entirely', () => {
-    expect(tokenAttributes({ completionTokens: 50 })).toEqual({
-      'gen_ai.usage.output_tokens': '50',
     });
   });
 });
@@ -104,33 +86,18 @@ describe('upstreamCostAttribute', () => {
 });
 
 describe('responseMetadataAttributes', () => {
-  it('maps refusal/reasoning to boolean presence flags', () => {
-    const attrs = responseMetadataAttributes({
-      id: 'resp-1',
-      model: 'gpt-4',
-      finishReason: 'stop',
-      refusal: null,
-      reasoning: 'thinking...',
-      hasLogprobs: false,
-    });
-    expect(attrs).toEqual({
-      'gen_ai.response_id': 'resp-1',
-      'gen_ai.response.model': 'gpt-4',
-      'gen_ai.finish_reason': 'stop',
+  it('maps legacy refusal: null to false and non-empty reasoning to true', () => {
+    expect(
+      responseMetadataAttributes({
+        refusal: null,
+        reasoning: 'thinking...',
+        hasLogprobs: false,
+      }),
+    ).toEqual({
       'gen_ai.has_logprobs': 'false',
       'gen_ai.has_refusal': 'false',
       'gen_ai.has_reasoning': 'true',
     });
-  });
-});
-
-describe('errorAttributes', () => {
-  it('emits type + code only when present', () => {
-    expect(errorAttributes({ type: 'invalid_request_error', code: 'context_length' })).toEqual({
-      'error.type': 'invalid_request_error',
-      'error.code': 'context_length',
-    });
-    expect(errorAttributes({})).toEqual({});
   });
 });
 
@@ -173,21 +140,6 @@ describe('timingAttributes', () => {
       responseComplete: 100,
     });
     expect(attrs['gen_ai.tokens_per_second']).toBeUndefined();
-  });
-});
-
-describe('ttftAttributes', () => {
-  it('emits server TTFT', () => {
-    expect(ttftAttributes(150)).toEqual({ 'gen_ai.server.time_to_first_token': '150' });
-  });
-});
-
-describe('baggageAttributes', () => {
-  it('prefixes each entry with baggage.', () => {
-    expect(baggageAttributes({ feature: 'beta', userId: 'u1' })).toEqual({
-      'baggage.feature': 'beta',
-      'baggage.userId': 'u1',
-    });
   });
 });
 

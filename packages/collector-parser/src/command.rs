@@ -208,22 +208,6 @@ mod tests {
     }
 
     #[test]
-    fn family_always_equals_program() {
-        for cmd in [
-            "npm install",
-            "cargo test --workspace",
-            "ls",
-            "rm -rf build",
-        ] {
-            let c = classify_command(cmd);
-            assert_eq!(
-                c.family, c.program,
-                "family must mirror program for `{cmd}`"
-            );
-        }
-    }
-
-    #[test]
     fn strips_a_leading_path_to_the_basename() {
         let c = classify_command("/usr/local/bin/node script.js");
         assert_eq!(c.program, "node");

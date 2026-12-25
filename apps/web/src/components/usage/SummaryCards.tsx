@@ -1,5 +1,7 @@
 'use client';
 
+import type { ComponentProps } from 'react';
+import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
 import { BarCard, formatCostCompact } from '@/components/shared/BarCard';
 import { TOKEN_TYPE_SERIES, buildTokenSegments } from '@/components/shared/tokenTypes';
 import { formatNumber, formatCurrency, formatDuration, formatPercent } from '@/lib/format';
@@ -14,6 +16,7 @@ import {
 import type { SummaryRow, RequestStatsRow, CostForecastRow } from './types';
 
 interface SummaryCardsProps {
+  loading: { summary: boolean; forecast: boolean; prevSummary: boolean; requestStats: boolean };
   summary: SummaryRow | undefined;
   prevSummary: SummaryRow | undefined;
   requestStats: RequestStatsRow | undefined;
@@ -25,7 +28,39 @@ function computeDelta(current: number | undefined, previous: number | undefined)
   return ((current - previous) / previous) * 100;
 }
 
-export function SummaryCards({ summary, prevSummary, requestStats, forecast }: SummaryCardsProps) {
+function SummaryMetric({
+  pending,
+  ...card
+}: ComponentProps<typeof BarCard> & { pending: 'comparison' | 'percentiles' | false }) {
+  if (!pending) return <BarCard {...card} />;
+  if (pending === 'comparison') {
+    return (
+      <div className="@container relative grid min-w-0">
+        <BarCard {...card} />
+        <AnalyticsSkeleton
+          label={card.label + ' comparison'}
+          variant="value"
+          className="absolute right-5 bottom-1.5 h-2 w-12 @min-[12rem]:top-5 @min-[12rem]:h-4"
+        />
+      </div>
+    );
+  }
+  return (
+    <div className={`min-w-0 rounded-xl bg-linear-to-br p-5 ${card.accent}`}>
+      <p className="text-xs font-medium tracking-wide text-muted-foreground">{card.label}</p>
+      <p className="mt-2 font-mono text-3xl font-medium tabular-nums">{card.value}</p>
+      <AnalyticsSkeleton label={card.label + ' percentiles'} variant="value" className="mt-3 h-8" />
+    </div>
+  );
+}
+
+export function SummaryCards({
+  loading,
+  summary,
+  prevSummary,
+  requestStats,
+  forecast,
+}: SummaryCardsProps) {
   const costUnknown = summary ? isCostUnknown(summary) : false;
   const costIncomplete = summary ? isCostIncomplete(summary) : false;
   const requestDelta = computeDelta(summary?.request_count, prevSummary?.request_count);
@@ -58,10 +93,37 @@ export function SummaryCards({ summary, prevSummary, requestStats, forecast }: S
       })
     : null;
 
+  const projection = loading.forecast ? (
+    <AnalyticsSkeleton label="cost projection" className="min-w-0 rounded-xl bg-card/40 p-5" />
+  ) : (
+    <ProjectedCostCard forecast={forecast} />
+  );
+  if (loading.summary) {
+    return (
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        {['requests', 'cost', 'projection', 'cost per request', 'duration', 'caching'].map(
+          (label) =>
+            label === 'projection' ? (
+              <div key={label} className="contents">
+                {projection}
+              </div>
+            ) : (
+              <AnalyticsSkeleton
+                key={label}
+                label={label}
+                className="min-w-0 rounded-xl bg-card/40 p-5"
+              />
+            ),
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
       {/* Requests */}
-      <BarCard
+      <SummaryMetric
+        pending={loading.prevSummary && 'comparison'}
         label="Requests"
         value={summary ? formatNumber(summary.request_count) : '-'}
         accent="from-chart-5/20 to-chart-5/5"
@@ -114,7 +176,8 @@ export function SummaryCards({ summary, prevSummary, requestStats, forecast }: S
       />
 
       {/* Total Cost */}
-      <BarCard
+      <SummaryMetric
+        pending={loading.prevSummary && 'comparison'}
         label="Estimated Cost"
         value={summary && !costUnknown ? formatCurrency(summary.total_cost_usd) : '-'}
         accent="from-chart-4/20 to-chart-4/5"
@@ -161,10 +224,11 @@ export function SummaryCards({ summary, prevSummary, requestStats, forecast }: S
       />
 
       {/* Projected Cost */}
-      <ProjectedCostCard forecast={forecast} />
+      {projection}
 
       {/* Cost / Request */}
-      <BarCard
+      <SummaryMetric
+        pending={loading.requestStats && 'percentiles'}
         label="Cost / Request"
         value={costPerRequest !== null ? formatCurrency(costPerRequest) : '-'}
         accent="from-chart-2/20 to-chart-2/5"
@@ -200,7 +264,8 @@ export function SummaryCards({ summary, prevSummary, requestStats, forecast }: S
       />
 
       {/* Duration */}
-      <BarCard
+      <SummaryMetric
+        pending={loading.requestStats && 'percentiles'}
         label="Duration"
         value={summary ? formatDuration(summary.avg_duration_ms) : '-'}
         accent="from-chart-7/20 to-chart-7/5"

@@ -569,21 +569,6 @@ mod tests {
     }
 
     #[test]
-    fn git_exit_code_128_is_a_failure() {
-        let records = [
-            exec_call("c1", "git rebase main", "2026-05-16T20:53:00.000Z"),
-            output(
-                "c1",
-                &exec_output(128, "fatal: no rebase in progress"),
-                "2026-05-16T20:53:01.000Z",
-            ),
-        ];
-        let f = &codex_tool_facts(&records, &ctx())[0];
-        assert_eq!(f.exit_code, Some(128));
-        assert_eq!(f.status, AgentEventStatus::Failure);
-    }
-
-    #[test]
     fn the_preamble_status_line_wins_over_an_echo_in_the_body() {
         // The real status line sits in the preamble (before `Output:`); a command that prints the
         // phrase in its own output must not shadow it.
@@ -808,11 +793,6 @@ mod tests {
         assert_eq!(facts.len(), 1);
         assert_eq!(facts[0].tool_use_id.as_deref(), Some("c1"));
         assert_eq!(facts[0].source_block_index, 0);
-    }
-
-    #[test]
-    fn empty_session_emits_no_facts() {
-        assert!(codex_tool_facts(&[], &ctx()).is_empty());
     }
 
     #[test]

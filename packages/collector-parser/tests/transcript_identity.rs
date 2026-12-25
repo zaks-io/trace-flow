@@ -52,6 +52,36 @@ fn claude_tool_result(uuid: &str, ts: &str) -> Value {
 }
 
 #[test]
+fn a_fork_emits_only_its_own_activity() {
+    let mut records = vec![
+        claude_user("copy-u", "2026-10-01T10:00:00Z"),
+        claude_assistant("copy-a", "2026-10-01T10:00:01Z"),
+        claude_tool_result("copy-r", "2026-10-01T10:00:02Z"),
+    ];
+    for (record, original) in records.iter_mut().zip(["u-1", "a-1", "r-1"]) {
+        record["forkedFrom"] = json!({ "sessionId": "parent", "messageUuid": original });
+    }
+    let copied = session_facts(AgentSource::Claude, &records, &ctx("fork"));
+    assert_eq!(copied, AgentIngestFacts::default());
+
+    let mut own = claude_assistant("own-a", "2026-10-01T12:00:01Z");
+    own["message"]["id"] = json!("msg_2");
+    own["message"]["content"][1]["id"] = json!("toolu_2");
+    records.push(claude_user("own-u", "2026-10-01T12:00:00Z"));
+    records.push(own);
+
+    let facts = session_facts(AgentSource::Claude, &records, &ctx("fork"));
+    let ids: Vec<_> = facts
+        .messages
+        .iter()
+        .map(|m| (m.vendor_message_id.clone().unwrap(), m.turn_index))
+        .collect();
+    assert_eq!(ids, [("own-u".to_string(), 0), ("msg_2".to_string(), 1)]);
+    assert_eq!(facts.tool_events.len(), 1);
+    assert_eq!(facts.file_events.len(), 1);
+}
+
+#[test]
 fn compact_boundary_reappend_emits_one_fact_per_identity_at_its_first_position() {
     let mut records = vec![
         claude_user("u-1", "2026-10-01T10:00:00Z"),

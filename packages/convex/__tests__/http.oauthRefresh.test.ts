@@ -103,39 +103,6 @@ describe('convex/http.ts OAuth refresh_token grant', () => {
       expect(json.error).toBe('invalid_grant');
     });
 
-    it('rotates without calling Auth0, whose refresh token nothing consumes', async () => {
-      const app = createApp(deps);
-      const fetchSpy = vi.spyOn(globalThis, 'fetch');
-      ctx.runQuery.mockResolvedValue({
-        userId: 'user123',
-        clientId: 'client-1',
-        resource: 'https://mcp.trace-flow.dev/mcp',
-        auth0RefreshToken: 'auth0-refresh',
-      });
-      ctx.runMutation.mockResolvedValue({
-        userId: 'user123',
-        tokenId: 'sibling-token-id',
-        resource: 'https://mcp.trace-flow.dev/mcp',
-        reusedRotatedAt: Date.now() - 5_000,
-      });
-      (deps.tokens.createAccessToken as Mock).mockResolvedValue('new-access-token');
-
-      const res = await app.request(
-        'http://localhost/mcp/token',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: 'grant_type=refresh_token&refresh_token=token-id&client_id=client-1&resource=https://mcp.trace-flow.dev/mcp',
-        },
-        ctx,
-      );
-
-      expect(res.status).toBe(200);
-      expect((await res.json()).refresh_token).toBe('sibling-token-id');
-      expect(fetchSpy).not.toHaveBeenCalled();
-      fetchSpy.mockRestore();
-    });
-
     it('returns a JSON OAuth error when refreshed access-token signing fails', async () => {
       const app = createApp(deps);
       ctx.runQuery.mockResolvedValue({

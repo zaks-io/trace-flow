@@ -91,7 +91,7 @@ impl CycleOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::{window_from_since, SourceReport};
+    use crate::sync::SourceReport;
     use collector_contracts::AgentSource;
 
     fn run_with(reports: Vec<SourceReport>) -> Result<SyncRunOutcome> {
@@ -103,19 +103,6 @@ mod tests {
             discovery_passes: 1,
             files_read: 0,
         })
-    }
-
-    #[test]
-    fn backfill_window_holds_until_a_pass_reaches_ingest() {
-        let first = window_from_since(DEFAULT_FIRST_BACKFILL).unwrap();
-        assert!(matches!(
-            authorized_window(false, first),
-            Window::History(_)
-        ));
-        assert!(matches!(
-            authorized_window(true, first),
-            Window::Incremental
-        ));
     }
 
     #[test]

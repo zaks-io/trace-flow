@@ -107,3 +107,9 @@
   expected_http_status: 400
   parameters: api_keys=sha256:e800520113b8ec3f05fa671c0f949c321f11caf52673b0a031da549ebe91ba50&retention_days=3650&client_parent_session_id=root-thread-6
   expected_result: 'Client lookup requires paired source and session or parent'
+
+- name: child_source_excluded
+  description: excludes child spans even when their GenAI model matches
+  expected_http_status: 200
+  parameters: api_keys=test-request-facts&retention_days=3650&model=child-model
+  expected_result: ''

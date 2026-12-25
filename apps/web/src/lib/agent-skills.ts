@@ -7,7 +7,7 @@
  * publishes and hashes its own copy of each SKILL.md.
  */
 
-export const AGENT_SKILLS_SCHEMA_URL = 'https://schemas.agentskills.io/discovery/0.2.0/schema.json';
+const AGENT_SKILLS_SCHEMA_URL = 'https://schemas.agentskills.io/discovery/0.2.0/schema.json';
 export const SKILL_MD_CONTENT_TYPE = 'text/markdown; charset=utf-8';
 
 export type SkillArtifact = {

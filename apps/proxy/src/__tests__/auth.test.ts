@@ -363,33 +363,15 @@ describe('checkBillingStatus', () => {
     return { get: vi.fn().mockResolvedValue(data) } as unknown as KVNamespace;
   }
 
-  it('returns active with subscription data', async () => {
-    const sub = { status: 'active', tier: 'pro', monthlyUnits: 100000, addonUnits: 0 };
-    const env = { API_KEYS: createMockKV(JSON.stringify(sub)) };
-    const result = await checkBillingStatus(env, 'org-1');
-    expect(result).toEqual({ status: 'active', subscription: sub });
-  });
-
-  it('returns grace with subscription data', async () => {
-    const sub = { status: 'grace', tier: 'pro', monthlyUnits: 100000, addonUnits: 0 };
-    const env = { API_KEYS: createMockKV(JSON.stringify(sub)) };
-    const result = await checkBillingStatus(env, 'org-1');
-    expect(result).toEqual({ status: 'grace', subscription: sub });
-  });
-
-  it('returns suspended with subscription data', async () => {
-    const sub = { status: 'suspended', tier: 'pro', monthlyUnits: 100000, addonUnits: 0 };
-    const env = { API_KEYS: createMockKV(JSON.stringify(sub)) };
-    const result = await checkBillingStatus(env, 'org-1');
-    expect(result).toEqual({ status: 'suspended', subscription: sub });
-  });
-
-  it('returns canceled with subscription data', async () => {
-    const sub = { status: 'canceled', tier: 'pro', monthlyUnits: 100000, addonUnits: 0 };
-    const env = { API_KEYS: createMockKV(JSON.stringify(sub)) };
-    const result = await checkBillingStatus(env, 'org-1');
-    expect(result).toEqual({ status: 'canceled', subscription: sub });
-  });
+  it.each(['active', 'grace', 'suspended', 'canceled'] as const)(
+    'returns %s with subscription data',
+    async (status) => {
+      const sub = { status, tier: 'pro', monthlyUnits: 100000, addonUnits: 0 };
+      const env = { API_KEYS: createMockKV(JSON.stringify(sub)) };
+      const result = await checkBillingStatus(env, 'org-1');
+      expect(result).toEqual({ status, subscription: sub });
+    },
+  );
 
   it('returns not_found when KV has no entry', async () => {
     const env = { API_KEYS: createMockKV(null) };

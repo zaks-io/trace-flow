@@ -923,22 +923,6 @@ mod tests {
     }
 
     #[test]
-    fn reparse_is_idempotent() {
-        let records = [
-            claude_assistant("u1", &format!("opened {PR}"), "2026-05-27T12:00:00Z"),
-            claude_assistant(
-                "u2",
-                "see https://github.com/a/b/pull/9",
-                "2026-05-27T12:01:00Z",
-            ),
-        ];
-        assert_eq!(
-            claude_pr_link_facts(&records, &ctx()),
-            claude_pr_link_facts(&records, &ctx())
-        );
-    }
-
-    #[test]
     fn event_at_falls_back_to_session_start_when_timestamp_missing() {
         let records = [json!({
             "type": "assistant", "uuid": "u1",
@@ -946,13 +930,6 @@ mod tests {
         })];
         let facts = claude_pr_link_facts(&records, &ctx());
         assert_eq!(facts[0].event_at, 1_778_964_000_000);
-    }
-
-    #[test]
-    fn empty_sessions_emit_no_facts() {
-        assert!(claude_pr_link_facts(&[], &ctx()).is_empty());
-        assert!(codex_pr_link_facts(&[], &ctx()).is_empty());
-        assert!(cursor_pr_link_facts(&[], &ctx()).is_empty());
     }
 
     fn cursor_bubble(bubble_id: &str, bubble_type: i64, text: &str) -> Value {

@@ -46,8 +46,6 @@ model {
   traceflow.packages.otelConventions .imports traceflow.packages.utils
   traceflow.packages.pricing .imports traceflow.packages.otelConventions
   traceflow.packages.pricing .imports traceflow.packages.types
-  traceflow.packages.sdkTests .imports traceflow.packages.llmProviders
-  traceflow.packages.sdkTests .imports traceflow.packages.types
   traceflow.packages.sdkTests .imports traceflow.packages.utils
   traceflow.packages.spans .imports traceflow.packages.otelConventions
   traceflow.packages.utils .imports traceflow.packages.types

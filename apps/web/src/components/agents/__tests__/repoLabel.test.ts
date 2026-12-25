@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRepoLabelMap, deriveRepoLabel } from '../repoLabel';
+import { deriveRepoLabel } from '../repoLabel';
 
 describe('deriveRepoLabel', () => {
   it('derives owner/repo from a normalized git remote', () => {
@@ -23,26 +23,5 @@ describe('deriveRepoLabel', () => {
 
   it('prefers the remote over the path when both are present', () => {
     expect(deriveRepoLabel('github.com/acme/widgets', '/tmp/widgets', 'fp')).toBe('acme/widgets');
-  });
-});
-
-describe('buildRepoLabelMap', () => {
-  it('maps each fingerprint to its resolved name', () => {
-    const map = buildRepoLabelMap([
-      {
-        repo_fingerprint: 'fp_gh',
-        normalized_git_remote: 'github.com/acme/widgets',
-        repo_path_fallback: '',
-        repo_source: 'remote',
-      },
-      {
-        repo_fingerprint: 'fp_local',
-        normalized_git_remote: '',
-        repo_path_fallback: '/x/y/proj',
-        repo_source: 'path',
-      },
-    ]);
-    expect(map.get('fp_gh')).toBe('acme/widgets');
-    expect(map.get('fp_local')).toBe('local: proj');
   });
 });

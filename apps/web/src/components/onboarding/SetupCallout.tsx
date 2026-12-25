@@ -17,7 +17,7 @@ type SetupCalloutProps = {
 export function SetupCallout({
   title,
   description,
-  primaryHref = '/app',
+  primaryHref = '/app?view=api',
   primaryLabel = 'Open getting started',
   secondaryHref,
   secondaryLabel,

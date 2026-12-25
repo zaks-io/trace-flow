@@ -1,5 +1,6 @@
 'use client';
 
+import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
 import { useMemo } from 'react';
 import { formatCurrency, formatDuration, formatNumber } from '@/lib/format';
 import type { AgentSessionRow } from './types';
@@ -27,14 +28,7 @@ export function SpendConcentrationDetail({
   );
   const byModel = useMemo(() => rollup(sessions, (s) => s.model || 'unknown'), [sessions]);
 
-  if (loading) {
-    return (
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        Loading the priciest conversations…
-      </div>
-    );
-  }
+  if (loading) return <AnalyticsSkeleton label="priciest conversations" />;
 
   if (sessions.length === 0) {
     return <p className="text-sm text-muted-foreground">No conversations to show in this range.</p>;

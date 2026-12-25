@@ -5,3 +5,16 @@
   parameters: api_keys=sha256:ea89ad73ab4059786d1e6b3a16ebab8d79bd6c4d0b7ed720c6f2007d4c1355e2&trace_id=aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaa3&start_time_ns=1790812800000000000&retention_days=3650
   expected_result: |
     {"trace_id":"aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaa3","timestamp":"2025-10-09T08:53:24.000Z","latest_received_at":"2026-10-01T12:00:00.000Z","capture_lag_ms":30855995400,"duration_ms":600,"status":"ok","span_count":1,"models":["openai\/gpt-5"],"operations":[""],"prompt_tokens":0,"completion_tokens":0,"total_tokens":17,"max_ttft_ms":0,"total_cost_usd":0,"total_count":1}
+
+- name: sub_microdollar_imported_summary
+  description: uses the reported total and unrounded cost and excludes child spans
+  expected_http_status: 200
+  parameters: api_keys=test-request-facts&retention_days=3650&trace_id=f5170000000040008000000000000002
+  expected_result: |
+    {"trace_id":"f5170000000040008000000000000002","timestamp":"2030-02-01T12:00:00.000Z","latest_received_at":"2030-02-01T12:00:00.000Z","capture_lag_ms":0,"duration_ms":1000,"status":"ok","span_count":1,"models":["fixture-provider\/fixture-model"],"operations":["fixture-operation"],"prompt_tokens":10,"completion_tokens":5,"total_tokens":17,"max_ttft_ms":0,"total_cost_usd":1.25e-7,"total_count":1}
+
+- name: empty_key_grant
+  description: returns no grouped facts when the token carries the no-keys sentinel
+  expected_http_status: 200
+  parameters: api_keys=__NO_KEYS__&trace_id=f5170000000040008000000000000002&retention_days=3650
+  expected_result: ''

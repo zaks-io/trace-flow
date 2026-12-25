@@ -1,85 +1,223 @@
 import { describe, expect, it } from 'vitest';
-import { OTHER_GROUP, pivotByGroup } from '../pivot';
-import type { AgentTimeseriesRow } from '../types';
+import { agentWindow, localDay } from '../filters';
+import { pivotByGroup } from '../pivot';
 
-function row(bucket: string, group: string, over: Partial<AgentTimeseriesRow>): AgentTimeseriesRow {
+const period = agentWindow('30d', 366, new Date(2026, 2, 18, 12));
+const options = {
+  period,
+  groupBy: 'source',
+  metric: 'cost_usd',
+  historyFailed: false,
+  labelFor: (v: string) => 'team/' + v,
+  current: [],
+  history: [],
+} satisfies Parameters<typeof pivotByGroup>[0];
+
+function row(day: number, group_value: string, cost_usd: number, window = period) {
   return {
-    bucket_start: bucket,
-    group_value: group,
-    message_count: 0,
-    session_count: 0,
-    input_tokens: 0,
-    output_tokens: 0,
-    cache_read_tokens: 0,
-    cache_creation_tokens: 0,
-    reasoning_tokens: 0,
-    total_tokens: 0,
-    cost_usd: 0,
-    priced_message_count: 0,
-    tool_event_count: 0,
-    tool_success_count: 0,
-    tool_failure_count: 0,
-    tool_unknown_count: 0,
-    ...over,
+    bucket_start: localDay(new Date(window.start), day).toISOString(),
+    group_value,
+    cost_usd,
+    message_count: 2,
+    total_tokens: 501,
   };
 }
 
-describe('pivotByGroup', () => {
-  it('pivots long group rows into one wide row per bucket, keyed by group value', () => {
-    const rows = [
-      row('2026-05-20 09:00:00', 'claude', { cost_usd: 2 }),
-      row('2026-05-20 09:00:00', 'codex', { cost_usd: 1 }),
-      row('2026-05-20 10:00:00', 'claude', { cost_usd: 3 }),
-    ];
-    const { data, groups } = pivotByGroup(rows, 'cost_usd');
+describe('agent calendar windows', () => {
+  it.each([new Date(2026, 2, 10, 12), new Date(2026, 10, 3, 12)])(
+    'keeps both seven-day windows on local midnights around %s',
+    (now) => {
+      const w = agentWindow('7d', 366, now);
+      expect(new Date(w.start)).toEqual(new Date(2026, now.getMonth(), now.getDate() - 7));
+      expect(new Date(w.priorStart)).toEqual(new Date(2026, now.getMonth(), now.getDate() - 14));
+      expect(new Date(w.end)).toEqual(new Date(2026, now.getMonth(), now.getDate()));
+      const chart = pivotByGroup({
+        ...options,
+        period: w,
+        current: [row(6, 'new', 4, w)],
+        history: [row(-7, 'old', 7, w), row(-1, 'new', 3, w)],
+      });
+      expect(chart.points.map((p) => p.reference)).toEqual([7, 0, 0, 0, 0, 0, 3]);
+      expect(chart.points[6].total).toBe(4);
+    },
+  );
 
-    expect(groups).toEqual(['claude', 'codex']); // ordered by total desc (5 vs 1)
-    expect(data).toEqual([
-      { bucket_start: '2026-05-20 09:00:00', claude: 2, codex: 1 },
-      { bucket_start: '2026-05-20 10:00:00', claude: 3, codex: 0 }, // zero-filled missing group
+  it('does not count dates outside retained history as idle days', () => {
+    const now = new Date(2026, 5, 15, 12);
+    const w = agentWindow('30d', 7, now);
+    expect(w).toMatchObject({
+      limited: true,
+      days: 6,
+      unavailable: false,
+      start: new Date(2026, 5, 9).getTime(),
+    });
+    expect(w.end).toBe(new Date(2026, 5, 15).getTime());
+    expect(pivotByGroup({ ...options, period: w }).comparable).toBe(false);
+    expect(agentWindow('last-month', 7, now).unavailable).toBe(true);
+  });
+
+  it.each(['7d', '30d', '90d', 'this-month'] as const)(
+    'keeps steady usage flat at midday for %s, even on the second of the month',
+    (range) => {
+      const w = agentWindow(range, 366, new Date(2026, 11, 2, 12));
+      const days = range === 'this-month' ? 1 : parseInt(range);
+      expect(w.days).toBe(days);
+      expect(new Date(w.end)).toEqual(new Date(2026, 11, 2));
+      expect(new Date(w.priorStart)).toEqual(new Date(2026, 11, 2 - 2 * days));
+      const current = Array.from({ length: days }, (_, i) => row(i, 'claude', 24, w));
+      const history = Array.from({ length: Math.max(6, days) }, (_, i) =>
+        row(-1 - i, 'claude', 24, w),
+      );
+      const chart = pivotByGroup({
+        ...options,
+        period: w,
+        current: [...current, row(days, 'claude', 12, w)],
+        history,
+      });
+      expect(chart.total).toBe(24 * days);
+      expect(chart.series[0]).toMatchObject({ current: 24 * days, prior: 24 * days });
+      expect(chart.points.every((p) => p.total === 24 && p.reference === 24)).toBe(true);
+      expect(chart.points.at(-1)?.end).toEqual(new Date(2026, 11, 1));
+    },
+  );
+
+  it('keeps the entire leap month and compares exactly 29 dates', () => {
+    const w = agentWindow('last-month', 366, new Date(2024, 2, 1, 17));
+    expect(w.days).toBe(29);
+    expect(new Date(w.start)).toEqual(new Date(2024, 1, 1));
+    expect(new Date(w.end)).toEqual(new Date(2024, 2, 1));
+    expect(new Date(w.priorStart)).toEqual(new Date(2024, 0, 3));
+    expect(pivotByGroup({ ...options, period: w }).points.at(-1)?.end).toEqual(
+      new Date(2024, 1, 29),
+    );
+  });
+
+  it('fetches six days across New Year without counting extra days toward prior totals', () => {
+    const w = agentWindow('this-month', 366, new Date(2026, 0, 2, 10));
+    expect(new Date(w.historyStart)).toEqual(new Date(2025, 11, 26));
+    const chart = pivotByGroup({
+      ...options,
+      period: w,
+      current: [row(0, 'a', 2, w)],
+      history: [row(-6, 'old', 8, w), row(-1, 'a', 4, w)],
+    });
+    expect(chart.points.map((p) => p.reference)).toEqual([2]);
+    expect(chart.prior).toBe(4);
+    expect(chart.series).toHaveLength(1);
+  });
+});
+
+describe('usage comparisons', () => {
+  it('keeps source colors when ranges, measures and filters change contribution ranks', () => {
+    const week = agentWindow('7d', 366, new Date(period.end));
+    const month = pivotByGroup({
+      ...options,
+      current: [
+        row(0, 'claude', 5),
+        row(0, 'codex', 4),
+        row(0, 'antigravity', 3),
+        row(0, 'muse', 2),
+      ],
+      history: [row(-1, 'cursor', 1)],
+    });
+    const colors = Object.fromEntries(month.series.map((s) => [s.value, s.color]));
+    expect(colors).toEqual({
+      claude: 'var(--color-chart-1)',
+      codex: 'var(--color-chart-2)',
+      antigravity: 'var(--color-chart-3)',
+      muse: 'var(--color-chart-4)',
+      cursor: 'var(--color-chart-5)',
+    });
+    const current = [
+      row(0, 'antigravity', 1, week),
+      { ...row(0, 'muse', 5, week), total_tokens: 10 },
+    ];
+    const weekly = pivotByGroup({ ...options, period: week, current });
+    expect(weekly.series.map((s) => [s.value, s.color])).toEqual([
+      ['muse', colors.muse],
+      ['antigravity', colors.antigravity],
+    ]);
+    const tokens = pivotByGroup({ ...options, period: week, current, metric: 'total_tokens' });
+    expect(tokens.series.map((s) => [s.value, s.color])).toEqual([
+      ['antigravity', colors.antigravity],
+      ['muse', colors.muse],
+    ]);
+    const filtered = pivotByGroup({
+      ...options,
+      metric: 'message_count',
+      current: [row(1, 'cursor', 9)],
+    });
+    expect(filtered.series[0].color).toBe(colors.cursor);
+  });
+
+  it('seeds rolling means, sums duplicate rows and includes idle days', () => {
+    const chart = pivotByGroup({
+      ...options,
+      current: [row(0, 'a', 3), row(0, 'a', 2), row(0, 'b', 2)],
+      history: [row(-7, 'a', 100), row(-6, 'a', 7), row(-1, 'b', 7)],
+    });
+    expect(chart.points).toHaveLength(30);
+    expect(chart.points.slice(0, 8).map((p) => p.reference)).toEqual([3, 2, 2, 2, 2, 2, 1, 0]);
+    expect(chart.points[0].values).toEqual({ g0: 5, g1: 2 });
+    expect(chart.points[1].values).toEqual({ g0: 0, g1: 0 });
+    expect(chart.prior).toBe(114);
+  });
+
+  it('averages Monday weeks over visible dates and compares to the prior daily mean', () => {
+    const w = agentWindow('90d', 366, new Date(2026, 5, 11, 14)); // Friday to Wednesday
+    const chart = pivotByGroup({
+      ...options,
+      period: w,
+      current: [row(0, 'a', 9, w), row(3, 'b', 14, w), row(89, 'b', 6, w)],
+      history: [row(-90, 'a', 180, w)],
+    });
+    expect(chart.points.map((p) => p.count).reduce((a, b) => a + b)).toBe(90);
+    expect(chart.points[0]).toMatchObject({ count: 3, total: 3 });
+    expect(chart.points[1]).toMatchObject({ count: 7, total: 2 });
+    expect(chart.points.at(-1)).toMatchObject({ count: 3, total: 2 });
+    expect(chart.points.every((p) => p.reference === 2)).toBe(true);
+    expect(chart.total).toBe(29);
+  });
+
+  it('aligns new, disappeared and unassigned groups while ignoring tool-only rows', () => {
+    const chart = pivotByGroup({
+      ...options,
+      groupBy: 'repo',
+      metric: 'message_count',
+      current: [row(0, '', 1), row(1, 'new', 5), { ...row(2, 'tool', 0), message_count: 0 }],
+      history: [row(-1, 'old', 7)],
+    });
+    expect(chart.series.map((s) => [s.name, s.current, s.prior])).toEqual([
+      ['Unassigned', 2, 0],
+      ['team/new', 2, 0],
+      ['team/old', 0, 2],
     ]);
   });
 
-  it('orders groups by total metric value descending', () => {
-    const rows = [
-      row('b1', 'small', { total_tokens: 10 }),
-      row('b1', 'big', { total_tokens: 100 }),
-    ];
-    const { groups } = pivotByGroup(rows, 'total_tokens');
-    expect(groups).toEqual(['big', 'small']);
+  it('keeps one shared top eight with a non-filterable tail, including dotted model names', () => {
+    const chart = pivotByGroup({
+      ...options,
+      groupBy: 'model',
+      metric: 'total_tokens',
+      current: Array.from({ length: 10 }, (_, i) => row(0, 'model.' + i, i)),
+      history: [row(-1, 'old', 8)],
+    });
+    expect(chart.series).toHaveLength(9);
+    expect(chart.series.at(-1)).toMatchObject({ value: null, current: 1002, prior: 501 });
+    expect(chart.points[0].values.other).toBe(1002);
+    expect(chart.total).toBe(5010);
+    expect(chart.prior).toBe(501);
   });
 
-  it('drops rows with an empty group_value (ungrouped / cross-dimension-unmatched)', () => {
-    const rows = [
-      row('b1', '', { tool_event_count: 9 }),
-      row('b1', 'claude', { tool_event_count: 4 }),
-    ];
-    const { data, groups } = pivotByGroup(rows, 'tool_event_count');
-    expect(groups).toEqual(['claude']);
-    expect(data).toEqual([{ bucket_start: 'b1', claude: 4 }]);
-  });
-
-  it('returns empty groups when every row is ungrouped', () => {
-    const rows = [row('b1', '', { cost_usd: 5 })];
-    expect(pivotByGroup(rows, 'cost_usd')).toEqual({ data: [], groups: [] });
-  });
-
-  it('caps at top-N by total and rolls the rest into an Other series', () => {
-    const rows = [
-      row('b1', 'a', { cost_usd: 100 }),
-      row('b1', 'b', { cost_usd: 50 }),
-      row('b1', 'c', { cost_usd: 5 }),
-      row('b1', 'd', { cost_usd: 3 }),
-    ];
-    const { data, groups } = pivotByGroup(rows, 'cost_usd', 2);
-    expect(groups).toEqual(['a', 'b', OTHER_GROUP]);
-    expect(data).toEqual([{ bucket_start: 'b1', a: 100, b: 50, [OTHER_GROUP]: 8 }]);
-  });
-
-  it('does not add an Other series when groups fit within top-N', () => {
-    const rows = [row('b1', 'a', { cost_usd: 1 }), row('b1', 'b', { cost_usd: 2 })];
-    const { groups } = pivotByGroup(rows, 'cost_usd', 5);
-    expect(groups).toEqual(['b', 'a']);
-    expect(groups).not.toContain(OTHER_GROUP);
+  it('does not invent a zero comparison from failed or retention-limited history', () => {
+    for (const inputs of [
+      { historyFailed: true },
+      { period: { ...period, cutoff: period.start } },
+    ]) {
+      const chart = pivotByGroup({ ...options, ...inputs, current: [row(0, 'codex', 7)] });
+      expect(chart.comparable).toBe(false);
+      expect(chart.points[0].reference).toBeNull();
+      expect(chart.points[6].reference).toBe(1);
+    }
   });
 });

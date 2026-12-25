@@ -48,7 +48,7 @@ function DeletionProgress({ progress }: { progress: DeletionStatus }) {
   const label =
     step === 'finalSweep' && stripe === 'pending' ? stepLabels.billing : stepLabels[step];
   const counts = (Object.keys(countLabels) as (keyof ConvexCounts)[])
-    .filter((key) => convexDeleted[key] > 0)
+    .filter((key) => (convexDeleted[key] ?? 0) > 0)
     .map((key) => `${convexDeleted[key]} ${countLabels[key]}`);
   return (
     <div

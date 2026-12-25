@@ -18,7 +18,12 @@ SQL >
             fromUnixTimestamp64Milli(start_ms - span_ms),
             now() - toIntervalDay({{ Int32(retention_days, 7) }})
         ) AS retained_start_dt
-    SELECT s.*
+    -- Keep previously published effort variants in the same model group after retry deduplication.
+    SELECT s.* REPLACE (
+        if(s.source = 'antigravity',
+            replaceRegexpOne(s.model, '^(gemini-.+)-(low|medium|high|xhigh)$', '\\1'),
+            s.model) AS model
+    )
     FROM agent_context_call_buckets_hourly_snapshots AS s FINAL
     INNER JOIN (
         SELECT SnapshotDay, max(SnapshotGeneration) AS SnapshotGeneration

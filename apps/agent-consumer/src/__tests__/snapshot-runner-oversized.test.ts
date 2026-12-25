@@ -38,6 +38,7 @@ describe('oversized durable snapshot runner', () => {
       expect(await f.finish()).toMatchObject({ status: 'complete', capturedDays: 367 });
       const copies = vi.mocked(startSnapshotCopy).mock.calls.map((call) => call[2]);
       expect(copies).toHaveLength(108);
+      expect(new Set(copies.map((copy) => copy.groupingVersion))).toEqual(new Set([2]));
       expect(copies.every((copy) => copy.dirtyDays.length <= 31)).toBe(true);
       expect(new Set(copies.map((copy) => copy.copyAttempt)).size).toBe(12);
       expect(publishSnapshotManifest).toHaveBeenCalledOnce();
@@ -59,6 +60,7 @@ describe('oversized durable snapshot runner', () => {
     expect(() =>
       snapshotCopyPlans({
         orgId: 'org-1',
+        groupingVersion: 2,
         generation: Math.floor(Number.MAX_SAFE_INTEGER / 16) + 1,
         dirtyDays: retainedDays(32),
       }),

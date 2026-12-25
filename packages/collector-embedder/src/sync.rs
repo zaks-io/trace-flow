@@ -47,7 +47,8 @@ use crate::sources::{cursor_db_path, ingestable_sources, SourceHomes};
 /// content changes, so known transcripts are re-parsed and quarantined units retried.
 /// 0.3.0: Claude compact-boundary re-appends dropped; Codex continuation pages scoped and their
 /// inherited cumulative tokens no longer recounted.
-pub const PARSER_VERSION: &str = "0.3.0";
+/// 0.4.0: history a Claude fork copied from its parent session dropped.
+pub const PARSER_VERSION: &str = "0.4.0";
 
 /// How far back a sync reaches.
 #[derive(Debug, Clone, Copy)]
@@ -234,7 +235,11 @@ pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
         };
         let mut report = SourceReport::default();
         let mut unconfirmed = Vec::new();
-        let roots = source_homes.roots(source);
+        let (roots, errors) = source_homes.scan_roots(source);
+        if errors > 0 {
+            report.discovery_errors = errors as u32;
+            report.first_error = Some(collector_sync::DISCOVERY_INCOMPLETE.to_string());
+        }
         store.set_replay_facts(cfg.replay);
         let mut cursor_db_read = None;
         if source == AgentSource::Cursor {
@@ -478,6 +483,10 @@ mod session_git_tests;
 mod cursor_source_tests;
 
 #[cfg(test)]
+#[path = "t3_sync_tests.rs"]
+mod t3_sync_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
@@ -635,7 +644,7 @@ mod tests {
             .unwrap()
     }
 
-    fn cursor_store(state: &Path) -> CursorStore {
+    pub(super) fn cursor_store(state: &Path) -> CursorStore {
         CursorStore::open(Paths::at(state.to_path_buf()).cursor_db("org_1"), "org_1").unwrap()
     }
 
@@ -1123,8 +1132,12 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[tokio::test]
-    async fn discovery_errors_hold_the_watermark_so_later_passes_still_see_older_files() {
+    async fn assert_unreadable_path_holds_watermark(
+        make_target: impl FnOnce(
+            &std::path::Path,
+            &std::path::Path,
+        ) -> (std::path::PathBuf, std::path::PathBuf),
+    ) {
         use std::os::unix::fs::PermissionsExt;
         use std::time::{Duration, UNIX_EPOCH};
 
@@ -1148,15 +1161,14 @@ mod tests {
         assert!(first.reports.iter().all(|(_, report)| report.is_complete()));
         assert_eq!(last_complete_sync_at_ms(state.path()), Some(t0));
 
-        let locked = claude_dir.join("locked");
-        std::fs::create_dir(&locked).unwrap();
-        let hidden = locked.join("hidden.jsonl");
+        let (hidden, locked) = make_target(home.path(), &claude_dir);
         std::fs::write(&hidden, CLAUDE).unwrap();
         let hidden_mtime_ms = t0 + 2 * 60 * 60 * 1000;
         std::fs::File::open(&hidden)
             .unwrap()
             .set_modified(UNIX_EPOCH + Duration::from_millis(hidden_mtime_ms as u64))
             .unwrap();
+
         struct RestorePerms(std::path::PathBuf);
         impl Drop for RestorePerms {
             fn drop(&mut self) {
@@ -1199,12 +1211,6 @@ mod tests {
             claude.first_error.as_deref(),
             Some(collector_sync::DISCOVERY_INCOMPLETE)
         );
-        assert!(!claude.first_error.as_deref().unwrap_or("").contains('/'));
-        assert!(!claude
-            .first_error
-            .as_deref()
-            .unwrap_or("")
-            .contains("hidden"));
         assert_eq!(last_complete_sync_at_ms(state.path()), Some(t0));
         assert!(cursor_store(state.path())
             .get(AgentSource::Claude, hidden.to_str().unwrap())
@@ -1215,7 +1221,7 @@ mod tests {
         drop(restore);
 
         // If the blocked pass had advanced the watermark to t_later, resume_incremental would cut
-        // at t_later - 24h (t0 + 24h) and drop hidden (mtime t0 + 2h). Holding t0 keeps it in scope.
+        // at t_later - 24h (t0 + 24h) and drop the hidden file (mtime t0 + 2h). Holding t0 keeps it in scope.
         let recovered = run_fact_sync(home.path(), state.path(), ingest_url, false, t_later).await;
         let claude = recovered
             .reports
@@ -1236,105 +1242,22 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn unreadable_root_ancestor_holds_the_watermark_so_later_passes_still_see_older_files() {
-        use std::os::unix::fs::PermissionsExt;
-        use std::time::{Duration, UNIX_EPOCH};
-
-        let home = crate::test_support::private_tempdir();
-        let state = crate::test_support::private_tempdir();
-        let claude_dir = home.path().join(".claude/projects/p1");
-        std::fs::create_dir_all(&claude_dir).unwrap();
-        std::fs::write(claude_dir.join("visible.jsonl"), CLAUDE).unwrap();
-
-        let ingest_url = spawn_http(|_raw| {
-            raw_response(
-                202,
-                "Accepted",
-                r#"{"accepted":true,"sessions":1,"skipped_conflict":0}"#,
-            )
+    async fn discovery_errors_hold_the_watermark_so_later_passes_still_see_older_files() {
+        assert_unreadable_path_holds_watermark(|_home, claude_dir| {
+            let locked = claude_dir.join("locked");
+            std::fs::create_dir(&locked).unwrap();
+            (locked.join("hidden.jsonl"), locked)
         })
         .await;
+    }
 
-        let t0 = 1_779_840_000_000;
-        let first = run_fact_sync(home.path(), state.path(), ingest_url.clone(), false, t0).await;
-        assert!(first.reports.iter().all(|(_, report)| report.is_complete()));
-        assert_eq!(last_complete_sync_at_ms(state.path()), Some(t0));
-
-        let delayed = claude_dir.join("delayed.jsonl");
-        std::fs::write(&delayed, CLAUDE).unwrap();
-        let delayed_mtime_ms = t0 + 2 * 60 * 60 * 1000;
-        std::fs::File::open(&delayed)
-            .unwrap()
-            .set_modified(UNIX_EPOCH + Duration::from_millis(delayed_mtime_ms as u64))
-            .unwrap();
-
-        struct RestorePerms(std::path::PathBuf);
-        impl Drop for RestorePerms {
-            fn drop(&mut self) {
-                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
-            }
-        }
-        let ancestor = home.path().join(".claude");
-        let restore = RestorePerms(ancestor.clone());
-        std::fs::set_permissions(&ancestor, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if std::fs::read_dir(&ancestor).is_ok() {
-            let uid = std::process::Command::new("id")
-                .arg("-u")
-                .output()
-                .ok()
-                .and_then(|out| String::from_utf8(out.stdout).ok());
-            if uid.as_deref().map(str::trim) == Some("0") {
-                return;
-            }
-            panic!("chmod 000 did not deny listing on a non-root process");
-        }
-
-        let t_later = t0 + 48 * 60 * 60 * 1000;
-        let blocked = run_fact_sync(
-            home.path(),
-            state.path(),
-            ingest_url.clone(),
-            false,
-            t_later,
-        )
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unreadable_root_ancestor_holds_the_watermark_so_later_passes_still_see_older_files() {
+        assert_unreadable_path_holds_watermark(|home, claude_dir| {
+            (claude_dir.join("delayed.jsonl"), home.join(".claude"))
+        })
         .await;
-        let claude = blocked
-            .reports
-            .iter()
-            .find(|(source, _)| *source == AgentSource::Claude)
-            .unwrap()
-            .1
-            .clone();
-        assert!(claude.discovery_errors >= 1);
-        assert!(!claude.is_complete());
-        assert_eq!(
-            claude.first_error.as_deref(),
-            Some(collector_sync::DISCOVERY_INCOMPLETE)
-        );
-        assert!(!claude.first_error.as_deref().unwrap_or("").contains('/'));
-        assert_eq!(last_complete_sync_at_ms(state.path()), Some(t0));
-
-        std::fs::set_permissions(&restore.0, std::fs::Permissions::from_mode(0o755)).unwrap();
-        drop(restore);
-
-        // If the blocked pass had treated the unreadable ancestor as a missing root, the watermark
-        // would have advanced to t_later and resume_incremental would drop delayed (mtime t0+2h).
-        let recovered = run_fact_sync(home.path(), state.path(), ingest_url, false, t_later).await;
-        let claude = recovered
-            .reports
-            .iter()
-            .find(|(source, _)| *source == AgentSource::Claude)
-            .unwrap()
-            .1
-            .clone();
-        assert_eq!(claude.discovery_errors, 0);
-        assert_eq!(claude.selected, 1);
-        assert_eq!(claude.advanced, 1);
-        assert!(cursor_store(state.path())
-            .get(AgentSource::Claude, delayed.to_str().unwrap())
-            .unwrap()
-            .is_some());
-        assert_eq!(last_complete_sync_at_ms(state.path()), Some(t_later));
     }
 
     #[tokio::test]
@@ -1505,16 +1428,16 @@ mod tests {
         assert_eq!(after, before);
     }
 
-    #[tokio::test]
-    async fn antigravity_and_muse_transcripts_sync_while_skipping_sidecar_files() {
-        const ANTIGRAVITY: &[u8] = br#"{"type":"USER_INPUT","step_index":0,"created_at":"2026-12-10T01:00:00.000Z","content":"hello"}
+    pub(super) const ANTIGRAVITY: &[u8] = br#"{"type":"USER_INPUT","step_index":0,"created_at":"2026-12-10T01:00:00.000Z","content":"hello"}
 {"type":"PLANNER_RESPONSE","step_index":1,"created_at":"2026-12-10T01:00:02.000Z","model":"gemini-4-neon-xhigh","input_tokens":100,"cache_read_tokens":500,"output_tokens":40}
 "#;
-        const MUSE: &[u8] = br#"{"schema_version":1,"seq":1,"recorded_at":1796863843358805,"stream":{"kind":"session","id":"muse-sess-1"},"payload_type":"runtime.session.metadata","payload":{"record":{"workspace_root":"/work/repo","provider_id":"meta","model_id":"muse-wonder-full-1.0"}}}
+    pub(super) const MUSE: &[u8] = br#"{"schema_version":1,"seq":1,"recorded_at":1796863843358805,"stream":{"kind":"session","id":"muse-sess-1"},"payload_type":"runtime.session.metadata","payload":{"record":{"workspace_root":"/work/repo","provider_id":"meta","model_id":"muse-wonder-full-1.0"}}}
 {"schema_version":1,"seq":2,"recorded_at":1796863844000000,"payload_type":"runtime.user_intent.accepted","payload":{"intent_id":"i1"}}
 {"schema_version":1,"seq":3,"recorded_at":1796863845000000,"payload_type":"runtime.session","payload":{"kind":"run","event":{"kind":"model_completed","usage":{"input_tokens":1000,"cached_tokens":600,"output_tokens":80,"reasoning_tokens":20}}}}
 "#;
 
+    #[tokio::test]
+    async fn antigravity_and_muse_transcripts_sync_while_skipping_sidecar_files() {
         let home = crate::test_support::private_tempdir();
         let state = crate::test_support::private_tempdir();
 

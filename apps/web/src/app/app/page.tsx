@@ -1,19 +1,34 @@
-import { preloadQuery } from 'convex/nextjs';
-import { api } from '@trace-flow/convex/_generated/api';
-import { getConvexToken } from '@/lib/convex';
+'use client';
+
+import { Activity, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { AgentAnalytics } from '@/components/agents/AgentAnalytics';
+import { agentsHref, readAgentFilters } from '@/components/agents/useAgentFilters';
+import { UsageNavigation } from '@/components/usage/UsageNavigation';
 import Usage from '@/components/usage/Usage';
 
-export default async function DashboardPage() {
-  const token = await getConvexToken();
-  const [preloadedApiKeys, preloadedAnalyticsApiKeys] = await Promise.all([
-    preloadQuery(api.apiKeys.list, {}, { token }),
-    preloadQuery(api.apiKeys.listAnalytics, {}, { token }),
-  ]);
-
+export default function DashboardPage() {
+  const params = useSearchParams();
+  const api = params.get('view') === 'api';
   return (
-    <Usage
-      preloadedApiKeys={preloadedApiKeys}
-      preloadedAnalyticsApiKeys={preloadedAnalyticsApiKeys}
-    />
+    <>
+      <UsageNavigation agentsLink={api ? undefined : agentsHref(readAgentFilters(params, true))} />
+      <VisitedView active={!api}>
+        <Activity mode={api ? 'hidden' : 'visible'}>
+          <AgentAnalytics overview />
+        </Activity>
+      </VisitedView>
+      <VisitedView active={api}>
+        <Usage active={api} />
+      </VisitedView>
+    </>
   );
+}
+
+// Avoid starting subscriptions for tabs the user has never opened.
+function VisitedView({ active, children }: { active: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(active);
+  if (!visited && !active) return null;
+  if (!visited) setVisited(true);
+  return children;
 }

@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  MIN_REQUESTS,
-  buildCostBuckets,
-  buildLorenzPoints,
-  classifyCostShape,
-  costShapeGloss,
-} from '../costDistribution';
+import { MIN_REQUESTS, buildCostBuckets, classifyCostShape } from '../costDistribution';
 import type { RequestStatsRow } from '../types';
 
 function makeRow(overrides: Partial<RequestStatsRow> = {}): RequestStatsRow {
@@ -58,22 +52,6 @@ describe('classifyCostShape', () => {
   });
 });
 
-describe('costShapeGloss', () => {
-  it('names the request count when insufficient', () => {
-    expect(costShapeGloss(makeRow({ request_count: 5, gini: 0.9 }))).toContain('5');
-  });
-
-  it('points at the per-call cost lever when uniform', () => {
-    expect(costShapeGloss(makeRow({ gini: 0.1 }))).toMatch(/prompt or model/i);
-  });
-
-  it('points at the outliers and names the half-spend count when fat-tailed', () => {
-    const gloss = costShapeGloss(makeRow({ gini: 0.95, half_spend_request_count: 3 }));
-    expect(gloss).toMatch(/outliers/i);
-    expect(gloss).toContain('3');
-  });
-});
-
 describe('buildCostBuckets', () => {
   it('zips the parallel bucket arrays into bars', () => {
     const bars = buildCostBuckets(makeRow());
@@ -110,15 +88,5 @@ describe('buildCostBuckets', () => {
 
   it('returns empty when there are no buckets', () => {
     expect(buildCostBuckets(makeRow({ cost_bucket_lo: [] }))).toEqual([]);
-  });
-});
-
-describe('buildLorenzPoints', () => {
-  it('pairs request share with cost share', () => {
-    expect(buildLorenzPoints(makeRow())).toEqual([
-      { requestPct: 0, costPct: 0 },
-      { requestPct: 0.5, costPct: 0.2 },
-      { requestPct: 1, costPct: 1 },
-    ]);
   });
 });

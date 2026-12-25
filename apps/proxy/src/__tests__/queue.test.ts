@@ -38,65 +38,38 @@ describe('createQueueMessage', () => {
       },
       error: undefined,
       receivedAt: 1000000000000000,
+      timing: {
+        requestStart: 1000,
+        requestSent: 1100,
+        responseReceived: 1150,
+        firstTokenReceived: 1200,
+        responseComplete: 1500,
+      },
+      request: {
+        id: 'test-123',
+        provider: 'openai',
+        model: 'unknown',
+        messages: [],
+        timestamp: 1000,
+      },
+      response: {
+        id: 'test-123',
+        provider: 'openai',
+        status: 200,
+        timestamp: 1500,
+        latency: 500,
+      },
     });
   });
 
-  it('should create correct timing structure', () => {
-    const result = createQueueMessage(baseParams);
-
-    expect(result.timing).toEqual({
-      requestStart: 1000,
-      requestSent: 1100,
-      responseReceived: 1150,
-      firstTokenReceived: 1200,
-      responseComplete: 1500,
-    });
-  });
-
-  it('should create correct request structure', () => {
-    const result = createQueueMessage(baseParams);
-
-    expect(result.request).toEqual({
-      id: 'test-123',
-      provider: 'openai',
-      model: 'unknown',
-      messages: [],
-      timestamp: 1000,
-    });
-  });
-
-  it('should create correct response structure', () => {
-    const result = createQueueMessage(baseParams);
-
-    expect(result.response).toEqual({
-      id: 'test-123',
-      provider: 'openai',
-      status: 200,
-      timestamp: 1500,
-      latency: 500,
-    });
-  });
-
-  it('should extract provider from OpenAI URL', () => {
-    const params = {
+  it('strips query strings, fragments, and userinfo from the queued target URL', () => {
+    const result = createQueueMessage({
       ...baseParams,
-      targetUrl: 'https://api.openai.com/v1/chat/completions',
-    };
+      targetUrl: 'https://user:pass@api.openai.com/v1/chat/completions?key=secret-value#frag',
+    });
 
-    const result = createQueueMessage(params);
-
+    expect(result.targetUrl).toBe(baseParams.targetUrl);
     expect(result.request.provider).toBe('openai');
-  });
-
-  it('should extract provider from Anthropic URL', () => {
-    const params = {
-      ...baseParams,
-      targetUrl: 'https://api.anthropic.com/v1/messages',
-    };
-
-    const result = createQueueMessage(params);
-
-    expect(result.request.provider).toBe('anthropic');
   });
 
   it('should include SSE stream data when provided and non-empty', () => {
@@ -168,139 +141,6 @@ describe('createQueueMessage', () => {
     const result = createQueueMessage(params);
 
     expect(result.sseStreamData).toBeUndefined();
-  });
-
-  it('should include SSE stream data with multiple messages', () => {
-    const sseStreamData = {
-      messages: [
-        {
-          messageStart: 1150,
-          messageStop: 1480,
-          events: [
-            { type: 'message_start', timestamp: 1150 },
-            { type: 'message_stop', timestamp: 1480 },
-          ],
-        },
-        {
-          messageStart: 2000,
-          messageStop: 2300,
-          events: [
-            { type: 'message_start', timestamp: 2000 },
-            { type: 'message_stop', timestamp: 2300 },
-          ],
-        },
-      ],
-    };
-
-    const params = {
-      ...baseParams,
-      sseStreamData,
-    };
-
-    const result = createQueueMessage(params);
-
-    expect(result.sseStreamData).toEqual(sseStreamData);
-    expect(result.sseStreamData?.messages.length).toBe(2);
-  });
-
-  it('should handle error response without tokens', () => {
-    const params = {
-      ...baseParams,
-      responseStatus: 401,
-      tokens: undefined,
-      error: {
-        type: 'invalid_request_error',
-        message: 'Invalid API key',
-        code: 'invalid_api_key',
-      },
-    };
-
-    const result = createQueueMessage(params);
-
-    expect(result.tokens).toBeUndefined();
-    expect(result.error).toEqual({
-      type: 'invalid_request_error',
-      message: 'Invalid API key',
-      code: 'invalid_api_key',
-    });
-  });
-
-  it('should handle undefined firstTokenReceived', () => {
-    const params = {
-      ...baseParams,
-      firstTokenReceived: undefined,
-    };
-
-    const result = createQueueMessage(params);
-
-    expect(result.timing.firstTokenReceived).toBeUndefined();
-  });
-
-  it('should handle different provider URLs', () => {
-    const providers = [
-      { url: 'https://api.openai.com/v1', expected: 'openai' },
-      { url: 'https://api.anthropic.com/v1', expected: 'anthropic' },
-      { url: 'https://generativelanguage.googleapis.com/v1', expected: 'google' },
-      { url: 'https://api.mistral.ai/v1', expected: 'mistral' },
-      { url: 'https://api.cohere.ai/v1', expected: 'cohere' },
-      { url: 'https://api.perplexity.ai/v1', expected: 'perplexity' },
-      { url: 'https://api.example.com/v1', expected: 'api.example.com' },
-    ];
-
-    providers.forEach(({ url, expected }) => {
-      const params = { ...baseParams, targetUrl: url };
-      const result = createQueueMessage(params);
-      expect(result.request.provider).toBe(expected);
-      expect(result.response.provider).toBe(expected);
-    });
-  });
-
-  it('should create valid queue message structure', () => {
-    const result = createQueueMessage(baseParams);
-
-    expect(result).toHaveProperty('requestId');
-    expect(result).toHaveProperty('apiKey');
-    expect(result).toHaveProperty('targetUrl');
-    expect(result).toHaveProperty('request');
-    expect(result).toHaveProperty('response');
-    expect(result).toHaveProperty('timing');
-    expect(result).toHaveProperty('tokens');
-    expect(result).toHaveProperty('error');
-  });
-
-  it('should include truncated field when provided', () => {
-    const params = {
-      ...baseParams,
-      truncated: true,
-    };
-
-    const result = createQueueMessage(params);
-
-    expect(result.truncated).toBe(true);
-  });
-
-  it('should exclude truncated field when not provided', () => {
-    const result = createQueueMessage(baseParams);
-
-    expect(result.truncated).toBeUndefined();
-  });
-
-  it('should exclude truncated field when explicitly false', () => {
-    const params = {
-      ...baseParams,
-      truncated: false,
-    };
-
-    const result = createQueueMessage(params);
-
-    expect(result.truncated).toBe(false);
-  });
-
-  it('should no longer include body keys in queue messages', () => {
-    const result = createQueueMessage(baseParams);
-
-    expect(result).not.toHaveProperty('requestBodyKey');
-    expect(result).not.toHaveProperty('responseBodyKey');
   });
 
   it('uses responseMetadata.model when present (Google embed URL fallback)', () => {

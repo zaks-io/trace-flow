@@ -322,7 +322,7 @@ model {
       }
 
       usageViews = component 'Usage and operations dashboards' {
-        summary 'First-request onboarding at /app, then cost, token and operation analytics at /app and /app/operations'
+        summary 'Agent usage at /app, first-request onboarding and request analytics at /app?view=api, and operations at /app/operations'
         description '''See [[view:firstTrace]], [[view:exploreUsage]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/operations 'Source'
@@ -330,7 +330,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/signup-onboarding.md 'Earlier user-level onboarding design'
 
         overview = route 'GET /app' {
-          summary 'First-request onboarding, then cost and token overview'
+          summary 'Tabs switch in the browser. Agent panels load independently with filtered links to Agents. API usage queries accessible keys and opens setup or the request dashboard.'
           link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/page.tsx 'Source'
           metadata {
             methods ['GET']
@@ -351,7 +351,7 @@ model {
       agentViews = component 'Agent analytics dashboard' {
         #agent-analytics #gated
         summary '/app/agents: Agent Session usage, cost, tools, files and signals from published snapshots and scoped fact queries'
-        description '''See [[view:exploreAgentSessions]].'''
+        description '''Context metrics use the lower edge of each 1,000-token bin. The dashboard shows the first bin above the configured attention threshold. See [[view:exploreAgentSessions]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/agents 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/specs/features/agent-analytics-query-engine.md 'Statistical query engine (proposal)'
@@ -560,7 +560,10 @@ model {
       traceViews.requests -> bodyClient 'loads a request\'s bodies' {
         navigateTo bodyRetrieval
       }
-      usageViews.overview -> pipeClient 'queries usage pipes' {
+      usageViews.overview -> agentViews 'shows agent usage and drills into the selected breakdown' {
+        navigateTo exploreAgentSessions
+      }
+      usageViews.overview -> pipeClient 'queries request usage on the API usage tab' {
         navigateTo exploreUsage
       }
       usageViews.operations -> pipeClient 'queries operation pipes' {
@@ -570,8 +573,8 @@ model {
       agentViews -> pipeClient 'queries agent pipes' {
         navigateTo exploreAgentSessions
       }
-      traceViews -> convexClient 'reads alerts and API key metadata' {
-        navigateTo configureAlerts
+      traceViews -> convexClient 'reads API key metadata' {
+        navigateTo dashboardQuery
       }
       settingsViews -> convexClient 'manages keys, alerts and billing' {
         navigateTo manageKeys

@@ -14,15 +14,15 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@sentry/core": "10.73.0",
+    "@sentry/core": "10.75.2",
     "@trace-flow/otel-conventions": "workspace:*",
     "@trace-flow/tinybird-client": "workspace:*",
     "@trace-flow/types": "workspace:*"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.12",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.12"
+    "@vitest/coverage-v8": "4.1.12",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
   },
   "license": "Apache-2.0"
 }

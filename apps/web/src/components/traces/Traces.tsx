@@ -291,7 +291,6 @@ export default function Traces({ preloadedApiKeys }: TracesProps) {
               <SetupCallout
                 title="No traces yet"
                 description="The trace timeline appears after your first real request reaches the Trace Flow gateway."
-                primaryHref="/app"
                 primaryLabel="Open getting started"
                 secondaryHref="/docs/quick-start"
                 secondaryLabel="Open quick start"

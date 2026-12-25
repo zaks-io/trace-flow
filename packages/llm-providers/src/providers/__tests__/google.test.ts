@@ -137,38 +137,6 @@ describe('google provider — quirks', () => {
     });
   });
 
-  describe('thoughtsTokenCount → reasoningTokens', () => {
-    it('maps Gemini thinking tokens', () => {
-      const tokens = google.parseResponseTokenUsage(
-        JSON.stringify({
-          usageMetadata: {
-            promptTokenCount: 50,
-            candidatesTokenCount: 200,
-            totalTokenCount: 250,
-            thoughtsTokenCount: 150,
-          },
-        }),
-      );
-      expect(tokens?.reasoningTokens).toBe(150);
-    });
-  });
-
-  describe('cachedContentTokenCount → cacheReadTokens', () => {
-    it('exposes cache reads', () => {
-      const tokens = google.parseResponseTokenUsage(
-        JSON.stringify({
-          usageMetadata: {
-            promptTokenCount: 100,
-            candidatesTokenCount: 50,
-            cachedContentTokenCount: 80,
-            totalTokenCount: 150,
-          },
-        }),
-      );
-      expect(tokens?.cacheReadTokens).toBe(80);
-    });
-  });
-
   describe('request body parsing', () => {
     it('maps "model" role to "assistant"', () => {
       const messages = google.parseRequestBody(

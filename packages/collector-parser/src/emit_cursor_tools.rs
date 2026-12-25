@@ -332,11 +332,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_session_emits_no_facts() {
-        assert!(cursor_tool_facts(&[], &ctx()).is_empty());
-    }
-
-    #[test]
     fn dropped_quoted_password_command_clears_command_classification() {
         let records = [terminal_tool(
             r#"PGPASSWORD="fixture phrase" psql -c "select 1""#,
