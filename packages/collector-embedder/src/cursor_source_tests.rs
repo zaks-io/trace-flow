@@ -1,4 +1,4 @@
-use super::tests::{raw_response, run_fact_sync, spawn_http};
+use super::tests::{fact_sync_config, raw_response, spawn_http};
 use super::{SourceReport, SyncRunOutcome};
 use crate::connection::Paths;
 use collector_contracts::AgentSource;
@@ -24,7 +24,8 @@ impl CursorHarness {
     async fn new() -> Self {
         let home = crate::test_support::private_tempdir();
         let state = crate::test_support::private_tempdir();
-        let db = crate::sources::cursor_db_path(home.path()).unwrap();
+        let db = crate::sources::cursor_db_path(home.path())
+            .unwrap_or_else(|| home.path().join("Cursor/state.vscdb"));
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
         commit_row(
             &db,
@@ -66,14 +67,21 @@ impl CursorHarness {
     }
 
     async fn sync(&self, cycle: i64, replay: bool) -> SyncRunOutcome {
-        run_fact_sync(
+        let cfg = fact_sync_config(
             self.home.path(),
             self.state.path(),
             self.ingest_url.clone(),
             replay,
             NOW_MS + cycle * CYCLE_MS,
-        )
-        .await
+        );
+        // Exercise production discovery on macOS and supply only the fixture path elsewhere.
+        if cfg!(target_os = "macos") {
+            super::run_detailed(cfg).await.unwrap()
+        } else {
+            super::run_with_cursor_db(cfg, Some(&self.db))
+                .await
+                .unwrap()
+        }
     }
 
     /// Make the stored watermark disagree with the DB, so any pass that rereads it selects `c1`.
@@ -135,6 +143,26 @@ async fn an_idle_cursor_db_is_not_reread_until_cursor_commits_or_replay_asks() {
 
     let replay = h.sync(3, true).await;
     assert_eq!(cursor_report(&replay).selected, 1);
+}
+
+#[tokio::test]
+async fn a_legacy_cursor_read_is_invalidated_once_even_on_the_same_parser() {
+    let h = CursorHarness::new().await;
+    assert_eq!(cursor_report(&h.sync(0, false).await).advanced, 1);
+
+    let store = super::tests::cursor_store(h.state.path());
+    let legacy = format!(
+        "parser {} {}",
+        super::PARSER_VERSION,
+        collector_sync::cursor_db_state(&h.db).unwrap()
+    );
+    store
+        .mark_cursor_db_synced(&legacy, NOW_MS - 86_400_000)
+        .unwrap();
+    h.forget_c1_content();
+    assert_eq!(cursor_report(&h.sync(1, false).await).advanced, 1);
+    h.forget_c1_content();
+    assert_eq!(cursor_report(&h.sync(2, false).await).selected, 0);
 }
 
 #[tokio::test]
@@ -227,3 +255,6 @@ async fn a_pass_that_finds_the_cursor_gate_held_reads_and_records_nothing() {
     h.forget_c1_content();
     assert_eq!(cursor_report(&h.sync(4, false).await).selected, 0);
 }
+
+#[path = "cursor_batch_tests.rs"]
+mod batches;

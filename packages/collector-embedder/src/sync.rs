@@ -34,8 +34,9 @@ pub use collector_api_client::InvalidEnvelopeCause;
 use collector_api_client::{CollectorApiClient, CollectorApiClientConfig};
 use collector_contracts::AgentSource;
 use collector_sync::{
-    assemble_cursor_units, cursor_db_state, run_sync_cycle, BatchMeta, CursorStore, GitRemoteCache,
-    HistoryPreset, ImportWindow, Orchestrator, SyncUnit, Trigger, UnconfirmedRejection,
+    cursor_db_state, cursor_reader::CursorBatches, run_sync_cycle, BatchMeta, CursorStore,
+    GitRemoteCache, HistoryPreset, ImportWindow, Orchestrator, SyncUnit, Trigger,
+    UnconfirmedRejection,
 };
 
 use crate::connection::Paths;
@@ -176,6 +177,11 @@ pub async fn run(cfg: RunConfig<'_>) -> Result<Vec<(AgentSource, SourceReport)>>
 }
 
 pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
+    let db = cursor_db_path(cfg.home);
+    run_with_cursor_db(cfg, db.as_deref()).await
+}
+
+async fn run_with_cursor_db(cfg: RunConfig<'_>, db: Option<&Path>) -> Result<SyncRunOutcome> {
     let resolved_source_homes;
     let source_homes = match cfg.source_homes {
         Some(homes) => homes,
@@ -243,20 +249,43 @@ pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
         store.set_replay_facts(cfg.replay);
         let mut cursor_db_read = None;
         if source == AgentSource::Cursor {
-            let (units, read) =
-                assemble_cursor_source_units(&store, &cfg, &paths, window, &mut report)?;
-            cursor_db_read = read;
-            if !units.is_empty() {
-                apply_fact_cycle(
-                    &client,
-                    &store,
-                    &meta,
-                    &units,
-                    &mut mint,
-                    &mut report,
-                    &mut unconfirmed,
-                )
-                .await?;
+            if let Some(mut pass) = open_cursor_pass(db, &store, &cfg, &paths, window, &mut report)?
+            {
+                while let Some(units) = pass
+                    .batches
+                    .next_batch(&store)
+                    .map_err(cursor_read_error)
+                    .context("assemble cursor batch")?
+                {
+                    report.selected += units.len();
+                    if units.is_empty() {
+                        continue;
+                    }
+                    apply_fact_cycle(
+                        &client,
+                        &store,
+                        &meta,
+                        &units,
+                        &mut mint,
+                        &mut report,
+                        &mut unconfirmed,
+                    )
+                    .await?;
+                    // A retry skips accepted composers. Persist their evidence for quarantine
+                    // before another batch read or the final database check can fail.
+                    if report.advanced > 0 && !unconfirmed.is_empty() {
+                        settle_unconfirmed(
+                            &store,
+                            source,
+                            std::mem::take(&mut unconfirmed),
+                            &mut report,
+                        )?;
+                    }
+                    if report.aborted_early {
+                        break;
+                    }
+                }
+                cursor_db_read = pass.finish(&mut report)?;
             }
         } else if !roots.is_empty() {
             discovery_passes += 1;
@@ -406,19 +435,37 @@ struct CursorDbRead {
     _gate: std::fs::File,
 }
 
-/// Discover + assemble units for the Cursor source: snapshot `state.vscdb` read-only and assemble each
-/// changed composer, plus the read those units came from. A missing DB (Cursor not installed,
-/// or a non-macOS host) is a clean no-op. So is a DB that has not changed since the last complete pass
-/// over at least this window: reading the whole multi-GB store again would find nothing new.
-fn assemble_cursor_source_units(
+struct CursorPass {
+    batches: CursorBatches,
+    read: Option<CursorDbRead>,
+}
+
+// CycleOutcome displays the full error chain. Keep the class without SQLite's raw diagnostics.
+fn cursor_read_error(error: collector_sync::CursorReadError) -> anyhow::Error {
+    anyhow::Error::msg(error.to_string())
+}
+
+impl CursorPass {
+    fn finish(self, report: &mut SourceReport) -> Result<Option<CursorDbRead>> {
+        if !report.aborted_early && !self.batches.is_complete().map_err(cursor_read_error)? {
+            // Ordinary Cursor writes require another scan, but ingest is still healthy.
+            report.discovery_errors += 1;
+        }
+        Ok(self.read)
+    }
+}
+
+/// A missing DB or an unchanged DB covered by the previous window needs no read.
+fn open_cursor_pass(
+    db: Option<&Path>,
     store: &CursorStore,
     cfg: &RunConfig<'_>,
     paths: &Paths,
     window: ImportWindow,
     report: &mut SourceReport,
-) -> Result<(Vec<SyncUnit>, Option<CursorDbRead>)> {
-    let Some(db) = cursor_db_path(cfg.home).filter(|p| p.exists()) else {
-        return Ok((Vec::new(), None));
+) -> Result<Option<CursorPass>> {
+    let Some(db) = db.filter(|p| p.exists()) else {
+        return Ok(None);
     };
     // For the Cursor source, "files scanned" is the single state.vscdb; "selected" is the changed
     // composers the snapshot assembled.
@@ -427,17 +474,17 @@ fn assemble_cursor_source_units(
     // relied on an earlier read. A pass that finds the gate held reads Cursor and records nothing.
     let read = match paths.try_lock_cursor_gate(cfg.org_id)? {
         Some(gate) => {
-            // A parser upgrade can change what a composer yields, so it invalidates the recorded state.
+            // Invalidate reads that used content-only composer hashes, even on parser 0.4.0.
             let db_state = format!(
-                "parser {PARSER_VERSION} {}",
-                cursor_db_state(&db).context("read cursor db state")?
+                "composer-v2 parser {PARSER_VERSION} {}",
+                cursor_db_state(db).context("read cursor db state")?
             );
             if !cfg.replay
                 && store
                     .skip_cursor_db_pass(&db_state, window.cutoff_ms())
                     .context("read cursor db sync state")?
             {
-                return Ok((Vec::new(), None));
+                return Ok(None);
             }
             Some(CursorDbRead {
                 db_state,
@@ -455,10 +502,10 @@ fn assemble_cursor_source_units(
         }
         _ => window,
     };
-    let units = assemble_cursor_units(&db, store, read_window, cfg.replay)
-        .context("assemble cursor units")?;
-    report.selected = units.len();
-    Ok((units, read))
+    let batches = CursorBatches::open(db, read_window, cfg.replay)
+        .map_err(cursor_read_error)
+        .context("discover cursor composers")?;
+    Ok(Some(CursorPass { batches, read }))
 }
 
 /// Parse a `--since` value into a [`Window`]. Accepts the ADR presets only; an unknown value is a
@@ -478,7 +525,7 @@ pub fn window_from_since(since: &str) -> Result<Window> {
 #[path = "session_git_tests.rs"]
 mod session_git_tests;
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 #[path = "cursor_source_tests.rs"]
 mod cursor_source_tests;
 
@@ -655,7 +702,19 @@ mod tests {
         replay: bool,
         now_ms: i64,
     ) -> SyncRunOutcome {
-        run_detailed(RunConfig {
+        run_detailed(fact_sync_config(home, state, ingest_url, replay, now_ms))
+            .await
+            .unwrap()
+    }
+
+    pub(super) fn fact_sync_config<'a>(
+        home: &'a Path,
+        state: &'a Path,
+        ingest_url: String,
+        replay: bool,
+        now_ms: i64,
+    ) -> RunConfig<'a> {
+        RunConfig {
             ingest_url,
             credential: "tfc_secret".to_string(),
             org_id: "org_1",
@@ -667,9 +726,7 @@ mod tests {
             batch_id_prefix: "test",
             app_version: TEST_APP_VERSION,
             state_dir: Some(state),
-        })
-        .await
-        .unwrap()
+        }
     }
 
     #[tokio::test]
@@ -1266,12 +1323,27 @@ mod tests {
         let state = crate::test_support::private_tempdir();
         let claude_dir = home.path().join(".claude/projects/p1");
         std::fs::create_dir_all(&claude_dir).unwrap();
-        std::fs::write(claude_dir.join("known.jsonl"), CLAUDE).unwrap();
-        let hits = Arc::new(Mutex::new(0u32));
+        let transcript = r#"{"type":"assistant","timestamp":"2026-05-27T00:00:00Z","sessionId":"known","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"APP_LABEL=ci git status"}}]}}"#;
+        let first_sync = 1_779_840_000_000;
+        let write_transcript = |name: &str, content: &[u8]| {
+            let path = claude_dir.join(name);
+            std::fs::write(&path, content).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_millis(first_sync as u64))
+                .unwrap();
+        };
+        write_transcript("known.jsonl", transcript.as_bytes());
+        let uploads = Arc::new(Mutex::new(
+            Vec::<collector_contracts::AgentIngestEnvelope>::new(),
+        ));
         let ingest_url = spawn_http({
-            let hits = Arc::clone(&hits);
-            move |_raw| {
-                *hits.lock().unwrap() += 1;
+            let uploads = Arc::clone(&uploads);
+            move |raw| {
+                let envelope = serde_json::from_str(&request_json(&raw)).unwrap();
+                uploads.lock().unwrap().push(envelope);
                 raw_response(
                     202,
                     "Accepted",
@@ -1285,23 +1357,39 @@ mod tests {
             state.path(),
             ingest_url.clone(),
             false,
-            1_779_840_000_000,
+            first_sync,
         )
         .await;
-        std::fs::write(claude_dir.join("unknown.jsonl"), CLAUDE).unwrap();
+        write_transcript("unknown.jsonl", CLAUDE);
         let mut old_store = cursor_store(state.path());
-        old_store.set_active_parser_version("0.1.0");
+        old_store.set_active_parser_version("0.3.0");
+        // Restore the 0.3.0 fact hash for the same accepted tool invocation.
+        let mut prior = uploads.lock().unwrap()[0].facts.clone();
+        let tool = &mut prior.tool_events[0];
+        tool.command_program = "APP_LABEL=ci".to_string();
+        tool.command_family = tool.command_program.clone();
+        tool.command_subcommand = "git".to_string();
+        let (_, prior_cursors) = old_store
+            .filter_unsent_facts(AgentSource::Claude, prior)
+            .unwrap();
+        old_store
+            .advance_facts(AgentSource::Claude, &prior_cursors)
+            .unwrap();
         for cursor in old_store.list(AgentSource::Claude).unwrap() {
             old_store.advance(AgentSource::Claude, &cursor).unwrap();
         }
-        old_store.mark_parser_version("0.1.0").unwrap();
+        old_store.mark_parser_version("0.3.0").unwrap();
+        let upgrade = first_sync + 7 * 86_400_000;
+        old_store
+            .mark_complete_sync(upgrade - 60_000, first_sync)
+            .unwrap();
 
         let migrated = run_fact_sync(
             home.path(),
             state.path(),
-            ingest_url,
+            ingest_url.clone(),
             false,
-            9_000_000_000_000,
+            upgrade,
         )
         .await;
         let claude = migrated
@@ -1315,7 +1403,16 @@ mod tests {
         assert_eq!(claude.selected, 1);
         assert_eq!(migrated.files_read, 1);
         assert_eq!(claude.advanced, 1);
-        assert_eq!(*hits.lock().unwrap(), 2);
+        let next = run_fact_sync(home.path(), state.path(), ingest_url, false, upgrade + 1).await;
+        assert_eq!(next.files_read, 0);
+        let uploads = uploads.lock().unwrap();
+        assert_eq!(uploads.len(), 2);
+        let corrected = &uploads[1].facts.tool_events;
+        assert_eq!(corrected.len(), 1);
+        assert_eq!(corrected[0].vendor_session_id, "known");
+        assert_eq!(corrected[0].tool_use_id.as_deref(), Some("t1"));
+        assert_eq!(corrected[0].command_program, "git");
+        assert_eq!(corrected[0].command_subcommand, "status");
         assert_eq!(
             cursor_store(state.path())
                 .parser_version()

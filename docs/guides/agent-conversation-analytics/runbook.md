@@ -215,6 +215,20 @@ body does not name the session and no other session from the same source was acc
 pass, the session counts as failed instead, because that points at the client or server. Desktop
 logs each quarantined vendor session id once.
 
+After a parser upgrade, ordinary sync rechecks known transcripts and Cursor composers and retries
+sessions quarantined under an older parser, even outside the discovery window. The source must
+still be on the device. The window still applies to previously unseen sessions.
+
+Collectors already on parser `0.4.0` reread Cursor once to replace content-only composer hashes
+with hashes that include the parser version. This change does not trigger another file import.
+Accepted fact hashes filter out unchanged facts except for required session context. Corrections
+to tool command classification reuse the original event identity.
+
+Cursor sync scans composer keys once and reads up to 16 composers or 16 MiB of bubble content per
+batch. A larger composer travels alone. Each batch reads headers and bubbles in the same SQLite
+transaction and releases it before upload. If Cursor commits changes during the pass, the Collector
+keeps accepted progress and retries the unfinished discovery window on the next sync.
+
 Ordinary snapshot batches wait one minute, then check each Copy through the Tinybird Jobs API after
 15 seconds, with subsequent checks after 30 and then 60 seconds. Two generations may run globally.
 Nine promptly completed Copies publish in at least three minutes and fifteen seconds including batching; queue delivery adds latency.
