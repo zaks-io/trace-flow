@@ -77,10 +77,16 @@ export function registerAgentIngestRoutes(app: HonoWithConvex<ActionCtx>): void 
   // current accounts. The scope is checked here as well because this record, not KV, is authoritative.
   app.post('/agent-ingest/provider-quota', async (c) => {
     const ctx = c.env;
+    let logger = getRequestLogger(c.req.raw, { operation: 'provider_quota_report' });
+    const reject = async (reason: string, error: string, status: 400 | 401 | 403 | 404) => {
+      logger.warn('convex.provider_quota_rejected', { reason });
+      await logger.flush();
+      return c.json({ error }, status);
+    };
     if (
       !hasValidBearerSecret(c.req.header('Authorization'), process.env.AGENT_INGEST_SHARED_SECRET)
     ) {
-      return c.json({ error: 'Unauthorized' }, 401);
+      return reject('unauthorized', 'Unauthorized', 401);
     }
 
     const body = await c.req.json<
@@ -88,15 +94,7 @@ export function registerAgentIngestRoutes(app: HonoWithConvex<ActionCtx>): void 
         readings: FunctionArgs<typeof internal.providerQuota.report>['readings'];
       }
     >();
-    const logger = getRequestLogger(c.req.raw, {
-      operation: 'provider_quota_report',
-      orgId: body.orgId,
-    });
-    const reject = async (reason: string, error: string, status: 400 | 403 | 404) => {
-      logger.warn('convex.provider_quota_rejected', { reason });
-      await logger.flush();
-      return c.json({ error }, status);
-    };
+    logger = logger.child({ orgId: body.orgId });
 
     const identity = await verifyCollectorIdentity(ctx, body);
     if (!identity.ok) return reject(identity.reason, identity.error, identity.status);

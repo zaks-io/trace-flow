@@ -445,10 +445,10 @@ This keeps session identity stable across credential rotation while preventing t
 
 How much of a user's coding subscriptions is left ([ADR 0016](../../docs/adr/0016-provider-usage-tracking.md)). Fields are in `packages/convex/providerQuotaSchema.ts`.
 
-| Table                  | One row per                                  | Written when                                                         |
-| ---------------------- | -------------------------------------------- | -------------------------------------------------------------------- |
-| `providerQuotas`       | organization, user and provider account      | Every accepted reading; it replaces the row                          |
-| `providerQuotaSamples` | organization, user, account and quota window | The whole-number percentage or the reset time changed since the last |
+| Table                  | One row per                                   | Written when                                                         |
+| ---------------------- | --------------------------------------------- | -------------------------------------------------------------------- |
+| `providerQuotas`       | organization, user and provider account       | Every accepted reading; it replaces the row                          |
+| `providerQuotaSamples` | recorded change to one account's quota window | The whole-number percentage or the reset time changed since the last |
 
 Both are private to the user and never join agent facts. Accounts are a SHA-256 key and a redacted email. Convex stamps the time. A weekly cron deletes rows older than 370 days, and organization deletion removes both tables.
 
