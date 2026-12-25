@@ -25,7 +25,7 @@ views {
       | Data | [[view:dataStores]], [[view:convexData]], [[view:convexAccessData]], [[view:convexMaintenanceData]], [[view:convexReferences]], [[view:tinybirdComponents]], [[view:messageSchemas]], [[view:llmDataLineage]], [[view:agentDataLineage]] |
       | Scenarios: Accounts and settings | [[view:firstTrace]], [[view:inviteJourney]], [[view:webSession]], [[view:manageKeys]], [[view:configureAlerts]], [[view:billingCheckout]], [[view:subscriptionChange]] |
       | Scenarios: LLM capture | [[view:llmRequestCapture]], [[view:captureRejections]], [[view:importExecution]], [[view:spanHandoff]], [[view:staleDeliveryRecovery]] |
-      | Scenarios: Agent analytics | [[view:collectorSignIn]], [[view:desktopTray]], [[view:cliSync]], [[view:agentUpload]], [[view:agentUploadRejections]], [[view:agentSnapshotPublish]] |
+      | Scenarios: Agent analytics | [[view:collectorSignIn]], [[view:desktopTray]], [[view:subscriptionLimits]], [[view:cliSync]], [[view:agentUpload]], [[view:agentUploadRejections]], [[view:agentSnapshotPublish]] |
       | Scenarios: Reading data | [[view:dashboardQuery]], [[view:bodyRetrieval]], [[view:exploreUsage]], [[view:exploreAgentSessions]], [[view:mcpToolCall]], [[view:analystQuestion]], [[view:publicMarkdown]] |
       | Scenarios: Operations | [[view:adminOperations]], [[view:organizationDeletion]], [[view:deadLetterRecovery]], [[view:copiedFactRemoval]], [[view:traceCorrelation]], [[view:scheduledWork]] |
       | Cloudflare limits | [[view:cloudflareLimits]], [[view:llmCaptureLimits]], [[view:agentAnalyticsLimits]], [[view:readPathLimits]], [[view:externalLimits]] |

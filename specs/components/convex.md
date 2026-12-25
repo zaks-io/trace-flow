@@ -14,6 +14,7 @@ bodies live in R2, and queue processing lives in Cloudflare Workers.
 - Mint and revoke hidden Collector Credentials for CLI/Desktop collector ingest.
 - Sync active Collector Credential hashes to the `COLLECTOR_CREDS` KV namespace.
 - Serve agent-ingest compatibility policy and Agent Session ownership claims.
+- Store each user's provider quota readings and return them to that user's Collectors.
 - Mint short-lived Tinybird JWTs with read-side fixed parameters.
 - Store billing, subscription, usage, invites, alerts, and admin state.
 - Host the MCP OAuth/control-plane backend.
@@ -29,6 +30,8 @@ bodies live in R2, and queue processing lives in Cloudflare Workers.
 | `collectorCredentials`         | Hidden collector credentials, stored as hashes and audit metadata       |
 | `agentSessionOwners`           | Stable ownership claims for `(org, source, vendor session)` tuples      |
 | `collectorCompatibilityPolicy` | Active collector version/capability policy used by Agent Ingest         |
+| `providerQuotas`               | Latest subscription limits per user and provider account                |
+| `providerQuotaSamples`         | History of those limits, pruned after 370 days                          |
 | `modelPricing`                 | Pricing catalog synced to `MODEL_PRICING` KV                            |
 | `subscriptions` and `usage`    | Billing status, quota, and visibility-window inputs                     |
 | `costAlerts` tables            | Cost alert config, attempts, and delivery state                         |
@@ -63,6 +66,8 @@ Flow:
 4. Agent Ingest checks `X-Trace-Flow-Collector-Secret` against `COLLECTOR_CREDS`.
 5. Revocation changes Convex state and removes the active KV entry.
 
+A Collector can ask for a scope with `scope=` on `/collector/authorize`. The consent page says what it allows, and the approved scopes are stored on the credential and synced to KV. `provider_quota` is the only one. Asking needs PKCE.
+
 Collector Credentials never appear in `fixed_params.api_keys`, API-key lists, cost alerts, or proxy
 auth. Rotating or replacing a Collector Credential must not fragment Agent Session identity.
 
@@ -72,6 +77,7 @@ Agent Ingest calls Convex server-side endpoints with `AGENT_INGEST_SHARED_SECRET
 
 - compatibility policy: current accepted collector versions and capabilities
 - session ownership: batch claim/lookup for canonical Agent Session owner fields
+- provider quota: saves a user's readings and returns their accounts, after checking the credential's `provider_quota` scope
 
 Those endpoints keep tenancy and session ownership server-authoritative. The collector does not send
 trusted `org_id`, `user_id`, cost, or final Tinybird primary keys.
@@ -124,6 +130,7 @@ The MCP Worker verifies access tokens and routes tool calls, but Convex owns dur
 - `packages/convex/collectorLogin.ts` - CLI/Desktop device-flow mint path
 - `packages/convex/agentSessionOwners.ts` - Agent Session ownership claim logic
 - `packages/convex/collectorCompatibilityPolicy.ts` - active collector compatibility policy
+- `packages/convex/providerQuota.ts` - provider quota readings, history and pruning
 - `packages/convex/integrations/tinybird.ts` - Tinybird JWT generation
 - `packages/convex/integrations/cloudflare.ts` - KV sync actions
 - `packages/convex/billing/` - subscriptions, usage, pricing, and Stripe integration

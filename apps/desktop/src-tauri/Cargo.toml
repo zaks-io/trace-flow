@@ -20,6 +20,7 @@ tauri-build = { version = "2", features = [] }
 # loop, and prod endpoint defaults. One code path, no drift between CLI and desktop.
 collector-embedder = { path = "../../../packages/collector-embedder" }
 collector-contracts = { path = "../../../packages/collector-contracts" }
+collector-api-client = { path = "../../../packages/collector-api-client" }
 
 anyhow = "1"
 getrandom = "0.4"

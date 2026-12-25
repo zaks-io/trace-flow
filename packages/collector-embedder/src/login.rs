@@ -66,13 +66,14 @@ const REDEEM_TIMEOUT: Duration = Duration::from_secs(30);
 /// Run the full login flow against `convex_site_url` (the Convex *site* origin, e.g.
 /// `https://<deployment>.convex.site`). Stores the credential in `credentials` and the connection,
 /// which records that store, under `paths` on success, and returns the bound [`Connection`] for the
-/// caller to report.
+/// caller to report. `scope` asks the user to let the credential do more than upload transcript facts.
 pub async fn run(
     convex_site_url: &str,
     ingest_url: &str,
     paths: &Paths,
     credentials: &CredentialStore,
     callback: Callback,
+    scope: Option<&str>,
 ) -> Result<Connection> {
     // One-time state nonce: anyone on the box can hit our loopback listener, so the callback is only
     // trusted if it carries the exact nonce we just generated and sent through the signed OAuth state.
@@ -88,8 +89,13 @@ pub async fn run(
                 .context("listener has no IP address")?
                 .port();
             let redirect_uri = format!("http://127.0.0.1:{port}/callback");
-            let authorize_url =
-                authorize_url(convex_site_url, &redirect_uri, &state, &pkce.challenge);
+            let authorize_url = authorize_url(
+                convex_site_url,
+                &redirect_uri,
+                &state,
+                &pkce.challenge,
+                scope,
+            );
             webbrowser::open(&authorize_url).map_err(|err| {
                 anyhow!(
                     "could not open a browser here ({err}); run `login --no-browser` to sign in \
@@ -108,6 +114,7 @@ pub async fn run(
                 OUT_OF_BAND_REDIRECT,
                 &state,
                 &pkce.challenge,
+                scope,
             );
             println!(
                 "Open this address in a browser on any device, approve the connection, and sign \
@@ -197,9 +204,11 @@ fn authorize_url(
     redirect_uri: &str,
     state: &str,
     challenge: &str,
+    scope: Option<&str>,
 ) -> String {
+    let scope = scope.map_or_else(String::new, |scope| format!("&scope={}", urlencode(scope)));
     format!(
-        "{}/collector/authorize?redirect_uri={}&state={}&code_challenge={}&code_challenge_method=S256",
+        "{}/collector/authorize?redirect_uri={}&state={}&code_challenge={}&code_challenge_method=S256{scope}",
         convex_site_url.trim_end_matches('/'),
         urlencode(redirect_uri),
         urlencode(state),
@@ -480,6 +489,7 @@ mod tests {
             OUT_OF_BAND_REDIRECT,
             "nonce1",
             &pkce.challenge,
+            None,
         );
         assert!(url.starts_with(
             "https://d.convex.site/collector/authorize?redirect_uri=urn%3Aietf%3Awg%3Aoauth%3A2.0%3Aoob&"
@@ -487,6 +497,21 @@ mod tests {
         assert!(url.contains(&format!("code_challenge={}", pkce.challenge)));
         assert!(url.ends_with("&code_challenge_method=S256"));
         assert!(!url.contains(&pkce.verifier));
+    }
+
+    #[test]
+    fn the_authorize_url_names_a_scope_only_when_asked() {
+        let url = |scope| {
+            authorize_url(
+                "https://d.convex.site",
+                "http://127.0.0.1:1",
+                "n",
+                "c",
+                scope,
+            )
+        };
+        assert!(!url(None).contains("scope="));
+        assert!(url(Some("provider_quota")).ends_with("&scope=provider_quota"));
     }
 
     #[test]

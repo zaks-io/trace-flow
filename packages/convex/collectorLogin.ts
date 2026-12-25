@@ -1,12 +1,13 @@
 import { internalMutation, type MutationCtx } from './_generated/server';
 import { v } from 'convex/values';
 import { internal } from './_generated/api';
-import { sha256Hex } from '@trace-flow/utils';
+import { sha256Hex, type CollectorScope } from '@trace-flow/utils';
 import { generateCollectorSecret, hashCollectorSecret } from './collectorCredentials';
 import { rateLimiter } from './rateLimits';
 import type { Id } from './_generated/dataModel';
 import { getActiveOrganizationMembership } from './auth/userHelpers';
 import { s256Challenge } from './httpRoutes/mcpPkce';
+import { collectorScopesValidator } from './validators';
 
 const LOGIN_CODE_TTL_MS = 10 * 60 * 1000;
 
@@ -22,6 +23,7 @@ interface MintArgs {
   collectorId: string;
   name?: string;
   platform?: string;
+  scopes?: CollectorScope[];
 }
 
 /**
@@ -51,6 +53,7 @@ async function mintCredential(ctx: MutationCtx, args: MintArgs) {
     name: args.name,
     platform: args.platform,
     status: 'active',
+    scopes: args.scopes,
   });
 
   await ctx.scheduler.runAfter(0, internal.integrations.cloudflare.syncCollectorCredToKV, {
@@ -82,7 +85,11 @@ export const mintForUser = internalMutation({
  * browser's machine, still needs the PKCE verifier that only the Collector holds.
  */
 export const createLoginCode = internalMutation({
-  args: { userId: v.id('users'), codeChallenge: v.string() },
+  args: {
+    userId: v.id('users'),
+    codeChallenge: v.string(),
+    scopes: collectorScopesValidator,
+  },
   returns: v.string(),
   handler: async (ctx, args): Promise<string> => {
     const code = crypto.randomUUID();
@@ -92,6 +99,7 @@ export const createLoginCode = internalMutation({
       userId: args.userId,
       codeChallenge: args.codeChallenge,
       expiresAt,
+      scopes: args.scopes,
     });
     await ctx.scheduler.runAt(expiresAt, internal.collectorLogin.cleanupLoginCode, { id });
     return code;
@@ -128,6 +136,7 @@ export const redeemLoginCode = internalMutation({
       collectorId: args.collectorId,
       name: 'Trace Flow CLI',
       platform: 'cli',
+      scopes: loginCode.scopes,
     });
     return { secret, orgId };
   },

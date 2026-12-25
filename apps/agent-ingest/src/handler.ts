@@ -20,7 +20,7 @@ import type {
   AgentIngestQueueMessage,
 } from '@trace-flow/types';
 import type { AgentIngestEnv } from './context';
-import { authenticateCollector } from './auth';
+import { authenticateCollector, COLLECTOR_SECRET_HEADER } from './auth';
 import { checkCompatibility, getCompatibilityPolicy } from './policy';
 import { assembleQueueFacts } from './ids';
 import { ConvexUnreachableError, claimSessions } from './ownership';
@@ -45,9 +45,6 @@ import {
   normalizeAgentFactIdentities,
 } from './fact-identity-conflicts';
 import { CollectorBatchConflictError, recordCollectorRequest } from './retry-request';
-
-/** Collector authenticates with this header; the value is the raw Collector Credential secret. */
-const COLLECTOR_SECRET_HEADER = 'X-Trace-Flow-Collector-Secret';
 
 /** Hard cap on the request body. */
 const MAX_INGEST_BYTES = 10 * 1024 * 1024;

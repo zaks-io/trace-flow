@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use collector_contracts::{sample_envelope, AgentIngestEnvelope, AgentIngestFacts, AgentSource};
+use collector_contracts::{
+    sample_envelope, AgentIngestEnvelope, AgentIngestFacts, AgentSource, QuotaReport, QuotaResponse,
+};
 use serde_json::Value;
 
 fn repo_path(rel: &str) -> PathBuf {
@@ -130,4 +132,33 @@ fn identity_contract_vectors_deserialize_and_round_trip_without_field_loss() {
             "identity vectors must cover scenario `{required_scenario}`"
         );
     }
+}
+
+#[test]
+fn provider_quota_fixture_round_trips_without_field_loss() {
+    let fixture = read_json("fixtures/provider-quota.sample.json");
+    let report: QuotaReport = serde_json::from_value(fixture["report"].clone()).unwrap();
+    let response: QuotaResponse = serde_json::from_value(fixture["response"].clone()).unwrap();
+    assert_eq!(fixture["report"], serde_json::to_value(report).unwrap());
+    assert_eq!(fixture["response"], serde_json::to_value(response).unwrap());
+}
+
+#[test]
+fn quota_accounts_of_a_newer_provider_are_left_out_and_malformed_ones_are_refused() {
+    let fixture = read_json("fixtures/provider-quota.sample.json");
+    let known = fixture["response"]["accounts"][0].clone();
+    let decode = |second: serde_json::Value| {
+        serde_json::from_value::<QuotaResponse>(serde_json::json!({ "accounts": [known, second] }))
+    };
+
+    let mut newer = known.clone();
+    newer["provider"] = "claude".into();
+    assert_eq!(decode(newer).unwrap().accounts.len(), 1);
+
+    let mut malformed = known.clone();
+    malformed["provider"] = serde_json::Value::Null;
+    assert!(decode(malformed).is_err());
+    let mut malformed = known.clone();
+    malformed["windows"] = serde_json::Value::Null;
+    assert!(decode(malformed).is_err());
 }

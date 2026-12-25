@@ -23,6 +23,17 @@ When retention excludes every fact, Ingest returns 202 before admission, with `s
 and `excluded_by_retention`. When every remaining session conflicts, it returns 202 with
 `sessions: 0`, `skipped_conflict`, and `excluded_by_retention`. Neither path submits a group.
 
+### Provider quota
+
+`POST /v1/provider-quota` saves how much of the user's coding subscriptions is left and returns their current accounts ([ADR 0016](../../docs/adr/0016-provider-usage-tracking.md)). It shares credential authentication with uploads and nothing else: no compatibility policy, queue, R2 or Tinybird.
+
+1. Authenticates the Collector Credential and requires its `provider_quota` scope.
+2. Applies `AGENT_INGEST_LIMITER` under a separate per-org key, so polling never uses up the upload allowance.
+3. Caps the body at 32 KiB and accepts only the exact fields in `packages/types/src/provider-quota.ts`. An email that is not redacted is rejected.
+4. Calls Convex, which checks the credential and the scope again and saves the readings.
+
+It returns `403 scope_required` when the user has not approved the scope and `503 quota_unavailable` when Convex cannot answer. The Collector does not retry; its next poll sends a newer reading.
+
 ## What It Does Not Do
 
 - It does not calculate price.
@@ -33,15 +44,15 @@ and `excluded_by_retention`. When every remaining session conflicts, it returns 
 
 ## Bindings
 
-| Binding                      | Type       | Purpose                                            |
-| ---------------------------- | ---------- | -------------------------------------------------- |
-| `COLLECTOR_CREDS`            | KV         | Convex-synced Collector Credential hash lookup     |
-| `AGENT_DELIVERIES`           | R2         | Immutable request retry manifests                  |
-| `AGENT_CONSUMER`             | Service    | Bounded delivery acceptance and admission checks   |
-| `AGENT_INGEST_LIMITER`       | RateLimit  | Per-org burst guard                                |
-| `CONVEX_SITE_URL`            | Secret/var | Compatibility policy and session ownership routes  |
-| `AGENT_INGEST_SHARED_SECRET` | Secret     | Authenticates worker-to-Convex agent ingest routes |
-| `SENTRY_DSN`                 | Secret     | Error monitoring                                   |
+| Binding                      | Type       | Purpose                                                           |
+| ---------------------------- | ---------- | ----------------------------------------------------------------- |
+| `COLLECTOR_CREDS`            | KV         | Convex-synced Collector Credential hash lookup                    |
+| `AGENT_DELIVERIES`           | R2         | Immutable request retry manifests                                 |
+| `AGENT_CONSUMER`             | Service    | Bounded delivery acceptance and admission checks                  |
+| `AGENT_INGEST_LIMITER`       | RateLimit  | Per-org burst guard                                               |
+| `CONVEX_SITE_URL`            | Secret/var | Compatibility policy, session ownership and provider quota routes |
+| `AGENT_INGEST_SHARED_SECRET` | Secret     | Authenticates worker-to-Convex agent ingest routes                |
+| `SENTRY_DSN`                 | Secret     | Error monitoring                                                  |
 
 ## Failure Semantics
 
@@ -61,6 +72,7 @@ retry identity; fact bodies travel in R2 rather than inline queue messages.
 
 - `apps/agent-ingest/src/index.ts` - Hono app and Sentry wrapper
 - `apps/agent-ingest/src/handler.ts` - `/v1/ingest` flow
+- `apps/agent-ingest/src/provider-quota.ts` - `/v1/provider-quota` flow
 - `apps/agent-ingest/src/auth.ts` - Collector Credential lookup
 - `apps/agent-ingest/src/policy.ts` - Convex compatibility policy
 - `apps/agent-ingest/src/ownership.ts` - Agent Session ownership claims
