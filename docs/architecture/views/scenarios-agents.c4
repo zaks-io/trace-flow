@@ -352,4 +352,50 @@ views 'Scenarios' {
     traceflow.agentConsumer.snapshotRunner -> traceflow.agentConsumer.coordinator 'finishes the generation'
     traceflow.agentConsumer.snapshotRunner -> traceflow.agentConsumer.capacity 'releases the slot'
   }
+
+  dynamic view subscriptionLimits {
+    #gated
+    title 'Agent analytics / Track subscription limits'
+    description '''
+      Trace Flow Desktop asks the user\'s own Codex CLI how much of the plan is left. Nothing runs
+      until the user turns it on, and it stops while syncing is paused. Limits are private to the
+      user and never join transcript facts.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md 'ADR 0016 · Provider usage tracking'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/README.md 'Desktop guide'
+    order 7
+    variant sequence
+
+    user -> traceflow.desktop.ui 'checks Track subscription limits'
+    traceflow.desktop.ui -> traceflow.desktop.commands 'invokes track_limits'
+    traceflow.desktop.commands -> traceflow.desktop.quota 'turns tracking on'
+    traceflow.desktop.quota -> traceflow.desktop.settings 'saves the choice before it takes effect'
+    loop 'at once, every 5 minutes and on Refresh now' {
+      traceflow.desktop.quota -> codingAgents.codex 'account/read, then account/rateLimits/read' {
+        notes 'Neither spends a model turn. The CLI gets 20 seconds. A missing, signed-out or outdated CLI is named in the menu, which keeps the last reading and its age.'
+      }
+      traceflow.desktop.quota <- codingAgents.codex 'account, plan and limits'
+      traceflow.desktop.quota -> traceflow.desktop.quota 'hashes the account ID and redacts the email'
+      traceflow.desktop.quota -> traceflow.agentIngest.routes 'POST /v1/provider-quota'
+      traceflow.agentIngest.routes -> traceflow.agentIngest.quotaIntake 'hands over the report'
+      traceflow.agentIngest.quotaIntake -> traceflow.agentIngest.credentialGate 'authenticates the Collector Credential'
+      alt {
+        when 'the credential has no provider_quota scope' {
+          traceflow.desktop.quota <- traceflow.agentIngest.routes '403 scope_required' {
+            notes 'The reading still shows on this machine. Allow saving to Trace Flow signs in again and asks for the scope.'
+          }
+          user -> traceflow.desktop.tray 'Allow saving to Trace Flow'
+          traceflow.desktop.tray -> traceflow.desktop.connector 'signs in again with scope=provider_quota' {
+            navigateTo collectorSignIn
+          }
+        }
+        when 'the scope is approved' {
+          traceflow.agentIngest.quotaIntake -> traceflow.convex.collectorControl 'POST /agent-ingest/provider-quota'
+          traceflow.convex.collectorControl -> traceflow.convex.providerQuota 'checks the scope again and saves'
+          traceflow.convex.providerQuota -> traceflow.convexDb.quotaTables 'replaces the latest reading and adds history when it changed'
+          traceflow.desktop.quota <- traceflow.agentIngest.routes 'the user\'s accounts from every machine'
+        }
+      }
+    }
+  }
 }

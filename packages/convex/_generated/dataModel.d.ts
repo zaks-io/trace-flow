@@ -451,6 +451,7 @@ export type DataModel = {
       orgId: Id<"organizations">;
       platform?: string;
       revokedAt?: number;
+      scopes?: Array<"provider_quota">;
       status: "active" | "revoked";
       userId: Id<"users">;
       _id: Id<"collectorCredentials">;
@@ -467,6 +468,7 @@ export type DataModel = {
       | "orgId"
       | "platform"
       | "revokedAt"
+      | "scopes"
       | "status"
       | "userId";
     indexes: {
@@ -484,6 +486,7 @@ export type DataModel = {
       codeChallenge: string;
       codeHash: string;
       expiresAt: number;
+      scopes?: Array<"provider_quota">;
       userId: Id<"users">;
       _id: Id<"collectorLoginCodes">;
       _creationTime: number;
@@ -494,6 +497,7 @@ export type DataModel = {
       | "codeChallenge"
       | "codeHash"
       | "expiresAt"
+      | "scopes"
       | "userId";
     indexes: {
       by_id: ["_id"];
@@ -1155,6 +1159,8 @@ export type DataModel = {
         mcpRefreshTokens: number;
         mcpSessions: number;
         membersRemoved: number;
+        providerQuotaSamples?: number;
+        providerQuotas?: number;
         usage: number;
       };
       failed?: boolean;
@@ -1191,6 +1197,8 @@ export type DataModel = {
       | "convexDeleted.mcpRefreshTokens"
       | "convexDeleted.mcpSessions"
       | "convexDeleted.membersRemoved"
+      | "convexDeleted.providerQuotas"
+      | "convexDeleted.providerQuotaSamples"
       | "convexDeleted.usage"
       | "failed"
       | "nextRunAt"
@@ -1207,6 +1215,98 @@ export type DataModel = {
       by_id: ["_id"];
       by_creation_time: ["_creationTime"];
       by_org: ["orgId", "_creationTime"];
+    };
+    searchIndexes: {};
+    vectorIndexes: {};
+  };
+  providerQuotas: {
+    document: {
+      accountHint: string | null;
+      accountKey: string;
+      observedAt: number;
+      orgId: Id<"organizations">;
+      plan: string | null;
+      provider: "codex";
+      userId: Id<"users">;
+      windows: Array<{
+        key: string;
+        label: string | null;
+        lengthMinutes: number | null;
+        resetsAt: number | null;
+        usedPercent: number;
+      }>;
+      _id: Id<"providerQuotas">;
+      _creationTime: number;
+    };
+    fieldPaths:
+      | "_creationTime"
+      | "_id"
+      | "accountHint"
+      | "accountKey"
+      | "observedAt"
+      | "orgId"
+      | "plan"
+      | "provider"
+      | "userId"
+      | "windows";
+    indexes: {
+      by_id: ["_id"];
+      by_creation_time: ["_creationTime"];
+      by_observed_at: ["observedAt", "_creationTime"];
+      by_org_user_account: [
+        "orgId",
+        "userId",
+        "provider",
+        "accountKey",
+        "_creationTime",
+      ];
+      by_org_user_observed_at: [
+        "orgId",
+        "userId",
+        "observedAt",
+        "_creationTime",
+      ];
+    };
+    searchIndexes: {};
+    vectorIndexes: {};
+  };
+  providerQuotaSamples: {
+    document: {
+      accountKey: string;
+      observedAt: number;
+      orgId: Id<"organizations">;
+      provider: "codex";
+      resetsAt: number | null;
+      usedPercent: number;
+      userId: Id<"users">;
+      windowKey: string;
+      _id: Id<"providerQuotaSamples">;
+      _creationTime: number;
+    };
+    fieldPaths:
+      | "_creationTime"
+      | "_id"
+      | "accountKey"
+      | "observedAt"
+      | "orgId"
+      | "provider"
+      | "resetsAt"
+      | "usedPercent"
+      | "userId"
+      | "windowKey";
+    indexes: {
+      by_id: ["_id"];
+      by_creation_time: ["_creationTime"];
+      by_observed_at: ["observedAt", "_creationTime"];
+      by_org_user_window: [
+        "orgId",
+        "userId",
+        "provider",
+        "accountKey",
+        "windowKey",
+        "observedAt",
+        "_creationTime",
+      ];
     };
     searchIndexes: {};
     vectorIndexes: {};

@@ -483,13 +483,13 @@ pub fn refresh_sources(bus: &AppStateBus, configured: Option<&SourceHomes>) {
     bus.update(|s| s.sources = counts);
 }
 
-fn dirs_home() -> Option<std::path::PathBuf> {
+pub(crate) fn dirs_home() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from)
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)

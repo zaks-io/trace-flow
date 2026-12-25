@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use collector_contracts::PROVIDER_QUOTA_SCOPE;
 use collector_embedder::connection::Paths;
 use collector_embedder::defaults;
 use collector_embedder::keychain::CredentialStore;
@@ -77,12 +78,15 @@ impl Connector {
         let paths = Paths::resolve().map_err(|err| format!("{err:#}"))?;
         let login_credentials = CredentialStore::platform_default(&paths);
         let previous = PreviousCredential::read(&paths);
+        // Asked for only while the user tracks limits, so nobody else has to approve it.
+        let scope = bus.snapshot().quota.enabled.then_some(PROVIDER_QUOTA_SCOPE);
         let conn = login::run(
             &convex_site_url,
             &ingest_url,
             &paths,
             &login_credentials,
             Callback::Loopback,
+            scope,
         )
         .await
         .map_err(|err| format!("{err:#}"))?;

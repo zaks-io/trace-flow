@@ -28,6 +28,8 @@ export interface StatePayload {
   resource?: string;
   codeChallenge?: string;
   codeChallengeMethod?: string;
+  /** Extra Collector Credential scopes the user approved, as an OAuth `scope` value. */
+  collectorScope?: string;
 }
 
 export interface ConsentPayload {
@@ -49,6 +51,7 @@ export interface CollectorConsentPayload {
   clientState: string;
   redirectUri: string;
   codeChallenge?: string;
+  scope?: string;
 }
 
 async function fetchWithTimeout(url: string, options: RequestInit): Promise<Response> {
@@ -209,7 +212,8 @@ export async function verifyCollectorConsent(
       typeof value.consentNonce !== 'string' ||
       typeof value.clientState !== 'string' ||
       typeof value.redirectUri !== 'string' ||
-      (value.codeChallenge !== undefined && typeof value.codeChallenge !== 'string')
+      (value.codeChallenge !== undefined && typeof value.codeChallenge !== 'string') ||
+      (value.scope !== undefined && typeof value.scope !== 'string')
     ) {
       return null;
     }
@@ -219,6 +223,7 @@ export async function verifyCollectorConsent(
       clientState: value.clientState,
       redirectUri: value.redirectUri,
       ...(value.codeChallenge === undefined ? {} : { codeChallenge: value.codeChallenge }),
+      ...(value.scope === undefined ? {} : { scope: value.scope }),
     };
   } catch {
     return null;
@@ -248,6 +253,7 @@ export async function verifyState(token: string): Promise<StatePayload | null> {
       ...(payload.codeChallengeMethod === undefined
         ? {}
         : { codeChallengeMethod: payload.codeChallengeMethod }),
+      ...(payload.collectorScope === undefined ? {} : { collectorScope: payload.collectorScope }),
     };
   } catch {
     return null;
@@ -265,7 +271,8 @@ function isStatePayload(payload: unknown): payload is StatePayload {
     typeof value.redirectUri === 'string' &&
     (value.resource === undefined || typeof value.resource === 'string') &&
     (value.codeChallenge === undefined || typeof value.codeChallenge === 'string') &&
-    (value.codeChallengeMethod === undefined || typeof value.codeChallengeMethod === 'string')
+    (value.codeChallengeMethod === undefined || typeof value.codeChallengeMethod === 'string') &&
+    (value.collectorScope === undefined || typeof value.collectorScope === 'string')
   );
 }
 

@@ -14,6 +14,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::connector::Connector;
 use crate::engine::{self, EngineCommand, EngineHandle};
 use crate::logging::ErrorRing;
+use crate::quota::QuotaTracker;
 use crate::settings::SettingsFile;
 use crate::state::{AppStateBus, UpdateStatus};
 
@@ -36,6 +37,7 @@ pub struct StatusDto {
     pub org_id: Option<String>,
     pub credential_present: bool,
     pub sync: String,
+    pub tracks_limits: bool,
     pub update: UpdateStatus,
 }
 
@@ -96,6 +98,7 @@ pub fn connection_status(bus: State<'_, AppStateBus>) -> StatusDto {
         org_id,
         credential_present,
         sync: snapshot.sync.label().to_string(),
+        tracks_limits: snapshot.quota.enabled,
         update: snapshot.update,
     }
 }
@@ -150,6 +153,12 @@ pub async fn run_sync(
     connector.ensure_connected(&bus).await?;
     handle.send(EngineCommand::SyncNow);
     Ok(())
+}
+
+/// The window's "Track subscription limits" setting.
+#[tauri::command]
+pub fn track_limits(tracker: State<'_, QuotaTracker>, enabled: bool) -> Result<(), String> {
+    tracker.set_enabled(enabled).map_err(|err| err.to_string())
 }
 
 #[tauri::command]

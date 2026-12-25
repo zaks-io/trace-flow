@@ -1,3 +1,4 @@
+import { parseCollectorScopes, PROVIDER_QUOTA_SCOPE } from '@trace-flow/utils';
 import type { CollectorConsentPayload } from '../mcp/oauth';
 import { escapeHtml, hiddenInput, renderPage } from './htmlPage';
 import { OUT_OF_BAND_REDIRECT } from './redirectUris';
@@ -7,6 +8,7 @@ export interface CollectorAuthorizeRequest {
   clientState: string;
   redirectUri: string;
   codeChallenge?: string;
+  scope?: string;
 }
 
 export function renderCollectorConsentPage(
@@ -19,8 +21,16 @@ export function renderCollectorConsentPage(
     hiddenInput('state', request.clientState),
     hiddenInput('code_challenge', request.codeChallenge),
     hiddenInput('code_challenge_method', request.codeChallenge === undefined ? undefined : 'S256'),
+    hiddenInput('scope', request.scope),
     hiddenInput('consent_token', consentToken),
   ].join('\n');
+
+  const quota =
+    request.scope !== undefined &&
+    parseCollectorScopes(request.scope)?.includes(PROVIDER_QUOTA_SCOPE)
+      ? `<p>It is also asking to save how much of your coding subscriptions you have used, such as
+    your Codex weekly limit. Other members of your organization cannot see this.</p>`
+      : '';
 
   let started = '<code>trace-flow login --no-browser</code>';
   let next = 'After you sign in, this tab shows a code to paste into that terminal.';
@@ -38,6 +48,7 @@ export function renderCollectorConsentPage(
     'Connect a Trace Flow Collector',
     `<h1>Connect a Trace Flow Collector</h1>
     <p>A Collector is asking to upload redacted agent analytics to your Trace Flow organization.</p>
+    ${quota}
     <p>Continue only if you just ran ${started}. ${next}</p>
     <div class="actions">
       <form method="get" action="/collector/authorize">
@@ -60,7 +71,8 @@ export function collectorConsentMatches(
     consent.consentNonce === consentNonce &&
     consent.clientState === request.clientState &&
     consent.redirectUri === request.redirectUri &&
-    consent.codeChallenge === request.codeChallenge
+    consent.codeChallenge === request.codeChallenge &&
+    consent.scope === request.scope
   );
 }
 

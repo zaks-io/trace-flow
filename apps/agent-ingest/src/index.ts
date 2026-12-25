@@ -3,7 +3,8 @@ import { sentryRequestPrivacy } from '@trace-flow/utils/sentry-tracing';
  * Agent Collector ingest Worker. Authenticates the Collector Credential, enforces the compatibility
  * policy and per-org rate limit, re-redacts free-text fields, assembles canonical `*_pk` surrogates
  * + `repo_fingerprint`, claims first-writer session ownership, and stages encrypted deliveries in
- * R2 before enqueuing references for the agent consumer (2c).
+ * R2 before enqueuing references for the agent consumer (2c). A second route saves subscription
+ * quota readings straight to Convex.
  *
  * The bare `app` is exported for in-process tests (`app.fetch(req, env, ctx)` with stub bindings, the
  * only way to deterministically drive the RateLimit / Queue / Convex failure paths). The default
@@ -20,6 +21,7 @@ import { Hono } from 'hono';
 import type { AgentIngestEnv } from './context';
 import { handleIngest } from './handler';
 import { handleOrganizationErasure } from './organization-erasure';
+import { handleProviderQuota } from './provider-quota';
 
 export const app = new Hono<{ Bindings: AgentIngestEnv }>();
 
@@ -33,6 +35,7 @@ app.use('*', async (c, next) => {
 app.get('/healthz', (c) => c.json({ status: 'ok' }));
 
 app.post('/v1/ingest', handleIngest);
+app.post('/v1/provider-quota', handleProviderQuota);
 app.post('/internal/organization-erasure', handleOrganizationErasure);
 
 const instrumentedApp = Sentry.withSentry(

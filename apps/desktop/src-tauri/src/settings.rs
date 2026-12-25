@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Trace Flow Desktop: the engine's persisted choices.
+// Trace Flow Desktop: the user's persisted choices.
 
 //! The user's sync choices, persisted across relaunches.
 //!
@@ -13,9 +13,11 @@
 
 use std::fs;
 use std::io;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use collector_embedder::sources::SourceHomes;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
@@ -33,31 +35,43 @@ pub struct Settings {
     pub source_homes: SourceHomes,
 }
 
-#[derive(Debug, Clone)]
-pub struct SettingsFile {
-    path: PathBuf,
-}
+/// The sync engine's choices.
+pub type SettingsFile = JsonFile<Settings>;
 
 impl SettingsFile {
     pub fn at(dir: &Path) -> Self {
+        Self::named(dir, FILE_NAME)
+    }
+}
+
+/// One JSON file of choices in the app config dir.
+#[derive(Debug, Clone)]
+pub struct JsonFile<T> {
+    path: PathBuf,
+    contents: PhantomData<T>,
+}
+
+impl<T: Default + Serialize + DeserializeOwned> JsonFile<T> {
+    pub fn named(dir: &Path, name: &str) -> Self {
         Self {
-            path: dir.join(FILE_NAME),
+            path: dir.join(name),
+            contents: PhantomData,
         }
     }
 
-    /// A missing file is the pre-fix state and means "never authorized": the defaults. Any other
-    /// failure is an error, so a corrupt file is surfaced rather than silently treated as paused.
-    pub fn load(&self) -> Result<Settings> {
+    /// A missing file means the user has not chosen yet: the defaults. Any other failure is an
+    /// error, so a corrupt file is surfaced rather than silently treated as the defaults.
+    pub fn load(&self) -> Result<T> {
         match fs::read(&self.path) {
             Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(T::default()),
             Err(err) => Err(err.into()),
         }
     }
 
     /// Write via a sibling temp file and rename so a crash mid-write never leaves a half-written file
     /// that would fail `load` on the next launch.
-    pub fn save(&self, settings: &Settings) -> Result<()> {
+    pub fn save(&self, settings: &T) -> Result<()> {
         let tmp = self.path.with_extension("json.tmp");
         fs::write(&tmp, serde_json::to_vec_pretty(settings)?)?;
         fs::rename(&tmp, &self.path)?;

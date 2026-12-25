@@ -1,3 +1,4 @@
+import { parseCollectorScopes } from '@trace-flow/utils';
 import type { HonoWithConvex } from 'convex-helpers/server/hono';
 import { getCookie } from 'hono/cookie';
 import type { ActionCtx } from '../_generated/server';
@@ -110,6 +111,15 @@ export function registerMcpCallbackRoutes(
         const codeChallenge =
           statePayload.codeChallengeMethod === 'S256' ? statePayload.codeChallenge : undefined;
         const outOfBand = statePayload.redirectUri === OUT_OF_BAND_REDIRECT;
+        const scopes =
+          statePayload.collectorScope === undefined
+            ? undefined
+            : parseCollectorScopes(statePayload.collectorScope);
+        if (scopes === null) {
+          logger.warn('convex.collector_login_bad_scope');
+          await logger.flush();
+          return c.json({ error: 'Invalid or expired state' }, 400);
+        }
         if (
           outOfBand ? codeChallenge === undefined : !isLoopbackRedirect(statePayload.redirectUri)
         ) {
@@ -123,6 +133,7 @@ export function registerMcpCallbackRoutes(
           const code = await ctx.runMutation(internal.collectorLogin.createLoginCode, {
             userId,
             codeChallenge,
+            scopes,
           });
           logger.info('convex.collector_login_code_issued', { out_of_band: true });
           await logger.flush();
@@ -137,6 +148,7 @@ export function registerMcpCallbackRoutes(
           const code = await ctx.runMutation(internal.collectorLogin.createLoginCode, {
             userId,
             codeChallenge,
+            scopes,
           });
           redirectUrl.searchParams.set('code', code);
           logger.info('convex.collector_login_code_issued', { out_of_band: false });

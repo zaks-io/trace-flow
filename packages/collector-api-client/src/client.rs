@@ -21,6 +21,8 @@ use crate::retry::{backoff_delay, wait_delay, RetryConfig, DEFAULT_TIMEOUT};
 
 /// Mirrors the Worker cap in `apps/agent-ingest/src/handler.ts`.
 const MAX_INGEST_BYTES: usize = 10 * 1024 * 1024;
+/// Carries the raw Collector Credential on every request.
+pub(crate) const COLLECTOR_SECRET_HEADER: &str = "X-Trace-Flow-Collector-Secret";
 // Bound each admission wait to the coordinator's five-minute lease interval.
 const MAX_ADMISSION_RETRY_SECONDS: u64 = 300;
 
@@ -62,8 +64,8 @@ impl CollectorApiClientConfig {
 
 #[derive(Debug, Clone)]
 pub struct CollectorApiClient {
-    client: Client,
-    config: CollectorApiClientConfig,
+    pub(crate) client: Client,
+    pub(crate) config: CollectorApiClientConfig,
 }
 
 impl CollectorApiClient {
@@ -105,10 +107,7 @@ impl CollectorApiClient {
             let request = self
                 .client
                 .post(&url)
-                .header(
-                    "X-Trace-Flow-Collector-Secret",
-                    self.config.credential.as_str(),
-                )
+                .header(COLLECTOR_SECRET_HEADER, self.config.credential.as_str())
                 .header("Content-Type", "application/json")
                 .header("Content-Encoding", "gzip")
                 .body(body.gzip_bytes.clone());
@@ -294,7 +293,7 @@ fn gzip_json<T: serde::Serialize>(value: &T) -> Result<EncodedBody> {
     })
 }
 
-fn describe_send_error(err: &reqwest::Error) -> String {
+pub(crate) fn describe_send_error(err: &reqwest::Error) -> String {
     let mut parts = vec![err.to_string()];
     let mut flags = Vec::new();
     if err.is_timeout() {

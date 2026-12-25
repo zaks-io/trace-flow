@@ -26,7 +26,7 @@ views 'Decisions and specs' {
       | [ADR 0013 · R2 storage caps](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0013-r2-storage-caps.md) | [[traceflow.storage]], [[traceflow.proxy.recordingPolicy]] | [[view:dataStores]], [[view:llmRequestCapture]] |
       | [ADR 0014 · Storage quotas (superseded)](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0014-storage-quotas.md) | [[traceflow.proxy.recordingPolicy]] |   |
       | [ADR 0015 · Desktop Collector](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0015-trace-flow-desktop-collector.md) | [[traceflow.desktop]] | [[view:desktopComponents]], [[view:collectorSignIn]], [[view:cliSync]] |
-      | [ADR 0016 · Provider usage tracking (proposal)](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md) | [[traceflow.desktop]] |   |
+      | [ADR 0016 · Provider usage tracking](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md) | [[traceflow.desktop.quota]], [[traceflow.agentIngest.quotaIntake]], [[traceflow.convex.providerQuota]] | [[view:subscriptionLimits]] |
       | [ADR 0017 · Otto extraction reference](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0017-otto-extraction-reference.md) | [[traceflow.packages.collectorParser]] |   |
       | [ADR 0018 · Project claim attribution design](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0018-project-claim-attribution.md) | [[traceflow.tinybird.agentFacts]] | [[view:agentUpload]] |
       | [ADR 0019 · Derived signal read models](https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0019-agent-analytics-derived-signal-read-models.md) | [[traceflow.tinybird.agentSnapshots]] | [[view:tinybirdComponents]], [[view:agentSnapshotPublish]], [[view:exploreAgentSessions]] |
@@ -46,6 +46,7 @@ views 'Decisions and specs' {
     include traceflow.desktop, traceflow.agentIngest, traceflow.packages.collectorParser, traceflow.tinybird.agentFacts
     include traceflow.tinybird.agentSnapshots, traceflow.convex.bodyAccess, traceflow.pipesApi, traceflow.web.agentViews
     include traceflow.convex.analyst, traceflow.web.analystSidebar, traceflow.agentConsumer
+    include traceflow.desktop.quota, traceflow.agentIngest.quotaIntake, traceflow.convex.providerQuota
     exclude * -> * where kind is imports or kind is references
   }
 
