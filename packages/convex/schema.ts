@@ -3,6 +3,8 @@ import { v } from 'convex/values';
 import { apiKeyPermissionValidator } from './apiKeyPermissions';
 import { orgDeletionFields } from './admin/orgDeletionState';
 import { modelPricingFields } from './billing/pricingSchema';
+import { providerQuotaReadingFields, providerQuotaSampleFields } from './providerQuotaSchema';
+import { collectorScopesValidator } from './validators';
 import {
   sandboxBackupHandle,
   sandboxRunEventFields,
@@ -422,6 +424,7 @@ export default defineSchema({
     status: v.union(v.literal('active'), v.literal('revoked')),
     expiresAt: v.optional(v.number()),
     revokedAt: v.optional(v.number()),
+    scopes: collectorScopesValidator,
   })
     .index('by_org_id', ['orgId'])
     .index('by_user_id', ['userId'])
@@ -435,7 +438,35 @@ export default defineSchema({
     userId: v.id('users'),
     codeChallenge: v.string(),
     expiresAt: v.number(),
+    scopes: collectorScopesValidator,
   }).index('by_code_hash', ['codeHash']),
+
+  // The latest reading of each coding subscription a user reports, private to that user.
+  providerQuotas: defineTable({
+    orgId: v.id('organizations'),
+    userId: v.id('users'),
+    ...providerQuotaReadingFields,
+    observedAt: v.number(),
+  })
+    .index('by_org_user_account', ['orgId', 'userId', 'provider', 'accountKey'])
+    .index('by_observed_at', ['observedAt']),
+
+  // Quota history, one row per limit each time its percentage or reset changes.
+  providerQuotaSamples: defineTable({
+    orgId: v.id('organizations'),
+    userId: v.id('users'),
+    ...providerQuotaSampleFields,
+    observedAt: v.number(),
+  })
+    .index('by_org_user_window', [
+      'orgId',
+      'userId',
+      'provider',
+      'accountKey',
+      'windowKey',
+      'observedAt',
+    ])
+    .index('by_observed_at', ['observedAt']),
 
   // First-writer ownership claim for an Agent Session. The first accepted upload
   // of `OrgId + session_pk` claims it for that `UserId`; while retained, a later

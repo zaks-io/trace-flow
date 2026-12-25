@@ -17,6 +17,7 @@ mod error;
 mod logging;
 mod menu;
 mod paths;
+mod quota;
 mod settings;
 mod state;
 mod tray;
@@ -87,8 +88,8 @@ pub fn run() {
             // The background sync engine. On a fresh install it starts paused — nothing leaves the
             // machine until the user clicks "Start syncing" in the window or the tray. That choice is
             // persisted, so a relaunch resumes syncing without another click.
-            let settings_file =
-                crate::settings::SettingsFile::at(&paths::app_config_dir(app.handle())?);
+            let config_dir = paths::app_config_dir(app.handle())?;
+            let settings_file = crate::settings::SettingsFile::at(&config_dir);
             app.manage(settings_file.clone());
             let engine_handle: EngineHandle = engine::spawn(
                 bus.clone(),
@@ -96,6 +97,7 @@ pub fn run() {
                 app.package_info().version.to_string(),
             );
             app.manage(engine_handle);
+            app.manage(quota::QuotaTracker::start(&config_dir, bus.clone()));
 
             // The single login seam, shared by every command and the tray (one in-flight guard).
             app.manage(crate::connector::Connector::default());

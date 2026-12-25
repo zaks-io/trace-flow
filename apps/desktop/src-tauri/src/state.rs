@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Trace Flow Desktop: the broadcast app state. Adapted from otto-desktop's state.rs, trimmed of the
-// provider-usage surface (that is a separate Trace Flow feature, not part of agent analytics).
+// Trace Flow Desktop: the broadcast app state. Adapted from otto-desktop's state.rs.
 
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+
+use crate::quota::QuotaState;
 
 /// Whether the app holds a usable Collector Credential yet.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -91,6 +92,8 @@ pub struct AppState {
     pub update: UpdateStatus,
     pub last_sync_at: Option<SystemTime>,
     pub recent_errors: Vec<RecentError>,
+    #[serde(skip)]
+    pub quota: QuotaState,
 }
 
 #[derive(Clone)]

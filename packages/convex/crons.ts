@@ -22,6 +22,12 @@ crons.weekly(
   internal.agentSessionOwners.cleanupStaleOwners,
 );
 
+crons.weekly(
+  'cleanup old provider quota readings',
+  { dayOfWeek: 'sunday', hourUTC: 4, minuteUTC: 45 },
+  internal.providerQuota.cleanupOldReadings,
+);
+
 crons.hourly(
   'recover stale cost alert monitors',
   { minuteUTC: 5 },

@@ -4,6 +4,7 @@ import {
   authenticateCollectorCredential,
   collectorCredKvKey,
   isCollectorCredKvValue,
+  parseCollectorScopes,
   type CollectorAuthLogger,
   type CollectorCredStore,
 } from '../collector-auth';
@@ -110,7 +111,35 @@ describe('authenticateCollectorCredential', () => {
         userId: 'user-1',
         collectorId: 'collector-1',
         collectorCredentialId: await sha256Hex(SECRET),
+        scopes: [],
       },
     });
+  });
+
+  it('grants only the scopes it knows', async () => {
+    const result = await authenticateCollectorCredential(
+      store(await validRecord({ scopes: ['provider_quota', 'from_the_future'] })),
+      SECRET,
+      logger(),
+    );
+    expect(result).toMatchObject({ ok: true, credential: { scopes: ['provider_quota'] } });
+  });
+
+  it.each([['provider_quota'], [[1]], [null]])('rejects malformed scopes: %j', async (scopes) => {
+    const result = await authenticateCollectorCredential(
+      store(await validRecord({ scopes })),
+      SECRET,
+      logger(),
+    );
+    expect(result).toEqual({ ok: false, reason: 'invalid' });
+  });
+});
+
+describe('parseCollectorScopes', () => {
+  it('reads known scopes once and refuses anything else', () => {
+    expect(parseCollectorScopes('provider_quota')).toEqual(['provider_quota']);
+    expect(parseCollectorScopes('provider_quota provider_quota')).toEqual(['provider_quota']);
+    expect(parseCollectorScopes('')).toBeNull();
+    expect(parseCollectorScopes('provider_quota admin')).toBeNull();
   });
 });

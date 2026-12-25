@@ -3,7 +3,9 @@
 
 use tauri::Runtime;
 
+use crate::engine::now_ms;
 use crate::menu::MenuHandles;
+use crate::quota::view;
 use crate::state::{AppState, ConnectionState, SyncStatus, UpdateStatus};
 
 /// Update every menu item from a state snapshot. Best-effort: a failed set is ignored, not fatal.
@@ -47,6 +49,7 @@ pub fn apply_state<R: Runtime>(handles: &MenuHandles<R>, state: &AppState) {
     };
     let _ = handles.action_pause.set_text(pause_label);
     let _ = handles.autostart.set_checked(state.autostart);
+    let _ = handles.quota.apply(view::render(state, now_ms()));
 
     let update_label = match &state.update {
         UpdateStatus::Idle => "Update to latest".to_string(),

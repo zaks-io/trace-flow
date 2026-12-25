@@ -1,4 +1,5 @@
 import { v } from 'convex/values';
+import { PROVIDER_QUOTA_SCOPE } from '@trace-flow/utils';
 import { apiKeyPermissionValidator } from './apiKeyPermissions';
 
 export const userValidator = v.object({
@@ -79,6 +80,9 @@ export const apiKeyPublicValidator = v.object({
   name: v.optional(v.string()),
 });
 
+// Absent means the credential can only upload transcript facts.
+export const collectorScopesValidator = v.optional(v.array(v.literal(PROVIDER_QUOTA_SCOPE)));
+
 const collectorCredentialStatusValidator = v.union(v.literal('active'), v.literal('revoked'));
 
 // Full record, including the secret hash — internal/admin paths only.
@@ -95,6 +99,7 @@ export const collectorCredentialValidator = v.object({
   status: collectorCredentialStatusValidator,
   expiresAt: v.optional(v.number()),
   revokedAt: v.optional(v.number()),
+  scopes: collectorScopesValidator,
 });
 
 // Connected-Desktops view — the full record minus `hashedSecret`. Derived from

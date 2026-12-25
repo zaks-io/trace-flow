@@ -40,6 +40,8 @@ const countLabels: Record<keyof ConvexCounts, string> = {
   mcpRefreshTokens: 'MCP refresh tokens',
   analystUsage: 'Analyst usage records',
   agentSessionOwners: 'Agent Session owners',
+  providerQuotas: 'subscription quota accounts',
+  providerQuotaSamples: 'subscription quota readings',
 };
 
 function DeletionProgress({ progress }: { progress: DeletionStatus }) {

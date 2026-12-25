@@ -8,6 +8,7 @@ use crate::connector::Connector;
 use crate::engine::{EngineCommand, EngineHandle};
 use crate::error::{DesktopError, Result};
 use crate::paths::logs_dir_path;
+use crate::quota::QuotaTracker;
 use crate::state::{AppStateBus, SyncStatus};
 
 const TRAY_ICON_BYTES: &[u8] = include_bytes!(concat!(
@@ -45,6 +46,10 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
             _ => dispatch(app, EngineCommand::Pause),
         },
         "toggle_autostart" => toggle_autostart(app),
+        "quota_toggle" => app.state::<QuotaTracker>().toggle(),
+        "quota_refresh" => app.state::<QuotaTracker>().refresh(),
+        // Signing in again asks for the permission, and the new connection starts a fresh reading.
+        "quota_allow" => reconnect(app),
         "action_update" => update_to_latest(app),
         "open_dashboard" => open_dashboard(app),
         "open_logs" => open_logs(app),

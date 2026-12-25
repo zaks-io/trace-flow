@@ -122,6 +122,7 @@ Agent analytics is still not production-ready until the gates in `docs/guides/ag
 - First-writer Agent Session ownership claims through Convex
 - Stable request retry manifests in R2
 - Delivery admission and group submission through `AGENT_CONSUMER`
+- Provider quota readings, checked for the `provider_quota` scope and passed to Convex
 
 ### What It Does NOT Own
 

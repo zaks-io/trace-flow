@@ -187,6 +187,7 @@ async fn cmd_login(layout: &Layout, no_browser: bool) -> Result<()> {
         &layout.paths,
         &credentials,
         callback,
+        None,
     )
     .await?;
     // The login already succeeded, so a credential left behind is reported, not fatal.

@@ -14,7 +14,8 @@ detection, the sync drive loop, prod endpoint defaults), so the CLI and the desk
 
 ## Architecture
 
-- **Tray menu** - status, per-source file counts, Sync now / Pause, autostart, open dashboard/logs.
+- **Tray menu** - status, per-source file counts, subscription limits, Sync now / Pause, autostart, open
+  dashboard/logs.
 - **First-run window** (`ui/`, static HTML + the global Tauri bridge) - source detection and the
   explicit **Start syncing** egress gate.
 - **`src-tauri/src/engine.rs`** - the background sync loop. `collector-sync` is deliberately
@@ -30,6 +31,14 @@ detection, the sync drive loop, prod endpoint defaults), so the CLI and the desk
   up (up to the 1-year retention horizon).
 - **Credential storage** - the OS keychain (via `collector-embedder::keychain`, service
   `trace-flow-collector`). Never argv, config, or logs.
+- **Subscription limits** (`src-tauri/src/quota/`,
+  [ADR 0016](../../docs/adr/0016-provider-usage-tracking.md)) - shows how much of the user's Codex plan
+  is left and saves it to Trace Flow. Off until the user checks _Track subscription limits_; that choice
+  lives in `quota.json`. It asks the signed-in `codex` CLI through `codex app-server` every 5 minutes, on
+  its own loop, and stops while syncing is paused. Saving needs a permission the user approves in the
+  browser: _Allow saving to Trace Flow_ signs in again to ask for it, and until then the limits show only
+  on this machine. `trace-flow login` in the CLI shares the credential and does not ask for the
+  permission, so the menu asks again after one.
 - **Sources** - Claude Code, Codex CLI, Antigravity, and Muse Code use their local JSONL stores.
   Each scan checks `~/.t3/userdata/providers/antigravity/*/antigravity-acp/brain` alongside
   the standard Gemini homes and any saved overrides. New T3 profiles appear without a restart.

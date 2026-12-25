@@ -12,4 +12,5 @@ export * from './agent-ingest-fact-schema';
 export * from './agent-ingest-validation';
 export * from './agent-delivery';
 export * from './feedback';
+export * from './provider-quota';
 export * from './body-access';

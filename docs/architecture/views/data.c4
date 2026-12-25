@@ -55,8 +55,8 @@ views 'Data' {
     #control-plane
     title 'Convex data: read access and tools'
     description '''
-      Table groups from packages/convex/schema.ts that read grants, body access, MCP, the Analyst
-      and Collector control read or write. Open a group for its tables. [[view:convexData]] and
+      Table groups from packages/convex/schema.ts that read grants, body access, MCP, the Analyst,
+      Collector control and provider quota read or write. Open a group for its tables. [[view:convexData]] and
       [[view:convexMaintenanceData]] cover the other Convex components.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/architecture/data-model.md 'Data model spec'
@@ -66,6 +66,7 @@ views 'Data' {
     include traceflow.convex.readGrants -> traceflow.convexDb.*, traceflow.convex.bodyAccess -> traceflow.convexDb.*
     include traceflow.convex.mcpConnect -> traceflow.convexDb.*, traceflow.convex.mcpBackend -> traceflow.convexDb.*
     include traceflow.convex.analyst -> traceflow.convexDb.*, traceflow.convex.collectorControl -> traceflow.convexDb.*
+    include traceflow.convex.providerQuota -> traceflow.convexDb.*
     exclude * -> * where kind is references
     autoLayout LeftRight
   }

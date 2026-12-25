@@ -98,6 +98,7 @@ views 'Components' {
     group 'Read access and tools' {
       include traceflow.convex.readGrants, traceflow.convex.bodyAccess, traceflow.convex.mcpConnect
       include traceflow.convex.mcpBackend, traceflow.convex.analyst, traceflow.convex.collectorControl
+      include traceflow.convex.providerQuota
     }
     group 'Publishing and maintenance' {
       include traceflow.convex.kvSync, traceflow.convex.pricingCatalog, traceflow.convex.costAlerts
@@ -112,7 +113,7 @@ views 'Components' {
   view agentIngestComponents of traceflow.agentIngest {
     #gated
     title 'Agent Ingest'
-    description 'Authenticates, bounds, re-redacts and stages one Collector upload. See [[view:agentUpload]] and [[view:agentUploadRejections]].'
+    description 'Authenticates, bounds, re-redacts and stages one Collector upload, and passes subscription limits to Convex. See [[view:agentUpload]], [[view:agentUploadRejections]] and [[view:subscriptionLimits]].'
     order 8
 
     include *
@@ -132,7 +133,7 @@ views 'Components' {
   view desktopComponents of traceflow.desktop {
     #gated
     title 'Trace Flow Desktop'
-    description 'The window and tray drive one Connector and sync engine. See [[view:collectorSignIn]] and [[view:desktopTray]].'
+    description 'The window and tray drive one Connector and sync engine. Subscription limits run apart from syncing. See [[view:collectorSignIn]], [[view:desktopTray]] and [[view:subscriptionLimits]].'
     order 10
 
     include *
@@ -160,7 +161,7 @@ views 'Components' {
 
   view codingAgentDetail of codingAgents {
     title 'Local coding agents'
-    description 'Transcript stores the Collector reads on the user\'s machine.'
+    description 'Transcript stores the Collector reads on the user\'s machine, and the CLI it asks for subscription limits.'
     order 13
 
     include *

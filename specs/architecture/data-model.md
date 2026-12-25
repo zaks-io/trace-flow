@@ -418,11 +418,14 @@ collectorCredentials: defineTable({
   userId: v.id('users'),
   collectorId: v.string(),
   status: v.union(v.literal('active'), v.literal('revoked')),
+  scopes: v.optional(v.array(v.literal('provider_quota'))),
   expiresAt: v.number(),
 });
 ```
 
-Convex syncs active credential hashes to the `COLLECTOR_CREDS` KV namespace for Agent Ingest lookup. The plaintext secret is returned once at mint time and lives in the collector's credential store.
+`scopes` holds what the user approved beyond fact upload. A credential without it can only upload facts.
+
+Convex syncs active credential hashes and their scopes to the `COLLECTOR_CREDS` KV namespace for Agent Ingest lookup. The plaintext secret is returned once at mint time and lives in the collector's credential store.
 
 Agent Session ownership is claimed separately:
 
@@ -437,6 +440,17 @@ agentSessionOwners: defineTable({
 ```
 
 This keeps session identity stable across credential rotation while preventing the same `OrgId + session_pk` from being silently overwritten by another user.
+
+### Provider Quota
+
+How much of a user's coding subscriptions is left ([ADR 0016](../../docs/adr/0016-provider-usage-tracking.md)). Fields are in `packages/convex/providerQuotaSchema.ts`.
+
+| Table                  | One row per                                  | Written when                                                         |
+| ---------------------- | -------------------------------------------- | -------------------------------------------------------------------- |
+| `providerQuotas`       | organization, user and provider account      | Every accepted reading; it replaces the row                          |
+| `providerQuotaSamples` | organization, user, account and quota window | The whole-number percentage or the reset time changed since the last |
+
+Both are private to the user and never join agent facts. Accounts are a SHA-256 key and a redacted email. Convex stamps the time. A weekly cron deletes rows older than 370 days, and organization deletion removes both tables.
 
 ## Query Patterns
 

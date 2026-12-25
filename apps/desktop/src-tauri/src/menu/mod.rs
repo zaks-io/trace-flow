@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Trace Flow Desktop: the tray menu. Adapted from otto-desktop's menu builder, trimmed to the agent
-// collector surface (no provider-usage rows).
+// Trace Flow Desktop: the tray menu. Adapted from otto-desktop's menu builder.
 
 pub mod apply;
+pub mod quota;
 pub mod refresh;
 
 use tauri::{
@@ -14,6 +14,7 @@ use tauri::{
 };
 
 use crate::error::{DesktopError, Result};
+use crate::menu::quota::QuotaMenu;
 
 /// Handles to the live menu items the refresh loop updates in place. Static items (Sync now, links,
 /// Quit) are added to the menu inline and dispatched by id, so they need no stored handle.
@@ -31,6 +32,7 @@ pub struct MenuHandles<R: Runtime> {
     pub action_pause: MenuItem<R>,
     pub action_update: MenuItem<R>,
     pub autostart: CheckMenuItem<R>,
+    pub quota: QuotaMenu<R>,
 }
 
 fn tauri_err(err: tauri::Error) -> DesktopError {
@@ -50,6 +52,8 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(Menu<R>, MenuHandle
     let src_antigravity =
         action("open_window", "Antigravity \u{00B7} \u{2014}").map_err(tauri_err)?;
     let src_muse = action("open_window", "Muse Code \u{00B7} \u{2014}").map_err(tauri_err)?;
+
+    let quota = QuotaMenu::build(app).map_err(tauri_err)?;
 
     let action_open = action("open_window", "Open Trace Flow\u{2026}").map_err(tauri_err)?;
     let action_reconnect = action("action_reconnect", "Reconnect\u{2026}").map_err(tauri_err)?;
@@ -75,6 +79,8 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(Menu<R>, MenuHandle
         .item(&src_antigravity)
         .item(&src_muse)
         .item(&sep()?)
+        .item(&quota.submenu)
+        .item(&sep()?)
         .item(&action_open)
         .item(&action_reconnect)
         .item(&action_sync)
@@ -98,6 +104,7 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(Menu<R>, MenuHandle
         action_pause,
         action_update,
         autostart,
+        quota,
     };
     Ok((menu, handles))
 }
