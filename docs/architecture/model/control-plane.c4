@@ -78,12 +78,12 @@ model {
 
       pricingCatalog = component 'Model pricing catalog' {
         #scheduled
-        summary 'Imports OpenRouter and models.dev rates daily, accepts admin edits and imports, and publishes modelPricing changes to KV'
+        summary 'Imports models.dev prices hourly and OpenRouter prices daily, accepts admin edits and imports, and publishes modelPricing changes to KV'
         technology 'Convex cron and action'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/billing/modelPricing.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Daily 06:30 UTC: imports first-party prices from models.dev', 'Daily 06:45 UTC: imports OpenRouter prices', 'Changed models sync to KV through the bulk write API']
+          schedule ['Hourly at :30 UTC: imports first-party prices from models.dev', 'Daily 06:45 UTC: imports OpenRouter prices', 'Changed models sync to KV through the bulk write API']
         }
       }
 
