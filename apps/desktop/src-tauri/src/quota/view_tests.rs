@@ -46,15 +46,12 @@ fn tracking(quota: QuotaState) -> AppState {
 }
 
 fn shown(quota: QuotaState) -> QuotaView {
-    render(&tracking(quota), NOW * 1000)
+    render(&tracking(quota), NOW * 1000).unwrap()
 }
 
 #[test]
-fn off_says_what_turning_it_on_does() {
-    let view = render(&AppState::default(), NOW * 1000);
-    assert_eq!(view.title, "Subscription limits");
-    assert_eq!(view.rows, ["See how much of your Codex plan is left"]);
-    assert!(!view.enabled && !view.can_refresh && !view.ask_permission);
+fn the_menu_says_nothing_about_limits_while_tracking_is_off() {
+    assert_eq!(render(&AppState::default(), NOW * 1000), None);
 }
 
 #[test]
@@ -173,12 +170,12 @@ fn a_missing_permission_offers_the_fix_and_other_failures_say_so() {
 fn a_paused_or_disconnected_collector_says_why_nothing_updates() {
     let mut state = tracking(QuotaState::default());
     state.sync = SyncStatus::Paused;
-    let paused = render(&state, NOW * 1000);
+    let paused = render(&state, NOW * 1000).unwrap();
     assert_eq!(paused.rows, ["Paused along with syncing"]);
     assert!(!paused.can_refresh);
 
     state.connection = ConnectionState::Disconnected;
-    let view = render(&state, NOW * 1000);
+    let view = render(&state, NOW * 1000).unwrap();
     assert_eq!(view.rows, ["Connect to Trace Flow to track limits"]);
 }
 

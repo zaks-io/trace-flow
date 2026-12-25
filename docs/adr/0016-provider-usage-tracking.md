@@ -38,7 +38,7 @@ The first version reads one account per provider on each machine: the account th
 
 ### Consent and cadence
 
-Tracking is off until the user turns it on in Trace Flow Desktop. That choice is stored apart from the transcript sync settings, and the poll loop is independent of the sync loop. It reads once when enabled, every 5 minutes after that, and on request. Turning it off, pausing or signing in again drops a read or save in progress. Pause remains a full local-work pause, so tracking does not run while the Collector is paused. Each read is bounded by a timeout and cannot block the app.
+Tracking is off until the user turns it on in the Trace Flow Desktop window. The tray menu shows limits only while it is on. That choice is stored apart from the transcript sync settings, and the poll loop is independent of the sync loop. It reads once when enabled, every 5 minutes after that, and on request. After a new sign-in it first waits five seconds: Workers KV remembers for about a minute that a credential was missing, so a request that arrives before the credential does would keep failing. Turning it off, pausing or signing in again drops a read or save in progress. Pause remains a full local-work pause, so tracking does not run while the Collector is paused. Each read is bounded by a timeout and cannot block the app.
 
 ### Permission
 
@@ -46,7 +46,7 @@ Writing and reading Provider Quota needs the `provider_quota` scope on the Colle
 
 ### Transport and storage
 
-`POST /v1/provider-quota` on Agent Ingest accepts this machine's readings and returns the user's current accounts, so one request both saves and refreshes. An empty report only refreshes. The answer can name providers an older Collector does not know, because another of the user's machines may run a newer one, so a Collector leaves those accounts out. Readings are small, idempotent and replaced within minutes, so they skip the queue, R2 and Tinybird and go straight to Convex:
+`POST /v1/provider-quota` on Agent Ingest accepts this machine's readings and returns the user's current accounts, at most the 32 read last, so one request both saves and refreshes. An empty report only refreshes. The answer can name providers an older Collector does not know, because another of the user's machines may run a newer one, so a Collector leaves those accounts out. Readings are small, idempotent and replaced within minutes, so they skip the queue, R2 and Tinybird and go straight to Convex:
 
 - `providerQuotas` holds the latest reading per user and account.
 - `providerQuotaSamples` holds history. A sample is written only when the whole-number percentage or the reset time changes.

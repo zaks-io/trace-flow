@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FunctionArgs } from 'convex/server';
 import { internal } from '../_generated/api';
-import { isNewSample, PROVIDER_QUOTA_RETENTION_MS } from '../providerQuota';
+import { isNewSample, MAX_CURRENT_ACCOUNTS, PROVIDER_QUOTA_RETENTION_MS } from '../providerQuota';
 import { initConvexTest } from './convexTest.setup';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -134,6 +134,23 @@ describe('providerQuota.report', () => {
       ['codex/secondary', 10, 0],
       ['codex/primary', 41, 120_000],
     ]);
+  });
+
+  it('answers with the newest accounts when a user has reported too many', async () => {
+    const { t, orgId, userId } = await seed();
+    const key = (index: number) => index.toString(16).padStart(64, '0');
+    let accounts;
+    for (let index = 0; index <= MAX_CURRENT_ACCOUNTS; index += 1) {
+      vi.setSystemTime(START + index);
+      accounts = await t.mutation(internal.providerQuota.report, {
+        orgId,
+        userId,
+        readings: [reading({ accountKey: key(index) })],
+      });
+    }
+    expect(accounts?.map(({ accountKey }) => accountKey)).toEqual(
+      Array.from({ length: MAX_CURRENT_ACCOUNTS }, (_, age) => key(MAX_CURRENT_ACCOUNTS - age)),
+    );
   });
 
   it('returns only the caller’s accounts, and drops ones unseen for over a week', async () => {

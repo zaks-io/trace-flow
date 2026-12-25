@@ -182,7 +182,11 @@ async fn a_silent_codex_times_out_and_leaves_nothing_running() {
 fn refuses_a_reading_it_cannot_attribute_or_believe() {
     let weekly = json!({ "usedPercent": 1, "windowDurationMins": 10080 });
     assert_eq!(
-        limits(json!({ "rateLimits": { "primary": weekly } })),
+        limits(json!({ "rateLimits": { "primary": weekly.clone() } })),
+        Err(ReadError::Outdated)
+    );
+    assert_eq!(
+        limits(json!({ "accountId": " ", "rateLimits": { "primary": weekly } })),
         Err(ReadError::Outdated)
     );
     assert_eq!(
@@ -192,6 +196,8 @@ fn refuses_a_reading_it_cannot_attribute_or_believe() {
     for window in [
         json!({ "usedPercent": -1 }),
         json!({ "usedPercent": 1, "windowDurationMins": 0 }),
+        json!({ "usedPercent": 1, "resetsAt": 0 }),
+        json!({ "usedPercent": 1, "resetsAt": 1_798_322_338_000_i64 }),
         json!({ "windowDurationMins": 300 }),
     ] {
         assert!(matches!(
@@ -214,7 +220,11 @@ fn reads_the_single_limit_view_and_leaves_out_an_unknown_plan() {
 }
 
 #[test]
-fn limit_names_are_kept_to_what_ingest_accepts() {
+fn limit_names_and_plans_are_kept_to_what_ingest_accepts() {
+    assert!(is_plan("self_serve_business"));
+    for refused in ["", "unknown", "pro-lite", "Pro"] {
+        assert!(!is_plan(refused), "{refused}");
+    }
     assert_eq!(
         clean_label(" GPT\u{7} Spark ").as_deref(),
         Some("GPT Spark")

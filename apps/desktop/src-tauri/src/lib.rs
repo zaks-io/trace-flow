@@ -67,6 +67,7 @@ pub fn run() {
             commands::pause,
             commands::resume,
             commands::run_sync,
+            commands::track_limits,
             commands::disconnect,
             commands::recent_errors,
             commands::clear_errors,

@@ -22,7 +22,7 @@ model {
       link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md 'ADR 0016 · Provider usage tracking'
 
       ui = component 'Window UI' {
-        summary 'Connection, source, sync and diagnostics screens'
+        summary 'Connection, source, sync and diagnostics screens, and the subscription limits setting'
         technology 'HTML, JavaScript WebView'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/desktop/ui 'Source'
       }
@@ -52,7 +52,7 @@ model {
       }
 
       quota = component 'Subscription limits' {
-        summary 'Off until the user turns it on. Asks the signed-in Codex CLI how much of its plan is left when turned on, every 5 minutes and on request, saves it and shows it in the tray. Stops at once when turned off, paused or signed in again'
+        summary 'Off until the user turns it on. Asks the signed-in Codex CLI how much of its plan is left when turned on, every 5 minutes and on request, saves it and shows it in the tray, which says nothing about limits while this is off. Stops at once when turned off, paused or signed in again'
         technology 'Rust, Tokio, codex app-server over stdio'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/quota/poll.rs 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/quota/view.rs 'Menu text'
@@ -88,7 +88,10 @@ model {
       tray -> engine 'syncs now, pauses or starts syncing' {
         navigateTo desktopTray
       }
-      tray -> quota 'turns tracking on or off and asks for a fresh reading' {
+      tray -> quota 'asks for a fresh reading' {
+        navigateTo subscriptionLimits
+      }
+      commands -> quota 'turns tracking on or off' {
         navigateTo subscriptionLimits
       }
       quota -> settings 'persists the choice in quota.json' {

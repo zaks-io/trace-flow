@@ -449,6 +449,7 @@ export default defineSchema({
     observedAt: v.number(),
   })
     .index('by_org_user_account', ['orgId', 'userId', 'provider', 'accountKey'])
+    .index('by_org_user_observed_at', ['orgId', 'userId', 'observedAt'])
     .index('by_observed_at', ['observedAt']),
 
   // Quota history, one row per limit each time its percentage or reset changes.

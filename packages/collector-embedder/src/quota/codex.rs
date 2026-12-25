@@ -27,6 +27,8 @@ const BUNDLED: [&str; 1] = ["/Applications/ChatGPT.app/Contents/Resources/codex-
 const MAIN_LIMIT: &str = "codex";
 const MAX_LABEL_CHARS: usize = 64;
 const MAX_WINDOW_MINUTES: i64 = 366 * 24 * 60;
+/// Ingest refuses a whole report over one reset time that is not in Unix seconds.
+const RESET_SECONDS: std::ops::RangeInclusive<i64> = 1_000_000_000..=100_000_000_000;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,12 +124,15 @@ fn to_reading(
 ) -> Result<QuotaReading, ReadError> {
     // Without an account the reading could be filed under someone else's, so older CLIs that do not
     // name one are refused.
-    let account_id = response.account_id.ok_or(ReadError::Outdated)?;
+    let account_id = response
+        .account_id
+        .filter(|id| !id.trim().is_empty())
+        .ok_or(ReadError::Outdated)?;
     let plan = response
         .rate_limits
         .plan_type
         .clone()
-        .filter(|plan| plan != "unknown");
+        .filter(|plan| is_plan(plan));
 
     let mut limits: Vec<(String, Limit)> = match response.rate_limits_by_limit_id {
         Some(by_id) if !by_id.is_empty() => by_id.into_iter().collect(),
@@ -166,9 +171,13 @@ fn to_window(
     let length = window.window_duration_mins;
     if !(0.0..=1000.0).contains(&used)
         || length.is_some_and(|minutes| !(1..=MAX_WINDOW_MINUTES).contains(&minutes))
+        || window
+            .resets_at
+            .is_some_and(|at| !RESET_SECONDS.contains(&at))
     {
         return Err(ReadError::Unexpected(format!(
-            "limit {id} is out of range: {used}% of {length:?} minutes"
+            "limit {id} is out of range: {used}% of {length:?} minutes, reset at {:?}",
+            window.resets_at
         )));
     }
     // A slot can change length, for example from five hours to a week, and that is a different limit.
@@ -183,6 +192,12 @@ fn to_window(
         used_percent: used,
         resets_at: window.resets_at,
     })
+}
+
+/// Whether ingest accepts this plan. A name it would refuse is left out rather than losing the reading.
+fn is_plan(plan: &str) -> bool {
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+    plan != "unknown" && (1..=64).contains(&plan.len()) && plan.chars().all(allowed)
 }
 
 /// The provider's name for a limit, kept to what ingest accepts.

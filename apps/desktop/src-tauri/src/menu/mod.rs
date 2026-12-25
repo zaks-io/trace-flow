@@ -16,6 +16,9 @@ use tauri::{
 use crate::error::{DesktopError, Result};
 use crate::menu::quota::QuotaMenu;
 
+/// Limits go under the status row, the four source rows and a separator after each group.
+const QUOTA_POSITION: usize = 7;
+
 /// Handles to the live menu items the refresh loop updates in place. Static items (Sync now, links,
 /// Quit) are added to the menu inline and dispatched by id, so they need no stored handle.
 ///
@@ -53,8 +56,6 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(Menu<R>, MenuHandle
         action("open_window", "Antigravity \u{00B7} \u{2014}").map_err(tauri_err)?;
     let src_muse = action("open_window", "Muse Code \u{00B7} \u{2014}").map_err(tauri_err)?;
 
-    let quota = QuotaMenu::build(app).map_err(tauri_err)?;
-
     let action_open = action("open_window", "Open Trace Flow\u{2026}").map_err(tauri_err)?;
     let action_reconnect = action("action_reconnect", "Reconnect\u{2026}").map_err(tauri_err)?;
     let action_sync = action("action_sync", "Sync now").map_err(tauri_err)?;
@@ -79,8 +80,6 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(Menu<R>, MenuHandle
         .item(&src_antigravity)
         .item(&src_muse)
         .item(&sep()?)
-        .item(&quota.submenu)
-        .item(&sep()?)
         .item(&action_open)
         .item(&action_reconnect)
         .item(&action_sync)
@@ -94,6 +93,7 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(Menu<R>, MenuHandle
         .item(&quit)
         .build()
         .map_err(tauri_err)?;
+    let quota = QuotaMenu::build(app, menu.clone(), QUOTA_POSITION).map_err(tauri_err)?;
 
     let handles = MenuHandles {
         status_header,

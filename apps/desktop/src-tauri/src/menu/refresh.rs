@@ -13,8 +13,8 @@ use crate::state::AppState;
 /// How often "resets in 5h 12m" is worked out again.
 const CLOCK_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Watch the state bus and re-render the menu on every change, and every minute for relative times. Renders once up front so the menu is
-/// correct before the first state update.
+/// Watch the state bus and re-render the menu on every change, and every minute for relative times.
+/// Renders once up front so the menu is correct before the first state update.
 pub fn spawn_menu_refresh<R: Runtime>(
     handles: Arc<MenuHandles<R>>,
     mut rx: watch::Receiver<AppState>,

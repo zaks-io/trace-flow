@@ -157,7 +157,7 @@ fn limits_are_read_only_while_tracking_is_on_and_syncing_is_not_paused() {
 }
 
 #[test]
-fn a_new_sign_in_restarts_the_loop() {
+fn a_new_sign_in_restarts_the_loop_once_its_credential_has_arrived() {
     let connected = |collector_id: &str| AppState {
         connection: ConnectionState::Connected {
             org_id: "org_1".to_string(),
@@ -165,9 +165,16 @@ fn a_new_sign_in_restarts_the_loop() {
         },
         ..AppState::default()
     };
-    assert_ne!(
-        Inputs::of(&connected("collector_1")),
-        Inputs::of(&connected("collector_2"))
+    let before = Inputs::of(&connected("collector_1"));
+    let after = Inputs::of(&connected("collector_2"));
+    assert_ne!(before, after);
+    assert!(!after.delay_after(&before).is_zero());
+
+    let mut resumed = connected("collector_1");
+    resumed.quota.enabled = true;
+    assert!(
+        Inputs::of(&resumed).delay_after(&before).is_zero(),
+        "turning tracking on reads at once"
     );
 }
 

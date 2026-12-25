@@ -147,18 +147,10 @@ impl QuotaTracker {
     }
 
     /// The choice takes effect only once it is saved, so a relaunch never tracks against it.
-    pub fn toggle(&self) {
-        let enabled = !self.bus.snapshot().quota.enabled;
-        let saved = self.file.save(&QuotaSettings { enabled });
-        if let Err(err) = &saved {
-            tracing::error!(error = %err, "couldn't save the subscription limits choice");
-        }
-        // Publishing even an unchanged state puts back the check mark macOS already flipped.
-        self.bus.update(|s| {
-            if saved.is_ok() {
-                s.quota.enabled = enabled;
-            }
-        });
+    pub fn set_enabled(&self, enabled: bool) -> crate::error::Result<()> {
+        self.file.save(&QuotaSettings { enabled })?;
+        self.bus.update(|s| s.quota.enabled = enabled);
+        Ok(())
     }
 }
 

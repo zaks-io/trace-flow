@@ -18,20 +18,16 @@ const STALE_AFTER: i64 = 15 * MINUTE;
 pub struct QuotaView {
     pub title: String,
     pub rows: Vec<String>,
-    pub enabled: bool,
     pub ask_permission: bool,
     pub can_refresh: bool,
 }
 
-pub fn render(state: &AppState, now_ms: i64) -> QuotaView {
+/// `None` while tracking is off: the menu then says nothing about limits.
+pub fn render(state: &AppState, now_ms: i64) -> Option<QuotaView> {
     let quota = &state.quota;
     let now = now_ms / 1000;
     if !quota.enabled {
-        return QuotaView {
-            title: "Subscription limits".to_string(),
-            rows: vec!["See how much of your Codex plan is left".to_string()],
-            ..QuotaView::default()
-        };
+        return None;
     }
     let mut rows: Vec<String> = quota
         .accounts
@@ -50,13 +46,12 @@ pub fn render(state: &AppState, now_ms: i64) -> QuotaView {
     if matches!(quota.save_error, Some(SaveError::Failed(_))) {
         rows.push("Couldn't save to Trace Flow".to_string());
     }
-    QuotaView {
+    Some(QuotaView {
         title: title(quota.accounts.first(), now),
         rows,
-        enabled: true,
         ask_permission: quota.save_error == Some(SaveError::NeedsPermission),
         can_refresh: Inputs::of(state).active() && !quota.refreshing,
-    }
+    })
 }
 
 /// The tightest limit that covers the whole plan, so the menu answers without opening the submenu.

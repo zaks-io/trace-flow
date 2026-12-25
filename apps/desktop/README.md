@@ -16,8 +16,8 @@ detection, the sync drive loop, prod endpoint defaults), so the CLI and the desk
 
 - **Tray menu** - status, per-source file counts, subscription limits, Sync now / Pause, autostart, open
   dashboard/logs.
-- **First-run window** (`ui/`, static HTML + the global Tauri bridge) - source detection and the
-  explicit **Start syncing** egress gate.
+- **First-run and settings window** (`ui/`, static HTML + the global Tauri bridge) - source detection,
+  the explicit **Start syncing** egress gate and the **Track subscription limits** setting.
 - **`src-tauri/src/engine.rs`** - the background sync loop. `collector-sync` is deliberately
   single-task and **not `Send`** (its cursor connection + upload concurrency live on one task), so each
   cycle runs on a dedicated blocking thread with a current-thread runtime, exactly like the CLI's
@@ -33,8 +33,9 @@ detection, the sync drive loop, prod endpoint defaults), so the CLI and the desk
   `trace-flow-collector`). Never argv, config, or logs.
 - **Subscription limits** (`src-tauri/src/quota/`,
   [ADR 0016](../../docs/adr/0016-provider-usage-tracking.md)) - shows how much of the user's Codex plan
-  is left and saves it to Trace Flow. Off until the user checks _Track subscription limits_; that choice
-  lives in `quota.json`. It asks the signed-in `codex` CLI through `codex app-server` every 5 minutes, on
+  is left in the tray menu and saves it to Trace Flow. Off until the user checks _Track subscription
+  limits_ in the window; that choice lives in `quota.json`, and while it is off the tray menu does not
+  mention limits. It asks the signed-in `codex` CLI through `codex app-server` every 5 minutes, on
   its own loop, and stops while syncing is paused. Saving needs a permission the user approves in the
   browser: _Allow saving to Trace Flow_ signs in again to ask for it, and until then the limits show only
   on this machine. `trace-flow login` in the CLI shares the credential and does not ask for the

@@ -13,12 +13,17 @@ use collector_embedder::connection::Paths;
 use collector_embedder::cycle;
 use collector_embedder::quota::{codex, ReadError};
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use super::{QuotaState, SaveError};
 use crate::engine::{dirs_home, now_ms};
 use crate::state::{AppState, AppStateBus, ConnectionState, SyncStatus};
 
 const SAVE_TIMEOUT: Duration = Duration::from_secs(20);
+/// A new credential reaches Agent Ingest a moment after sign-in, and Workers KV remembers for about a
+/// minute that a key was missing, so asking too early costs more than waiting
+/// (<https://developers.cloudflare.com/kv/concepts/how-kv-works/>).
+const SIGN_IN_DELAY: Duration = Duration::from_secs(5);
 
 /// What decides whether limits are read, and for whom.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +45,15 @@ impl Inputs {
     pub(super) fn active(&self) -> bool {
         self.enabled && !self.paused && self.connection != ConnectionState::Disconnected
     }
+
+    /// How long to wait before the first read after `previous` became these inputs.
+    pub(super) fn delay_after(&self, previous: &Self) -> Duration {
+        if self.connection == previous.connection {
+            Duration::ZERO
+        } else {
+            SIGN_IN_DELAY
+        }
+    }
 }
 
 /// Polls while tracking is active. Any change to the inputs drops a read or save in progress, so
@@ -47,6 +61,7 @@ impl Inputs {
 pub(super) async fn run(bus: AppStateBus, requests: Arc<Notify>, codex_home: Option<PathBuf>) {
     let mut states = bus.subscribe();
     let mut inputs = Inputs::of(&states.borrow());
+    let mut delay = Duration::ZERO;
     loop {
         let changed = async {
             let state = states.wait_for(|state| Inputs::of(state) != inputs).await;
@@ -55,7 +70,7 @@ pub(super) async fn run(bus: AppStateBus, requests: Arc<Notify>, codex_home: Opt
         let next = if inputs.active() {
             tokio::select! {
                 next = changed => next,
-                never = poll(&bus, &requests, codex_home.as_deref()) => match never {},
+                never = poll(&bus, &requests, codex_home.as_deref(), delay) => match never {},
             }
         } else {
             changed.await
@@ -70,12 +85,18 @@ pub(super) async fn run(bus: AppStateBus, requests: Arc<Notify>, codex_home: Opt
                 };
             }
         });
+        delay = next.delay_after(&inputs);
         inputs = next;
     }
 }
 
-async fn poll(bus: &AppStateBus, requests: &Notify, codex_home: Option<&Path>) -> Infallible {
-    let mut ticker = tokio::time::interval(cycle::DEFAULT_INTERVAL);
+async fn poll(
+    bus: &AppStateBus,
+    requests: &Notify,
+    codex_home: Option<&Path>,
+    delay: Duration,
+) -> Infallible {
+    let mut ticker = tokio::time::interval_at(Instant::now() + delay, cycle::DEFAULT_INTERVAL);
     loop {
         tokio::select! {
             _ = ticker.tick() => {}

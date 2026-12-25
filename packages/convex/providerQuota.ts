@@ -12,6 +12,8 @@ type QuotaWindow = Infer<typeof providerQuotaReadingFields.windows>[number];
 
 // The longest regular limit is weekly, so an account unseen for longer is no longer in use here.
 const CURRENT_ACCOUNT_MS = 8 * 24 * 60 * 60 * 1000;
+// Far more than one person uses. Account keys are hashes nobody can check, so the read is bounded.
+export const MAX_CURRENT_ACCOUNTS = 32;
 // Codex moves a window's reset time by a few seconds from one reading to the next.
 const SAME_RESET_SECONDS = 120;
 export const PROVIDER_QUOTA_RETENTION_MS = 370 * 24 * 60 * 60 * 1000;
@@ -87,18 +89,22 @@ export const report = internalMutation({
 
     const accounts = await ctx.db
       .query('providerQuotas')
-      .withIndex('by_org_user_account', (q) => q.eq('orgId', orgId).eq('userId', userId))
-      .collect();
-    return accounts
-      .filter((account) => account.observedAt > observedAt - CURRENT_ACCOUNT_MS)
-      .map(({ provider, accountKey, accountHint, plan, windows, observedAt }) => ({
-        provider,
-        accountKey,
-        accountHint,
-        plan,
-        windows,
-        observedAt,
-      }));
+      .withIndex('by_org_user_observed_at', (q) =>
+        q
+          .eq('orgId', orgId)
+          .eq('userId', userId)
+          .gt('observedAt', observedAt - CURRENT_ACCOUNT_MS),
+      )
+      .order('desc')
+      .take(MAX_CURRENT_ACCOUNTS);
+    return accounts.map(({ provider, accountKey, accountHint, plan, windows, observedAt }) => ({
+      provider,
+      accountKey,
+      accountHint,
+      plan,
+      windows,
+      observedAt,
+    }));
   },
 });
 

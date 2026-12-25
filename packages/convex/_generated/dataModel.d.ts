@@ -1260,6 +1260,12 @@ export type DataModel = {
         "accountKey",
         "_creationTime",
       ];
+      by_org_user_observed_at: [
+        "orgId",
+        "userId",
+        "observedAt",
+        "_creationTime",
+      ];
     };
     searchIndexes: {};
     vectorIndexes: {};

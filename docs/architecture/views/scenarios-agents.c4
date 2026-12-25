@@ -366,8 +366,9 @@ views 'Scenarios' {
     order 7
     variant sequence
 
-    user -> traceflow.desktop.tray 'Track subscription limits'
-    traceflow.desktop.tray -> traceflow.desktop.quota 'turns tracking on'
+    user -> traceflow.desktop.ui 'checks Track subscription limits'
+    traceflow.desktop.ui -> traceflow.desktop.commands 'invokes track_limits'
+    traceflow.desktop.commands -> traceflow.desktop.quota 'turns tracking on'
     traceflow.desktop.quota -> traceflow.desktop.settings 'saves the choice before it takes effect'
     loop 'at once, every 5 minutes and on Refresh now' {
       traceflow.desktop.quota -> codingAgents.codex 'account/read, then account/rateLimits/read' {

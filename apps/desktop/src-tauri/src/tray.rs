@@ -46,7 +46,6 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
             _ => dispatch(app, EngineCommand::Pause),
         },
         "toggle_autostart" => toggle_autostart(app),
-        "quota_toggle" => app.state::<QuotaTracker>().toggle(),
         "quota_refresh" => app.state::<QuotaTracker>().refresh(),
         // Signing in again asks for the permission, and the new connection starts a fresh reading.
         "quota_allow" => reconnect(app),
