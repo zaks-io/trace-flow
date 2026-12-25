@@ -51,12 +51,12 @@ const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT
 
 beforeEach(() => {
   environment.IS_REACT_ACT_ENVIRONMENT = true;
-  const rect = { x: 0, y: 0, top: 0, left: 0, right: 640, bottom: 300, width: 640, height: 300 };
+  const rect = { x: 0, y: 0, top: 0, left: 0, right: 200, bottom: 300, width: 200, height: 300 };
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
     ...rect,
     toJSON: () => rect,
   });
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(640);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(200);
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -122,12 +122,51 @@ describe('UsageTimeseriesPanel', () => {
     expect(reading()).toContain('0 tokens');
   });
 
+  it('reads neighboring hourly buckets even when there are more points than pixels', async () => {
+    const data = Array.from({ length: 168 }, (_, hour) => ({
+      ...ROW,
+      bucket_start: new Date(Date.UTC(2026, 11, 1, hour)).toISOString(),
+      total_tokens: hour + 1,
+    }));
+    await renderPanel({ data, granularity: 'hour' });
+    await selectMetric('tokens');
+    const chart = await focusChart();
+    expect(reading()).toContain('1 token');
+    for (let n = 2; n <= 5; n++) {
+      await press(chart, 'ArrowRight');
+      expect(reading()).toContain(`${n} tokens`);
+    }
+    await press(chart, 'ArrowLeft');
+    expect(reading()).toContain('4 tokens');
+  });
+
   it('reads exact costs in dollars', async () => {
     await renderPanel();
     await focusChart();
     expect(reading()).toContain('$0.000004');
     expect(reading()).toContain('$0.25');
     expect(reading()).not.toContain('tokens');
+  });
+
+  it('keeps the tapped bucket visible after a touch generates a mouse exit', async () => {
+    await renderPanel();
+    const chart = await focusChart();
+    const plot = chart.querySelector('svg');
+    if (!plot) throw new Error('Missing plot');
+    await act(async () => {
+      plot.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+    });
+    await act(async () => {
+      // happy-dom omits the page coordinates Recharts reads.
+      const tap = new MouseEvent('click', { bubbles: true });
+      plot.dispatchEvent(Object.assign(tap, { pageX: 140, pageY: 120 }));
+      plot.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    });
+    expect(reading()).toContain('Dec 2, 2026 (UTC)');
+    expect(reading()).toContain('Not reported');
+    expect(reading()).not.toContain('$0.00');
+    await act(async () => chart.blur());
+    expect(reading()).toBe('');
   });
 
   it('separates failed, loading and empty data', async () => {

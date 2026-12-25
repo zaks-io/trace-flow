@@ -33,7 +33,7 @@ export function UsageTimeseriesPanel({
   const MetricIcon = METRIC_ICONS[metric];
 
   return (
-    <div className="rounded-xl bg-card/40 p-6">
+    <div className="rounded-xl bg-card/40 p-4 sm:p-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <MetricIcon className="h-4 w-4 text-muted-foreground" />
@@ -46,7 +46,7 @@ export function UsageTimeseriesPanel({
               type="button"
               aria-pressed={metric === m}
               onClick={() => setMetric(m)}
-              className={`px-3 py-1 text-xs font-medium capitalize transition-colors ${
+              className={`px-2 py-1 text-xs font-medium capitalize transition-colors sm:px-3 ${
                 metric === m
                   ? 'bg-primary/10 text-primary'
                   : 'text-muted-foreground hover:text-foreground'
@@ -58,14 +58,16 @@ export function UsageTimeseriesPanel({
         </div>
       </div>
       <p className="mb-3 text-xs text-muted-foreground">{timeseriesCaption(metric, granularity)}</p>
-      <div className="mb-3 flex flex-wrap gap-3 text-xs">
-        {Object.entries(config).map(([key, cfg]) => (
-          <span key={key} className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: cfg.color }} />
-            <span className="text-muted-foreground">{cfg.label}</span>
-          </span>
-        ))}
-      </div>
+      {metric !== 'cost' && (
+        <div className="mb-3 flex flex-wrap gap-3 text-xs">
+          {Object.entries(config).map(([key, cfg]) => (
+            <span key={key} className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: cfg.color }} />
+              <span className="text-muted-foreground">{cfg.label}</span>
+            </span>
+          ))}
+        </div>
+      )}
       {loading ? (
         <AnalyticsSkeleton label="usage over time" variant="chart" className="h-64" />
       ) : failed ? (

@@ -86,13 +86,20 @@ export function formatBucketTick(value: string, granularity: BucketGranularity):
   const date = parseTinybirdDate(value);
   if (Number.isNaN(date.getTime())) return value;
   switch (granularity) {
-    case 'hour':
+    case 'hour': {
+      const hourMs = 60 * 60 * 1000;
+      const repeatedHour = [-hourMs, hourMs].some(
+        (delta) => new Date(date.getTime() + delta).getHours() === date.getHours(),
+      );
       return date.toLocaleString(undefined, {
         month: 'short',
         day: 'numeric',
         hour: 'numeric',
+        minute: date.getMinutes() ? '2-digit' : undefined,
         hour12: true,
+        timeZoneName: repeatedHour ? 'short' : undefined,
       });
+    }
     case 'day':
       return date.toLocaleDateString(undefined, {
         month: 'short',

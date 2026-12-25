@@ -46,6 +46,19 @@ const exactUsd = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 6,
 });
 
+// Axis ticks can subdivide a single microdollar.
+const smallUsdTick = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 8,
+});
+
+function formatDurationTick(ms: number): string {
+  if (ms >= 10) return formatDuration(ms);
+  if (ms > 0 && ms < 1) return `${Number((ms * 1000).toPrecision(3))}μs`;
+  return `${ms}ms`;
+}
+
 function formatCount(value: number, noun: string): string {
   return `${value.toLocaleString()} ${noun}${value === 1 ? '' : 's'}`;
 }
@@ -62,7 +75,7 @@ export const TIMESERIES_METRICS: Record<TimeseriesMetric, TimeseriesMetricDispla
       stackId: 'cost',
       dash: tokenTypeDash(type),
     })),
-    formatAxis: formatCurrency,
+    formatAxis: (value) => (value < 0.01 ? smallUsdTick.format(value) : formatCurrency(value)),
     formatValue: (value) => exactUsd.format(value),
   },
   tokens: {
@@ -91,7 +104,7 @@ export const TIMESERIES_METRICS: Record<TimeseriesMetric, TimeseriesMetricDispla
   },
   duration: {
     title: 'Duration Over Time',
-    unit: 'Time per request',
+    unit: 'Milliseconds per request',
     config: durationChartConfig,
     series: [
       {
@@ -105,8 +118,8 @@ export const TIMESERIES_METRICS: Record<TimeseriesMetric, TimeseriesMetricDispla
         fillOpacity: 0.15,
       },
     ],
-    formatAxis: formatDuration,
-    formatValue: formatDuration,
+    formatAxis: formatDurationTick,
+    formatValue: (ms) => `${ms.toLocaleString(undefined, { maximumSignificantDigits: 17 })}ms`,
   },
 };
 

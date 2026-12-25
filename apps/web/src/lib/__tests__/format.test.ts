@@ -120,8 +120,17 @@ describe('formatBucketTick / formatBucketTooltip', () => {
     expect(formatBucketTooltip(bucket, 'hour')).toMatch(/^Nov 30, 2026, 5:00\sPM PST$/);
   });
 
+  it('distinguishes both occurrences of the same local hour when daylight saving ends', () => {
+    process.env.TZ = 'America/Los_Angeles';
+    expect(formatBucketTick('2026-11-01 08:00:00', 'hour')).toMatch(/1\sAM PDT/);
+    expect(formatBucketTick('2026-11-01 09:00:00', 'hour')).toMatch(/1\sAM PST/);
+    expect(formatBucketTooltip('2026-11-01 08:00:00', 'hour')).toMatch(/1:00\sAM PDT/);
+    expect(formatBucketTooltip('2026-11-01 09:00:00', 'hour')).toMatch(/1:00\sAM PST/);
+  });
+
   it('keeps the minutes of an hourly bucket in a half-hour zone', () => {
     process.env.TZ = 'Asia/Kolkata';
+    expect(formatBucketTick('2026-12-01 01:00:00', 'hour')).toMatch(/6:30\sAM/);
     expect(formatBucketTooltip('2026-12-01 01:00:00', 'hour')).toMatch(/6:30\sAM/);
   });
 });

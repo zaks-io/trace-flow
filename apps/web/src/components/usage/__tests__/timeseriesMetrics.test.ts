@@ -54,8 +54,18 @@ describe('point values', () => {
     expect(requests.formatValue(1)).toBe('1 request');
     expect(requests.formatValue(0)).toBe('0 requests');
     expect(duration.formatValue(820)).toBe('820ms');
-    expect(duration.formatValue(2_100)).toBe('2.10s');
+    expect(duration.formatValue(2_100)).toBe('2,100ms');
+    expect(duration.formatValue(1_234.567891)).toBe('1,234.567891ms');
+    expect(duration.formatValue(2.4)).toBe('2.4ms');
     expect(cost.formatValue(12_345.67)).toBe('$12,345.67');
+  });
+
+  it('keeps distinct ticks on microdollar and short duration scales', () => {
+    const { cost, duration } = TIMESERIES_METRICS;
+    const ticks = [0, 0.25, 0.5, 0.75, 1];
+    expect(new Set(ticks.map((n) => cost.formatAxis(n / 1_000_000))).size).toBe(5);
+    expect(new Set(ticks.map((n) => duration.formatAxis(n * 2))).size).toBe(5);
+    expect(new Set(ticks.map((n) => duration.formatAxis(n / 1_000))).size).toBe(5);
   });
 
   it('never rounds a nonzero cost to zero', () => {
