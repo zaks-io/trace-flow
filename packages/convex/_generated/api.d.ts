@@ -38,6 +38,8 @@ export declare const api: {
               mcpRefreshTokens: number;
               mcpSessions: number;
               membersRemoved: number;
+              providerQuotaSamples?: number;
+              providerQuotas?: number;
               usage: number;
             };
             failed: boolean;
@@ -68,6 +70,8 @@ export declare const api: {
               mcpRefreshTokens: number;
               mcpSessions: number;
               membersRemoved: number;
+              providerQuotaSamples?: number;
+              providerQuotas?: number;
               usage: number;
             };
             stripeCanceled: boolean;
@@ -147,6 +151,8 @@ export declare const api: {
             mcpRefreshTokens: number;
             mcpSessions: number;
             membersRemoved: number;
+            providerQuotaSamples?: number;
+            providerQuotas?: number;
             usage: number;
           };
           failed: boolean;
@@ -914,6 +920,7 @@ export declare const api: {
         orgId: Id<"organizations">;
         platform?: string;
         revokedAt?: number;
+        scopes?: Array<"provider_quota">;
         status: "active" | "revoked";
         userId: Id<"users">;
       }>
@@ -932,6 +939,7 @@ export declare const api: {
         orgId: Id<"organizations">;
         platform?: string;
         revokedAt?: number;
+        scopes?: Array<"provider_quota">;
         status: "active" | "revoked";
         userId: Id<"users">;
       }>
@@ -1231,7 +1239,11 @@ export declare const api: {
         "action",
         "public",
         {},
-        { collectorCredSynced: number; retryScheduled: boolean; subSynced: number }
+        {
+          collectorCredSynced: number;
+          retryScheduled: boolean;
+          subSynced: number;
+        }
       >;
     };
     splitch: {
@@ -1310,6 +1322,8 @@ export declare const internal: {
             mcpRefreshTokens: number;
             mcpSessions: number;
             membersRemoved: number;
+            providerQuotaSamples?: number;
+            providerQuotas?: number;
             usage: number;
           };
           failed: boolean;
@@ -1425,6 +1439,8 @@ export declare const internal: {
             mcpRefreshTokens: number;
             mcpSessions: number;
             membersRemoved: number;
+            providerQuotaSamples?: number;
+            providerQuotas?: number;
             usage: number;
           };
           failed: boolean;
@@ -1467,6 +1483,8 @@ export declare const internal: {
             mcpRefreshTokens: number;
             mcpSessions: number;
             membersRemoved: number;
+            providerQuotaSamples?: number;
+            providerQuotas?: number;
             usage: number;
           };
           hasMore: boolean;
@@ -1514,10 +1532,10 @@ export declare const internal: {
       | { kind: "busy" }
       | { jobId: string; kind: "wait_job" }
       | {
-          datasource: null | string;
+          datasource: string | null;
           expectedOwner: string;
           kind: "reconcile";
-          startedAt: null | number;
+          startedAt: number | null;
         }
     >;
     cleanup: FunctionReference<
@@ -1547,15 +1565,15 @@ export declare const internal: {
     inspectDeleteSlot: FunctionReference<
       "query",
       "internal",
-      Record<string, never>,
+      {},
       | { kind: "idle" }
       | { kind: "busy" }
       | { jobId: string; kind: "wait_job" }
       | {
-          datasource: null | string;
+          datasource: string | null;
           expectedOwner: string;
           kind: "reconcile";
-          startedAt: null | number;
+          startedAt: number | null;
         }
     >;
     markDeleteSlotUncertain: FunctionReference<
@@ -2139,7 +2157,11 @@ export declare const internal: {
           records: Array<{
             model: string;
             provider: string;
-            written: { generation: number; id: Id<"modelPricing">; updatedAt: number } | null;
+            written: {
+              generation: number;
+              id: Id<"modelPricing">;
+              updatedAt: number;
+            } | null;
           }>;
           succeeded: boolean;
         },
@@ -2326,7 +2348,10 @@ export declare const internal: {
       syncBatchToKV: FunctionReference<
         "action",
         "internal",
-        { keys: Array<{ model: string; provider: string }>; retryCount?: number },
+        {
+          keys: Array<{ model: string; provider: string }>;
+          retryCount?: number;
+        },
         { pending: number; synced: number }
       >;
       syncToKV: FunctionReference<
@@ -2559,7 +2584,11 @@ export declare const internal: {
     createLoginCode: FunctionReference<
       "mutation",
       "internal",
-      { codeChallenge: string; userId: Id<"users"> },
+      {
+        codeChallenge: string;
+        scopes?: Array<"provider_quota">;
+        userId: Id<"users">;
+      },
       string
     >;
     mintForUser: FunctionReference<
@@ -2801,6 +2830,7 @@ export declare const internal: {
           orgId: Id<"organizations">;
           platform?: string;
           revokedAt?: number;
+          scopes?: Array<"provider_quota">;
           status: "active" | "revoked";
           userId: Id<"users">;
         } | null
@@ -2840,7 +2870,10 @@ export declare const internal: {
       getSyncPage: FunctionReference<
         "query",
         "internal",
-        { cursor: string | null; keyKind: "collector_credential" | "subscription" },
+        {
+          cursor: string | null;
+          keyKind: "subscription" | "collector_credential";
+        },
         {
           continueCursor: string;
           isDone: boolean;
@@ -2851,7 +2884,9 @@ export declare const internal: {
       repairSubscriptionSync: FunctionReference<
         "mutation",
         "internal",
-        { records: Array<{ orgId: Id<"organizations">; value: string | null }> },
+        {
+          records: Array<{ orgId: Id<"organizations">; value: string | null }>;
+        },
         null
       >;
       resumeSyncAll: FunctionReference<
@@ -2859,10 +2894,14 @@ export declare const internal: {
         "internal",
         {
           cursor: string | null;
-          keyKind: "collector_credential" | "subscription";
+          keyKind: "subscription" | "collector_credential";
           retryCount?: number;
         },
-        { collectorCredSynced: number; retryScheduled: boolean; subSynced: number }
+        {
+          collectorCredSynced: number;
+          retryScheduled: boolean;
+          subSynced: number;
+        }
       >;
       syncCollectorCredToKV: FunctionReference<
         "action",
@@ -3153,6 +3192,49 @@ export declare const internal: {
         }
       >;
     };
+  };
+  providerQuota: {
+    cleanupOldReadings: FunctionReference<
+      "mutation",
+      "internal",
+      {},
+      { deleted: number }
+    >;
+    report: FunctionReference<
+      "mutation",
+      "internal",
+      {
+        orgId: Id<"organizations">;
+        readings: Array<{
+          accountHint: string | null;
+          accountKey: string;
+          plan: string | null;
+          provider: "codex";
+          windows: Array<{
+            key: string;
+            label: string | null;
+            lengthMinutes: number | null;
+            resetsAt: number | null;
+            usedPercent: number;
+          }>;
+        }>;
+        userId: Id<"users">;
+      },
+      null | Array<{
+        accountHint: string | null;
+        accountKey: string;
+        observedAt: number;
+        plan: string | null;
+        provider: "codex";
+        windows: Array<{
+          key: string;
+          label: string | null;
+          lengthMinutes: number | null;
+          resetsAt: number | null;
+          usedPercent: number;
+        }>;
+      }>
+    >;
   };
 };
 

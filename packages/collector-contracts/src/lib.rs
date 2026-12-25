@@ -11,6 +11,7 @@
 pub mod enums;
 pub mod envelope;
 pub mod facts;
+pub mod provider_quota;
 pub mod sample;
 
 pub use enums::{
@@ -23,5 +24,9 @@ pub use envelope::{AgentIngestBatch, AgentIngestEnvelope, AgentIngestFacts};
 pub use facts::{
     AgentCapabilitySnapshotFact, AgentFileEventFact, AgentMessageFact, AgentPullRequestLinkFact,
     AgentToolEventFact,
+};
+pub use provider_quota::{
+    QuotaAccount, QuotaProvider, QuotaReading, QuotaReport, QuotaResponse, QuotaWindow,
+    PROVIDER_QUOTA_SCOPE,
 };
 pub use sample::sample_envelope;

@@ -135,7 +135,7 @@ model {
 
       collectorControl = component 'Collector control' {
         #scheduled #agent-analytics
-        summary 'Collector browser sign-in and token exchange, Collector Credential minting, compatibility policy and Agent Session ownership claims'
+        summary 'Collector browser sign-in and token exchange, Collector Credential minting and scopes, compatibility policy, Agent Session ownership claims and the subscription limits endpoint'
         technology 'Convex HTTP actions'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorCredentials.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/collectorLogin.ts 'Source'
@@ -148,7 +148,7 @@ model {
         }
 
         authorize = route 'GET /collector/authorize' {
-          summary 'Browser consent page for Collector sign-in. Checks the loopback or out-of-band redirect and the PKCE challenge, then sends the user to Auth0'
+          summary 'Browser consent page for Collector sign-in. Checks the loopback or out-of-band redirect, the PKCE challenge and any requested scope, which the page names, then sends the user to Auth0'
           link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/collectorAuthorize.ts 'Handler'
           metadata {
             methods ['GET']
@@ -179,6 +179,26 @@ model {
             methods ['POST']
             path '/agent-ingest/claim-sessions'
           }
+        }
+
+        providerQuota = route 'POST /agent-ingest/provider-quota' {
+          summary 'Checks the credential, its user and its provider_quota scope again, then saves the readings and returns the user\'s accounts. Bearer shared secret'
+          metadata {
+            methods ['POST']
+            path '/agent-ingest/provider-quota'
+          }
+        }
+      }
+
+      providerQuota = component 'Provider quota' {
+        #scheduled #agent-analytics
+        summary 'Keeps the latest subscription limits per user and account, and a history that grows only when the whole-number percentage or the reset time changes. Private to the user'
+        technology 'Convex mutations'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/providerQuota.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md 'ADR 0016 · Provider usage tracking'
+        metadata {
+          schedule ['Sundays 04:45 UTC: deletes accounts not seen and history older than 370 days in batches']
         }
       }
 
@@ -356,6 +376,9 @@ model {
         navigateTo adminOperations
       }
       kvSync -> pricingCatalog 'reads prices to publish'
+      collectorControl.providerQuota -> providerQuota 'saves readings' {
+        navigateTo subscriptionLimits
+      }
       collectorControl -> kvSync 'publishes and revokes Collector Credential records' {
         navigateTo collectorSignIn
       }

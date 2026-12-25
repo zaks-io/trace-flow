@@ -61,11 +61,22 @@ model {
 
       collectorTables = tables 'Collector control' {
         #agent-analytics
-        summary 'Collector Credentials by hashed secret, hashed browser sign-in codes, Agent Session owners, snapshot cleanup sweep state and the compatibility policy'
+        summary 'Collector Credentials by hashed secret with their scopes, hashed browser sign-in codes, Agent Session owners, snapshot cleanup sweep state and the compatibility policy'
         technology 'Convex tables'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
           tables ['collectorCredentials', 'collectorLoginCodes', 'agentSessionOwners', 'agentSnapshotCleanupState', 'collectorCompatibilityPolicy']
+        }
+      }
+
+      quotaTables = tables 'Provider quota' {
+        #agent-analytics
+        summary 'The latest subscription limits per user and provider account, and their history. Accounts are a hash and a redacted email'
+        technology 'Convex tables'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table indexes'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/providerQuotaSchema.ts 'Table fields'
+        metadata {
+          tables ['providerQuotas', 'providerQuotaSamples']
         }
       }
 
@@ -129,6 +140,7 @@ model {
       billingTables -[references]-> identityTables 'orgId on subscriptions, usage and purchases, plus triggeredByUserId on purchases'
       apiKeyTables -[references]-> identityTables 'apiKeys.userId and orgId on both tables'
       collectorTables -[references]-> identityTables 'credentials and session owners reference the user and organization'
+      quotaTables -[references]-> identityTables 'readings reference the user and organization'
       mcpTables -[references]-> identityTables 'codes and refresh tokens reference the user'
       analystTables -[references]-> identityTables 'threads and usage reference the creator and organization'
       alertTables -[references]-> identityTables 'cost monitor organizations and users who create or update alert settings'
@@ -167,6 +179,10 @@ model {
   }
   traceflow.convex.collectorControl -> traceflow.convexDb.componentTables 'rate-limits sign-in and credential minting'
 
+  traceflow.convex.providerQuota -> traceflow.convexDb.quotaTables 'saves, returns and prunes a user\'s readings' {
+    navigateTo subscriptionLimits
+  }
+
   traceflow.convex.mcpConnect -> traceflow.convexDb.mcpTables 'stores client registrations, authorization codes and refresh tokens'
 
   traceflow.convex.analyst -> traceflow.convexDb.analystTables 'records thread metadata and usage totals' {
@@ -200,7 +216,7 @@ model {
   traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'claims work and records completed steps so subsequent attempts resume safely' {
     navigateTo organizationDeletion
   }
-  traceflow.convex.erasure -> traceflow.convexDb 'deletes keys, pending key erasures, credentials, billing, alert, Analyst usage, session owner and retired rows in batches and removes members. Deletes Analyst pointers after their conversations. The final sweep removes the subscription and marks the organization deleted in the same transaction' {
+  traceflow.convex.erasure -> traceflow.convexDb 'deletes keys, pending key erasures, credentials, subscription limits, billing, alert, Analyst usage, session owner and retired rows in batches and removes members. Deletes Analyst pointers after their conversations. The final sweep removes the subscription and marks the organization deleted in the same transaction' {
     navigateTo organizationDeletion
   }
   traceflow.convex.erasure -> traceflow.convexDb.componentTables 'erases each Analyst conversation 31 minutes after deletion starts, when no running answer can still write to it' {

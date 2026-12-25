@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Trace Flow Desktop: the tray menu. Adapted from otto-desktop's menu builder, trimmed to the agent
-// collector surface (no provider-usage rows).
+// Trace Flow Desktop: the tray menu. Adapted from otto-desktop's menu builder.
 
 pub mod apply;
+pub mod quota;
 pub mod refresh;
 
 use tauri::{
@@ -14,6 +14,10 @@ use tauri::{
 };
 
 use crate::error::{DesktopError, Result};
+use crate::menu::quota::QuotaMenu;
+
+/// Limits go under the status row, the four source rows and a separator after each group.
+const QUOTA_POSITION: usize = 7;
 
 /// Handles to the live menu items the refresh loop updates in place. Static items (Sync now, links,
 /// Quit) are added to the menu inline and dispatched by id, so they need no stored handle.
@@ -31,6 +35,7 @@ pub struct MenuHandles<R: Runtime> {
     pub action_pause: MenuItem<R>,
     pub action_update: MenuItem<R>,
     pub autostart: CheckMenuItem<R>,
+    pub quota: QuotaMenu<R>,
 }
 
 fn tauri_err(err: tauri::Error) -> DesktopError {
@@ -88,6 +93,7 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(Menu<R>, MenuHandle
         .item(&quit)
         .build()
         .map_err(tauri_err)?;
+    let quota = QuotaMenu::build(app, menu.clone(), QUOTA_POSITION).map_err(tauri_err)?;
 
     let handles = MenuHandles {
         status_header,
@@ -98,6 +104,7 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> Result<(Menu<R>, MenuHandle
         action_pause,
         action_update,
         autostart,
+        quota,
     };
     Ok((menu, handles))
 }

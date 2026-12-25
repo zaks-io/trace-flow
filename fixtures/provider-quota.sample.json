@@ -1,0 +1,48 @@
+{
+  "report": {
+    "readings": [
+      {
+        "provider": "codex",
+        "account_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "account_hint": "u***@example.com",
+        "plan": "pro",
+        "windows": [
+          {
+            "key": "codex/primary/10080m",
+            "label": null,
+            "length_minutes": 10080,
+            "used_percent": 72.0,
+            "resets_at": 1798322338
+          },
+          {
+            "key": "codex_other/secondary",
+            "label": "Other model",
+            "length_minutes": null,
+            "used_percent": 0.5,
+            "resets_at": null
+          }
+        ]
+      }
+    ]
+  },
+  "response": {
+    "accounts": [
+      {
+        "provider": "codex",
+        "account_key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "account_hint": null,
+        "plan": null,
+        "windows": [
+          {
+            "key": "codex/primary/300m",
+            "label": null,
+            "length_minutes": 300,
+            "used_percent": 12.0,
+            "resets_at": 1798322338
+          }
+        ],
+        "observed_at": 1798200000000
+      }
+    ]
+  }
+}

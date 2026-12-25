@@ -41,6 +41,7 @@ jobs:
               - 'dist-workspace.toml'
               - 'fixtures/agent-envelope.sample.json'
               - 'fixtures/agent-fact-identity-vectors.json'
+              - 'fixtures/provider-quota.sample.json'
               - 'fixtures/redaction-canary.json'
               - 'packages/collector-*/**'
               - 'apps/cli/**'

@@ -20,6 +20,7 @@
 //! - [`sync`] — the one-pass-per-source drive over `collector-sync` that POSTs and advances cursors
 //!   only on a `2xx`.
 //! - [`cycle`] — the policy the desktop engine and `trace-flow sync --watch` share between passes.
+//! - [`quota`] — how much of the user's own coding subscriptions is left, asked of each provider's CLI.
 //! - [`defaults`] — the production ingest + Convex-site URLs, resolved as env override →
 //!   baked default so a normal user never has to know or set a URL.
 
@@ -32,6 +33,7 @@ mod fact_sources;
 pub mod keychain;
 pub mod login;
 pub mod private_file;
+pub mod quota;
 pub mod sources;
 pub mod sync;
 #[cfg(unix)]

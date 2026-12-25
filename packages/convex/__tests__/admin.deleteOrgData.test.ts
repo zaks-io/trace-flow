@@ -202,6 +202,21 @@ describe('admin.deleteOrgData', () => {
           collectorId: 'collector',
           claimedAt: 1,
         });
+        const quota = { orgId: org, userId, provider: 'codex' as const, accountKey: sessionPk };
+        await ctx.db.insert('providerQuotas', {
+          ...quota,
+          accountHint: null,
+          plan: null,
+          windows: [],
+          observedAt: 1,
+        });
+        await ctx.db.insert('providerQuotaSamples', {
+          ...quota,
+          windowKey: 'codex/primary',
+          usedPercent: 1,
+          resetsAt: null,
+          observedAt: 1,
+        });
         return { agentThreadId, streamIds };
       };
       return {
@@ -222,7 +237,12 @@ describe('admin.deleteOrgData', () => {
     });
     expect(batch).toMatchObject({
       hasMore: false,
-      counts: { analystUsage: 1, agentSessionOwners: 1 },
+      counts: {
+        analystUsage: 1,
+        agentSessionOwners: 1,
+        providerQuotas: 1,
+        providerQuotaSamples: 1,
+      },
     });
     expect(await t.run((ctx) => ctx.db.query('analystThreads').collect())).toHaveLength(2);
     // A usage sync that lands while erasure waits is swept before the organization is finalized.
@@ -246,6 +266,8 @@ describe('admin.deleteOrgData', () => {
       threads: await ctx.db.query('analystThreads').collect(),
       usage: await ctx.db.query('analystUsageLedger').collect(),
       owners: await ctx.db.query('agentSessionOwners').collect(),
+      quotas: await ctx.db.query('providerQuotas').collect(),
+      quotaSamples: await ctx.db.query('providerQuotaSamples').collect(),
       lateUsage: await ctx.db.query('usage').collect(),
       org: await ctx.db.get(seeded.orgId),
     }));
@@ -253,6 +275,9 @@ describe('admin.deleteOrgData', () => {
     expect(remaining.threads.map((thread) => thread.title)).toEqual(['retained-session']);
     expect(remaining.usage).toHaveLength(1);
     expect(remaining.owners.map((owner) => owner.sessionPk)).toEqual(['retained-session']);
+    for (const rows of [remaining.quotas, remaining.quotaSamples]) {
+      expect(rows.map((row) => row.accountKey)).toEqual(['retained-session']);
+    }
     expect(remaining.org?.deletedAt).toEqual(expect.any(Number));
     // A run that starts after finalization changes nothing.
     await t.action(internal.admin.analystErasure.eraseAnalystConversations, {

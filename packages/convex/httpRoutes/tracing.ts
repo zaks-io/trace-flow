@@ -8,6 +8,7 @@ const AUTHENTICATED_TRACE_ROUTES = {
   '/usage/record': 'USAGE_SYNC_SECRET',
   '/agent-ingest/claim-sessions': 'AGENT_INGEST_SHARED_SECRET',
   '/agent-ingest/compatibility-policy': 'AGENT_INGEST_SHARED_SECRET',
+  '/agent-ingest/provider-quota': 'AGENT_INGEST_SHARED_SECRET',
   '/mcp-backend/authorize-api-key': 'MCP_BACKEND_SHARED_SECRET',
   '/mcp-backend/context': 'MCP_BACKEND_SHARED_SECRET',
   '/mcp-backend/mint': 'MCP_BACKEND_SHARED_SECRET',

@@ -151,7 +151,7 @@ views 'Security' {
         }
       include
         traceflow.collectorCreds with {
-          summary 'collector:{sha256} hashes with orgId, status and optional expiry; never plaintext secrets'
+          summary 'collector:{sha256} hashes with orgId, status, scopes and optional expiry; never plaintext secrets'
         }
       include
         traceflow.apiKeysKv with {
@@ -519,8 +519,12 @@ views 'Security' {
       synchronously by Convex session-claim checks), caps raw and inflated gzip payloads at 10 MiB,
       re-redacts free text (`mask` + `drop`), enforces first-writer session ownership with Convex
       and hands off over Workers RPC to [[traceflow.agentConsumer]], which encrypts staged fact
-      deliveries under the separate `AGENT_DELIVERY_ENCRYPTION_ROOT_KEY`. Back to
-      [[view:securityBoundaries]].
+      deliveries under the separate `AGENT_DELIVERY_ENCRYPTION_ROOT_KEY`.
+
+      **Subscription limits (ADR 0016):** [[traceflow.desktop.quota]] asks the CLI the user signed in
+      to and never reads a provider token. It uploads a hashed account ID and a redacted email.
+      Credentials need the `provider_quota` scope, approved on the consent page and checked in KV
+      and again in Convex. See [[view:subscriptionLimits]]. Back to [[view:securityBoundaries]].
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/specs/security/threat-model.md 'Security threat profile'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest spec'
@@ -562,7 +566,7 @@ views 'Security' {
         }
       include
         traceflow.agentIngest with {
-          summary 'Uncached collector:{sha256} KV lookup, 10 MiB raw+gzip cap, server re-redaction (mask+drop), session claims'
+          summary 'Uncached collector:{sha256} KV lookup, 10 MiB raw+gzip cap, server re-redaction (mask+drop), session claims, provider_quota scope for subscription limits'
         }
     }
 
@@ -584,7 +588,7 @@ views 'Security' {
         }
       include
         traceflow.convex.collectorControl with {
-          summary 'PKCE + __Host- consent cookie sign-in, compatibility policy and first-writer session ownership'
+          summary 'PKCE + __Host- consent cookie sign-in, compatibility policy, first-writer session ownership and a second provider_quota scope check'
         }
     }
 
@@ -603,7 +607,7 @@ views 'Security' {
         }
       include
         traceflow.collectorCreds with {
-          summary 'collector:{sha256} hashes with orgId, status and optional expiry; never plaintext secrets'
+          summary 'collector:{sha256} hashes with orgId, status, scopes and optional expiry; never plaintext secrets'
         }
       include
         traceflow.tinybird with {
@@ -680,7 +684,7 @@ views 'Security' {
       }
     include
       traceflow.agentIngest -> traceflow.convex.collectorControl with {
-        title 'AGENT_INGEST_SHARED_SECRET (policy + claims)'
+        title 'AGENT_INGEST_SHARED_SECRET (policy + claims + subscription limits)'
       }
     include
       traceflow.agentIngest -> traceflow.agentDeliveries with {

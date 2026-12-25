@@ -26,6 +26,9 @@ export const deleteCounts = v.object({
   mcpRefreshTokens: v.number(),
   analystUsage: v.number(),
   agentSessionOwners: v.number(),
+  // Absent from orgDeletions documents written before quota tracking.
+  providerQuotas: v.optional(v.number()),
+  providerQuotaSamples: v.optional(v.number()),
 });
 
 export const activeDeleteCountKeys = [
@@ -39,6 +42,8 @@ export const activeDeleteCountKeys = [
   'mcpRefreshTokens',
   'analystUsage',
   'agentSessionOwners',
+  'providerQuotas',
+  'providerQuotaSamples',
 ] as const;
 
 export type ActiveDeleteCountKey = (typeof activeDeleteCountKeys)[number];
@@ -58,6 +63,8 @@ export function emptyDeleteCounts(): Infer<typeof deleteCounts> {
     mcpRefreshTokens: 0,
     analystUsage: 0,
     agentSessionOwners: 0,
+    providerQuotas: 0,
+    providerQuotaSamples: 0,
   };
 }
 
