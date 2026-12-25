@@ -2,7 +2,7 @@
 
 import { type Preloaded, usePreloadedQuery, useMutation, useAction } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Id, Doc } from '@trace-flow/convex/_generated/dataModel';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { PageToolbar } from '@/components/shared/PageToolbar';
@@ -35,7 +35,8 @@ function microToInputValue(microdollars: number | undefined): string {
   return `${digits.slice(0, -6)}.${digits.slice(-6)}`.replace(/\.?0+$/, '');
 }
 
-function parseRate(text: string, label: string): number {
+function parseRate(input: string, label: string): number {
+  const text = input.trim();
   if (!/^(?:\d+|\d*\.\d{1,6}0*)$/.test(text)) {
     throw new Error(`${label} must be a nonnegative price with up to six decimal places.`);
   }
@@ -47,7 +48,7 @@ function parseRate(text: string, label: string): number {
 }
 
 function optionalRate(text: string, label: string) {
-  return text === '' ? undefined : parseRate(text, label);
+  return text.trim() === '' ? undefined : parseRate(text, label);
 }
 
 export default function Pricing({
@@ -74,7 +75,13 @@ export default function Pricing({
   const [editingId, setEditingId] = useState<Id<'modelPricing'> | null>(null);
   const [formData, setFormData] = useState(emptyForm);
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<Error | null>(null);
+  const saveAlert = useRef<HTMLDivElement>(null);
   const [filterProvider, setFilterProvider] = useState<string>('');
+
+  useEffect(() => {
+    if (saveError) saveAlert.current?.focus();
+  }, [saveError]);
 
   const handleImportFromOpenRouter = async () => {
     setIsImporting(true);
@@ -140,15 +147,23 @@ export default function Pricing({
     }
   };
 
+  const { provider, model } = formData;
+  // Upsert replaces the row at this key. Only service tiers are retained server-side.
+  const existing = pricing.find((item) => item.provider === provider && item.model === model);
+  const retainedRates = [
+    existing?.cacheWrite1hCostPerMillion !== undefined && 'one-hour cache write rate',
+    existing?.contextTier && 'long-context rates',
+  ]
+    .filter(Boolean)
+    .join(' and ');
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
     setError(null);
     setSuccess(null);
 
-    const { provider, model } = formData;
-    // Upsert replaces the row at this key. Only service tiers are retained server-side.
-    const existing = pricing.find((item) => item.provider === provider && item.model === model);
+    setSaveError(null);
     setIsSaving(true);
     try {
       await upsertPricing({
@@ -170,13 +185,14 @@ export default function Pricing({
       setShowForm(false);
       setEditingId(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save pricing');
+      setSaveError(err instanceof Error ? err : new Error('Failed to save pricing'));
     } finally {
       setIsSaving(false);
     }
   };
 
   const openForm = (item?: ModelPricing) => {
+    setSaveError(null);
     setError(null);
     setSuccess(null);
     setEditingId(item?._id ?? null);
@@ -355,6 +371,21 @@ export default function Pricing({
               {rateInput('cacheWriteCostPerMillion', 'Cache Write Cost ($/M)')}
               {rateInput('reasoningCostPerMillion', 'Reasoning Cost ($/M)')}
             </div>
+            {retainedRates && (
+              <p className="text-sm text-muted-foreground">
+                Saving leaves the {retainedRates} unchanged.
+              </p>
+            )}
+            {saveError && (
+              <div
+                ref={saveAlert}
+                role="alert"
+                tabIndex={-1}
+                className="rounded-xl border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive"
+              >
+                {saveError.message}
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"

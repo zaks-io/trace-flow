@@ -138,6 +138,8 @@ describe('model pricing', () => {
   });
 
   it.each([
+    ['Input Cost', '   '],
+    ['Output Cost', ' $1.05 '],
     ['Input Cost', '1.2abc'],
     ['Output Cost', '-1'],
     ['Cache Read', '.'],
@@ -151,6 +153,49 @@ describe('model pricing', () => {
     expect(upsert).not.toHaveBeenCalled();
     expect(input(name).value).toBe(value);
     expect(container.querySelector('[role=alert]')?.textContent).toMatch(/price|too large/);
+    expect(document.activeElement).toBe(container.querySelector('[role=alert]'));
+  });
+
+  it('trims pasted rates and treats whitespace alone as an empty optional price', async () => {
+    await click('Edit');
+    await change(input('Input Cost'), ' 0.075 ');
+    await change(input('Cache Read'), ' 0 ');
+    await change(input('Cache Write'), ' ');
+    await click('Update');
+    expect(upsert.mock.calls[0]?.[0]).toMatchObject({
+      promptCostPerMillion: 75_000,
+      cacheReadCostPerMillion: 0,
+      cacheWriteCostPerMillion: undefined,
+    });
+  });
+
+  it('shows retained rates only for a matching provider and model', async () => {
+    await click('Edit');
+    expect(container.textContent).toMatch(
+      /one-hour cache write rate and long-context rates unchanged/,
+    );
+    await change(input('Model'), 'new');
+    expect(container.textContent).not.toContain('rates unchanged');
+    await click('Update');
+    expect(upsert.mock.calls[0][0].contextTier).toBeUndefined();
+    expect(upsert.mock.calls[0][0].cacheWrite1hCostPerMillion).toBeUndefined();
+  });
+
+  it('ignores another submission while the save is pending', async () => {
+    let finishSave!: (id: string) => void;
+    upsert.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        finishSave = resolve;
+      }),
+    );
+    await click('Edit');
+    const form = input('Input Cost').form!;
+    await click('Update');
+    expect(input('Input Cost').readOnly).toBe(true);
+    await act(async () => form.requestSubmit());
+    expect(upsert).toHaveBeenCalledTimes(1);
+    await act(async () => finishSave('row'));
+    expect(container.querySelector('form')).toBeNull();
   });
 
   it('cancels edits and retries without losing precision or hidden rates', async () => {
@@ -166,6 +211,7 @@ describe('model pricing', () => {
     upsert.mockRejectedValueOnce(new Error('Save failed'));
     await click('Update');
     expect(container.querySelector('[role=alert]')?.textContent).toBe('Save failed');
+    expect(document.activeElement).toBe(container.querySelector('[role=alert]'));
     expect(input('Output Cost').value).toBe('2.010');
     await click('Update');
     expect(upsert).toHaveBeenCalledTimes(2);
