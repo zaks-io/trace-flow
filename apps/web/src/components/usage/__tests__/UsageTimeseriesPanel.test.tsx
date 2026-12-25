@@ -102,6 +102,30 @@ async function press(chart: HTMLElement, key: string) {
   });
 }
 
+function getPlot(chart: HTMLElement) {
+  const plot = chart.querySelector('svg');
+  if (!plot) throw new Error('Missing plot');
+  return plot;
+}
+
+async function touchStart(chart: HTMLElement) {
+  const plot = getPlot(chart);
+  await act(async () => {
+    plot.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+  });
+  return plot;
+}
+
+async function tapPlot(chart: HTMLElement, pageX = 140) {
+  const plot = await touchStart(chart);
+  await act(async () => {
+    // happy-dom omits the page coordinates Recharts reads.
+    const tap = new MouseEvent('click', { bubbles: true });
+    plot.dispatchEvent(Object.assign(tap, { pageX, pageY: 120 }));
+    plot.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+  });
+}
+
 const reading = () => container.querySelector('[role="status"]')?.textContent ?? '';
 
 describe('UsageTimeseriesPanel', () => {
@@ -151,22 +175,62 @@ describe('UsageTimeseriesPanel', () => {
   it('keeps the tapped bucket visible after a touch generates a mouse exit', async () => {
     await renderPanel();
     const chart = await focusChart();
-    const plot = chart.querySelector('svg');
-    if (!plot) throw new Error('Missing plot');
-    await act(async () => {
-      plot.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
-    });
-    await act(async () => {
-      // happy-dom omits the page coordinates Recharts reads.
-      const tap = new MouseEvent('click', { bubbles: true });
-      plot.dispatchEvent(Object.assign(tap, { pageX: 140, pageY: 120 }));
-      plot.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
-    });
+    await tapPlot(chart);
     expect(reading()).toContain('Dec 2, 2026 (UTC)');
     expect(reading()).toContain('Not reported');
     expect(reading()).not.toContain('$0.00');
     await act(async () => chart.blur());
     expect(reading()).toBe('');
+  });
+
+  it.each(['tap', 'hover'])('pairs the refreshed value and timestamp after a %s', async (input) => {
+    await renderPanel();
+    const chart = await focusChart();
+    if (input === 'tap') {
+      await tapPlot(chart);
+    } else {
+      await act(async () => {
+        const plot = getPlot(chart);
+        plot.dispatchEvent(
+          new PointerEvent('pointermove', { pointerType: 'mouse', bubbles: true }),
+        );
+        const hover = new MouseEvent('mouseover', { bubbles: true });
+        plot.dispatchEvent(Object.assign(hover, { pageX: 140, pageY: 120 }));
+      });
+    }
+    expect(reading()).toContain('Dec 2, 2026 (UTC)');
+
+    const data = ROWS.map(({ bucket_start }, index) => ({
+      ...ROW,
+      bucket_start: bucket_start.replace('2026-12-', '2026-11-'),
+      input_cost_usd: 7 + index,
+      total_cost_usd: 7.25 + index,
+    }));
+    await renderPanel({ data });
+    expect(reading()).toContain('$8.00');
+    expect(reading()).toContain('Nov 2, 2026 (UTC)');
+    expect(reading()).not.toContain('Dec');
+  });
+
+  it('requires a fresh plot selection after blur, cancellation or an axis tap', async () => {
+    await renderPanel();
+    const chart = await focusChart();
+    await tapPlot(chart);
+    expect(reading()).toContain('Dec 2, 2026 (UTC)');
+    await act(async () => chart.blur());
+
+    const plot = await touchStart(chart);
+    expect(reading()).toBe('');
+    await act(async () => {
+      plot.dispatchEvent(
+        new PointerEvent('pointercancel', { pointerType: 'touch', bubbles: true }),
+      );
+    });
+    expect(reading()).toBe('');
+    await tapPlot(chart, 15);
+    expect(reading()).toBe('');
+    await tapPlot(chart, 190);
+    expect(reading()).toContain('Dec 5, 2026 (UTC)');
   });
 
   it('separates failed, loading and empty data', async () => {

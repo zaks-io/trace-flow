@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Dot, Legend } from 'recharts';
 import { formatBucketTick, formatBucketTooltip, type BucketGranularity } from '@/lib/format';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
@@ -18,9 +19,9 @@ export function CostTimeseriesChart({
   granularity: BucketGranularity;
 }) {
   // Recharts 2 rounds keyboard positions to pixels, skipping buckets on dense plots.
-  const [interaction, setInteraction] = useState<number | 'hover' | 'click' | 'idle'>('hover');
+  const [interaction, setInteraction] = useState<number | 'hover' | 'idle'>('hover');
   const points = useMemo(() => timeseriesPoints(data, metric), [data, metric]);
-  const keyboardIndex =
+  const selectedIndex =
     typeof interaction === 'number' ? Math.min(interaction, points.length - 1) : undefined;
 
   if (data.length === 0) {
@@ -46,18 +47,31 @@ export function CostTimeseriesChart({
       onKeyDown={(event) => {
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
         event.preventDefault();
-        const next = (keyboardIndex ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1);
+        const next = (selectedIndex ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1);
         setInteraction(Math.max(0, Math.min(next, points.length - 1)));
       }}
       onPointerDownCapture={(event) =>
-        setInteraction(event.pointerType === 'touch' ? 'click' : 'hover')
+        setInteraction(event.pointerType === 'touch' ? 'idle' : 'hover')
       }
+      onPointerCancel={() => setInteraction('idle')}
       onPointerMove={(event) => {
-        if (event.pointerType === 'mouse') setInteraction('hover');
+        // Recharts needs its hover handler installed before the first mousemove after a tap.
+        if (event.pointerType === 'mouse' && interaction !== 'hover') {
+          flushSync(() => setInteraction('hover'));
+        }
       }}
       className="@container !aspect-auto h-[300px] w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @max-[17rem]:[&_.recharts-tooltip-wrapper]:-left-12!"
     >
-      <AreaChart key={metric} data={points}>
+      <AreaChart
+        key={metric}
+        data={points}
+        onClick={({ activeTooltipIndex }) => {
+          // Recharts retains the previous selection on blur. Only reveal a confirmed plot tap.
+          if (interaction === 'idle' && activeTooltipIndex != null) {
+            setInteraction(activeTooltipIndex);
+          }
+        }}
+      >
         <CartesianGrid strokeDasharray="3 3" />
         <XAxis
           dataKey="bucket_start"
@@ -73,22 +87,21 @@ export function CostTimeseriesChart({
           allowDecimals={metric === 'cost' || metric === 'duration'}
         />
         <ChartTooltip
-          defaultIndex={keyboardIndex}
-          trigger={interaction === 'click' ? 'click' : 'hover'}
+          defaultIndex={selectedIndex}
+          trigger={selectedIndex === undefined ? 'hover' : 'click'}
           active={interaction === 'idle' ? false : undefined}
           filterNull={false}
-          content={({ active, payload, label }) => (
+          content={({ active, payload }) => (
             <div role="status">
               <ChartTooltipContent
                 className="[&_.flex-1]:gap-3"
                 active={active}
                 payload={payload}
-                label={label}
-                labelFormatter={(bucketStart, [item]) => {
+                labelFormatter={(_, [item]) => {
                   const point = item.payload as TimeseriesPoint;
                   return (
                     <>
-                      {formatBucketTooltip(String(bucketStart), granularity)}
+                      {formatBucketTooltip(point.bucket_start, granularity)}
                       {point.usageNote && (
                         <div className="text-[11px] font-normal text-amber-400">
                           {point.usageNote}
@@ -113,6 +126,7 @@ export function CostTimeseriesChart({
         {series.map(({ dataKey, label, fillOpacity, stackId, dash }) => (
           <Area
             key={dataKey}
+            activeDot={interaction !== 'idle'}
             type="monotone"
             dataKey={dataKey}
             name={label}
