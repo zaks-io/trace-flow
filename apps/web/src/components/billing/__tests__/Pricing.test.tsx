@@ -27,7 +27,7 @@ const row = {
 };
 
 vi.mock('convex/react', () => ({
-  usePreloadedQuery: () => [row],
+  usePreloadedQuery: () => [row, { ...row, _id: 'second', provider: 'other', model: 'second' }],
   useAction: () => undefined,
   useMutation: (ref: Parameters<typeof getFunctionName>[0]) =>
     getFunctionName(ref) === 'billing/modelPricing:upsert' ? upsert : undefined,
@@ -59,12 +59,13 @@ afterEach(async () => {
   environment.IS_REACT_ACT_ENVIRONMENT = false;
 });
 
-async function click(text: string) {
-  const button = [...container.querySelectorAll('button')].find(
+async function click(text: string, index = 0) {
+  const button = [...container.querySelectorAll('button')].filter(
     (button) => button.textContent === text,
-  );
+  )[index];
   if (!button) throw new Error(`Missing button ${text}`);
   await act(async () => button.click());
+  return button;
 }
 
 function input(name: string) {
@@ -94,8 +95,38 @@ async function type(name: string, text: string) {
 }
 
 describe('model pricing', () => {
+  it('focuses the current editor and returns to the last row on Cancel', async () => {
+    expect(document.activeElement).toBe(document.body);
+    await click('Edit');
+    expect(document.activeElement).toBe(input('Provider'));
+    input('Model').focus();
+    await change(input('Model'), 'draft');
+    expect(document.activeElement).toBe(input('Model'));
+
+    const second = await click('Edit', 1);
+    expect(input('Model').value).toBe('second');
+    expect(document.activeElement).toBe(input('Provider'));
+    await click('Cancel');
+    expect(document.activeElement).toBe(second);
+  });
+
+  it('returns to Add Pricing when the edited row is filtered out', async () => {
+    const add = await click('Add Pricing');
+    await click('Cancel');
+    expect(document.activeElement).toBe(add);
+    await click('Edit');
+    const filter = container.querySelector('select')!;
+    await act(async () => {
+      filter.value = 'other';
+      filter.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await click('Cancel');
+    expect(document.activeElement).toBe(add);
+  });
+
   it('keeps each typed digit in every rate and converts once at submit', async () => {
-    await click('Add Pricing');
+    const add = await click('Add Pricing');
+    expect(document.activeElement).toBe(input('Provider'));
     await type('Provider', 'demo');
     await type('Model', 'new');
     await type('Input Cost', '0.075');
@@ -115,6 +146,10 @@ describe('model pricing', () => {
       reasoningCostPerMillion: 1_050_000,
     });
     expect(container.querySelector('form')).toBeNull();
+    expect(document.activeElement).toBe(add);
+    expect(container.querySelector('[role=status]')?.textContent).toBe(
+      'Pricing created successfully',
+    );
   });
 
   it('rejects blanks in required fields and distinguishes a cleared optional rate from zero', async () => {
@@ -181,21 +216,28 @@ describe('model pricing', () => {
     expect(upsert.mock.calls[0][0].cacheWrite1hCostPerMillion).toBeUndefined();
   });
 
-  it('ignores another submission while the save is pending', async () => {
+  it.each(['editor', 'filter'])('handles a pending save with focus in the %s', async (target) => {
     let finishSave!: (id: string) => void;
     upsert.mockReturnValueOnce(
       new Promise<string>((resolve) => {
         finishSave = resolve;
       }),
     );
-    await click('Edit');
+    const edit = await click('Edit', 1);
     const form = input('Input Cost').form!;
+    input('Input Cost').focus();
     await click('Update');
     expect(input('Input Cost').readOnly).toBe(true);
     await act(async () => form.requestSubmit());
     expect(upsert).toHaveBeenCalledTimes(1);
-    await act(async () => finishSave('row'));
+    const filter = container.querySelector('select')!;
+    if (target === 'filter') filter.focus();
+    await act(async () => finishSave('second'));
     expect(container.querySelector('form')).toBeNull();
+    expect(document.activeElement).toBe(target === 'filter' ? filter : edit);
+    expect(container.querySelector('[role=status]')?.textContent).toBe(
+      'Pricing updated successfully',
+    );
   });
 
   it('cancels edits and retries without losing precision or hidden rates', async () => {

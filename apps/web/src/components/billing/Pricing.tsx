@@ -2,7 +2,7 @@
 
 import { type Preloaded, usePreloadedQuery, useMutation, useAction } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Doc } from '@trace-flow/convex/_generated/dataModel';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { PageToolbar } from '@/components/shared/PageToolbar';
@@ -51,6 +51,11 @@ function optionalRate(text: string, label: string) {
   return text.trim() === '' ? undefined : parseRate(text, label);
 }
 
+function focusInView(target: HTMLElement | null) {
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: 'center', inline: 'nearest' });
+}
+
 export default function Pricing({
   preloadedPricing,
 }: {
@@ -71,17 +76,38 @@ export default function Pricing({
   const [pendingDelete, setPendingDelete] = useState<ModelPricing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState<Id<'modelPricing'> | null>(null);
+  const [editor, setEditor] = useState<{ editingId?: Id<'modelPricing'> } | null>(null);
+  const editingId = editor?.editingId;
   const [formData, setFormData] = useState(emptyForm);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<Error | null>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const providerInput = useRef<HTMLInputElement>(null);
   const saveAlert = useRef<HTMLDivElement>(null);
   const [filterProvider, setFilterProvider] = useState<string>('');
 
-  useEffect(() => {
-    if (saveError) saveAlert.current?.focus();
+  useLayoutEffect(() => {
+    if (!saveError) return;
+    const active = document.activeElement;
+    if (active === document.body || providerInput.current?.form?.contains(active)) {
+      focusInView(saveAlert.current);
+    }
   }, [saveError]);
+
+  useLayoutEffect(() => {
+    if (editor) {
+      focusInView(providerInput.current);
+      return;
+    }
+    if (!opener.current) return;
+    const button = opener.current;
+    opener.current = null;
+    // Closing the form leaves focus on the body unless the user moved elsewhere.
+    if (document.activeElement === document.body) {
+      focusInView(button.isConnected ? button : addButton.current);
+    }
+  }, [editor]);
 
   const handleImportFromOpenRouter = async () => {
     setIsImporting(true);
@@ -182,8 +208,7 @@ export default function Pricing({
         source: 'manual',
       });
       setSuccess(editingId ? 'Pricing updated successfully' : 'Pricing created successfully');
-      setShowForm(false);
-      setEditingId(null);
+      setEditor(null);
     } catch (err) {
       setSaveError(err instanceof Error ? err : new Error('Failed to save pricing'));
     } finally {
@@ -191,11 +216,12 @@ export default function Pricing({
     }
   };
 
-  const openForm = (item?: ModelPricing) => {
+  const openForm = (button: HTMLButtonElement, item?: ModelPricing) => {
+    opener.current = button;
     setSaveError(null);
     setError(null);
     setSuccess(null);
-    setEditingId(item?._id ?? null);
+    setEditor({ editingId: item?._id });
     setFormData(
       item
         ? {
@@ -209,7 +235,6 @@ export default function Pricing({
           }
         : emptyForm,
     );
-    setShowForm(true);
   };
 
   function rateInput(
@@ -294,7 +319,8 @@ export default function Pricing({
             )}
           </button>
           <button
-            onClick={() => openForm()}
+            ref={addButton}
+            onClick={(event) => openForm(event.currentTarget)}
             disabled={isSaving}
             className="inline-flex items-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:bg-primary/90 hover:shadow-md hover:shadow-primary/20 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-background"
           >
@@ -312,13 +338,15 @@ export default function Pricing({
         </div>
       )}
 
-      {success && (
-        <div className="mb-4 rounded-xl border border-emerald-500/50 bg-emerald-500/10 p-4">
-          <p className="text-sm text-emerald-400">{success}</p>
-        </div>
-      )}
+      <div role="status">
+        {success && (
+          <div className="mb-4 rounded-xl border border-emerald-500/50 bg-emerald-500/10 p-4">
+            <p className="text-sm text-emerald-400">{success}</p>
+          </div>
+        )}
+      </div>
 
-      {showForm && (
+      {editor && (
         <div className="mb-6 rounded-xl border border-border bg-card p-6">
           <h3 className="mb-4 text-lg font-medium">
             {editingId ? 'Edit Pricing' : 'Add New Pricing'}
@@ -334,6 +362,7 @@ export default function Pricing({
                 </label>
                 <input
                   id="pricingProvider"
+                  ref={providerInput}
                   type="text"
                   readOnly={isSaving}
                   value={formData.provider}
@@ -392,8 +421,7 @@ export default function Pricing({
                 disabled={isSaving}
                 onClick={() => {
                   setError(null);
-                  setShowForm(false);
-                  setEditingId(null);
+                  setEditor(null);
                 }}
                 className="rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition-all hover:bg-muted"
               >
@@ -497,7 +525,7 @@ export default function Pricing({
                     </td>
                     <td className="whitespace-nowrap px-6 py-4 text-right text-sm">
                       <button
-                        onClick={() => openForm(item)}
+                        onClick={(event) => openForm(event.currentTarget, item)}
                         disabled={isSaving}
                         className="mr-3 font-medium text-primary transition-colors hover:text-primary/80"
                       >
