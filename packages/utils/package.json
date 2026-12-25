@@ -25,12 +25,12 @@
   "dependencies": {
     "@sentry/cloudflare": "10.75.2",
     "@trace-flow/types": "workspace:*",
-    "eventsource-parser": "^3.1.1"
+    "eventsource-parser": "3.1.1"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.12",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.12"
+    "@vitest/coverage-v8": "4.1.12",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
   },
   "license": "Apache-2.0"
 }
