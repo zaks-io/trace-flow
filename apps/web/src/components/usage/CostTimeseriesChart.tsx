@@ -1,165 +1,114 @@
 'use client';
 
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Legend } from 'recharts';
-import {
-  formatNumber,
-  formatCurrency,
-  formatDuration,
-  formatBucketTick,
-  formatBucketTooltip,
-  parseTinybirdDate,
-} from '@/lib/format';
+import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Dot, Legend } from 'recharts';
+import { formatBucketTick, formatBucketTooltip, type BucketGranularity } from '@/lib/format';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
-import { TOKEN_TYPE_SERIES, tokenTypeDash } from '@/components/shared/tokenTypes';
-import {
-  COST_SERIES,
-  costChartConfig,
-  durationChartConfig,
-  tokensChartConfig,
-  requestsChartConfig,
-} from './types';
+import { isIsolatedPoint, timeseriesPoints, TIMESERIES_METRICS } from './timeseriesMetrics';
+import type { TimeseriesPoint } from './timeseriesMetrics';
 import type { TimeseriesRow, TimeseriesMetric } from './types';
 
 export function CostTimeseriesChart({
   data,
   metric,
+  granularity,
 }: {
   data: TimeseriesRow[];
   metric: TimeseriesMetric;
+  granularity: BucketGranularity;
 }) {
-  if (!data || data.length === 0) {
+  if (data.length === 0) {
     return <p className="text-sm text-muted-foreground">No usage data available</p>;
   }
 
-  const hourly =
-    data.length > 1 &&
-    Math.abs(
-      parseTinybirdDate(data[1].bucket_start).getTime() -
-        parseTinybirdDate(data[0].bucket_start).getTime(),
-    ) < 86_400_000;
-  const tickFormatter = (v: string) => formatBucketTick(v, hourly);
-  const tooltipLabelFormatter = (label: string) =>
-    hourly ? formatBucketTooltip(String(label)) : formatBucketTick(String(label), false);
+  const { title, config, series, formatAxis, formatValue } = TIMESERIES_METRICS[metric];
+  const points = timeseriesPoints(data, metric);
 
-  if (metric === 'cost') {
-    return (
-      <ChartContainer config={costChartConfig} className="!aspect-auto h-[300px] w-full">
-        <AreaChart data={data}>
-          <CartesianGrid strokeDasharray="3 3" />
-          <XAxis
-            dataKey="bucket_start"
-            tickFormatter={tickFormatter}
-            tick={{ fontSize: 11 }}
-            minTickGap={50}
-          />
-          <YAxis
-            tickFormatter={(v: number) => formatCurrency(v)}
-            tick={{ fontSize: 11 }}
-            width={60}
-          />
-          <ChartTooltip
-            content={
+  if (points.every((point) => series.every(({ dataKey }) => point[dataKey] === null))) {
+    return <p className="text-sm text-muted-foreground">No request in this range reported usage</p>;
+  }
+
+  return (
+    <ChartContainer
+      config={config}
+      className="!aspect-auto h-[300px] w-full has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
+    >
+      <AreaChart
+        accessibilityLayer
+        aria-label={`${title}. Use the left and right arrow keys to read each point.`}
+        data={points}
+      >
+        <CartesianGrid strokeDasharray="3 3" />
+        <XAxis
+          dataKey="bucket_start"
+          tickFormatter={(value: string) => formatBucketTick(value, granularity)}
+          tick={{ fontSize: 11 }}
+          minTickGap={50}
+        />
+        <YAxis tickFormatter={formatAxis} tick={{ fontSize: 11 }} width={60} />
+        <ChartTooltip
+          filterNull={false}
+          content={({ active, payload, label }) => (
+            <div role="status">
               <ChartTooltipContent
-                labelFormatter={tooltipLabelFormatter}
-                valueFormatter={(v) => formatCurrency(v)}
+                active={active}
+                payload={payload}
+                label={label}
+                labelFormatter={(bucketStart, [item]) => {
+                  const point = item.payload as TimeseriesPoint;
+                  return (
+                    <>
+                      {formatBucketTooltip(String(bucketStart), granularity)}
+                      {point.usageNote && (
+                        <div className="text-[11px] font-normal text-amber-400">
+                          {point.usageNote}
+                        </div>
+                      )}
+                    </>
+                  );
+                }}
+                valueFormatter={formatValue}
+                emptyValueLabel="Not reported"
               />
-            }
-          />
+            </div>
+          )}
+        />
+        {series.length > 2 && (
           <Legend
             wrapperStyle={{ fontSize: 11, paddingTop: 8 }}
             iconType="plainline"
             iconSize={14}
           />
-          {COST_SERIES.map(({ dataKey, type }) => (
-            <Area
-              key={dataKey}
-              type="monotone"
-              dataKey={dataKey}
-              name={TOKEN_TYPE_SERIES[type].label}
-              stackId="1"
-              fill={`var(--color-${dataKey})`}
-              stroke={`var(--color-${dataKey})`}
-              strokeDasharray={tokenTypeDash(type)}
-              fillOpacity={0.6}
-            />
-          ))}
-        </AreaChart>
-      </ChartContainer>
-    );
-  }
-
-  if (metric === 'duration') {
-    return (
-      <ChartContainer config={durationChartConfig} className="!aspect-auto h-[300px] w-full">
-        <AreaChart data={data}>
-          <CartesianGrid strokeDasharray="3 3" />
-          <XAxis
-            dataKey="bucket_start"
-            tickFormatter={tickFormatter}
-            tick={{ fontSize: 11 }}
-            minTickGap={50}
-          />
-          <YAxis
-            tickFormatter={(v: number) => formatDuration(v)}
-            tick={{ fontSize: 11 }}
-            width={60}
-          />
-          <ChartTooltip
-            content={
-              <ChartTooltipContent
-                labelFormatter={tooltipLabelFormatter}
-                valueFormatter={(v) => formatDuration(v)}
-              />
+        )}
+        {series.map(({ dataKey, label, fillOpacity, stackId, dash }) => (
+          <Area
+            key={dataKey}
+            type="monotone"
+            dataKey={dataKey}
+            name={label}
+            stackId={stackId}
+            fill={`var(--color-${dataKey})`}
+            stroke={`var(--color-${dataKey})`}
+            strokeDasharray={dash}
+            fillOpacity={fillOpacity}
+            dot={({
+              key,
+              index,
+              cx,
+              cy,
+            }: {
+              key: string;
+              index: number;
+              cx: number;
+              cy: number;
+            }) =>
+              isIsolatedPoint(points, index, dataKey) ? (
+                <Dot key={key} cx={cx} cy={cy} r={3} fill={`var(--color-${dataKey})`} />
+              ) : (
+                <g key={key} />
+              )
             }
           />
-          <Area
-            type="monotone"
-            dataKey="avg_duration_ms"
-            fill="var(--color-avg_duration_ms)"
-            stroke="var(--color-avg_duration_ms)"
-            fillOpacity={0.3}
-          />
-          <Area
-            type="monotone"
-            dataKey="p95_duration_ms"
-            fill="var(--color-p95_duration_ms)"
-            stroke="var(--color-p95_duration_ms)"
-            fillOpacity={0.15}
-          />
-        </AreaChart>
-      </ChartContainer>
-    );
-  }
-
-  const config = metric === 'tokens' ? tokensChartConfig : requestsChartConfig;
-  const dataKey = metric === 'tokens' ? 'total_tokens' : 'request_count';
-
-  return (
-    <ChartContainer config={config} className="!aspect-auto h-[300px] w-full">
-      <AreaChart data={data}>
-        <CartesianGrid strokeDasharray="3 3" />
-        <XAxis
-          dataKey="bucket_start"
-          tickFormatter={tickFormatter}
-          tick={{ fontSize: 11 }}
-          minTickGap={50}
-        />
-        <YAxis tickFormatter={(v: number) => formatNumber(v)} tick={{ fontSize: 11 }} width={60} />
-        <ChartTooltip
-          content={
-            <ChartTooltipContent
-              labelFormatter={tooltipLabelFormatter}
-              valueFormatter={(v) => formatNumber(v)}
-            />
-          }
-        />
-        <Area
-          type="monotone"
-          dataKey={dataKey}
-          fill={`var(--color-${dataKey})`}
-          stroke={`var(--color-${dataKey})`}
-          fillOpacity={0.3}
-        />
+        ))}
       </AreaChart>
     </ChartContainer>
   );

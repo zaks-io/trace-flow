@@ -121,6 +121,7 @@ export interface SummaryRow extends CostBreakdownRow, LatencyRow {
 export interface TimeseriesRow extends CostBreakdownRow, LatencyRow {
   bucket_start: string;
   request_count: number;
+  usage_missing_count: number;
   input_tokens: number;
 
   uncached_input_tokens: number;

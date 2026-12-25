@@ -5,30 +5,13 @@ import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
 import type { FunctionReturnType } from 'convex/server';
 import { useQuery } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
-import {
-  Activity as ActivityIcon,
-  DollarSign,
-  Hash,
-  Layers,
-  Server,
-  Cpu,
-  Timer,
-  Key,
-} from 'lucide-react';
+import { DollarSign, Hash, Layers, Server, Cpu, Key } from 'lucide-react';
 import { useApiKeyMap } from '@/hooks/useApiKeyMap';
-import {
-  TIME_RANGES,
-  costChartConfig,
-  tokensChartConfig,
-  requestsChartConfig,
-  durationChartConfig,
-  type TimeRange,
-  type TimeseriesMetric,
-} from './types';
+import { TIME_RANGES, type TimeRange } from './types';
 import { useUsageData } from './useUsageData';
 import { SummaryCards } from './SummaryCards';
 import { LlmCostDistributionCard } from './LlmCostDistributionCard';
-import { CostTimeseriesChart } from './CostTimeseriesChart';
+import { UsageTimeseriesPanel } from './UsageTimeseriesPanel';
 import { CostBreakdownChart } from './CostBreakdownChart';
 import { OperationTable } from './OperationTable';
 import { ModelComparisonTable } from './ModelComparisonTable';
@@ -38,20 +21,6 @@ import { UpstreamAccountSection } from './UpstreamAccountSection';
 import { FilterDropdown } from './FilterDropdown';
 import { CostTailRiskTable } from './CostTailRiskTable';
 import { TokenRatioDriftTable } from './TokenRatioDriftTable';
-
-const METRIC_META = {
-  cost: { label: 'Cost Over Time', icon: DollarSign, config: costChartConfig },
-  tokens: { label: 'Tokens Over Time', icon: Hash, config: tokensChartConfig },
-  requests: { label: 'Requests Over Time', icon: ActivityIcon, config: requestsChartConfig },
-  duration: { label: 'Duration Over Time', icon: Timer, config: durationChartConfig },
-} satisfies Record<
-  TimeseriesMetric,
-  {
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    config: Record<string, { label: string; color: string }>;
-  }
->;
 
 // Keep account subscriptions alive across tab switches while pausing report queries.
 export function UsageAnalytics({ active = true }: { active?: boolean }) {
@@ -74,7 +43,6 @@ function UsageReports({
     | undefined;
 }) {
   const [timeRange, setTimeRange] = useState<TimeRange>('this-month');
-  const [metric, setMetric] = useState<TimeseriesMetric>('cost');
   const [providerFilter, setProviderFilter] = useState('');
   const [modelFilter, setModelFilter] = useState('');
   const [operationFilter, setOperationFilter] = useState('');
@@ -88,6 +56,8 @@ function UsageReports({
     prevSummary,
     requestStats,
     timeseries,
+    granularity,
+    timeseriesFailed,
     models,
     providers,
     operations,
@@ -126,7 +96,6 @@ function UsageReports({
   const modelOptions = Array.from(seenModels.current);
   const operationOptions = Array.from(seenOperations.current);
   const apiKeyOptions = useMemo(() => Array.from(apiKeyMap.keys()), [apiKeyMap]);
-  const MetricIcon = METRIC_META[metric].icon;
 
   // The cost-distribution card characterizes ONE slice. Surface which dimension is active so the
   // reading is unambiguous; with no single filter it's the whole account.
@@ -285,42 +254,12 @@ function UsageReports({
           </div>
         </div>
 
-        <div className="rounded-xl bg-card/40 p-6">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <MetricIcon className="h-4 w-4 text-muted-foreground" />
-              <h2 className="text-base font-medium text-foreground">{METRIC_META[metric].label}</h2>
-            </div>
-            <div className="flex flex-wrap rounded-lg border border-border bg-background">
-              {(['cost', 'tokens', 'requests', 'duration'] as TimeseriesMetric[]).map((m) => (
-                <button
-                  key={m}
-                  onClick={() => setMetric(m)}
-                  className={`px-3 py-1 text-xs font-medium capitalize transition-colors ${
-                    metric === m
-                      ? 'bg-primary/10 text-primary'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="mb-3 flex flex-wrap gap-3 text-xs">
-            {Object.entries(METRIC_META[metric].config).map(([key, cfg]) => (
-              <span key={key} className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: cfg.color }} />
-                <span className="text-muted-foreground">{String(cfg.label)}</span>
-              </span>
-            ))}
-          </div>
-          {loading.timeseries ? (
-            <AnalyticsSkeleton label="usage over time" variant="chart" className="h-64" />
-          ) : (
-            <CostTimeseriesChart data={timeseries} metric={metric} />
-          )}
-        </div>
+        <UsageTimeseriesPanel
+          data={timeseries}
+          granularity={granularity}
+          loading={loading.timeseries}
+          failed={timeseriesFailed}
+        />
 
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="rounded-xl bg-card/40 p-6">

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useTinybirdQuery } from '@/hooks/useTinybirdQuery';
 import { snapToMinute } from '@/lib/tinybird';
+import { timeseriesGranularity } from './timeseriesGranularity';
 import {
   TIME_RANGES,
   type TimeRange,
@@ -131,6 +132,7 @@ export function useUsageData({
   apiKeyFilter,
 }: UseUsageDataParams) {
   const timeWindow = useMemo(() => buildUsageTimeWindowNs(timeRange), [timeRange]);
+  const granularity = useMemo(() => timeseriesGranularity(timeWindow, Date.now()), [timeWindow]);
 
   const forecastParams = useMemo(
     () =>
@@ -249,6 +251,8 @@ export function useUsageData({
     prevSummary,
     requestStats,
     timeseries,
+    granularity,
+    timeseriesFailed: timeseriesQuery.error !== null && timeseriesQuery.data === null,
     models,
     providers,
     operations,
