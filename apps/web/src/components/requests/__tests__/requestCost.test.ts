@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GEN_AI, GEN_AI_COST, GEN_AI_USAGE, TRACE_FLOW } from '@trace-flow/otel-conventions';
-import { readRequestCost } from '../requestCost';
+import { formatRequestCost, readRequestCost } from '../requestCost';
 import { requestAttributes as rows } from './requestFixtures';
 
 function without(attrs: Record<string, string>, ...keys: string[]): Record<string, string> {
@@ -8,6 +8,13 @@ function without(attrs: Record<string, string>, ...keys: string[]): Record<strin
 }
 
 describe('request cost', () => {
+  it('keeps microdollar estimates and sub-microdollar provider charges distinct from zero', () => {
+    expect(formatRequestCost(0)).toBe('$0');
+    expect(formatRequestCost(0.000025)).toBe('$0.000025');
+    expect(formatRequestCost(0.000113)).toBe('$0.000113');
+    expect(formatRequestCost(0.000000125)).toBe('<$0.000001');
+  });
+
   it('returns complete estimates, including an exact zero', () => {
     expect(readRequestCost(rows.populated)).toEqual({ value: 0.004, status: null, note: null });
     expect(readRequestCost(rows.exactZero)).toEqual({ value: 0, status: null, note: null });

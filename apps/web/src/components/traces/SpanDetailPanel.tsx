@@ -3,12 +3,14 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAction } from 'convex/react';
 import { Clock, Hash, GitBranch, ChevronRight, ChevronDown, AlertTriangle } from 'lucide-react';
+import { useSheetFocus } from '@/components/requests/useSheetFocus';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
   CLI_PROXY,
   GEN_AI,
   GEN_AI_COST,
   GEN_AI_USAGE,
+  HTTP,
   TRACE_FLOW,
   BAGGAGE_PREFIX,
   normalizeSpanStatus,
@@ -33,9 +35,10 @@ import {
   SheetDescription,
 } from '@/components/ui/sheet';
 import { Badge } from '@/components/ui/badge';
-import { BarCard, formatCompact, formatCostCompact } from '@/components/shared/BarCard';
+import { BarCard, formatCompact } from '@/components/shared/BarCard';
 import { buildTokenSegments } from '@/components/shared/tokenTypes';
-import { readRequestCost } from '@/components/requests/requestCost';
+import { NO_HTTP_STATUS, readHttpStatus } from '@/components/requests/requestHttpStatus';
+import { formatRequestCost, readRequestCost } from '@/components/requests/requestCost';
 import {
   formatRequestCacheHitRate,
   readCacheHitRate,
@@ -499,6 +502,7 @@ export function SpanDetailPanel({
   isOpen,
   onClose,
 }: SpanDetailPanelProps) {
+  const sheetFocus = useSheetFocus();
   const [requestBody, setRequestBody] = useState<FormattedBody | null>(null);
   const [responseBody, setResponseBody] = useState<FormattedBody | null>(null);
   const [bodiesLoading, setBodiesLoading] = useState(false);
@@ -519,7 +523,7 @@ export function SpanDetailPanel({
     [span],
   );
   const allAttributes = useMemo(
-    () => ({ ...spanAttributes, ...resourceAttributes }),
+    () => ({ ...resourceAttributes, ...spanAttributes }),
     [spanAttributes, resourceAttributes],
   );
 
@@ -532,6 +536,7 @@ export function SpanDetailPanel({
   const spanStatus = normalizeSpanStatus(span?.StatusCode);
 
   const isRequest = span !== null && isLLMRequestSpan(span);
+  const httpStatus = readHttpStatus(spanAttributes);
   const ttftMs = readStoredNumber(allAttributes, GEN_AI.SERVER_TTFT);
   const promptBaseline = readStoredNumber(allAttributes, GEN_AI_COST.PROMPT_BASELINE);
   // Cache impact is negative when cache writes cost more than they saved.
@@ -539,18 +544,20 @@ export function SpanDetailPanel({
   const providerCost = readStoredNumber(allAttributes, GEN_AI_COST.UPSTREAM);
 
   const tokenBuckets = useMemo(() => readTokenBuckets(allAttributes), [allAttributes]);
-  const totalTokens = tokenBuckets ? sumBuckets(tokenBuckets) : null;
+  const { value: totalTokens, note: tokenNote } = readTotalTokens(allAttributes);
   const costBuckets = useMemo(() => readCostBuckets(allAttributes), [allAttributes]);
   const cost = readRequestCost(allAttributes);
   // Other instrumentation can record cost parts without a total.
-  const totalCost = cost.value ?? (sumBuckets(costBuckets) || null);
+  const totalCost = cost.value ?? (isRequest ? null : sumBuckets(costBuckets) || null);
   const cacheHitRate = readCacheHitRate(allAttributes);
   const showTokens = isRequest || totalTokens !== null;
   const showCost = isRequest || totalCost !== null;
 
   const metricNotes = isRequest
     ? [
-        ['Tokens', readTotalTokens(allAttributes).note],
+        ['Operation', operation ? null : 'No operation was recorded.'],
+        ['HTTP', httpStatus === null ? NO_HTTP_STATUS : null],
+        ['Tokens', tokenNote],
         ['Cache hit rate', cacheHitRate.note],
         ['Cost', cost.note],
       ].flatMap(([label, note]) => (note ? [`${label}: ${note}`] : []))
@@ -563,7 +570,7 @@ export function SpanDetailPanel({
   const costSegments = useMemo(() => buildTokenSegments(costBuckets), [costBuckets]);
 
   const remainingAttributes = Object.entries(allAttributes).filter(
-    ([key]) => !displayedKeys.has(key),
+    ([key]) => !displayedKeys.has(key) && !(isRequest && key === HTTP.RESPONSE_STATUS_CODE),
   );
 
   // Output span detection
@@ -649,13 +656,14 @@ export function SpanDetailPanel({
   return (
     <Sheet open={isOpen} onOpenChange={onClose}>
       <SheetContent
+        {...sheetFocus}
         side="right"
         className="flex w-full flex-col overflow-hidden p-0 sm:max-w-[680px]"
       >
         {/* ── Header ── */}
         <SheetHeader className="flex-shrink-0 space-y-2 border-b border-border/50 p-4">
           <div className="pr-8">
-            <SheetTitle className="text-base font-medium text-foreground">
+            <SheetTitle className="wrap-anywhere text-base font-medium text-foreground">
               {span?.SpanName ?? 'Span Details'}
             </SheetTitle>
             <SheetDescription className="mt-0.5 flex items-center gap-2 text-xs">
@@ -688,24 +696,24 @@ export function SpanDetailPanel({
           </div>
 
           {/* Model + Provider */}
-          {(model || resolvedModel) && (
+          {(model || modelAlias || resolvedModel) && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {model && (
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  {(modelAlias || (resolvedModel && resolvedModel !== model)) && (
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
+                  {(modelAlias || resolvedModel) && (
                     <span className="text-[11px] text-muted-foreground">Requested</span>
                   )}
                   <ModelPill model={model} provider={provider || undefined} />
                 </div>
               )}
               {modelAlias && (
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
                   <span className="text-[11px] text-muted-foreground">Alias</span>
                   <ModelPill model={modelAlias} />
                 </div>
               )}
-              {resolvedModel && resolvedModel !== model && (
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {resolvedModel && (
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
                   <span className="text-[11px] text-muted-foreground">Resolved</span>
                   <ModelPill model={resolvedModel} provider={provider || undefined} />
                 </div>
@@ -715,7 +723,7 @@ export function SpanDetailPanel({
 
           {/* Metadata line */}
           {span && (
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <CopyableValue label="Span" value={span.SpanId} />
               {span.ParentSpanId && span.ParentSpanId !== '' && (
                 <>
@@ -756,16 +764,21 @@ export function SpanDetailPanel({
                     {showCost && (
                       <BarCard
                         label={isDecision ? 'Estimated cost' : 'Cost'}
-                        value={totalCost === null ? '-' : formatCostCompact(totalCost)}
+                        value={totalCost === null ? '-' : formatRequestCost(totalCost)}
                         segments={costSegments}
                         total={totalCost ?? 0}
                         accent="from-chart-7/20 to-chart-7/5"
-                        formatter={formatCostCompact}
+                        formatter={formatRequestCost}
                         compact
                       />
                     )}
                   </div>
                   <div className="flex flex-wrap gap-1.5 empty:hidden">
+                    {isRequest && httpStatus !== null && (
+                      <Badge variant="outline" className="font-mono text-[11px]">
+                        HTTP {httpStatus}
+                      </Badge>
+                    )}
                     {isRequest && cacheHitRate.value !== null && (
                       <Badge variant="outline" className="font-mono text-[11px]">
                         Cache hit rate {formatRequestCacheHitRate(cacheHitRate.value)}
@@ -783,18 +796,18 @@ export function SpanDetailPanel({
                     )}
                     {promptBaseline !== null && promptBaseline > 0 && (
                       <Badge variant="outline" className="font-mono text-[11px]">
-                        Baseline {formatCostCompact(promptBaseline)}
+                        Baseline {formatRequestCost(promptBaseline)}
                       </Badge>
                     )}
                     {cacheImpact !== 0 && (
                       <Badge variant="outline" className="font-mono text-[11px]">
-                        Impact {formatCostCompact(cacheImpact)}
+                        Impact {formatRequestCost(cacheImpact)}
                       </Badge>
                     )}
                     {providerCost !== null && (
                       <Badge variant="outline" className="font-mono text-[11px]">
                         {isDecision ? 'Reported cost' : 'Upstream'}{' '}
-                        {formatCostCompact(providerCost)}
+                        {formatRequestCost(providerCost)}
                       </Badge>
                     )}
                   </div>

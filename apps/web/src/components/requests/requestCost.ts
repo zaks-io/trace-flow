@@ -6,8 +6,16 @@ import {
   TRACE_FLOW,
 } from '@trace-flow/otel-conventions';
 import type { CanonicalCostReason } from '@trace-flow/pricing';
+import { formatCostCompact } from '@/components/shared/BarCard';
 import { importedCostStatusLabel } from '@/components/usage/costCoverage';
 import { NO_USAGE, UNTYPED_TOKENS, readStoredNumber, type StoredMetric } from './requestUsage';
+
+// Keep microdollar estimates readable and smaller provider charges distinct from zero.
+export function formatRequestCost(dollars: number): string {
+  if (dollars > 0 && dollars < 0.000001) return '<$0.000001';
+  if (dollars > 0 && dollars < 0.001) return `$${dollars.toFixed(6)}`;
+  return formatCostCompact(dollars);
+}
 
 type Attributes = Record<string, string>;
 
@@ -45,7 +53,15 @@ function reasonNotes(attrs: Attributes): string {
 function importedCost(attrs: Attributes, value: number | null): RequestCost {
   const status = attrs[TRACE_FLOW.COST_STATUS];
   const label = importedCostStatusLabel(status);
-  if (!status) return { value, status: label, note: 'Pricing never ran for this request.' };
+  if (!status)
+    return {
+      value,
+      status: label,
+      note:
+        value === null
+          ? 'Pricing never ran for this request.'
+          : 'No pricing assessment was recorded for this amount.',
+    };
   if (value === null && (status === 'priced' || status === 'partial')) {
     return { value, status: 'Unavailable', note: 'The stored cost could not be read.' };
   }

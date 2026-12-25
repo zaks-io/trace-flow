@@ -16,7 +16,7 @@ export function AttributeCard({ icon, label, value, mono = false, note }: Attrib
           {label}
         </div>
         <div
-          className={`truncate text-sm text-foreground ${mono ? 'font-mono' : ''}`}
+          className={`wrap-anywhere text-sm text-foreground ${mono ? 'font-mono' : ''}`}
           title={value}
         >
           {value}

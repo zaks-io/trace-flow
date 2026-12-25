@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GEN_AI, GEN_AI_USAGE } from '@trace-flow/otel-conventions';
+import { GEN_AI, GEN_AI_COST, GEN_AI_USAGE, TRACE_FLOW } from '@trace-flow/otel-conventions';
 import { requestAttributes as rows } from '@/components/requests/__tests__/requestFixtures';
 import { getSpanModel, getSpanTokens } from '../agentGanttChartModel';
 import { summarizeTrace } from '../traceSummary';
@@ -14,6 +14,64 @@ function span(attributes: Record<string, string>) {
 }
 
 describe('trace summary', () => {
+  it('keeps a sparse OTLP total without a breakdown or a request marker', () => {
+    const attrs = { [GEN_AI_USAGE.TOTAL_TOKENS]: '17' };
+    expect(summarizeTrace([span(attrs)])).toMatchObject({
+      totalTokens: 17,
+      tokens: { unclassified: 17 },
+    });
+    expect(getSpanTokens(attrs)).toBe(17);
+  });
+
+  it('retains zero timings and numeric JSON attributes from older spans', () => {
+    const zero = {
+      ...span({}),
+      SpanAttributes: JSON.stringify({
+        [GEN_AI.SERVER_TTFT]: 0,
+        [GEN_AI.TOKENS_PER_SECOND]: 0,
+        [GEN_AI_USAGE.OUTPUT_TOKENS]: 1,
+      }),
+    };
+    expect(summarizeTrace([zero, span({ [GEN_AI.SERVER_TTFT]: '9' })])).toMatchObject({
+      ttftMs: 0,
+      tpsSpans: [{ tps: 0, outputTokens: 1 }],
+    });
+  });
+
+  it('uses a stored request estimate only, even when component or provider costs exist', () => {
+    const attrs = { ...rows.unpriced, [GEN_AI_COST.INPUT]: '0.01', [GEN_AI_COST.UPSTREAM]: '0.02' };
+    expect(summarizeTrace([span(attrs)]).totalCost).toBeNull();
+    expect(summarizeTrace([span({ [GEN_AI_COST.INPUT]: '0.01' })]).totalCost).toBe(0.01);
+  });
+
+  it('keeps the reported model namespace and counts Google proxy thoughts once', () => {
+    const google = { ...rows.populated, [GEN_AI.SYSTEM]: 'google' };
+    expect(summarizeTrace([span(google)]).totalTokens).toBe(1400);
+    expect(
+      summarizeTrace([span({ ...rows.exactZero, [GEN_AI.SYSTEM]: 'google' })]).totalTokens,
+    ).toBe(120);
+    const routed = {
+      ...rows.populated,
+      [GEN_AI.SYSTEM]: 'openrouter',
+      [GEN_AI.REQUEST_MODEL]: 'openai/gpt-5',
+    };
+    expect(summarizeTrace([span(routed)]).models).toEqual(['openai/gpt-5']);
+    expect(getSpanModel(routed)).toBe('openai/gpt-5');
+  });
+
+  it('explains that the estimate is partial even when a dollar amount is present', () => {
+    const partial = {
+      ...rows.exactZero,
+      [GEN_AI_COST.TOTAL]: '0.000113',
+      [TRACE_FLOW.COST_STATUS]: 'partial',
+      [TRACE_FLOW.COST_REASONS]: 'cache_read_rate_missing',
+    };
+    expect(summarizeTrace([span(partial)])).toMatchObject({
+      totalCost: 0.000113,
+      notes: ['Cost: Partial. There is no price for cache reads.'],
+    });
+  });
+
   it('counts each token once', () => {
     const summary = summarizeTrace([span(rows.populated)]);
     expect(summary.totalTokens).toBe(1300);

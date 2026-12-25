@@ -1,9 +1,8 @@
 import { Coins, DollarSign, Hash, Tag, Zap } from 'lucide-react';
 import { GEN_AI_COST } from '@trace-flow/otel-conventions';
-import { formatCostCompact } from '@/components/shared/BarCard';
 import { formatNumber } from '@/lib/format';
 import { AttributeCard } from './AttributeCard';
-import { readRequestCost } from './requestCost';
+import { formatRequestCost, readRequestCost } from './requestCost';
 import { NO_HTTP_STATUS, readHttpStatus } from './requestHttpStatus';
 import {
   formatRequestCacheHitRate,
@@ -28,15 +27,15 @@ export function RequestMetricCards({ attributes, operation }: RequestMetricCards
   const costText =
     cost.value === null
       ? (cost.status ?? UNAVAILABLE)
-      : [formatCostCompact(cost.value), cost.status].filter(Boolean).join(' ');
+      : [formatRequestCost(cost.value), cost.status].filter(Boolean).join(' ');
 
   return (
     <>
       <AttributeCard
         icon={<Tag className="h-3.5 w-3.5" />}
         label="Operation"
-        value={operation || 'unnamed'}
-        note={operation ? null : 'No operation was set for this request.'}
+        value={operation || UNAVAILABLE}
+        note={operation ? null : 'No operation was recorded.'}
       />
       <AttributeCard
         icon={<Hash className="h-3.5 w-3.5" />}
@@ -70,7 +69,7 @@ export function RequestMetricCards({ attributes, operation }: RequestMetricCards
         <AttributeCard
           icon={<DollarSign className="h-3.5 w-3.5" />}
           label="Provider Reported Cost"
-          value={formatCostCompact(providerCost)}
+          value={formatRequestCost(providerCost)}
           mono
         />
       )}

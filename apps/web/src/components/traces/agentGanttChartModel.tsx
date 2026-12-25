@@ -1,13 +1,14 @@
 import type { TraceSpanRow } from '@trace-flow/spans';
 import {
   GEN_AI,
-  GEN_AI_COST,
   SPAN_NAME_PREFIXES,
   SPAN_NAMES,
   isErrorStatus,
 } from '@trace-flow/otel-conventions';
 import { formatDuration as formatDurationMs } from '@/lib/format';
-import { readTotalTokens } from '@/components/requests/requestUsage';
+import { formatRequestModel } from '@/components/requests/requestModel';
+import { readRequestCost } from '@/components/requests/requestCost';
+import { readStoredNumber, readTotalTokens } from '@/components/requests/requestUsage';
 import {
   Activity,
   ArrowLeftRight,
@@ -74,8 +75,8 @@ export interface SpanRow {
   operationName: string | null;
   baggage: Record<string, string>;
   isCacheHit: boolean;
-  subtreeTokens: number;
-  subtreeCost: number;
+  subtreeTokens: number | null;
+  subtreeCost: number | null;
   subtreeModels: Set<string>;
   subtreeOperations: Set<string>;
   subtreeTps: number | null;
@@ -86,11 +87,7 @@ export function getSpanModel(attrs: Record<string, string>): string | null {
   const raw =
     [attrs[GEN_AI.REQUEST_MODEL], attrs['llm.request.model']].find((value) => Boolean(value)) ??
     null;
-  if (!raw) return null;
-  const provider = attrs[GEN_AI.SYSTEM];
-  if (!provider) return raw;
-  const name = raw.includes('/') ? raw.split('/').slice(1).join('/') : raw;
-  return `${provider}/${name}`;
+  return raw ? formatRequestModel(raw, attrs[GEN_AI.SYSTEM]) : null;
 }
 
 export function shortenModelName(model: string): string {
@@ -193,13 +190,11 @@ export function getSpanTokensPerSecond(
   _span: TraceSpan,
   attrs: Record<string, string>,
 ): number | null {
-  const tps = attrs[GEN_AI.TOKENS_PER_SECOND];
-  return tps ? parseFloat(tps) : null;
+  return readStoredNumber(attrs, GEN_AI.TOKENS_PER_SECOND);
 }
 
 export function getSpanCost(attrs: Record<string, string>): number | null {
-  const cost = attrs[GEN_AI_COST.TOTAL];
-  return cost ? parseFloat(cost) : null;
+  return readRequestCost(attrs).value;
 }
 
 export function getBaggageAttributes(attrs: Record<string, string>): Record<string, string> {

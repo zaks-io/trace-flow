@@ -1,10 +1,9 @@
 'use client';
 
 import type { ColumnDef, VisibilityState } from '@tanstack/react-table';
+import { formatRequestCost } from '@/components/requests/requestCost';
 import { ModelPill } from './ModelPill';
-import { formatRelativeTime } from '@/lib/format';
-import { formatNumber } from '@/lib/format';
-import { formatCostCompact } from '@/components/shared/BarCard';
+import { formatNumber, formatRelativeTime } from '@/lib/format';
 import { UnavailableMetric } from '@/components/requests/UnavailableMetric';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
@@ -159,7 +158,7 @@ export const spanGroupColumns: ColumnDef<SpanGroupRow>[] = [
       }
       return (
         <span className="font-mono text-sm tabular-nums text-emerald-400">
-          {formatCostCompact(cost)}
+          {formatRequestCost(cost)}
         </span>
       );
     },

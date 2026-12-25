@@ -13,6 +13,7 @@ import {
   normalizeSpanStatus,
   statusLabel,
 } from '@trace-flow/otel-conventions';
+import { useSheetFocus } from '@/components/requests/useSheetFocus';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
   Sheet,
@@ -71,6 +72,7 @@ function BodySkeleton() {
 }
 
 export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDetailSidePanelProps) {
+  const sheetFocus = useSheetFocus();
   const [requestBody, setRequestBody] = useState<FormattedBody | null>(null);
   const [responseBody, setResponseBody] = useState<FormattedBody | null>(null);
   const [bodiesLoading, setBodiesLoading] = useState(false);
@@ -253,13 +255,17 @@ export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDeta
 
   return (
     <Sheet open={isOpen} onOpenChange={handleOpenChange}>
-      <SheetContent side="right" className="w-full overflow-y-auto p-0 sm:max-w-[560px]">
-        <SheetHeader className="sticky top-0 z-10 flex-row items-center justify-between border-b border-border/50 bg-background px-6 py-4 space-y-0">
+      <SheetContent
+        {...sheetFocus}
+        side="right"
+        className="w-full overflow-y-auto p-0 sm:max-w-[560px] [&>button]:z-20"
+      >
+        <SheetHeader className="sticky top-0 z-10 justify-between border-b border-border/50 bg-background py-4 pr-12 pl-6 space-y-0 sm:flex-row sm:items-center">
           <div className="min-w-0 flex-1">
-            <SheetTitle className="text-base font-medium">
+            <SheetTitle className="wrap-anywhere text-base font-medium">
               {request?.SpanName ?? 'Request Details'}
             </SheetTitle>
-            <SheetDescription className="mt-0.5 font-mono text-xs">
+            <SheetDescription className="mt-0.5 wrap-anywhere font-mono text-xs">
               {request?.TraceId ?? ''}
             </SheetDescription>
           </div>
@@ -367,8 +373,10 @@ export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDeta
                     <div className="mt-2 grid grid-cols-1 gap-1.5 rounded-lg border border-border/30 bg-muted/10 p-3">
                       {remainingAttributes.map(([key, value]) => (
                         <div key={key} className="flex items-start gap-2 text-xs">
-                          <span className="shrink-0 font-mono text-muted-foreground/70">{key}</span>
-                          <span className="truncate text-foreground" title={value}>
+                          <span className="min-w-0 wrap-anywhere font-mono text-muted-foreground/70">
+                            {key}
+                          </span>
+                          <span className="min-w-0 wrap-anywhere text-foreground" title={value}>
                             {value}
                           </span>
                         </div>

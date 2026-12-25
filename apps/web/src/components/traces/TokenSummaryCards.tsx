@@ -1,12 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import {
-  BarCard,
-  type Segment,
-  formatCompact,
-  formatCostCompact,
-} from '@/components/shared/BarCard';
+import { formatRequestCost } from '@/components/requests/requestCost';
+import { BarCard, type Segment, formatCompact } from '@/components/shared/BarCard';
 import { buildTokenSegments } from '@/components/shared/tokenTypes';
 import { MetricNotes } from './MetricNotes';
 import { summarizeTrace, type SummarySpan } from './traceSummary';
@@ -60,8 +56,10 @@ function buildThroughputSegments(tpsSpans: { tps: number; outputTokens: number }
   const min = Math.min(...tpsValues);
   const max = Math.max(...tpsValues);
   const totalTokens = tpsSpans.reduce((a, b) => a + b.outputTokens, 0);
-  const totalTime = tpsSpans.reduce((a, s) => a + s.outputTokens / s.tps, 0);
-  const avg = totalTime > 0 ? totalTokens / totalTime : 0;
+  const totalTime = tpsSpans.reduce((a, s) => (s.tps > 0 ? a + s.outputTokens / s.tps : a), 0);
+  // A zero rate has no recoverable duration for a weighted average.
+  if (min !== max && (min === 0 || totalTime === 0)) return null;
+  const avg = min === max ? min : totalTokens / totalTime;
   const stddev = Math.sqrt(
     tpsValues.reduce((sum, v) => sum + (v - avg) ** 2, 0) / tpsValues.length,
   );
@@ -91,7 +89,7 @@ export function TokenSummaryCards({ spans }: TokenSummaryCardsProps) {
   const throughput = useMemo(() => buildThroughputSegments(summary.tpsSpans), [summary.tpsSpans]);
 
   const showCost = totalCost !== null || summary.requestCount > 0;
-  const gridCols = showCost ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-3';
+  const gridCols = showCost ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3';
 
   return (
     <div className="space-y-3">
@@ -107,11 +105,11 @@ export function TokenSummaryCards({ spans }: TokenSummaryCardsProps) {
         {showCost && (
           <BarCard
             label="Cost"
-            value={totalCost === null ? '-' : formatCostCompact(totalCost)}
+            value={totalCost === null ? '-' : formatRequestCost(totalCost)}
             segments={costSegments}
             total={totalCost ?? 0}
             accent="from-chart-7/20 to-chart-7/5"
-            formatter={formatCostCompact}
+            formatter={formatRequestCost}
           />
         )}
         <BarCard
@@ -120,6 +118,18 @@ export function TokenSummaryCards({ spans }: TokenSummaryCardsProps) {
           segments={durationSegments}
           total={summary.totalDuration}
           accent="from-chart-2/20 to-chart-2/5"
+          inlineLabels={
+            summary.ttftMs === 0
+              ? [
+                  { label: 'TTFT', value: '0ms', color: 'var(--color-chart-2)' },
+                  {
+                    label: 'Generation',
+                    value: formatDuration(summary.totalDuration),
+                    color: 'var(--color-chart-1)',
+                  },
+                ]
+              : undefined
+          }
           formatter={formatDuration}
         />
         <BarCard
@@ -164,7 +174,9 @@ export function TokenSummaryCards({ spans }: TokenSummaryCardsProps) {
           <span className="shrink-0 text-xs font-medium tracking-wide text-muted-foreground">
             Models
           </span>
-          <span className="font-mono text-xs text-foreground">{summary.models.join(' · ')}</span>
+          <span className="min-w-0 wrap-anywhere font-mono text-xs text-foreground">
+            {summary.models.join(' · ')}
+          </span>
         </div>
       )}
     </div>

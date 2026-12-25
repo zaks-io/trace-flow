@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
 import { parseSpanAttributes } from '@trace-flow/spans';
 import { GEN_AI, GEN_AI_USAGE, STATUS_CODE, isErrorStatus } from '@trace-flow/otel-conventions';
-import { formatCurrency, formatNumber } from '@/lib/format';
+import { sumKnown } from '@/components/requests/requestUsage';
+import { formatRequestCost } from '@/components/requests/requestCost';
+import { formatNumber } from '@/lib/format';
 import { AlertCircle, ChevronDown, ChevronRight, ChevronsUpDown } from 'lucide-react';
 import {
   formatDuration,
@@ -140,8 +142,8 @@ export function AgentGanttChart({
     const subtreeMetrics = new Map<
       string,
       {
-        tokens: number;
-        cost: number;
+        tokens: number | null;
+        cost: number | null;
         models: Set<string>;
         operations: Set<string>;
         hasError: boolean;
@@ -156,8 +158,8 @@ export function AgentGanttChart({
       const children = childrenByParent.get(spanId) ?? [];
       const attrs = span ? parsedAttrs.get(spanId)! : {};
 
-      let tokens = span ? (getSpanTokens(attrs) ?? 0) : 0;
-      let cost = span ? (getSpanCost(attrs) ?? 0) : 0;
+      let tokens = span ? getSpanTokens(attrs) : null;
+      let cost = span ? getSpanCost(attrs) : null;
       const models = new Set<string>();
       const operations = new Set<string>();
       let hasError = isErrorStatus(span?.StatusCode);
@@ -179,8 +181,8 @@ export function AgentGanttChart({
 
       for (const child of children) {
         const childMetrics = computeMetrics(child.SpanId);
-        tokens += childMetrics.tokens;
-        cost += childMetrics.cost;
+        tokens = sumKnown(tokens, childMetrics.tokens);
+        cost = sumKnown(cost, childMetrics.cost);
         for (const m of childMetrics.models) models.add(m);
         for (const o of childMetrics.operations) operations.add(o);
         hasError = hasError || childMetrics.hasError;
@@ -338,8 +340,8 @@ export function AgentGanttChart({
       // When expanded, show the larger of own value or subtree so
       // the parent bar is never smaller than any child bar.
       if (hasChildren) {
-        if (!isExpanded) return subtree;
-        return Math.max(own ?? 0, subtree);
+        if (!isExpanded) return subtree ?? 0;
+        return Math.max(own ?? 0, subtree ?? 0);
       }
       return own ?? 0;
     };
@@ -423,7 +425,7 @@ export function AgentGanttChart({
     const value = (pct / 100) * maxValue;
     return {
       position: pct,
-      label: timelineMode === 'tokens' ? formatNumber(Math.round(value)) : formatCurrency(value),
+      label: timelineMode === 'tokens' ? formatNumber(Math.round(value)) : formatRequestCost(value),
     };
   });
 
@@ -626,8 +628,10 @@ export function AgentGanttChart({
                     {(() => {
                       const label = getPrimaryLabel(row);
                       return (
-                        <span
-                          className={`text-xs ${label.isOperation ? 'shrink-0' : 'truncate'} ${
+                        <button
+                          type="button"
+                          disabled={!onSpanSelect && !hasChildren}
+                          className={`text-left text-xs focus-visible:outline-2 focus-visible:outline-ring ${label.isOperation ? 'shrink-0' : 'truncate'} ${
                             isError
                               ? 'text-red-400 font-medium'
                               : label.isOperation
@@ -639,7 +643,7 @@ export function AgentGanttChart({
                           }
                         >
                           {label.text}
-                        </span>
+                        </button>
                       );
                     })()}
                     {isError && <AlertCircle className="ml-1 h-3 w-3 shrink-0 text-red-500" />}
@@ -653,7 +657,7 @@ export function AgentGanttChart({
                 <div className="flex w-20 shrink-0 flex-col items-end justify-center text-right text-xs tabular-nums">
                   {row.tokens !== null ? (
                     <span className="text-muted-foreground">{formatNumber(row.tokens)}</span>
-                  ) : hasChildren && row.subtreeTokens > 0 ? (
+                  ) : hasChildren && row.subtreeTokens !== null ? (
                     <span className="text-muted-foreground/60">
                       {formatNumber(row.subtreeTokens)}
                     </span>
@@ -668,9 +672,11 @@ export function AgentGanttChart({
                 </div>
                 <div className="flex w-20 shrink-0 flex-col items-end justify-center text-right text-xs tabular-nums">
                   {row.cost !== null ? (
-                    <span className="text-emerald-400/90">${row.cost.toFixed(4)}</span>
-                  ) : hasChildren && row.subtreeCost > 0 ? (
-                    <span className="text-emerald-400/50">${row.subtreeCost.toFixed(4)}</span>
+                    <span className="text-emerald-400/90">{formatRequestCost(row.cost)}</span>
+                  ) : hasChildren && row.subtreeCost !== null ? (
+                    <span className="text-emerald-400/50">
+                      {formatRequestCost(row.subtreeCost)}
+                    </span>
                   ) : (
                     <span className="text-muted-foreground/40">-</span>
                   )}
@@ -779,7 +785,7 @@ export function AgentGanttChart({
                 </div>
               )}
               <div className="mt-1 flex flex-wrap items-center gap-2">
-                {hoveredRow.subtreeTokens > 0 && (
+                {hoveredRow.subtreeTokens !== null && (
                   <span className="tabular-nums text-muted-foreground">
                     {formatNumber(hoveredRow.subtreeTokens)} tokens
                   </span>
@@ -792,11 +798,11 @@ export function AgentGanttChart({
                     </span>
                   </>
                 )}
-                {hoveredRow.subtreeCost > 0 && (
+                {hoveredRow.subtreeCost !== null && (
                   <>
                     <span className="text-muted-foreground">·</span>
                     <span className="tabular-nums text-emerald-400">
-                      ${hoveredRow.subtreeCost.toFixed(6)}
+                      {formatRequestCost(hoveredRow.subtreeCost)}
                     </span>
                   </>
                 )}
@@ -837,7 +843,7 @@ export function AgentGanttChart({
                   <>
                     <span className="text-muted-foreground">·</span>
                     <span className="tabular-nums text-emerald-400">
-                      ${hoveredRow.cost.toFixed(6)}
+                      {formatRequestCost(hoveredRow.cost)}
                     </span>
                   </>
                 )}

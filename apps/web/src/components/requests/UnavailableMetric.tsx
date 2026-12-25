@@ -12,7 +12,7 @@ export function UnavailableMetric({ label, note }: UnavailableMetricProps) {
       <TooltipTrigger
         type="button"
         aria-label={`${label} unavailable`}
-        className="-mx-2 rounded-sm px-2 text-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring"
+        className="-mx-2 rounded-sm px-2 text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         -
       </TooltipTrigger>

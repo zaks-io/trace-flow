@@ -7,11 +7,41 @@ import {
   readInputTokens,
   readOutputTokens,
   readTokenBuckets,
+  sumKnown,
   readTotalTokens,
 } from '../requestUsage';
 import { requestAttributes as rows } from './requestFixtures';
 
 describe('request usage', () => {
+  it('sums only observed values across live batches, including zero', () => {
+    expect(sumKnown(null, null)).toBeNull();
+    expect(sumKnown(null, 0)).toBe(0);
+    expect(sumKnown(17, null)).toBe(17);
+    expect(sumKnown(17, 7)).toBe(24);
+  });
+
+  it('reports a one-sided decision count without inventing a second count or a cache rate', () => {
+    const inputOnly = { [GEN_AI_USAGE.INPUT_TOKENS]: '0' };
+    expect(readTotalTokens(inputOnly)).toEqual({
+      value: 0,
+      note: 'Output tokens were not recorded.',
+    });
+    expect(readInputTokens(inputOnly)).toEqual({ value: 0, note: null });
+    expect(readOutputTokens(inputOnly).value).toBeNull();
+    expect(readCacheHitRate(inputOnly).value).toBeNull();
+  });
+
+  it('does not treat cache writes alone as evidence of zero reads', () => {
+    const attrs = {
+      [GEN_AI_USAGE.INPUT_TOKENS]: '10',
+      [GEN_AI_USAGE.CACHE_CREATION_INPUT_TOKENS]: '2',
+    };
+    expect(readCacheHitRate(attrs).value).toBeNull();
+    expect(readCacheHitRate({ ...attrs, [GEN_AI_USAGE.CACHE_READ_INPUT_TOKENS]: '0' }).value).toBe(
+      0,
+    );
+  });
+
   it('reads a populated row', () => {
     expect(readInputTokens(rows.populated)).toEqual({ value: 1000, note: null });
     expect(readOutputTokens(rows.populated)).toEqual({ value: 300, note: null });

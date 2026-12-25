@@ -194,11 +194,18 @@ export function DataTable<TData>({
                   <tr
                     key={row.id}
                     className={cn(
-                      'table-row-interactive cursor-pointer',
+                      'table-row-interactive cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
                       selectedRowId === row.id && 'bg-primary/5',
                       isNewRow(row.original) && 'table-row-new',
                       rowClassName?.(row.original),
                     )}
+                    tabIndex={onRowClick ? 0 : undefined}
+                    onKeyDown={(e) => {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault();
+                        e.currentTarget.click();
+                      }
+                    }}
                     onClick={(e) => onRowClick?.(row.original, e)}
                   >
                     {row.getVisibleCells().map((cell) => (

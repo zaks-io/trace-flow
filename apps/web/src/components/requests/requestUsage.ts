@@ -1,4 +1,4 @@
-import { GEN_AI, GEN_AI_USAGE } from '@trace-flow/otel-conventions';
+import { GEN_AI, GEN_AI_USAGE, SOURCE_PROXY, TRACE_FLOW } from '@trace-flow/otel-conventions';
 import { formatNumber } from '@/lib/format';
 import { calculateUncachedInputTokens } from '@/lib/cacheMetrics';
 
@@ -24,54 +24,75 @@ export const UNTYPED_TOKENS = 'Some tokens were recorded without a type.';
 
 /** Stored attributes are strings; anything that is not a nonnegative number counts as unknown. */
 export function readStoredNumber(attrs: Attributes, key: string): number | null {
-  const raw = attrs[key];
-  if (raw === undefined || raw.trim() === '') return null;
+  const raw: unknown = attrs[key];
+  if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) return null;
   const value = Number(raw);
   return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+export function sumKnown(a: number | null, b: number | null): number | null {
+  return a === null ? b : a + (b ?? 0);
 }
 
 function readCounts(attrs: Attributes) {
   const input = readStoredNumber(attrs, GEN_AI_USAGE.INPUT_TOKENS);
   const output = readStoredNumber(attrs, GEN_AI_USAGE.OUTPUT_TOKENS);
   const reported = readStoredNumber(attrs, GEN_AI_USAGE.TOTAL_TOKENS);
-  const total =
-    reported ?? (input === null && output === null ? null : (input ?? 0) + (output ?? 0));
+  // Google proxy output excludes thoughts. Imported v2 output already includes them.
+  const thoughts =
+    attrs[TRACE_FLOW.SOURCE] === SOURCE_PROXY && attrs[GEN_AI.SYSTEM] === 'google'
+      ? readStoredNumber(attrs, GEN_AI_USAGE.REASONING_TOKENS)
+      : null;
+  const total = reported ?? sumKnown(sumKnown(input, output), thoughts);
   return {
     input,
     output,
     total,
-    unclassified: readStoredNumber(attrs, GEN_AI_USAGE.UNCLASSIFIED_TOKENS) ?? 0,
+    unclassified:
+      readStoredNumber(attrs, GEN_AI_USAGE.UNCLASSIFIED_TOKENS) ??
+      (input === null && output === null ? reported : null) ??
+      0,
   };
 }
 
 /** Why the input, output and cache split is unknown, or null when every token has a type. */
-function splitGap(attrs: Attributes): string | null {
-  const { input, output, total, unclassified } = readCounts(attrs);
+function splitGap({
+  input,
+  output,
+  total,
+  unclassified,
+}: ReturnType<typeof readCounts>): string | null {
   if (total === null) return NO_USAGE;
-  if (total > 0 && (input ?? 0) + (output ?? 0) === 0) {
+  if (unclassified > 0 && unclassified === total) {
     return `Only a total token count was recorded (${formatNumber(total)}).`;
   }
-  return unclassified > 0 ? UNTYPED_TOKENS : null;
+  if (unclassified > 0) return UNTYPED_TOKENS;
+  if (input === null) return 'Input tokens were not recorded.';
+  if (output === null) return 'Output tokens were not recorded.';
+  return null;
 }
 
 export function readTotalTokens(attrs: Attributes): StoredMetric {
-  const { total } = readCounts(attrs);
-  return { value: total, note: splitGap(attrs) };
+  const counts = readCounts(attrs);
+  return { value: counts.total, note: splitGap(counts) };
 }
 
 /** A zero beside tokens of unknown type is a gap in the split, not a measured zero. */
-function readTypedCount(attrs: Attributes, count: number | null, missing: string): StoredMetric {
-  const gap = splitGap(attrs);
-  if (count === null) return { value: null, note: gap ?? missing };
-  return count === 0 && gap !== null ? { value: null, note: gap } : { value: count, note: gap };
+function readTypedCount(attrs: Attributes, key: 'input' | 'output'): StoredMetric {
+  const counts = readCounts(attrs);
+  const count = counts[key];
+  if (counts.unclassified > 0 || count === null) {
+    return { value: count === 0 ? null : count, note: splitGap(counts) };
+  }
+  return { value: count, note: null };
 }
 
 export function readInputTokens(attrs: Attributes): StoredMetric {
-  return readTypedCount(attrs, readCounts(attrs).input, 'Input tokens were not recorded.');
+  return readTypedCount(attrs, 'input');
 }
 
 export function readOutputTokens(attrs: Attributes): StoredMetric {
-  return readTypedCount(attrs, readCounts(attrs).output, 'Output tokens were not recorded.');
+  return readTypedCount(attrs, 'output');
 }
 
 /**
@@ -80,9 +101,10 @@ export function readOutputTokens(attrs: Attributes): StoredMetric {
  * count is unknown.
  */
 export function readCacheHitRate(attrs: Attributes): StoredMetric {
-  const gap = splitGap(attrs);
-  if (gap !== null) return { value: null, note: gap };
-  const { input } = readCounts(attrs);
+  const counts = readCounts(attrs);
+  if (counts.unclassified > 0 || counts.total === null)
+    return { value: null, note: splitGap(counts) };
+  const { input } = counts;
   const cacheRead = readStoredNumber(attrs, GEN_AI_USAGE.CACHE_READ_INPUT_TOKENS);
   if (cacheRead === null) return { value: null, note: 'Cache usage was not recorded.' };
   if (input === null) return { value: null, note: 'Input tokens were not recorded.' };

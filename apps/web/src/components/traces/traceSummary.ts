@@ -1,11 +1,12 @@
 import { isLLMRequestSpan, parseSpanAttributes, type TraceSpanRow } from '@trace-flow/spans';
 import { GEN_AI, GEN_AI_COST, GEN_AI_USAGE } from '@trace-flow/otel-conventions';
-import { formatModelDisplay } from '@/lib/format';
+import { formatRequestModel } from '@/components/requests/requestModel';
 import { readRequestCost } from '@/components/requests/requestCost';
 import {
   readStoredNumber,
   readTokenBuckets,
   readTotalTokens,
+  sumKnown,
   type TokenBuckets,
 } from '@/components/requests/requestUsage';
 
@@ -42,7 +43,7 @@ export function readCostBuckets(attrs: Record<string, string>): CostBuckets {
   };
 }
 
-export function sumBuckets(buckets: CostBuckets | TokenBuckets): number {
+export function sumBuckets(buckets: CostBuckets): number {
   return Object.values(buckets).reduce((sum, value) => sum + value, 0);
 }
 
@@ -82,40 +83,40 @@ export function summarizeTrace(spans: SummarySpan[]): TraceSummary {
 
   for (const span of spans) {
     const attrs = parseSpanAttributes(span.SpanAttributes);
+    const isRequest = isLLMRequestSpan(span);
+    const total = readTotalTokens(attrs);
     const buckets = readTokenBuckets(attrs);
-    if (buckets) {
-      addBuckets(tokens, buckets);
-      totalTokens = (totalTokens ?? 0) + sumBuckets(buckets);
-    }
+    if (buckets) addBuckets(tokens, buckets);
+    totalTokens = sumKnown(totalTokens, total.value);
 
     const costBuckets = readCostBuckets(attrs);
-    addBuckets(cost, costBuckets);
     const requestCost = readRequestCost(attrs);
     // Other instrumentation can record cost parts without a total.
-    const spanCost = requestCost.value ?? (sumBuckets(costBuckets) || null);
-    if (spanCost !== null) totalCost = (totalCost ?? 0) + spanCost;
+    const spanCost = requestCost.value ?? (isRequest ? null : sumBuckets(costBuckets) || null);
+    if (spanCost !== null) addBuckets(cost, costBuckets);
+    totalCost = sumKnown(totalCost, spanCost);
 
-    if (isLLMRequestSpan(span)) {
+    if (isRequest) {
       requestCount++;
-      const tokenNote = readTotalTokens(attrs).note;
-      if (tokenNote) tokenGaps.push(tokenNote);
+      if (total.note) tokenGaps.push(total.note);
       if (requestCost.note) {
-        (requestCost.value === null ? missingCosts : partialCosts).push(requestCost.note);
+        if (requestCost.value === null) missingCosts.push(requestCost.note);
+        else partialCosts.push(`${requestCost.status}. ${requestCost.note}`);
       }
     }
 
     const tps = readStoredNumber(attrs, GEN_AI.TOKENS_PER_SECOND);
-    if (tps) {
+    if (tps !== null) {
       tpsSpans.push({
         tps,
         outputTokens: readStoredNumber(attrs, GEN_AI_USAGE.OUTPUT_TOKENS) ?? 0,
       });
     }
-    ttftMs ??= readStoredNumber(attrs, GEN_AI.SERVER_TTFT) || null;
+    ttftMs ??= readStoredNumber(attrs, GEN_AI.SERVER_TTFT);
 
     const requested = attrs[GEN_AI.REQUEST_MODEL];
     if (requested) {
-      const display = formatModelDisplay(requested, attrs[GEN_AI.SYSTEM]);
+      const display = formatRequestModel(requested, attrs[GEN_AI.SYSTEM]);
       modelCosts.set(display, (modelCosts.get(display) ?? 0) + (spanCost ?? 0));
     }
     start = Math.min(start, span.Timestamp);
@@ -131,7 +132,7 @@ export function summarizeTrace(spans: SummarySpan[]): TraceSummary {
     notes: [
       ...gapNote('Tokens', 'missing or incomplete token details', tokenGaps, requestCount),
       ...gapNote('Cost', 'no cost estimate', missingCosts, requestCount),
-      ...gapNote('Cost', 'a partial cost estimate', partialCosts, requestCount),
+      ...gapNote('Cost', 'an incomplete pricing assessment', partialCosts, requestCount),
     ],
     ttftMs,
     totalDuration: spans.length > 0 ? end - start : 0,

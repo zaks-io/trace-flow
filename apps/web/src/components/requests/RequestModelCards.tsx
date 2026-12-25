@@ -1,6 +1,6 @@
 import { Server } from 'lucide-react';
 import { CLI_PROXY, GEN_AI } from '@trace-flow/otel-conventions';
-import { formatModelDisplay } from '@/lib/format';
+import { formatRequestModel } from '@/components/requests/requestModel';
 import { AttributeCard } from './AttributeCard';
 
 /** Requested, alias and resolved names stay separate; one never fills in for another. */
@@ -16,7 +16,7 @@ export function RequestModelCards({ attributes }: { attributes: Record<string, s
       <AttributeCard
         icon={icon}
         label={resolved || alias ? 'Requested Model' : 'Model'}
-        value={requested ? formatModelDisplay(requested, provider) : 'Unavailable'}
+        value={requested ? formatRequestModel(requested, provider) : 'Unavailable'}
         note={requested ? null : 'No requested model was recorded.'}
         mono={Boolean(requested)}
       />
@@ -25,7 +25,7 @@ export function RequestModelCards({ attributes }: { attributes: Record<string, s
         <AttributeCard
           icon={icon}
           label="Resolved Model"
-          value={formatModelDisplay(resolved, provider)}
+          value={formatRequestModel(resolved, provider)}
           mono
         />
       )}

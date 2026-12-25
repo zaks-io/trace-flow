@@ -5,13 +5,12 @@ import { parseSpanAttributes } from '@trace-flow/spans';
 import { GEN_AI, normalizeSpanStatus, statusLabel } from '@trace-flow/otel-conventions';
 import { cn } from '@/lib/utils';
 import { formatNumber, formatRelativeTime } from '@/lib/format';
-import { formatCostCompact } from '@/components/shared/BarCard';
 import type { RequestRow } from '@/types/requests';
 import { ModelPill } from '@/components/traces/spans-table/ModelPill';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { MetricCell } from '../MetricCell';
 import { UnavailableMetric } from '../UnavailableMetric';
-import { readRequestCost, type RequestCost } from '../requestCost';
+import { formatRequestCost, readRequestCost, type RequestCost } from '../requestCost';
 import { NO_HTTP_STATUS, readHttpStatus } from '../requestHttpStatus';
 import {
   formatRequestCacheHitRate,
@@ -84,7 +83,7 @@ export const allColumns: ColumnDef<RequestRow>[] = [
       return value ? (
         <span className="text-sm font-medium text-foreground">{value}</span>
       ) : (
-        <span className="text-sm italic text-muted-foreground/50">unnamed</span>
+        <UnavailableMetric label="Operation" note="No operation was recorded." />
       );
     },
     meta: { category: 'standard', label: 'Operation' },
@@ -114,6 +113,7 @@ export const allColumns: ColumnDef<RequestRow>[] = [
       <MetricCell
         label="Prompt tokens"
         metric={getValue<StoredMetric>()}
+        qualifier="Partial"
         format={formatNumber}
         className="font-mono text-sm tabular-nums text-muted-foreground"
       />
@@ -128,6 +128,7 @@ export const allColumns: ColumnDef<RequestRow>[] = [
       <MetricCell
         label="Completion tokens"
         metric={getValue<StoredMetric>()}
+        qualifier="Partial"
         format={formatNumber}
         className="font-mono text-sm tabular-nums text-muted-foreground"
       />
@@ -144,7 +145,7 @@ export const allColumns: ColumnDef<RequestRow>[] = [
         <MetricCell
           label="Cost"
           metric={cost}
-          format={formatCostCompact}
+          format={formatRequestCost}
           className="font-mono text-sm text-emerald-400"
           qualifier={cost.status}
         />
