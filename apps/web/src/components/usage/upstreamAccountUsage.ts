@@ -3,11 +3,17 @@ import { formatNumber, formatPercent } from '@/lib/format';
 import { isCostUnknown } from './costCoverage';
 import type { UpstreamAccountRow } from './types';
 
+type UsageReporting = Pick<UpstreamAccountRow, 'usage_missing_count' | 'request_count'>;
+
 /** Every execution lacked usage, so token sums would read as a fabricated zero. */
-function isUsageUnavailable(
-  row: Pick<UpstreamAccountRow, 'usage_missing_count' | 'request_count'>,
-) {
+export function isUsageUnavailable(row: UsageReporting): boolean {
   return row.request_count > 0 && row.usage_missing_count === row.request_count;
+}
+
+/** Some executions lacked usage, so the sums beside this note are a lower bound. */
+export function missingUsageNote(row: UsageReporting): string | null {
+  if (row.usage_missing_count === 0 || isUsageUnavailable(row)) return null;
+  return `${formatNumber(row.usage_missing_count)} without usage`;
 }
 
 export function tokenCell(
@@ -40,9 +46,8 @@ export function usageGapNote(
   row: Pick<UpstreamAccountRow, 'usage_missing_count' | 'request_count' | 'unclassified_tokens'>,
 ): string | null {
   const notes: string[] = [];
-  if (row.usage_missing_count > 0 && !isUsageUnavailable(row)) {
-    notes.push(`${formatNumber(row.usage_missing_count)} without usage`);
-  }
+  const missing = missingUsageNote(row);
+  if (missing) notes.push(missing);
   if (row.unclassified_tokens > 0) {
     notes.push(`${formatNumber(row.unclassified_tokens)} unclassified`);
   }

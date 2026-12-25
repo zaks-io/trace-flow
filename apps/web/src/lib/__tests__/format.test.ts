@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 import {
   formatNumber,
   formatCurrency,
@@ -88,25 +88,49 @@ describe('parseTinybirdDate', () => {
 });
 
 describe('formatBucketTick / formatBucketTooltip', () => {
-  // A UTC bucket whose hour stays the same day in every timezone west of the line, so the
-  // includeTime assertions below don't depend on the runner's zone.
-  const bucket = '2025-05-30 12:00:00';
+  const originalTz = process.env.TZ;
+
+  afterEach(() => {
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+  });
 
   it('returns the raw value unchanged when the date is unparseable', () => {
-    expect(formatBucketTick('not a date', false)).toBe('not a date');
-    expect(formatBucketTick('not a date', true)).toBe('not a date');
-    expect(formatBucketTooltip('not a date')).toBe('not a date');
+    expect(formatBucketTick('not a date', 'day')).toBe('not a date');
+    expect(formatBucketTick('not a date', 'hour')).toBe('not a date');
+    expect(formatBucketTooltip('not a date', 'month')).toBe('not a date');
   });
 
-  it('includes an hour only when includeTime is set', () => {
-    const withTime = formatBucketTick(bucket, true);
-    const dateOnly = formatBucketTick(bucket, false);
-    expect(withTime).not.toBe(dateOnly);
-    expect(withTime).toMatch(/\d\s?(AM|PM)/i);
-    expect(dateOnly).not.toMatch(/(AM|PM)/i);
+  it.each(['America/Los_Angeles', 'UTC', 'Pacific/Auckland'])(
+    'names the UTC day and month of a bucket for a viewer in %s',
+    (zone) => {
+      process.env.TZ = zone;
+      const bucket = '2026-12-01 00:00:00';
+      expect(formatBucketTick(bucket, 'day')).toBe('Dec 1');
+      expect(formatBucketTooltip(bucket, 'day')).toBe('Dec 1, 2026 (UTC)');
+      expect(formatBucketTick(bucket, 'month')).toBe('Dec 2026');
+      expect(formatBucketTooltip(bucket, 'month')).toBe('December 2026 (UTC)');
+    },
+  );
+
+  it('shows an hourly bucket as the viewer local instant and names the zone', () => {
+    process.env.TZ = 'America/Los_Angeles';
+    const bucket = '2026-12-01 01:00:00';
+    expect(formatBucketTick(bucket, 'hour')).toMatch(/^Nov 30, 5\sPM$/);
+    expect(formatBucketTooltip(bucket, 'hour')).toMatch(/^Nov 30, 2026, 5:00\sPM PST$/);
   });
 
-  it('renders a minute-resolution label for the tooltip', () => {
-    expect(formatBucketTooltip(bucket)).toMatch(/:\d{2}\s?(AM|PM)/i);
+  it('distinguishes both occurrences of the same local hour when daylight saving ends', () => {
+    process.env.TZ = 'America/Los_Angeles';
+    expect(formatBucketTick('2026-11-01 08:00:00', 'hour')).toMatch(/1\sAM PDT/);
+    expect(formatBucketTick('2026-11-01 09:00:00', 'hour')).toMatch(/1\sAM PST/);
+    expect(formatBucketTooltip('2026-11-01 08:00:00', 'hour')).toMatch(/1:00\sAM PDT/);
+    expect(formatBucketTooltip('2026-11-01 09:00:00', 'hour')).toMatch(/1:00\sAM PST/);
+  });
+
+  it('keeps the minutes of an hourly bucket in a half-hour zone', () => {
+    process.env.TZ = 'Asia/Kolkata';
+    expect(formatBucketTick('2026-12-01 01:00:00', 'hour')).toMatch(/6:30\sAM/);
+    expect(formatBucketTooltip('2026-12-01 01:00:00', 'hour')).toMatch(/6:30\sAM/);
   });
 });

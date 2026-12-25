@@ -76,32 +76,74 @@ export function parseTinybirdDate(value: string | number): Date {
   return new Date(trimmed.replace(' ', 'T') + 'Z');
 }
 
-/** Bucket-axis tick label. `includeTime` adds the hour for sub-day (hourly) granularity. */
-export function formatBucketTick(value: string, includeTime: boolean): string {
+export type BucketGranularity = 'hour' | 'day' | 'month';
+
+/**
+ * Bucket-axis tick label. An hour is an instant, so it reads in the viewer's zone. Day and month
+ * buckets span a UTC period, so converting their start would name the previous day west of UTC.
+ */
+export function formatBucketTick(value: string, granularity: BucketGranularity): string {
   const date = parseTinybirdDate(value);
   if (Number.isNaN(date.getTime())) return value;
-  if (includeTime) {
-    return date.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      hour12: true,
-    });
+  switch (granularity) {
+    case 'hour': {
+      const hourMs = 60 * 60 * 1000;
+      const repeatedHour = [-hourMs, hourMs].some(
+        (delta) => new Date(date.getTime() + delta).getHours() === date.getHours(),
+      );
+      return date.toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: date.getMinutes() ? '2-digit' : undefined,
+        hour12: true,
+        timeZoneName: repeatedHour ? 'short' : undefined,
+      });
+    }
+    case 'day':
+      return date.toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        timeZone: 'UTC',
+      });
+    case 'month':
+      return date.toLocaleDateString(undefined, {
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+      });
   }
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-/** Bucket tooltip label — like the tick but with minutes, for the hovered hourly point. */
-export function formatBucketTooltip(value: string): string {
+/** Bucket tooltip label: the tick plus the year and zone that identify the exact bucket. */
+export function formatBucketTooltip(value: string, granularity: BucketGranularity): string {
   const date = parseTinybirdDate(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  });
+  switch (granularity) {
+    case 'hour':
+      return date.toLocaleString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+        timeZoneName: 'short',
+      });
+    case 'day':
+      return `${date.toLocaleDateString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        timeZone: 'UTC',
+      })} (UTC)`;
+    case 'month':
+      return `${date.toLocaleDateString(undefined, {
+        year: 'numeric',
+        month: 'long',
+        timeZone: 'UTC',
+      })} (UTC)`;
+  }
 }
 
 export function formatRelativeTime(nanoseconds: number): string {

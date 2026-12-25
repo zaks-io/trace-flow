@@ -122,6 +122,7 @@ function ChartTooltipContent({
   labelKey,
   itemSorter,
   valueFormatter,
+  emptyValueLabel,
 }: Omit<React.ComponentProps<typeof RechartsPrimitive.Tooltip>, 'formatter'> &
   React.ComponentProps<'div'> & {
     hideLabel?: boolean;
@@ -135,6 +136,8 @@ function ChartTooltipContent({
      * charts can format each series in its own unit.
      */
     valueFormatter?: (value: number, name: string) => string;
+    /** Text for a series with no value at this point. Needs `filterNull={false}` on the tooltip. */
+    emptyValueLabel?: string;
   }) {
   const { config } = useChart();
 
@@ -225,12 +228,16 @@ function ChartTooltipContent({
                   {nestLabel ? tooltipLabel : null}
                   <span className="text-muted-foreground">{itemConfig?.label ?? item.name}</span>
                 </div>
-                {item.value != null && (
+                {item.value != null ? (
                   <span className="text-foreground font-mono font-medium tabular-nums">
                     {valueFormatter
                       ? valueFormatter(Number(item.value), key)
                       : item.value.toLocaleString()}
                   </span>
+                ) : (
+                  emptyValueLabel && (
+                    <span className="text-muted-foreground">{emptyValueLabel}</span>
+                  )
                 )}
               </div>
             </div>

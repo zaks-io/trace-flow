@@ -308,6 +308,29 @@ describe('useUsageData states', () => {
   });
 });
 
+describe('useUsageData timeseries', () => {
+  it('fails only when there is no data to show', async () => {
+    const error = new Error('Timeseries failed');
+    vi.mocked(useTinybirdQuery).mockImplementation(({ pipe }) =>
+      makeQueryResult(pipe === 'llm_usage_timeseries' ? { data: null, error } : {}),
+    );
+    const { result, rerender } = await mountUsageData(EMPTY_FILTERS);
+    expect(result.timeseriesFailed).toBe(true);
+
+    vi.mocked(useTinybirdQuery).mockImplementation(({ pipe }) =>
+      makeQueryResult(pipe === 'llm_usage_timeseries' ? { error } : {}),
+    );
+    expect((await rerender(EMPTY_FILTERS)).timeseriesFailed).toBe(false);
+  });
+
+  it('reports the bucket size of the selected range', async () => {
+    vi.mocked(useTinybirdQuery).mockImplementation(() => makeQueryResult());
+    const { result, rerender } = await mountUsageData({ ...EMPTY_FILTERS, timeRange: '30d' });
+    expect(result.granularity).toBe('hour');
+    expect((await rerender({ ...EMPTY_FILTERS, timeRange: '90d' })).granularity).toBe('day');
+  });
+});
+
 describe('useUsageData filter changes and date-range navigation', () => {
   it('updates query params on filter changes without shifting the memoized time window', async () => {
     vi.mocked(useTinybirdQuery).mockImplementation(({ pipe, params }) => {
