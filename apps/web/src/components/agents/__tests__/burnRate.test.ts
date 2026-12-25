@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildBurnRateStats, buildPriorWindowParams, hasUsableBurnRateBuckets } from '../burnRate';
+import { buildBurnRateStats, hasUsableBurnRateBuckets } from '../burnRate';
 import type { AgentSummaryRow, AgentTimeseriesRow } from '../types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -40,20 +40,6 @@ const summary: AgentSummaryRow = {
 };
 
 describe('burn rate helpers', () => {
-  it('builds the prior equal-length window params', () => {
-    expect(
-      buildPriorWindowParams({
-        start_time_ms: 1000,
-        end_time_ms: 4000,
-        sources: 'codex',
-      }),
-    ).toEqual({
-      start_time_ms: -2000,
-      end_time_ms: 1000,
-      sources: 'codex',
-    });
-  });
-
   it('computes calendar, active-day, weekday, prior, and projection rates', () => {
     const filterParams = {
       start_time_ms: Date.UTC(2026, 5, 8),

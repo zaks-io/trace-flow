@@ -1,6 +1,7 @@
 import {
   MAX_AGENT_SNAPSHOT_LEASE_MS,
   type BeginAgentSnapshotResult,
+  type SnapshotGroupingVersion,
 } from './agent-delivery-coordinator-contract';
 import {
   createAgentSnapshotProgress,
@@ -58,6 +59,7 @@ export function requestAgentSnapshot(
 export function beginAgentSnapshot(
   storage: DurableObjectStorage,
   claimId: string,
+  groupingVersion: SnapshotGroupingVersion,
   now: number,
   logDrainExpiration: LogDrainExpiration,
 ): BeginAgentSnapshotResult | null {
@@ -96,7 +98,7 @@ export function beginAgentSnapshot(
       generation,
       now + MAX_AGENT_SNAPSHOT_LEASE_MS,
     );
-    createAgentSnapshotProgress(storage, generation, claimId, now);
+    createAgentSnapshotProgress(storage, generation, groupingVersion, claimId, now);
     const drainDurationMs =
       state.gate_phase === 'draining' && state.gate_expires_at_ms !== null
         ? drainElapsedMs(state.gate_expires_at_ms, now)

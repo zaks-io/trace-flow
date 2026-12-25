@@ -24,7 +24,12 @@ SQL >
             toDate(now() - toIntervalDay({{ Int32(retention_days, 7) }}))
         ) AS first_snapshot_day,
         toDate(fromUnixTimestamp64Milli(scan_end_ms)) + timezone_pad AS last_snapshot_day
-    SELECT s.*
+    -- Keep previously published effort variants in the same model group after retry deduplication.
+    SELECT s.* REPLACE (
+        if(s.source = 'antigravity',
+            replaceRegexpOne(s.model, '^(gemini-.+)-(low|medium|high|xhigh)$', '\\1'),
+            s.model) AS model
+    )
     FROM agent_usage_daily_snapshots AS s FINAL
     INNER JOIN (
         SELECT SnapshotDay, max(SnapshotGeneration) AS SnapshotGeneration

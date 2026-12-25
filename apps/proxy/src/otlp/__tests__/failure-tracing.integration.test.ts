@@ -6,6 +6,7 @@ import { normalizeTraceRequest } from '@trace-flow/utils/ingress-tracing';
 import type { ProxyEnv } from '../../context';
 import { app, proxySentryOptions } from '../../index';
 import { _clearUsageCache } from '../../usage';
+import { PROVISIONAL_GC_SAFE_WINDOW_MS } from '../../usage-period';
 import { API_KEY, makeEnv, otlpBody } from './durableFixtures';
 
 const TRACE_ID = '11111111111111111111111111111111';
@@ -103,22 +104,81 @@ describe('OTLP caught errors in the real Sentry runtime', () => {
     expect(JSON.stringify(logs.mock.calls)).not.toContain(PRIVATE_MESSAGE);
   });
 
-  it('reports failed persistence on the caller trace and returns retryable failure without enqueueing', async () => {
-    const fixture = makeEnv({ storageError: new Error(PRIVATE_MESSAGE) });
-    const logs = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const events: Sentry.Event[] = [];
-    const response = await invoke(fixture.env, events);
-    expect(response.status).toBe(503);
-    expect(response.headers.get('Retry-After')).toBe('1');
-    expect(fixture.queueSend).not.toHaveBeenCalled();
-    expect(fixture.getStoredValue()).toBe('');
-    const errors = events.filter((event) => event.exception);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]?.tags?.operation).toBe('otlp.delivery_persist');
-    expect(errors[0]?.contexts?.trace?.trace_id).toBe(TRACE_ID);
-    expect(JSON.stringify(events)).not.toContain(PRIVATE_MESSAGE);
-    expect(JSON.stringify(logs.mock.calls)).not.toContain(PRIVATE_MESSAGE);
-  });
+  it.each([
+    ['provisional', 'ServiceUnavailable', new Error(`put: ${PRIVATE_MESSAGE} (10043)`), 10043],
+    ['provisional', 'R2UnspecifiedError', new Error('put: Unspecified error (0)'), 0],
+    ['provisional', 'NetworkConnectionLost', new Error('Network connection lost.'), undefined],
+    [
+      'provisional',
+      'RuntimeInternalError',
+      new Error(`internal error; reference = ${PRIVATE_MESSAGE}`),
+      undefined,
+    ],
+    ['provisional', 'DeliveryKeyCollision', null, undefined],
+    ['committed', 'TypeError', new TypeError(PRIVATE_MESSAGE), undefined],
+    [
+      'committed_after_gc_window',
+      'R2UnlistedError',
+      new Error(`put: ${PRIVATE_MESSAGE} (99999)`),
+      99999,
+    ],
+  ] as const)(
+    'reports safe %s diagnostics for %s and returns retryable failure',
+    async (persistStep, errorType, error, r2Code) => {
+      const diagnostics = { persistStep, errorType, ...(r2Code !== undefined && { r2Code }) };
+      const fixture = makeEnv({
+        usageResponse: async () =>
+          Response.json({ allowed: true, provisionalAccepted: persistStep !== 'committed' }),
+      });
+      fixture.env.AXIOM_TOKEN = 'test';
+      if (persistStep !== 'provisional') {
+        fixture.storagePut.mockImplementationOnce(async () => {
+          if (persistStep === 'committed_after_gc_window') {
+            vi.spyOn(Date, 'now').mockReturnValue(Date.now() + PROVISIONAL_GC_SAFE_WINDOW_MS);
+          }
+          return { key: 'stored' };
+        });
+      }
+      if (error === null) {
+        fixture.storagePut.mockResolvedValueOnce(null);
+      } else {
+        error.name = PRIVATE_MESSAGE;
+        fixture.storagePut.mockRejectedValueOnce(error);
+      }
+      const logs = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const events: Sentry.Event[] = [];
+      const response = await invoke(fixture.env, events);
+      expect(response.status).toBe(503);
+      expect(response.headers.get('Retry-After')).toBe('1');
+      expect(fixture.queueSend).not.toHaveBeenCalled();
+      const expectedPuts = persistStep === 'provisional' ? 1 : 2;
+      expect(fixture.storagePut).toHaveBeenCalledTimes(expectedPuts);
+      expect(fixture.storageDelete).toHaveBeenCalledTimes(expectedPuts);
+      for (const [key] of fixture.storagePut.mock.calls) {
+        expect(fixture.storageDelete).toHaveBeenCalledWith(key);
+      }
+      const errors = events.filter((event) => event.exception);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]?.tags?.operation).toBe('otlp.delivery_persist');
+      expect(errors[0]?.contexts?.trace?.trace_id).toBe(TRACE_ID);
+      expect(errors[0]?.extra).toEqual(diagnostics);
+      expect(errors[0]?.exception?.values).toEqual([
+        { type: errorType, value: 'OTLP delivery persistence failed' },
+      ]);
+      const records = vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).includes('api.axiom.co'))
+        .flatMap(([, init]) => JSON.parse(String(init?.body)));
+      const failure = records.find((record) => record.event === 'otlp.delivery_persist_failed');
+      expect(failure?.data).toEqual({ traceCount: 1, ...diagnostics });
+      expect(failure).toHaveProperty('org_id', 'org-otlp');
+      expect(JSON.stringify(failure)).not.toContain('trace-deliveries/');
+      expect(JSON.stringify(failure)).not.toContain(PRIVATE_MESSAGE);
+      expect(JSON.stringify(events)).not.toContain('trace-deliveries/');
+      expect(JSON.stringify(events)).not.toContain(PRIVATE_MESSAGE);
+      expect(JSON.stringify(logs.mock.calls)).not.toContain(PRIVATE_MESSAGE);
+    },
+  );
 
   it('captures unexpected body-read failures with a safe message on the caller trace', async () => {
     const fixture = makeEnv();

@@ -33,6 +33,13 @@ import {
 } from './delivery-rows';
 import { deliveryCategoryIsPresent, writeDeliveryCategory } from './delivery-write';
 import { deliveryPartitionLinks, prepareDeliveryPartitions } from './delivery-partitions';
+import {
+  factRemovalClaims,
+  factRemovalDelivery,
+  verifyFactRemoval,
+  type FactRemoval,
+} from './fact-removal';
+import type { FactRemovalRefusal } from './removed-facts';
 
 export interface AgentDeliveryEnv {
   AGENT_QUEUE: Queue<AgentDeliveryReference>;
@@ -60,6 +67,15 @@ interface DeliveryState {
   sentryTraceHeader?: string | null;
   categories: Partial<Record<Category, 'attempting' | 'done'>>;
   phase: 'registered' | 'committing' | 'complete' | 'expired';
+  /** A removal that failed its check under the write permit and deleted nothing. */
+  removalRefused?: FactRemovalRefusal[];
+}
+
+export interface FactRemovalStatus {
+  reference: AgentDeliveryStagedReference;
+  phase: DeliveryState['phase'] | 'refused';
+  revision: number | null;
+  refused: FactRemovalRefusal[] | null;
 }
 
 /** One bounded receipt per delivery. Fact bodies exist only in encrypted, expiring R2 objects. */
@@ -87,6 +103,48 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
 
   register(reference: AgentDeliveryStagedReference, days: string[]): Promise<number | null> {
     return this.exclusive(() => this.registerInner(reference, days));
+  }
+
+  removalStatus(orgId: string): Promise<FactRemovalStatus | null> {
+    return this.exclusive(async () => {
+      const state = await this.ctx.storage.get<DeliveryState>('receipt');
+      if (!state) return null;
+      if (state.reference.org_id !== orgId) throw new Error('Delivery receipt tenant mismatch');
+      return {
+        reference: state.reference,
+        phase: state.removalRefused ? 'refused' : state.phase,
+        revision: state.revision ?? null,
+        refused: state.removalRefused ?? null,
+      };
+    });
+  }
+
+  /** The list holds only fact keys, so it stays in this receipt instead of an encrypted R2 body. */
+  registerRemoval(
+    reference: AgentDeliveryStagedReference,
+    removal: FactRemoval,
+  ): Promise<{ reference: AgentDeliveryStagedReference; revision: number | null }> {
+    return this.exclusive(async () => {
+      // An identical request can arrive first with an earlier creation time. Continue that one.
+      const existing = await this.ctx.storage.get<DeliveryState>('receipt');
+      const registered = existing?.reference ?? reference;
+      if (!existing) {
+        const receipt: DeliveryState = {
+          reference,
+          days: [removal.day],
+          categories: {},
+          phase: 'registered',
+          sentryTraceHeader: null,
+        };
+        // The alarm finishes a registration that is interrupted from here on.
+        await this.ctx.storage.transaction(async (transaction) => {
+          await transaction.put({ receipt, removal });
+          await transaction.setAlarm(Date.now() + 60_000);
+        });
+      }
+      const revision = await this.registerInner(registered, [removal.day]);
+      return { reference: registered, revision };
+    });
   }
 
   private async registerInner(
@@ -275,8 +333,11 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
     const rowsKey = this.rowsKey(reference.key);
     let delivery: DeliveryRows;
     if (!state.rowsSha256) {
-      const priced = await this.priceQueueDelivery(reference, source);
-      await prepareDeliveryPartitions(this.env, priced);
+      const removal = await this.ctx.storage.get<FactRemoval>('removal');
+      const priced = removal
+        ? await this.planRemoval(state, reference, removal)
+        : await this.priceQueueDelivery(reference, source);
+      if (!removal) await prepareDeliveryPartitions(this.env, priced);
       state.rowsSha256 = await storeDeliveryRows(this.env, rowsKey, priced);
       await this.ctx.storage.put('receipt', state);
       delivery = priced;
@@ -467,6 +528,40 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
       reference.expires_at,
       this.env.MODEL_PRICING,
     );
+  }
+
+  /** A refusal completes as an empty delivery, because an error would hold up every later upload. */
+  private async planRemoval(
+    state: DeliveryState,
+    reference: AgentDeliveryReference,
+    removal: FactRemoval,
+  ): Promise<DeliveryRows> {
+    const { refused: mismatched, copies } = await verifyFactRemoval(
+      this.env,
+      reference.org_id,
+      removal,
+    );
+    const refused =
+      mismatched ??
+      (await this.coordinator(reference.org_id).claimFactRemoval({
+        deliveryId: reference.key,
+        payloadSha256: reference.sha256,
+        day: removal.day,
+        claims: factRemovalClaims(removal),
+      }));
+    if (refused.length > 0) {
+      state.removalRefused = refused;
+      Sentry.captureMessage('agent_consumer.fact_removal_refused', {
+        level: 'error',
+        extra: { orgId: reference.org_id, key: reference.key, refused: refused.slice(0, 10) },
+      });
+    }
+    return factRemovalDelivery(removal, refused.length > 0 ? [] : copies!, {
+      orgId: reference.org_id,
+      revision: reference.delivery_revision,
+      expiresAt: reference.expires_at,
+      createdAt: reference.created_at,
+    });
   }
 
   private rowsKey(key: string): string {

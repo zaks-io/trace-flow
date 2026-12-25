@@ -41,15 +41,17 @@ const apps = [
 
 test('resolves all eight workers to isolated runtime bindings at the reviewed SHA', async () => {
   expect(Object.keys(previewWorkers)).toEqual(apps);
-  const resolved = Object.fromEntries(
+  const fullResolved = Object.fromEntries(
     await Promise.all(
-      apps.map(async (app) => [
-        app,
-        resolveWorker(app, await readConfig(root, app), environment).env.preview,
-      ]),
+      apps.map(async (app) => [app, resolveWorker(app, await readConfig(root, app), environment)]),
     ),
   );
+  const resolved = Object.fromEntries(
+    Object.entries(fullResolved).map(([app, config]) => [app, config.env.preview]),
+  );
   for (const [app, config] of Object.entries(resolved)) {
+    const effectiveObservability = config.observability ?? fullResolved[app].observability;
+    expect(effectiveObservability?.redact_query_string).toBe(true);
     expect(config.name).toBe(previewWorkerName(app));
     expect(config.workers_dev).toBe(false);
     expect(config.preview_urls).toBe(false);
@@ -71,6 +73,24 @@ test('resolves all eight workers to isolated runtime bindings at the reviewed SH
   expect(resolved.proxy.r2_buckets).toEqual(resolved.api.r2_buckets);
   expect(resolved.mcp.vars.CONNECT_BASE_URL).toBe('https://test-preview-123.convex.site');
   expect(resolved.proxy.vars.CONVEX_SITE_URL).toBe(resolved.mcp.vars.CONNECT_BASE_URL);
+});
+
+test('enforces observability.redact_query_string even when previewing older PR configs', async () => {
+  const legacyProxy = structuredClone(await readConfig(root, 'proxy'));
+  delete legacyProxy.observability.redact_query_string;
+
+  const resolvedProxy = resolveWorker('proxy', legacyProxy, environment);
+  expect(resolvedProxy.observability.redact_query_string).toBe(true);
+  expect(legacyProxy.observability.redact_query_string).toBeUndefined();
+
+  const legacyIngest = structuredClone(await readConfig(root, 'agent-ingest'));
+  legacyIngest.observability.redact_query_string = false;
+  delete legacyIngest.env.preview.observability.redact_query_string;
+
+  const resolvedIngest = resolveWorker('agent-ingest', legacyIngest, environment);
+  expect(resolvedIngest.observability.redact_query_string).toBe(true);
+  expect(resolvedIngest.env.preview.observability.redact_query_string).toBe(true);
+  expect(legacyIngest.observability.redact_query_string).toBe(false);
 });
 
 test('rejects accidental bindings and arbitrary deployment targets before Wrangler runs', async () => {

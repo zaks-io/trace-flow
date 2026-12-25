@@ -1684,6 +1684,12 @@ export declare const internal: {
     >;
   };
   apiKeys: {
+    completeApiKeyErasure: FunctionReference<
+      "mutation",
+      "internal",
+      { erasureId: Id<"apiKeyErasures"> },
+      null
+    >;
     insertHashedKey: FunctionReference<
       "mutation",
       "internal",
@@ -1727,6 +1733,12 @@ export declare const internal: {
         permissions?: Array<"ingest" | "mcp:read">;
         userId: Id<"users">;
       }>
+    >;
+    listPendingErasuresByOrgId: FunctionReference<
+      "query",
+      "internal",
+      { orgId: Id<"organizations"> },
+      Array<string>
     >;
   };
   auth: {
@@ -2976,6 +2988,8 @@ export declare const internal: {
           analyticsKeyId: string;
           attempt?: number;
           datasources?: Array<string>;
+          erasureId?: Id<"apiKeyErasures">;
+          pass?: "initial" | "final";
         },
         null
       >;

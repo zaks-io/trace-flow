@@ -3,8 +3,7 @@
 Last updated: 2026-09-06
 
 Workflow lookup table for the `ziw-*` skills. Repo-specific values live here;
-workflow logic lives in the centrally managed org skills pinned by
-`skills-lock.json`.
+workflow logic lives in the global skills from `zaks-io/skills`.
 
 ## Verification
 
@@ -12,7 +11,7 @@ workflow logic lives in the centrally managed org skills pinned by
   labels, worker routing, review gates, adapters, estimates, environments.
 - Evidence sources: `package.json`, `bun.lock`, `turbo.json`,
   `scripts/ci-check.sh`, `.husky/*`, `.github/workflows/{ci,deploy,preview}.yml`,
-  `.coderabbit.yaml`, `skills-lock.json`, `AGENTS.md`, `CLAUDE.md`, `.agents/`,
+  `.coderabbit.yaml`, `AGENTS.md`, `CLAUDE.md`, `.agents/`,
   `.claude/`, `.codex/`, `.cursor/`, `CONTEXT.md`, `docs/agents/*`, live Linear,
   live GitHub, explicit user instruction on 2026-07-05 for Linear estimates;
   re-verified against live GitHub and Linear on 2026-09-06.
@@ -378,17 +377,9 @@ workflow logic lives in the centrally managed org skills pinned by
 
 - Local Codex: reads `.agents/skills`; no checked-in MCP servers; hooks via
   `.codex/hooks.json`
-- Workflow skill distribution: project skills managed by `vercel-labs/skills`
-  (`skills.config.yaml` + `skills-lock.json`) from `zaks-io/skills`. Canonical
-  files live in `.agents/skills/` and `npx skills` maintains `.claude/skills/`
-  symlinks pointing into `.agents/skills/`.
-- Workflow skill source: `zaks-io/skills`
-- Workflow skill lockfile: `skills-lock.json` with per-skill hashes
-- Workflow skill refresh command: `npx skills update -p -y` (pinned agents in
-  `skills.config.yaml`); do not hand-edit generated `ziw-*` copies
-- Project skill paths: `.agents/skills/`
-- Generated shared skill copies: committed dependency under `.agents/skills`.
-  Do not hand-edit downstream generated copies.
+- Install or refresh the global `ziw-*` skills once per worker account with
+  `npx --yes skills@1.7.0 add zaks-io/skills -g -a codex claude-code cursor --skill '*' -y`.
+- Project skills: `.agents/skills/`.
 - Issue-assigned agents: Cursor Background Agent through Linear delegate when
   available; exact account ID unknown
 - Issue-assigned delegation: set Linear delegate to the configured Cursor agent;
@@ -409,11 +400,8 @@ workflow logic lives in the centrally managed org skills pinned by
   context from `AGENTS.md`
 - Claude Code source of truth: `AGENTS.md`
 - Claude Code imports: `CLAUDE.md` imports `@AGENTS.md`
-- Claude Code skills: `.claude/skills/` symlinks into `.agents/skills/` are
-  managed by `vercel-labs/skills` (`skills.config.yaml`); do not add ad-hoc
-  symlinks outside `npx skills`
-- Remote Cursor environment: no checked-in background stack bootstrap. The former image
-  lacked Docker/Compose, required by either stack. Cursor editor rules remain;
+- Remote Cursor environment: `.cursor/environment.json` installs dependencies and
+  global workflow skills without starting a stack. For local editor worktrees,
   `.cursor/worktrees.json` runs `bash setup-worktree.sh`. Approved self-contained
   runs use `scripts/dev/local-stack.sh` on a Linux host with the documented prerequisites.
 - Remote worker gate enforcement: install path and Husky hooks are verified in
@@ -517,9 +505,6 @@ escalation rubric. `ziw-code-review` must load it for this repo.
       labels.
 - [ ] Dedicated friction/review-debt intake route is not configured. Use
       metadata-only run summaries until the user gives a route.
-- [ ] Workflow skill source tag/commit: `skills-lock.json` is still lockfile v1
-      (content hashes without source commits); running `npx skills update -p -y`
-      upgrades it to v2 with pinned commits.
 - [ ] Live Cursor remote push-hook execution was not verified. Repo files verify
       install path and hooks, but not provider-side enforcement.
 - [ ] Local `ci:check` does not include all specialized hosted gates or knip;

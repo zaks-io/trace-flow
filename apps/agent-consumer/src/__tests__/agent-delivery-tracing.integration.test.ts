@@ -35,16 +35,18 @@ async function process(delivery: Awaited<ReturnType<typeof staged>>) {
   return runInDurableObject(delivery.host, async (instance: InstanceType<typeof AgentDelivery>) => {
     const client = testClient();
     try {
-      return await Sentry.withScope((scope) => {
-        scope.setClient(client);
-        return Sentry.continueTrace(
-          { sentryTrace: `${TRACE_B}-${PARENT}-1`, baggage: undefined },
-          () =>
-            Sentry.startSpan({ name: 'test rpc invocation', forceTransaction: true }, () =>
-              instance.process(delivery.reference),
-            ),
-        );
-      });
+      return await Sentry.withIsolationScope(() =>
+        Sentry.withScope((scope) => {
+          scope.setClient(client);
+          return Sentry.continueTrace(
+            { sentryTrace: `${TRACE_B}-${PARENT}-1`, baggage: undefined },
+            () =>
+              Sentry.startSpan({ name: 'test rpc invocation', forceTransaction: true }, () =>
+                instance.process(delivery.reference),
+              ),
+          );
+        }),
+      );
     } finally {
       await client.flush(1000);
     }

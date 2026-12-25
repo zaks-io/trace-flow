@@ -93,6 +93,13 @@ export default defineSchema({
     .index('by_user_id', ['userId'])
     .index('by_org_id', ['orgId']),
 
+  apiKeyErasures: defineTable({
+    orgId: v.id('organizations'),
+    analyticsKeyId: v.string(),
+    createdAt: v.number(),
+    secondPassAt: v.number(),
+  }).index('by_org_id', ['orgId']),
+
   modelPricing: defineTable(modelPricingFields)
     .index('by_provider', ['provider'])
     .index('by_provider_model', ['provider', 'model']),

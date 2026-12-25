@@ -35,6 +35,7 @@ Configure everything in the GitHub **Preview** environment. Use Preview credenti
   before the first dispatch. Use a dedicated base64-encoded 32-byte key and retain it across
   deployments so existing OAuth and webhook secrets remain readable. The workflow checks for
   the key by name. Keep billing and email credentials out of this deployment.
+  In Deployment settings, open Advanced and clear the Preview deployment's expiration time.
 - Tinybird. Provision `trace_flow_preview` in the configured US West region. Set its actual
   workspace ID in `PREVIEW_TINYBIRD_WORKSPACE_ID` and a workspace token that can deploy the schema,
   manage tokens, and sign grants in `PREVIEW_TINYBIRD_TOKEN`. The workflow verifies the workspace

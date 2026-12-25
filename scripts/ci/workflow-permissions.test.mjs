@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Glob, YAML } from 'bun';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -79,7 +79,7 @@ describe('automation caller authorization', () => {
   ];
 
   test.each(pullEvents)('%s refuses forks even for trusted callers', async (event, payload) => {
-    for (const actor of ['maintainer', 'useotto[bot]']) {
+    for (const actor of ['maintainer', 'blacksmith-sh[bot]']) {
       for (const repo of [{ full_name: 'contributor/trace-flow' }, null]) {
         const { outputs, run } = await checkCaller('admin', actor, event, { payload, repo });
         await run;
@@ -121,7 +121,7 @@ describe('automation caller authorization', () => {
   });
 
   test.each([
-    ['useotto[bot]', 'issues', true],
+    ['blacksmith-sh[bot]', 'issues', true],
     ['useotto-dev[bot]', 'issues', false],
     ['useotto-dev[bot]', 'issue_comment', true],
     ['untrusted[bot]', 'issue_comment', false],
@@ -450,6 +450,246 @@ describe('production Worker secret boundary', () => {
   });
 });
 
+describe('CLI release signing-secret boundary', () => {
+  const plan = cliRelease.jobs.plan;
+  const local = cliRelease.jobs['build-local-artifacts'];
+  const global = cliRelease.jobs['build-global-artifacts'];
+  const host = cliRelease.jobs.host;
+  const resolve = plan.steps.find(({ id }) => id === 'resolve');
+  const verify = host.steps.find(({ name }) => name === 'Verify release tag commit');
+  const macBuild = local.steps.find(({ name }) => name === 'Build artifacts (macOS)');
+  const otherBuild = local.steps.find(({ name }) => name === 'Build artifacts');
+  const signingSecrets = [
+    'CODESIGN_CERTIFICATE',
+    'CODESIGN_CERTIFICATE_PASSWORD',
+    'CODESIGN_IDENTITY',
+  ];
+  const mainSha = 'a'.repeat(40);
+  const tagSha = 'b'.repeat(40);
+  const tag = 'trace-flow-cli-v0.3.0';
+
+  function runStep(step, overrides = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'cli-release-'));
+    try {
+      const output = join(dir, 'output');
+      writeFileSync(output, '');
+      writeFileSync(
+        join(dir, 'gh'),
+        `#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+  "api repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$FIXTURE_TAG --jq .[].ref")
+    printf '%s\\n' "$MATCHING_REF"
+    ;;
+  "api repos/$GITHUB_REPOSITORY/compare/refs/tags/$FIXTURE_TAG...$COMPARE_HEAD")
+    printf '%s\\n' "\${COMPARISON:?Mock compare lookup failed}"
+    ;;
+  *) echo 'Unexpected gh command' >&2; exit 2 ;;
+esac
+`,
+        { mode: 0o700 },
+      );
+      writeFileSync(join(dir, 'dist'), '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n', {
+        mode: 0o700,
+      });
+      const env = {
+        PATH: `${dir}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: 'zaks-io/trace-flow',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_SHA: mainSha,
+        GITHUB_OUTPUT: output,
+        TAG_INPUT: tag,
+        RELEASE_TAG: tag,
+        CHECKOUT_REF: tagSha,
+        FIXTURE_TAG: tag,
+        MATCHING_REF: `refs/tags/${tag}`,
+        COMPARE_HEAD: step === verify ? tagSha : mainSha,
+        ...overrides,
+      };
+      const script = step.run.replace('${{ matrix.dist_args }}', '--artifacts=local');
+      const result = spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
+        cwd: dir,
+        env,
+        encoding: 'utf8',
+      });
+      const outputs = readFileSync(output, 'utf8');
+      return { ...result, outputs };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  function comparison(status, behindBy, sha) {
+    return JSON.stringify({ status, behind_by: behindBy, base_commit: { sha } });
+  }
+
+  test('dispatches manually with read-only defaults and gates building and publishing', () => {
+    expect(Object.keys(cliRelease.on)).toEqual(['workflow_dispatch']);
+    expect(cliRelease.on.workflow_dispatch.inputs.tag.default).toBe('dry-run');
+    expect(cliRelease.permissions).toEqual({ contents: 'read' });
+    expect(local.environment).toBe('Production');
+    expect(host.environment).toBe('Production');
+    expect(host.permissions).toEqual({ contents: 'write' });
+    expect(host.if).toContain("needs.plan.outputs.publishing == 'true'");
+    expect(host.steps[host.steps.indexOf(verify) + 1]?.name).toBe('Create GitHub Release');
+  });
+
+  test('only Production jobs can reference secrets beyond GITHUB_TOKEN', () => {
+    function usesNonTokenSecrets(settings) {
+      const withoutToken = JSON.stringify(settings).replace(
+        /\bsecrets\s*(?:\.\s*GITHUB_TOKEN\b|\[\s*'GITHUB_TOKEN'\s*\])/gi,
+        '',
+      );
+      return /\bsecrets\s*[.\[]/i.test(withoutToken);
+    }
+    const { jobs, ...workflowSettings } = cliRelease;
+    expect(usesNonTokenSecrets(workflowSettings)).toBe(false);
+    for (const job of Object.values(jobs)) {
+      if (usesNonTokenSecrets(job)) expect(job.environment).toBe('Production');
+    }
+    for (const job of [plan, global]) {
+      expect(job.environment).toBeUndefined();
+      expect(usesNonTokenSecrets(job)).toBe(false);
+      expect(job.permissions ?? cliRelease.permissions).toEqual({ contents: 'read' });
+    }
+  });
+
+  test('signing secrets are scoped to the macOS build step', () => {
+    expect(macBuild.if).toBe("runner.os == 'macOS'");
+    expect(otherBuild.if).toBe("runner.os != 'macOS'");
+    expect(macBuild.shell).toBe('bash');
+    expect(otherBuild.shell).toBe('bash');
+    expect(otherBuild.env).toEqual({ RELEASE_TAG: '${{ needs.plan.outputs.tag }}' });
+    for (const secret of signingSecrets) {
+      expect(macBuild.env[secret]).toBe(`\${{ secrets.${secret} }}`);
+    }
+    for (const { steps, ...settings } of Object.values(cliRelease.jobs)) {
+      expect(JSON.stringify(settings)).not.toContain('CODESIGN_');
+      expect(JSON.stringify(steps.filter((step) => step !== macBuild))).not.toContain('CODESIGN_');
+    }
+  });
+
+  test.each(signingSecrets)('macOS build fails with missing or empty %s', (secret) => {
+    const signingEnv = Object.fromEntries(signingSecrets.map((name) => [name, 'fixture']));
+    delete signingEnv[secret];
+    for (const env of [signingEnv, { ...signingEnv, [secret]: '' }]) {
+      const result = runStep(macBuild, env);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${secret} is required`);
+    }
+  });
+
+  test('runs the macOS dry-run build with signing secrets and the non-macOS build without them', () => {
+    const signingEnv = Object.fromEntries(signingSecrets.map((name) => [name, 'fixture']));
+    expect(runStep(macBuild, { ...signingEnv, RELEASE_TAG: '' }).status).toBe(0);
+    expect(runStep(otherBuild).status).toBe(0);
+  });
+
+  test('every checkout pins the resolved commit without persisting credentials', () => {
+    expect(plan.outputs).toEqual({
+      val: '${{ steps.plan.outputs.manifest }}',
+      tag: '${{ steps.resolve.outputs.tag }}',
+      publishing: '${{ steps.resolve.outputs.publishing }}',
+      checkout_ref: '${{ steps.resolve.outputs.checkout_ref }}',
+    });
+    expect(plan.steps[0]).toBe(resolve);
+    expect(plan.steps.find(({ id }) => id === 'plan').env).toEqual({
+      RELEASE_TAG: '${{ steps.resolve.outputs.tag }}',
+      PUBLISHING: '${{ steps.resolve.outputs.publishing }}',
+    });
+    for (const job of Object.values(cliRelease.jobs)) {
+      const checkouts = job.steps.filter(({ uses }) => uses?.startsWith('actions/checkout@'));
+      expect(checkouts).toHaveLength(1);
+      expect(checkouts[0].with).toMatchObject({
+        'persist-credentials': false,
+        submodules: 'recursive',
+        ref:
+          job === plan
+            ? '${{ steps.resolve.outputs.checkout_ref }}'
+            : '${{ needs.plan.outputs.checkout_ref }}',
+      });
+    }
+  });
+
+  test.each(['refs/heads/feature', `refs/tags/${tag}`])('rejects dispatch from %s', (ref) => {
+    const result = runStep(resolve, { GITHUB_REF: ref });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('--ref main');
+    expect(result.outputs).toBe('');
+  });
+
+  test.each(['dry-run', ''])('pins the dispatched main commit for tag input %j', (input) => {
+    const result = runStep(resolve, { TAG_INPUT: input });
+    expect(result.status).toBe(0);
+    expect(result.outputs).toBe(`tag=\npublishing=false\ncheckout_ref=${mainSha}\n`);
+  });
+
+  test('rejects a malformed dispatch commit SHA on dry-run', () => {
+    const result = runStep(resolve, { TAG_INPUT: 'dry-run', GITHUB_SHA: 'main' });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('Expected GITHUB_SHA');
+    expect(result.outputs).toBe('');
+  });
+
+  test.each([
+    ['ahead', tagSha],
+    ['identical', mainSha],
+  ])('pins the release tag commit when main is %s', (status, sha) => {
+    const result = runStep(resolve, { COMPARISON: comparison(status, 0, sha) });
+    expect(result.status).toBe(0);
+    expect(result.outputs).toBe(`tag=${tag}\npublishing=true\ncheckout_ref=${sha}\n`);
+  });
+
+  test.each([
+    ['diverged', 0, tagSha],
+    ['behind', 0, tagSha],
+    ['ahead', 1, tagSha],
+    ['ahead', 0, 'invalid-sha'],
+  ])('rejects an invalid tag comparison (%s, %i behind, %s)', (status, behindBy, sha) => {
+    const result = runStep(resolve, { COMPARISON: comparison(status, behindBy, sha) });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('reachable from the dispatched main commit');
+    expect(result.outputs).toBe('');
+  });
+
+  test.each(['../escape', 'foo..bar', '-leading', 'trailing/', 'foo//bar', 'valid\nother'])(
+    'rejects malformed tag %j',
+    (input) => {
+      const result = runStep(resolve, { TAG_INPUT: input });
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain('Invalid release tag format');
+      expect(result.outputs).toBe('');
+    },
+  );
+
+  test.each(['', `refs/tags/${tag}-rc.1`])('rejects a missing exact tag (matches: %j)', (match) => {
+    const result = runStep(resolve, { MATCHING_REF: match });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('Create and push the exact tag');
+    expect(result.outputs).toBe('');
+  });
+
+  test('verifies the unchanged tag before publishing', () => {
+    expect(verify.env).toEqual({
+      RELEASE_TAG: '${{ needs.plan.outputs.tag }}',
+      CHECKOUT_REF: '${{ needs.plan.outputs.checkout_ref }}',
+    });
+    expect(runStep(verify, { COMPARISON: comparison('identical', 0, tagSha) }).status).toBe(0);
+  });
+
+  test.each([
+    ['behind', comparison('behind', 1, tagSha)],
+    ['ahead', comparison('ahead', 0, tagSha)],
+    ['diverged', comparison('diverged', 1, tagSha)],
+    ['different commit', comparison('identical', 0, mainSha)],
+    ['lookup failure', ''],
+  ])('rejects the tag before publishing on %s', (_case, fixture) => {
+    const result = runStep(verify, { COMPARISON: fixture });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('still points to commit');
+  });
+});
+
 describe('CI security and runner guardrails', () => {
   test('affected package CI uses read-only contents permission', () => {
     expect(ci.jobs.affected.permissions).toEqual({ contents: 'read' });
@@ -489,27 +729,92 @@ describe('CI security and runner guardrails', () => {
     }
   });
 
+  test('dependency files and every deployed Worker are covered by CI checks', () => {
+    const filters = YAML.parse(
+      ci.jobs.changes.steps.find((step) => step.id === 'filter').with.filters,
+    );
+    expect(filters.root).toEqual(
+      expect.arrayContaining(['package.json', 'bun.lock', 'bunfig.toml']),
+    );
+    expect(filters.rust).toEqual(expect.arrayContaining(['Cargo.toml', 'Cargo.lock']));
+
+    const dryRunStep = ci.jobs.affected.steps.find(
+      (step) => step.name === 'Dry-run affected Worker bundles',
+    );
+    expect(dryRunStep).toBeDefined();
+    for (const dir of [
+      'apps/api',
+      'apps/pipes-api',
+      'apps/proxy',
+      'apps/proxy-consumer',
+      'apps/agent-ingest',
+      'apps/agent-consumer',
+      'docs/architecture',
+    ]) {
+      expect(dryRunStep.run).toContain(dir);
+    }
+    expect(
+      ci.jobs.affected.steps.some((step) => step.name === 'Validate affected MCP environments'),
+    ).toBe(true);
+    expect(
+      ci.jobs.affected.steps.some((step) => step.name === 'Verify affected web Worker build'),
+    ).toBe(true);
+  });
+
   test.each([
-    ['success', 'success', 0],
-    ['success', 'failure', 1],
-    ['success', 'cancelled', 1],
-    ['failure', 'skipped', 1],
-    ['cancelled', 'skipped', 1],
-  ])('CI Status handles changes=%s and affected=%s', (changes, affected, exitCode) => {
+    ['all filtered jobs skipped cleanly', {}, 0],
+    ['affected failed', { AFFECTED_RESULT: 'failure' }, 1],
+    ['affected cancelled', { AFFECTED_RESULT: 'cancelled' }, 1],
+    ['affected unexpectedly skipped', { AFFECTED_RESULT: 'skipped' }, 1],
+    ['changes failed', { CHANGES_RESULT: 'failure', AFFECTED_RESULT: 'skipped' }, 1],
+    ['changes cancelled', { CHANGES_RESULT: 'cancelled', AFFECTED_RESULT: 'skipped' }, 1],
+    ['changes skipped', { CHANGES_RESULT: 'skipped', AFFECTED_RESULT: 'skipped' }, 1],
+    ['required actionlint skipped', { WORKFLOWS_CHANGED: 'true', ACTIONLINT_RESULT: 'skipped' }, 1],
+    [
+      'required actionlint succeeded',
+      { WORKFLOWS_CHANGED: 'true', ACTIONLINT_RESULT: 'success' },
+      0,
+    ],
+    ['required rust skipped', { RUST_CHANGED: 'true', RUST_RESULT: 'skipped' }, 1],
+    ['required rust failed', { RUST_CHANGED: 'true', RUST_RESULT: 'failure' }, 1],
+    ['required rust succeeded', { RUST_CHANGED: 'true', RUST_RESULT: 'success' }, 0],
+    [
+      'root change requires tinybird and duplicates (skipped fails)',
+      { ROOT_CHANGED: 'true', TINYBIRD_RESULT: 'skipped', DUPLICATES_RESULT: 'success' },
+      1,
+    ],
+    [
+      'root change requires tinybird and duplicates (both pass)',
+      { ROOT_CHANGED: 'true', TINYBIRD_RESULT: 'success', DUPLICATES_RESULT: 'success' },
+      0,
+    ],
+    ['missing changes output fails closed', { RUST_CHANGED: '', RUST_RESULT: 'skipped' }, 1],
+    ['unexpected conditional job failure', { RUST_CHANGED: 'false', RUST_RESULT: 'failure' }, 1],
+  ])('CI Status gate: %s', (_label, overrides, exitCode) => {
     expect(ci.jobs.status.name).toBe('CI Status');
     expect(ci.jobs.status.if).toBe('always()');
     expect(ci.jobs.status.needs).toContain('changes');
     expect(ci.jobs.status.needs).toContain('affected');
-    const results = ci.jobs.status.needs.map((name) => {
-      if (name === 'changes') return changes;
-      if (name === 'affected') return affected;
-      return 'skipped';
+    const env = {
+      PATH: process.env.PATH,
+      CHANGES_RESULT: 'success',
+      AFFECTED_RESULT: 'success',
+      ACTIONLINT_RESULT: 'skipped',
+      TINYBIRD_RESULT: 'skipped',
+      DUPLICATES_RESULT: 'skipped',
+      RUST_RESULT: 'skipped',
+      WORKFLOWS_CHANGED: 'false',
+      TINYBIRD_CHANGED: 'false',
+      DUPLICATES_CHANGED: 'false',
+      RUST_CHANGED: 'false',
+      ROOT_CHANGED: 'false',
+      ...overrides,
+    };
+    const result = spawnSync('bash', ['-euo', 'pipefail', '-c', ci.jobs.status.steps[0].run], {
+      env,
+      encoding: 'utf8',
     });
-    const script = ci.jobs.status.steps[0].run.replace(
-      /\$\{\{ contains\(needs\.\*\.result, '(failure|cancelled)'\) \}\}/g,
-      (_, state) => String(results.includes(state)),
-    );
-    expect(spawnSync('bash', ['-euo', 'pipefail', '-c', script]).status).toBe(exitCode);
+    expect(result.status).toBe(exitCode);
   });
 
   test('only the existing guarded Tinybird cloud check receives an explicit secret', () => {
@@ -573,5 +878,67 @@ describe('CI security and runner guardrails', () => {
     expect(
       readFileSync(new URL('../../dist-workspace.toml', import.meta.url), 'utf8'),
     ).not.toContain('blacksmith-');
+  });
+
+  test('CI reruns on PR base edits without job-level skip filters and hashes bunfig.toml in Turbo', () => {
+    expect(ci.on.pull_request?.types).toEqual(['opened', 'synchronize', 'reopened', 'edited']);
+    expect(ci.jobs.changes.if).toBeUndefined();
+    expect(ci.jobs.affected.if).toBeUndefined();
+    const turboConfig = JSON.parse(
+      readFileSync(new URL('../../turbo.json', import.meta.url), 'utf8'),
+    );
+    expect(turboConfig.globalDependencies).toContain('bunfig.toml');
+  });
+
+  test('CI concurrency isolates pull requests from main pushes and cancels only pull requests', () => {
+    expect(ci.concurrency).toEqual({
+      group:
+        '${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}',
+      'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+    });
+
+    const evalExpr = (template, github) =>
+      template.replace(/\$\{\{\s*(.+?)\s*\}\}/g, (_match, expr) => {
+        const jsExpr = expr.replace(/\.([a-zA-Z_]\w*)/g, '?.$1');
+        return String(new Function('github', `return (${jsExpr});`)(github));
+      });
+
+    const pushCtx = {
+      workflow: 'CI',
+      event_name: 'push',
+      ref: 'refs/heads/main',
+      event: {},
+    };
+    const postMergeEditCtx = {
+      workflow: 'CI',
+      event_name: 'pull_request',
+      ref: 'refs/heads/main',
+      event: { pull_request: { number: 729 } },
+    };
+    const prSyncCtx = {
+      workflow: 'CI',
+      event_name: 'pull_request',
+      ref: 'refs/pull/729/merge',
+      event: { pull_request: { number: 729 } },
+    };
+
+    expect(evalExpr(ci.concurrency.group, pushCtx)).toBe('CI-push-refs/heads/main');
+    expect(evalExpr(ci.concurrency.group, postMergeEditCtx)).toBe('CI-pull_request-729');
+    expect(evalExpr(ci.concurrency.group, prSyncCtx)).toBe('CI-pull_request-729');
+    expect(evalExpr(ci.concurrency.group, postMergeEditCtx)).not.toBe(
+      evalExpr(ci.concurrency.group, pushCtx),
+    );
+    expect(evalExpr(ci.concurrency['cancel-in-progress'], pushCtx)).toBe('false');
+    expect(evalExpr(ci.concurrency['cancel-in-progress'], postMergeEditCtx)).toBe('true');
+
+    // No other workflow cancels push runs from a pull_request event.
+    for (const wf of [claude, preview, deploy, desktopRelease, cliRelease]) {
+      const blocks = [wf.concurrency, ...Object.values(wf.jobs).map((j) => j.concurrency)].filter(
+        Boolean,
+      );
+      for (const block of blocks) {
+        expect(block['cancel-in-progress']).toBe(false);
+      }
+    }
   });
 });

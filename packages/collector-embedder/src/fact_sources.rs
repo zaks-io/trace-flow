@@ -43,7 +43,7 @@ impl FactSources {
         });
         report.source_files_scanned = files.len();
         if skipped_errors > 0 {
-            report.discovery_errors = skipped_errors as u32;
+            report.discovery_errors += skipped_errors as u32;
             report
                 .first_error
                 .get_or_insert_with(|| DISCOVERY_INCOMPLETE.to_string());

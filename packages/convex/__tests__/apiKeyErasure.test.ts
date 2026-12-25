@@ -6,6 +6,7 @@ import {
   LLM_API_KEY_DATASOURCES,
 } from '../integrations/tinybird';
 import { initConvexTest } from './convexTest.setup';
+import { seedOrganizationMembership } from './organizationMembership.setup';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -48,6 +49,45 @@ describe('API key analytics erasure', () => {
       [...LLM_API_KEY_DATASOURCES].sort(),
     );
     expect(deletes.every((entry) => entry.condition.endsWith(`IN ('${keyId}')`))).toBe(true);
+  });
+
+  it('keeps the pending record until the final pass succeeds, including on a retry', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { t, orgId } = await seedOrganizationMembership();
+    const keyId = await analyticsKeyId('removed-key');
+    const erasureId = await t.run((ctx) =>
+      ctx.db.insert('apiKeyErasures', {
+        orgId,
+        analyticsKeyId: keyId,
+        createdAt: 1,
+        secondPassAt: 1 + 60 * 60_000,
+      }),
+    );
+    const erase = internal.integrations.tinybird.deleteApiKeyTraces;
+    const args = { analyticsKeyId: keyId, erasureId };
+    const pending = () => t.query(internal.apiKeys.listPendingErasuresByOrgId, { orgId });
+    stubTinybird();
+    await t.action(erase, { ...args, pass: 'initial' });
+    expect(await pending()).toEqual([keyId]);
+
+    stubTinybird((datasource) => datasource === 'trace_filter_options');
+    await expect(t.action(erase, { ...args, pass: 'final' })).rejects.toThrow('incomplete');
+    const [retry] = await t.run(async (ctx) =>
+      (await ctx.db.system.query('_scheduled_functions').collect()).map((job) => job.args[0]),
+    );
+    expect(retry).toEqual({
+      ...args,
+      pass: 'final',
+      attempt: 2,
+      datasources: ['trace_filter_options'],
+    });
+    await expect(t.action(erase, { ...retry, attempt: 5 })).rejects.toThrow('incomplete');
+    expect(await pending()).toEqual([keyId]);
+
+    stubTinybird();
+    await t.action(erase, retry);
+    expect(await pending()).toEqual([]);
+    await expect(t.action(erase, { ...args, pass: 'final' })).resolves.toBeNull();
   });
 
   it('refuses an identifier that is not an analytics key id', async () => {

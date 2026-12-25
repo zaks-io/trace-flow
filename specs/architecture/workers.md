@@ -1,9 +1,8 @@
 # Worker Architecture
 
-The core model and agent data planes are split into six Cloudflare Workers: Proxy, Proxy Consumer,
-Agent Ingest, Agent Consumer, Pipes API, and Raw API. Production also deploys Web, MCP, and Analyst
-Sandbox Workers. This document explains why these responsibilities are separated and how the core
-Workers communicate.
+Trace Flow runs eight application Workers. Proxy, Proxy Consumer, Agent Ingest and Agent Consumer
+handle ingestion. Pipes API and Raw API serve the dashboard. Web and MCP give people and agents
+access to the results. [Trace Flow Analyst runs in Convex](../../docs/adr/0022-trace-flow-analyst-convex-runtime.md).
 
 ## Why Separate Workers?
 
@@ -21,58 +20,25 @@ Splitting into focused workers provides isolation, independent scaling, and clea
 
 **Location**: `apps/proxy/`
 
-**Responsibility**: Accept client LLM requests, forward to providers, stream responses, and capture data without adding latency.
+The [Proxy Worker](../../apps/proxy/src/index.ts) forwards model requests and accepts OTLP
+exports. [Convex authorizes the API key](../../apps/proxy/src/auth.ts). The isolate caches
+successful grants for up to 30 seconds. The `API_KEYS` KV namespace supplies subscription
+snapshots for the recording decision.
 
-### What It Owns
+### Request and response handling
 
-- Route resolution: mapping `/openai/*`, `/anthropic/*`, etc. to provider URLs
-- API key authentication via KV namespace lookup
-- Request/response body capture during streaming
-- SSE parsing for streaming responses (time-to-first-token, content blocks)
-- Durable R2 delivery-envelope storage, including the encrypted Body Object when enabled
-- Queue delivery-reference creation, publication, and scheduled republishing
+1. [Validate the request](../../apps/proxy/src/pipeline/validateRequest.ts), including a 10 MiB
+   limit on the buffered body. Start the recording decision, which can call `UsageTracker`.
+2. [Forward the request](../../apps/proxy/src/pipeline/forwardToUpstream.ts) with the caller's
+   provider credentials while the recording decision runs.
+3. After the decision resolves, [stream the response](../../apps/proxy/src/pipeline/attachCapture.ts)
+   and parse server-sent events. For recorded traffic, hold the final byte and end of stream
+   until the R2 write succeeds.
+4. Send the reference through `REQUEST_QUEUE`. A scheduled sweep recovers missed publications.
+   The consumer handles pricing, span construction and analytics writes.
 
-### What It Does NOT Own
-
-- Trace transformation (queue messages are raw capture data)
-- Cost calculation or pricing lookups
-- User management or authorization
-- Any synchronous external calls that could add latency
-
-### Communication
-
-- **Inbound**: HTTP requests from clients (SDKs, agents)
-- **Outbound**:
-  - HTTP to LLM providers (OpenAI, Anthropic, etc.)
-  - R2 for durable delivery envelopes
-  - Cloudflare Queue for async processing
-  - KV for API key validation
-
-### Scaling Characteristics
-
-The proxy is stateless and scales horizontally. Each request is independent. The main constraint is the 30-second execution limit for Workers, but LLM streaming responses rarely exceed this.
-
-**Performance-critical path**: Everything from request receipt through response streaming. The stream
-starts without waiting for analytics, but its terminal EOF waits for durable R2 intake. Queue
-publication and recovery continue through `waitUntil()`.
-
-### Configuration
-
-Defined in `apps/proxy/wrangler.toml`:
-
-```toml
-[[queues.producers]]
-queue = "trace-flow-requests-dev"
-binding = "REQUEST_QUEUE"
-
-[[r2_buckets]]
-binding = "STORAGE"
-bucket_name = "trace-flow-storage-dev"
-
-[[kv_namespaces]]
-binding = "API_KEYS"
-id = "30c9a31ff3af4b408b4d64b8ecfa98a5"
-```
+See [Proxy Worker](../components/proxy.md) for capture limits and failure behavior, and
+[Wrangler configuration](../../apps/proxy/wrangler.toml) for environment bindings.
 
 ## Proxy Consumer Worker
 
@@ -83,10 +49,10 @@ id = "30c9a31ff3af4b408b4d64b8ecfa98a5"
 ### What It Owns
 
 - Queue consumption and message acknowledgment
-- Trace transformation (queue message to OpenTelemetry format)
+- Trace transformation from captured metadata to OpenTelemetry spans
 - Delivery-envelope retrieval, canonical encrypted Body Object copy, and envelope completion
 - Cost calculation using model pricing from KV
-- OpenRouter pricing auto-fetch for unknown models
+- OpenRouter catalog lookup on a pricing miss
 - Durable Object coordination for batch accumulation
 - Tinybird insertion with retry logic
 
@@ -101,6 +67,7 @@ id = "30c9a31ff3af4b408b4d64b8ecfa98a5"
 
 - **Inbound**: Queue messages from proxy worker
 - **Outbound**:
+  - R2 for envelope retrieval and encrypted body handoff
   - Durable Objects for trace batching
   - KV for model pricing lookup
   - Tinybird Events API for trace insertion
@@ -131,20 +98,9 @@ class_name = "TraceBatcher"
 
 ### TraceBatcher Durable Object
 
-The `TraceBatcher` is a Durable Object that:
-
-1. Accepts traces from queue consumers
-2. Stores them in local SQLite until reaching batch size (10,000) or timeout (5 seconds)
-3. Flushes to Tinybird in bulk
-4. Uses alarms for time-based flushing
-5. Persists unflushed traces across restarts
-
-Sharding by API key hash distributes load across multiple instances:
-
-```typescript
-const shardId = calculateShardId(apiKey, NUM_SHARDS);
-const batcherId = env.TRACE_BATCHER.idFromName(`batcher-${shardId}`);
-```
+[TraceBatcher](../../apps/proxy-consumer/src/batcher.ts) stores spans in SQLite, flushes at
+10,000 rows or on a 60-second timer with jitter, and preserves ambiguous write outcomes for
+reconciliation. See [shard selection and retry behavior](../components/consumer.md#sharding-strategy).
 
 ## Agent Ingest Worker
 
@@ -293,7 +249,7 @@ Production uses `trace-flow-agent-consumer`, `agent-ingest-prod`, `agent-ingest-
 ### Communication
 
 - **Inbound**: HTTP requests from web dashboard
-- **Outbound**: R2 for body retrieval
+- **Outbound**: Convex for authorization and R2 for body retrieval
 
 ### Why a Separate Worker?
 
@@ -318,6 +274,14 @@ SENTRY_ENVIRONMENT = "development"
 BODY_ENCRYPTION_KEY_ID = "v1"
 ```
 
+## Pipes API and MCP Workers
+
+[Pipes API](../../apps/pipes-api/src/index.ts) accepts a Pipe Access Grant from the browser,
+exchanges it with Convex for a scoped Tinybird token, and serves dashboard queries.
+It has no body decryption key. The [MCP Worker](../../apps/mcp/src/) authenticates assistants
+through OAuth or API keys with MCP read access. Its [tools](../../packages/mcp-core/src/tinybird.ts)
+query Tinybird directly using tokens minted by Convex.
+
 ## Web Worker (OpenNext)
 
 **Location**: `apps/web/`
@@ -341,7 +305,7 @@ BODY_ENCRYPTION_KEY_ID = "v1"
 
 - **Inbound**: Browser requests
 - **Outbound**:
-  - Convex for user data, API keys, collector credentials, alerts, Pipe Tokens, and Body Access Tokens
+  - Convex for user data, API keys, collector credentials, alerts, Pipe Access Grants, and Body Access Tokens
   - Pipes API for trace and agent queries
   - Raw API for body retrieval
 
@@ -371,11 +335,11 @@ The referenced `TraceDeliveryEnvelope` contains the transaction metadata and opt
 Object. Proxy Consumer resolves it before building OpenTelemetry spans. Legacy inline LLM and OTLP
 messages remain readable during the delivery-reference cutover.
 
-### Agent Queue Messages (Agent Ingest to Agent Consumer)
+### Agent delivery acceptance and queue messages
 
-The agent ingest worker accepts `AgentIngestEnvelope` uploads from collectors, stamps tenancy and
-stable fact identities, and stores bounded encrypted deliveries in R2. The queue carries only a
-registered reference:
+Agent Ingest accepts `AgentIngestEnvelope` uploads, stamps tenancy and stable fact identities,
+and calls Agent Consumer over RPC. Agent Consumer stores encrypted deliveries in R2 and
+publishes registered references to its queue.
 
 ```typescript
 interface AgentDeliveryReference {
@@ -413,7 +377,7 @@ The `@trace-flow/types` package defines interfaces used across worker boundaries
 - `TinybirdTrace`: OpenTelemetry-format trace for storage
 - `SSEStreamData`: Parsed SSE events and timing
 - `AgentIngestEnvelope`: Collector upload contract
-- `AgentDeliveryReference`: Agent Ingest to Agent Consumer queue contract
+- `AgentDeliveryReference`: Agent Consumer queue contract
 - `AgentIngestQueueMessage`: Validated fact payload inside an encrypted agent delivery
 
 ## Failure Handling
@@ -461,18 +425,9 @@ The `@trace-flow/types` package defines interfaces used across worker boundaries
 
 ## Environment Isolation
 
-Each worker connects to environment-specific resources via its Wrangler config:
-
-| Worker         | Dev Queue               | Dev R2 Bucket          | Dev KV                  |
-| -------------- | ----------------------- | ---------------------- | ----------------------- |
-| Proxy          | trace-flow-requests-dev | trace-flow-storage-dev | trace-flow-api-keys-dev |
-| Proxy Consumer | trace-flow-requests-dev | -                      | model pricing           |
-| Agent Ingest   | agent-ingest-dev        | -                      | collector credentials   |
-| Agent Consumer | agent-ingest-dev        | -                      | model pricing           |
-| API            | -                       | trace-flow-storage-dev | user/org access cache   |
-| Web            | -                       | -                      | -                       |
-
-Production uses production resource names. Preview support is worker-specific and follows each `wrangler` config and GitHub Actions workflow.
+The [development deployment map](https://specs.trace-flow.dev/view/development/) lists Worker
+bindings and shared resources. Each Worker's Wrangler configuration defines the overrides for
+[preview](https://specs.trace-flow.dev/view/preview/) and [production](https://specs.trace-flow.dev/view/production/).
 
 ## Rate-limit namespace registry
 

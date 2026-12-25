@@ -75,7 +75,7 @@ reviews:
           .github/workflows/: CI, previews, releases, and production deployment.
           scripts/: development, verification, and delivery tooling.
         - docs/agents/: review invariants, workflow, tracker, and environment guides.
-          .agents/skills/: repo skills. skills-lock.json: managed skill versions.
+          .agents/skills/: project skills. Shared ziw-* workflows are installed globally.
           .codex/ and .cursor/: agent configuration. For workflow changes, read
           docs/agents/workflow/config.md and the relevant skill instructions.
 

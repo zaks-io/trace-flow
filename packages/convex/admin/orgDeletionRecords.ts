@@ -39,13 +39,14 @@ async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
   }
   if (ops >= PAGE_SIZE) return { counts, hasMore: true };
 
-  const costAlertTables = [
+  const uncountedTables = [
     'costAlertChannels',
     'costAlerts',
     'costAlertStates',
     'costAlertDeliveries',
+    'apiKeyErasures',
   ] as const;
-  for (const table of costAlertTables) {
+  for (const table of uncountedTables) {
     const rows = await ctx.db
       .query(table)
       .withIndex('by_org_id', (q) => q.eq('orgId', orgId))

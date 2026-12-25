@@ -47,7 +47,8 @@ use crate::sources::{cursor_db_path, ingestable_sources, SourceHomes};
 /// content changes, so known transcripts are re-parsed and quarantined units retried.
 /// 0.3.0: Claude compact-boundary re-appends dropped; Codex continuation pages scoped and their
 /// inherited cumulative tokens no longer recounted.
-pub const PARSER_VERSION: &str = "0.3.0";
+/// 0.4.0: history a Claude fork copied from its parent session dropped.
+pub const PARSER_VERSION: &str = "0.4.0";
 
 /// How far back a sync reaches.
 #[derive(Debug, Clone, Copy)]
@@ -234,7 +235,11 @@ pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
         };
         let mut report = SourceReport::default();
         let mut unconfirmed = Vec::new();
-        let roots = source_homes.roots(source);
+        let (roots, errors) = source_homes.scan_roots(source);
+        if errors > 0 {
+            report.discovery_errors = errors as u32;
+            report.first_error = Some(collector_sync::DISCOVERY_INCOMPLETE.to_string());
+        }
         store.set_replay_facts(cfg.replay);
         let mut cursor_db_read = None;
         if source == AgentSource::Cursor {
@@ -478,6 +483,10 @@ mod session_git_tests;
 mod cursor_source_tests;
 
 #[cfg(test)]
+#[path = "t3_sync_tests.rs"]
+mod t3_sync_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
@@ -635,7 +644,7 @@ mod tests {
             .unwrap()
     }
 
-    fn cursor_store(state: &Path) -> CursorStore {
+    pub(super) fn cursor_store(state: &Path) -> CursorStore {
         CursorStore::open(Paths::at(state.to_path_buf()).cursor_db("org_1"), "org_1").unwrap()
     }
 
@@ -1419,16 +1428,16 @@ mod tests {
         assert_eq!(after, before);
     }
 
-    #[tokio::test]
-    async fn antigravity_and_muse_transcripts_sync_while_skipping_sidecar_files() {
-        const ANTIGRAVITY: &[u8] = br#"{"type":"USER_INPUT","step_index":0,"created_at":"2026-12-10T01:00:00.000Z","content":"hello"}
+    pub(super) const ANTIGRAVITY: &[u8] = br#"{"type":"USER_INPUT","step_index":0,"created_at":"2026-12-10T01:00:00.000Z","content":"hello"}
 {"type":"PLANNER_RESPONSE","step_index":1,"created_at":"2026-12-10T01:00:02.000Z","model":"gemini-4-neon-xhigh","input_tokens":100,"cache_read_tokens":500,"output_tokens":40}
 "#;
-        const MUSE: &[u8] = br#"{"schema_version":1,"seq":1,"recorded_at":1796863843358805,"stream":{"kind":"session","id":"muse-sess-1"},"payload_type":"runtime.session.metadata","payload":{"record":{"workspace_root":"/work/repo","provider_id":"meta","model_id":"muse-wonder-full-1.0"}}}
+    pub(super) const MUSE: &[u8] = br#"{"schema_version":1,"seq":1,"recorded_at":1796863843358805,"stream":{"kind":"session","id":"muse-sess-1"},"payload_type":"runtime.session.metadata","payload":{"record":{"workspace_root":"/work/repo","provider_id":"meta","model_id":"muse-wonder-full-1.0"}}}
 {"schema_version":1,"seq":2,"recorded_at":1796863844000000,"payload_type":"runtime.user_intent.accepted","payload":{"intent_id":"i1"}}
 {"schema_version":1,"seq":3,"recorded_at":1796863845000000,"payload_type":"runtime.session","payload":{"kind":"run","event":{"kind":"model_completed","usage":{"input_tokens":1000,"cached_tokens":600,"output_tokens":80,"reasoning_tokens":20}}}}
 "#;
 
+    #[tokio::test]
+    async fn antigravity_and_muse_transcripts_sync_while_skipping_sidecar_files() {
         let home = crate::test_support::private_tempdir();
         let state = crate::test_support::private_tempdir();
 

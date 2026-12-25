@@ -13,8 +13,11 @@ views 'Deployment' {
       the Workers that call it, and each consumer deploys before the Worker that publishes to it. A
       failed job skips only the jobs that wait on it; Deployment Status then fails the run, and
       only a fully successful run syncs the release to Linear. The Specs Worker that serves this
-      map deploys after CI alone. Desktop builds in its own release workflow and the CLI on a
-      manual dispatch. [[view:production]] names what each step deploys. [[view:preview]] deploys
+      map deploys after CI alone. Desktop builds in its own release workflow. The CLI release
+      workflow runs on manual dispatch from main. It pins the verified tag commit for a release
+      and the dispatched main commit for a dry run. The Production environment gates local builds
+      and GitHub Release publishing. Signing secrets go to the macOS build step.
+      [[view:production]] names what each step deploys. [[view:preview]] deploys
       the same Workers one at a time in one job, every consumer before its publishers and Web last.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/.github/workflows/deploy.yml 'Deploy workflow'

@@ -251,12 +251,12 @@ describe('usage query parameter builders', () => {
 });
 
 describe('useUsageData states', () => {
-  it('reports loading while all queries are pending or when any single query is loading', async () => {
+  it('tracks pending panels independently', async () => {
     vi.mocked(useTinybirdQuery).mockImplementation(() =>
       makeQueryResult({ data: null, isLoading: true }),
     );
     const { result: allLoading, rerender } = await mountUsageData(EMPTY_FILTERS);
-    expect(allLoading.isLoading).toBe(true);
+    expect(Object.values(allLoading.loading).every(Boolean)).toBe(true);
     expect(allLoading.summary).toBeUndefined();
     expect(allLoading.forecast).toBeNull();
     expect(allLoading.tailRiskRows).toEqual([]);
@@ -268,7 +268,11 @@ describe('useUsageData states', () => {
       }),
     );
     const singleLoading = await rerender(EMPTY_FILTERS);
-    expect(singleLoading.isLoading).toBe(true);
+    expect(singleLoading.loading).toMatchObject({
+      tokenRatio: true,
+      tailRisk: false,
+      summary: false,
+    });
   });
 
   it('surfaces single-query errors and preserves error precedence across all 11 queries', async () => {

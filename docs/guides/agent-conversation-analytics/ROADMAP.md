@@ -21,7 +21,7 @@ Status legend: `☐ todo` · `🚧 in progress` · `✅ done` · `⛔ blocked`
 | Dashboard                | `/app/agents` exists and has chart/table surfaces.                                                                                                                                                       | Needs live authenticated walkthrough and honest empty/setup/data states before launch.                                                                |
 | Observability            | Logging/Sentry hooks and a runbook exist.                                                                                                                                                                | Live alerts are not provisioned as a verified production gate.                                                                                        |
 | CI                       | CI requires Cargo fmt, check, tests, and clippy for the Rust workspace; deploy also builds the CLI. Tinybird and production-binding checks are present.                                                  | The required post-deploy normal-user agent pipeline smoke and documentation status guard are not established here.                                    |
-| Product distribution     | macOS arm64 and Windows x64 desktop installers publish with signed updater artifacts through a manifest-last channel. `trace-flow-cli-v0.2.0` is published on GitHub Releases (source build for `main`). | A CLI release including Antigravity/Muse Code and Connected Desktops web UX remain open.                                                              |
+| Product distribution     | macOS arm64 and Windows x64 desktop installers publish with signed updater artifacts through a manifest-last channel. The `trace-flow-cli-v0.3.0` client includes support for Antigravity and Muse Code. | Connected Desktops web UX remains open.                                                                                                               |
 
 ## Non-Negotiable Rules
 
@@ -138,7 +138,7 @@ the fastest production path that proves users can ingest without admin-only tool
 - Failed uploads do not advance cursors.
 - Re-running sync uses local fact checksums and stable delivery receipts. Later deliveries replace
   matching canonical facts by accepted revision without inflating published snapshot totals.
-- The CLI can be installed from a release artifact or documented package command (`trace-flow-cli-v0.2.0` is published on GitHub Releases; a newer release is still needed for Antigravity and Muse Code).
+- The CLI can be installed from the `trace-flow-cli-v0.3.0` GitHub release artifacts or the documented source build command.
 
 ## P3 - Dashboard Truth And Live Walkthrough
 

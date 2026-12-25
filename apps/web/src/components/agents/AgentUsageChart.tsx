@@ -1,208 +1,189 @@
 'use client';
 
-import { useMemo } from 'react';
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Legend } from 'recharts';
-import {
-  formatNumber,
-  formatCurrency,
-  formatBucketTick,
-  formatBucketTooltip,
-  parseTinybirdDate,
-} from '@/lib/format';
-import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  type ChartConfig,
-} from '@/components/ui/chart';
-import { seriesDash } from '@/components/shared/seriesDash';
-import { OTHER_GROUP, OTHER_LABEL, pivotByGroup } from './pivot';
-import {
-  AGENT_GROUPED_METRIC_KEY,
-  AGENT_GROUP_COLORS,
-  AGENT_METRIC_CONFIG,
-  AGENT_METRIC_KEYS,
-  AGENT_METRIC_VALUE_KIND,
-  USAGE_GROUP_TOP_N,
-  type AgentChartStyle,
-  type AgentGranularity,
-  type AgentGroupBy,
-  type AgentMetric,
-  type AgentTimeseriesRow,
-} from './types';
+import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from 'recharts';
+import { ChartContainer, ChartTooltip } from '@/components/ui/chart';
+import { localDay } from './filters';
+import type { UsageChartData, UsagePoint } from './pivot';
 
-interface Series {
-  /**
-   * Safe string key used as the Recharts dataKey, chart config key, and React key. Grouped
-   * series use synthetic ids (g0, g1, …) so dotted group values (e.g. model "gpt-5.5") never
-   * hit Recharts' dot-path parsing; a string dataKey (vs a function) is also what lets
-   * Recharts compute the Y-axis domain.
-   */
-  id: string;
-  /** Display name shown in the legend/tooltip (repo names are resolved here). */
-  name: string;
-  /** Raw group value used for click-to-filter (repo fingerprint, source, or model). */
-  value: string;
-  color: string;
-  /** Second identity channel beside color, so crossing lines stay distinguishable (ADR 0010). */
-  dash: string | undefined;
+const dateLabel = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+const dayLabel = new Intl.DateTimeFormat('en-US', {
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+});
+const ink = 'var(--color-foreground)';
+
+function weekdayMarker({ cx, cy, index }: { cx?: number; cy?: number; index?: number }) {
+  if (cx == null || cy == null) return <g key={index} />;
+  return (
+    <path
+      key={index}
+      d={`M ${cx - 9} ${cy} h 18`}
+      stroke={ink}
+      strokeWidth={3}
+      strokeLinecap="round"
+    />
+  );
 }
 
 export function AgentUsageChart({
-  data,
-  metric,
-  groupBy,
-  granularity,
-  chartStyle,
+  chart,
+  format,
+  formatDetail,
   onGroupClick,
-  labelFor,
+  drillDown,
 }: {
-  data: AgentTimeseriesRow[];
-  metric: AgentMetric;
-  groupBy: AgentGroupBy;
-  granularity: AgentGranularity;
-  chartStyle: AgentChartStyle;
-  /** Toggle a group value into the active filter (click-to-filter); only when grouped. */
-  onGroupClick?: (value: string) => void;
-  /** Resolve a raw group value to a display name (e.g. repo fingerprint -> owner/repo). */
-  labelFor?: (value: string) => string;
+  chart: UsageChartData;
+  format: (value: number) => string;
+  formatDetail: (value: number) => string;
+  onGroupClick: (value: string) => void;
+  drillDown?: boolean;
 }) {
-  const { chartData, series, config } = useMemo(() => {
-    if (groupBy !== 'none') {
-      const topN = groupBy === 'repo' || groupBy === 'model' ? USAGE_GROUP_TOP_N : undefined;
-      const { data: wide, groups } = pivotByGroup(data, AGENT_GROUPED_METRIC_KEY[metric], topN);
-      const s: Series[] = groups.map((group, i) => ({
-        id: `g${i}`,
-        name: group === OTHER_GROUP ? OTHER_LABEL : (labelFor?.(group) ?? group),
-        value: group,
-        // Other folds many groups together, so it takes neutral ink instead of a series slot.
-        color:
-          group === OTHER_GROUP
-            ? 'var(--color-muted-foreground)'
-            : AGENT_GROUP_COLORS[i % AGENT_GROUP_COLORS.length],
-        dash: seriesDash(i),
-      }));
-      // Re-key the wide rows from raw group value -> synthetic series id so every dataKey is
-      // a plain string (correct Y-axis domain + no dot-path issues).
-      const rekeyed = wide.map((row) => {
-        const out: Record<string, string | number> = { bucket_start: String(row.bucket_start) };
-        for (const entry of s) out[entry.id] = Number(row[entry.value] ?? 0);
-        return out;
-      });
-      const cfg: ChartConfig = Object.fromEntries(
-        s.map((entry) => [entry.id, { label: entry.name, color: entry.color }]),
-      );
-      return { chartData: rekeyed, series: s, config: cfg };
-    }
-
-    const metricConfig = AGENT_METRIC_CONFIG[metric];
-    const s: Series[] = AGENT_METRIC_KEYS[metric].map((key, i) => ({
-      id: key,
-      name: String(metricConfig[key]?.label ?? key),
-      value: key,
-      color: metricConfig[key]?.color ?? 'var(--color-chart-1)',
-      dash: seriesDash(i),
-    }));
-    const rekeyed = data.map((row) => {
-      const out: Record<string, string | number> = { bucket_start: row.bucket_start };
-      for (const key of AGENT_METRIC_KEYS[metric]) out[key] = row[key];
-      return out;
-    });
-    return {
-      chartData: rekeyed,
-      series: s,
-      config: metricConfig,
-    };
-  }, [data, metric, groupBy, labelFor]);
-
-  if (!data || data.length === 0) {
-    return <p className="text-sm text-muted-foreground">No agent activity in this range</p>;
-  }
-
-  if (series.length === 0) {
-    return <p className="text-sm text-muted-foreground">No data for this grouping</p>;
-  }
-
-  const isCurrency = AGENT_METRIC_VALUE_KIND[metric] === 'currency';
-  const formatValue = (v: number) => (isCurrency ? formatCurrency(v) : formatNumber(v));
-  const clickable = groupBy !== 'none' && Boolean(onGroupClick);
-  const stacked = chartStyle === 'stacked';
-
-  // Legend clicks expose the display name; map it back to the raw value for filtering.
-  const nameToValue = new Map(series.map((s) => [s.name, s.value]));
-  const handleFilterClick = (value: string) => {
-    // "Other" is an aggregate of many groups, so it is intentionally not filterable.
-    if (clickable && value && value !== OTHER_GROUP) onGroupClick?.(value);
-  };
-
-  const hourly =
-    granularity === 'hour' ||
-    (granularity === 'auto' &&
-      data.length > 1 &&
-      Math.abs(
-        parseTinybirdDate(data[1].bucket_start).getTime() -
-          parseTinybirdDate(data[0].bucket_start).getTime(),
-      ) < 86_400_000);
-
+  const { points, series, weekly, markers, referenceLabel } = chart;
+  const references = points.filter((point) => point.reference != null);
+  const hasReference = references.length > 0;
+  const config = Object.fromEntries(series.map((s) => [s.id, { label: s.name, color: s.color }]));
   return (
-    <ChartContainer config={config} className="!aspect-auto h-[320px] w-full">
-      <AreaChart data={chartData} margin={{ top: 8, right: 12, bottom: 4, left: 4 }}>
-        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
-        <XAxis
-          dataKey="bucket_start"
-          tickFormatter={(v: string) => formatBucketTick(v, hourly)}
-          tick={{ fontSize: 11 }}
-          tickMargin={8}
-          minTickGap={40}
-        />
-        <YAxis
-          tickFormatter={(v: number) => formatValue(v)}
-          tick={{ fontSize: 11 }}
-          width={64}
-          tickMargin={4}
-        />
-        <ChartTooltip
-          itemSorter={(item) => -Number(item.value ?? 0)}
-          content={
-            <ChartTooltipContent
-              labelFormatter={(label: string) =>
-                hourly ? formatBucketTooltip(String(label)) : formatBucketTick(String(label), false)
-              }
-              valueFormatter={(v) => formatValue(v)}
-            />
-          }
-        />
-        <Legend
-          wrapperStyle={{ fontSize: 11, paddingTop: 8, cursor: clickable ? 'pointer' : undefined }}
-          iconType="plainline"
-          iconSize={14}
-          onClick={
-            clickable
-              ? (entry) => {
-                  const name = String(entry.value);
-                  handleFilterClick(nameToValue.get(name) ?? name);
-                }
-              : undefined
-          }
-        />
-        {series.map((s) => (
-          <Area
-            key={s.id}
-            type="monotone"
-            dataKey={s.id}
-            name={s.name}
-            stackId={stacked ? 'stack' : undefined}
-            fill={s.color}
-            stroke={s.color}
-            strokeDasharray={s.dash}
-            fillOpacity={stacked ? 0.55 : 0}
-            strokeWidth={2}
-            isAnimationActive={false}
-            style={clickable ? { cursor: 'pointer' } : undefined}
-            onClick={clickable ? () => handleFilterClick(s.value) : undefined}
+    <>
+      <ChartContainer
+        config={config}
+        className="!aspect-auto h-56 w-full has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring sm:h-64 xl:h-72"
+      >
+        <ComposedChart
+          accessibilityLayer
+          title={weekly ? 'Average daily usage by week' : 'Daily usage'}
+          data={points}
+          margin={{ top: 10, right: 8, bottom: 2, left: 0 }}
+          barCategoryGap="18%"
+        >
+          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
+          <XAxis
+            dataKey="date"
+            interval={markers ? 0 : 'preserveStartEnd'}
+            tick={{ fontSize: markers ? 10 : 11 }}
+            tickMargin={8}
+            minTickGap={18}
+            tickFormatter={(date: Date) =>
+              markers
+                ? date.toLocaleDateString('en-US', { weekday: 'short' })
+                : dateLabel.format(date)
+            }
           />
+          <YAxis tickFormatter={format} tick={{ fontSize: 11 }} width={56} tickMargin={4} />
+          <ChartTooltip
+            cursor={{ fill: 'var(--color-muted)', opacity: 0.45 }}
+            content={({ active, payload }) => {
+              const point: UsagePoint | undefined = payload?.[0]?.payload;
+              if (!active || !point) return null;
+              return (
+                <div
+                  className="grid max-w-60 gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-xs shadow-xl"
+                  role="status"
+                >
+                  <strong>
+                    {weekly
+                      ? `${dateLabel.format(point.date)} to ${dateLabel.format(point.end)} · ${point.count}d`
+                      : dayLabel.format(point.date)}
+                  </strong>
+                  {series.map(
+                    (s) =>
+                      point.values[s.id] > 0 && (
+                        <div className="flex items-center gap-2" key={s.id}>
+                          <span
+                            className="size-2 shrink-0 rounded-sm"
+                            style={{ backgroundColor: s.color }}
+                          />
+                          <span className="min-w-0 break-all">{s.name}</span>
+                          <span className="ml-auto font-mono">
+                            {formatDetail(point.values[s.id])}
+                          </span>
+                        </div>
+                      ),
+                  )}
+                  <div className="flex justify-between gap-3 border-t border-border pt-1 font-semibold">
+                    {weekly ? 'Daily average' : 'Total'}
+                    <span className="font-mono">{formatDetail(point.total)}</span>
+                  </div>
+                  {point.reference != null && (
+                    <div className="flex justify-between gap-3 text-muted-foreground">
+                      {markers
+                        ? `Last week · ${dateLabel.format(localDay(point.date, -7))}`
+                        : referenceLabel}
+                      <span className="font-mono">{formatDetail(point.reference)}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            }}
+          />
+          {series.map((s) => (
+            <Bar
+              key={s.id}
+              dataKey={`values.${s.id}`}
+              stackId="usage"
+              name={s.name}
+              fill={s.color}
+              stroke="var(--color-background)"
+              strokeWidth={1}
+              maxBarSize={76}
+              isAnimationActive={false}
+              cursor={s.value ? 'pointer' : undefined}
+              onClick={() => {
+                if (s.value) onGroupClick(s.value);
+              }}
+            />
+          ))}
+          {weekly && points[0].reference != null && (
+            <ReferenceLine
+              y={points[0].reference}
+              stroke={ink}
+              strokeDasharray="5 4"
+              strokeWidth={2}
+              ifOverflow="extendDomain"
+              isFront
+            />
+          )}
+          {hasReference && !weekly && (
+            <Line
+              dataKey="reference"
+              stroke={markers ? 'none' : ink}
+              strokeWidth={2}
+              dot={markers ? weekdayMarker : references.length === 1}
+              activeDot={false}
+              isAnimationActive={false}
+            />
+          )}
+        </ComposedChart>
+      </ChartContainer>
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
+        {series.map((s) => (
+          <button
+            type="button"
+            key={s.id}
+            disabled={!s.value}
+            aria-label={
+              s.value
+                ? drillDown
+                  ? `Explore ${s.name} in Agents`
+                  : `Toggle filter for ${s.name}`
+                : undefined
+            }
+            onClick={() => {
+              if (s.value) onGroupClick(s.value);
+            }}
+            className="flex min-w-0 items-center gap-1.5 rounded-sm py-1 text-muted-foreground enabled:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: s.color }} />
+            <span className="truncate">{s.name}</span>
+          </button>
         ))}
-      </AreaChart>
-    </ChartContainer>
+        {hasReference && (
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <span className={`w-5 border-t-2 border-foreground ${weekly ? 'border-dashed' : ''}`} />
+            {referenceLabel}
+          </span>
+        )}
+      </div>
+    </>
   );
 }

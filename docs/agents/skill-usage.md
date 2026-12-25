@@ -1,9 +1,7 @@
 # Skill Usage
 
-Workflow logic lives in the centrally-managed `ziw-*` org skills (pinned by
-`skills-lock.json`). Repo-specific values live in `docs/agents/workflow/config.md` — read it
-before using any workflow skill. Repo-local skills are canonical in `.agents/skills`; Claude
-reads shared instructions through `CLAUDE.md` importing `@AGENTS.md`.
+Read [workflow config](workflow/config.md) before using a global `ziw-*` skill.
+It includes the install and refresh command for new worker accounts.
 
 | Task                                                             | Skill                      |
 | ---------------------------------------------------------------- | -------------------------- |
@@ -23,23 +21,9 @@ required bindings, R2 keys) and the CodeRabbit escalation rubric.
 
 ## Runtime Locations
 
-- Codex reads repo-local skills from `.agents/skills`.
-- Claude reads `CLAUDE.md` (which imports `@AGENTS.md`) and discovers project
-  skills in `.claude/skills/`. Those symlinks into `.agents/skills/` are managed
-  by `vercel-labs/skills` (`skills.config.yaml`); do not add ad-hoc symlinks
-  outside `npx skills`.
-- Cursor Background Agents should read this file, `.cursor/rules/trace-flow.mdc`, and
-  `docs/agents/remote-cursor-agent.md`.
-
-Do not create runtime-specific copies of workflow logic. The `ziw-*` skills are central;
-repo differences belong in `docs/agents/workflow/config.md`, not in forked skills.
-
-## Maintenance
-
-The `ziw-*` skills are centrally managed via `vercel-labs/skills` (`skills.config.yaml`,
-version-pinned in `skills-lock.json` from `zaks-io/skills`). Refresh them with
-`npx skills update -p -y`; do not edit generated copies in place. Claude continues to
-import `@AGENTS.md` through `CLAUDE.md`.
+Codex reads shared workflows from `~/.agents/skills` and Claude from `~/.claude/skills`.
+Keep project-specific skills in `.agents/skills`. Cursor workers should also read
+`.cursor/rules/trace-flow.mdc` and [the remote guide](remote-cursor-agent.md).
 
 ## Status Vocabulary
 

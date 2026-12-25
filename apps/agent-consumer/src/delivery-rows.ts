@@ -11,7 +11,7 @@ import {
 } from './facts';
 import { PriceCache } from './pricing';
 
-const MAX_PRICED_DELIVERY_BYTES = 1024 * 1024;
+export const MAX_PRICED_DELIVERY_BYTES = 1024 * 1024;
 const MAX_ENCRYPTED_PRICED_DELIVERY_BYTES = 1500 * 1024;
 
 export interface DeliveryRows {
@@ -19,6 +19,8 @@ export interface DeliveryRows {
   revision: number;
   expiresAt: number;
   rows: Accumulator;
+  /** An operator removed copied facts, so every row is a tombstone without a replacement. */
+  removal?: true;
 }
 
 interface DeliveryRowsStorage {

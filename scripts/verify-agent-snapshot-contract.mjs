@@ -267,6 +267,24 @@ requireMatch(
   /EventDay >= \{\{ Date\(oldest_day\) \}\}[\s\S]*EventDay <= \{\{ Date\(today_day\) \}\}/,
   'identity-day endpoint must exclude asynchronously retained rows outside caller retention bounds',
 );
+for (const [table, key] of [
+  ['agent_message_fact_versions', 'message_pk'],
+  ['agent_tool_event_fact_versions', 'tool_use_pk'],
+  ['agent_file_event_fact_versions', 'file_event_pk'],
+]) {
+  requireMatch(
+    'pipes/agent_fact_removal_rows.pipe',
+    new RegExp(
+      `FROM ${table} FINAL\\s+PREWHERE OrgId = [^\\n]*\\n\\s+AND toDate\\(EventAt\\) = [^\\n]*\\n\\s+AND \\(session_pk, ${key}\\) IN[\\s\\S]*?WHERE IsDeleted = 0\\s+ORDER BY session_pk, ${key}\\s+LIMIT 512`,
+    ),
+    'removal lookup must return only live rows of exact identities in one organization and day',
+  );
+}
+requireMatch(
+  'pipes/agent_fact_removal_rows.pipe',
+  /SELECT \* REPLACE \('' AS command_excerpt, '' AS error_excerpt\)\s+FROM agent_tool_event_fact_versions/,
+  'removal lookup must not copy tool excerpts into tombstones',
+);
 requireMatch(
   'datasources/agent_fact_identity_days.datasource',
   /ENGINE_TTL "toDateTime\(EventDay\) \+ toIntervalYear\(1\) \+ toIntervalDay\(1\)"/,

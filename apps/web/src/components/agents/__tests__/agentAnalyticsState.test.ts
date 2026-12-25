@@ -11,8 +11,6 @@ const baseView = {
   hasError: false,
   hasAnyLoadedData: false,
   shouldShowEmptyState: false,
-  hasSummary: true,
-  summaryFailed: false,
 };
 
 const emptyState = {
@@ -73,15 +71,14 @@ describe('agent analytics state', () => {
 });
 
 describe('resolveAgentMainView', () => {
-  it('shows loading first, before any other state', () => {
+  it('keeps the grid visible until all possible activity has resolved', () => {
     expect(
       resolveAgentMainView({
         ...baseView,
         isLoading: true,
-        hasSummary: false,
-        summaryFailed: true,
+        shouldShowEmptyState: true,
       }),
-    ).toBe('loading');
+    ).toBe('grid');
   });
 
   it('renders error-only when a total failure loaded nothing', () => {
@@ -90,7 +87,6 @@ describe('resolveAgentMainView', () => {
         ...baseView,
         hasError: true,
         hasAnyLoadedData: false,
-        hasSummary: false,
       }),
     ).toBe('error');
   });
@@ -103,16 +99,12 @@ describe('resolveAgentMainView', () => {
         ...baseView,
         hasError: true,
         hasAnyLoadedData: true,
-        summaryFailed: true,
-        hasSummary: false,
       }),
-    ).toBe('error');
+    ).toBe('grid');
   });
 
   it('shows the empty state for a genuinely empty workspace (summary loaded, no rows)', () => {
-    expect(
-      resolveAgentMainView({ ...baseView, shouldShowEmptyState: true, hasSummary: false }),
-    ).toBe('empty');
+    expect(resolveAgentMainView({ ...baseView, shouldShowEmptyState: true })).toBe('empty');
   });
 
   it('renders the grid when the summary loaded with data', () => {

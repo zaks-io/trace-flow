@@ -4,6 +4,7 @@ import {
   internalQuery,
   mutation,
   query,
+  type MutationCtx,
   type QueryCtx,
 } from './_generated/server';
 import { ConvexError, v } from 'convex/values';
@@ -13,7 +14,7 @@ import {
   getActiveOrganizationMembership,
   getCurrentEnabledUser,
   requireActiveOrganizationMembership,
-} from './auth/users';
+} from './auth/userHelpers';
 import { apiKeyPublicValidator, apiKeyValidator } from './validators';
 import { apiKeyPermissionValidator, type ApiKeyPermission } from './apiKeyPermissions';
 import { rateLimiter } from './rateLimits';
@@ -25,6 +26,26 @@ import type { Doc, Id } from './_generated/dataModel';
 // trace batcher flushes stale spans within an hour, so a second pass erases spans that were
 // still in flight when the key was removed.
 export const API_KEY_ERASURE_SECOND_PASS_MS = 60 * 60_000;
+
+export async function scheduleApiKeyErasure(
+  ctx: MutationCtx,
+  { orgId, analyticsKeyId }: Pick<Doc<'apiKeys'>, 'orgId' | 'analyticsKeyId'>,
+) {
+  const createdAt = Date.now();
+  const erasureId = await ctx.db.insert('apiKeyErasures', {
+    orgId,
+    analyticsKeyId,
+    createdAt,
+    secondPassAt: createdAt + API_KEY_ERASURE_SECOND_PASS_MS,
+  });
+  const erase = internal.integrations.tinybird.deleteApiKeyTraces;
+  await ctx.scheduler.runAfter(0, erase, { analyticsKeyId, erasureId, pass: 'initial' });
+  await ctx.scheduler.runAfter(API_KEY_ERASURE_SECOND_PASS_MS, erase, {
+    analyticsKeyId,
+    erasureId,
+    pass: 'final',
+  });
+}
 
 export { deriveApiKeyPrefix };
 
@@ -209,13 +230,7 @@ export const remove = mutation({
     }
 
     await ctx.db.delete(args.id);
-    const erasure = { analyticsKeyId: apiKey.analyticsKeyId };
-    await ctx.scheduler.runAfter(0, internal.integrations.tinybird.deleteApiKeyTraces, erasure);
-    await ctx.scheduler.runAfter(
-      API_KEY_ERASURE_SECOND_PASS_MS,
-      internal.integrations.tinybird.deleteApiKeyTraces,
-      erasure,
-    );
+    await scheduleApiKeyErasure(ctx, apiKey);
     return null;
   },
 });
@@ -245,5 +260,26 @@ export const listByOrgId = internalQuery({
       .query('apiKeys')
       .withIndex('by_org_id', (q) => q.eq('orgId', args.orgId))
       .collect();
+  },
+});
+
+export const listPendingErasuresByOrgId = internalQuery({
+  args: { orgId: v.id('organizations') },
+  returns: v.array(v.string()),
+  handler: async (ctx, { orgId }) => {
+    const pending = await ctx.db
+      .query('apiKeyErasures')
+      .withIndex('by_org_id', (q) => q.eq('orgId', orgId))
+      .collect();
+    return pending.map((row) => row.analyticsKeyId);
+  },
+});
+
+export const completeApiKeyErasure = internalMutation({
+  args: { erasureId: v.id('apiKeyErasures') },
+  returns: v.null(),
+  handler: async (ctx, { erasureId }) => {
+    if (await ctx.db.get(erasureId)) await ctx.db.delete(erasureId);
+    return null;
   },
 });

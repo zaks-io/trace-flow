@@ -1,8 +1,15 @@
 const PIPELINE_METHODS = {
   proxy: new Set(['listRecovery', 'reconcileRecovery', 'replayDlq']),
-  agent: new Set(['listRecovery', 'reconcileRecovery', 'inspectDeliveryStatus', 'resumeSnapshot']),
+  agent: new Set([
+    'listRecovery',
+    'reconcileRecovery',
+    'inspectDeliveryStatus',
+    'resumeSnapshot',
+    'checkFactRemoval',
+    'removeCopiedFacts',
+  ]),
 };
-const READ_METHODS = new Set(['listRecovery', 'inspectDeliveryStatus']);
+const READ_METHODS = new Set(['listRecovery', 'inspectDeliveryStatus', 'checkFactRemoval']);
 const METHODS = new Set(Object.values(PIPELINE_METHODS).flatMap((methods) => [...methods]));
 
 export default {

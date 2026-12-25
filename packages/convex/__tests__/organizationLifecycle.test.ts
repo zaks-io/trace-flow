@@ -295,6 +295,24 @@ describe('deleted organization authorization', () => {
     expect(postRemoval.keys).toMatchObject([
       { analyticsKeyId: ownerAnalyticsId, keyPrefix: 'owner-se' },
     ]);
+    const pending = await t.run((ctx) => ctx.db.query('apiKeyErasures').unique());
+    expect.assert(pending);
+    const memberAnalyticsId = await analyticsKeyId('member-secret');
+    expect(pending).toMatchObject({ orgId, analyticsKeyId: memberAnalyticsId });
+    expect(pending.secondPassAt - pending.createdAt).toBe(60 * 60_000);
+    const jobs = await t.run(async (ctx) =>
+      (await ctx.db.system.query('_scheduled_functions').collect())
+        .filter((job) => job.name.includes('deleteApiKeyTraces'))
+        .map((job) => [job.scheduledTime, job.args[0]]),
+    );
+    const erasure = { erasureId: pending._id, analyticsKeyId: memberAnalyticsId };
+    expect(jobs).toEqual([
+      [pending.createdAt, { ...erasure, pass: 'initial' }],
+      [pending.secondPassAt, { ...erasure, pass: 'final' }],
+    ]);
+    await expect(owner.query(api.apiKeys.listAnalytics, {})).resolves.toMatchObject([
+      { identifier: ownerAnalyticsId },
+    ]);
     expect(postRemoval.memberUser?.orgId).toBeUndefined();
     expect(postRemoval.memberUser?.inviteId).toBeUndefined();
     expect(postRemoval.memberInvite).toMatchObject({ status: 'expired' });

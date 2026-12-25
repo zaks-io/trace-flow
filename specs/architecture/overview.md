@@ -5,9 +5,13 @@ Trace Flow is an LLM observability platform that captures, processes, and visual
 - proxied LLM request/response traces and OpenTelemetry exports (`POST /v1/traces`)
 - local AI-agent conversation facts from the Trace Flow collector
 
-The LLM proxy path is designed around a single guiding principle: **never add latency to the user's LLM requests**. OpenTelemetry exporters (from applications, local proxies, or coding agents) share the Proxy Worker's generic `POST /v1/traces` endpoint and API-key auth. The local collector's agent conversation path uses the same edge, queue, and Tinybird posture, but it is a separate Collector Credential-authenticated ingest path with its own workers and `agent_*` tables.
+The proxy lets clients read a response while it captures the trace. Recording adds a storage
+dependency at the end of the stream. Tinybird insertion runs separately so a slow analytics write
+does not hold a client connection open.
 
-Agent Conversation Analytics is not production-ready until the gates in `docs/guides/agent-conversation-analytics/ROADMAP.md` are complete.
+OpenTelemetry exporters use the same gateway and API-key authorization as model calls.
+The collector uses its own credential, Workers and `agent_*` tables. Agent Conversation Analytics
+still has [open production readiness checks](../../docs/guides/agent-conversation-analytics/ROADMAP.md).
 
 ## System Diagram
 
@@ -63,32 +67,31 @@ Trace Flow CLI/Desktop -> Agent Ingest Worker
 Read path:
 
 ```text
-Web Dashboard -> Convex -> Pipe Token -> Pipes API -> Tinybird Pipes
+Web Dashboard -> Convex -> Pipe Access Grant -> Pipes API -> Tinybird Pipes
 Web Dashboard -> Convex -> Body Access Token -> Raw API -> R2 Body Objects
-MCP -> Convex OAuth/JWT -> Pipes API -> Tinybird Pipes
+MCP -> Convex -> scoped Tinybird JWT -> Tinybird Pipes
 ```
 
 ## Core Design Principles
 
-### Zero-Latency LLM Capture
+### Streaming and durability
 
-The proxy worker streams responses to clients immediately while capturing data asynchronously. This is achieved through:
+The [proxy](../components/proxy.md) buffers and validates each request before forwarding it.
+It overlaps the recording decision with the upstream call. A recorded response can stream while
+the model generates, but the proxy withholds the final byte and end of stream until R2 accepts
+the delivery envelope. If that write fails, the client sees a stream error. A queue failure
+after storage leaves a recovery copy in R2.
 
-- **Stream duplication**: Using `ReadableStream.tee()` to duplicate the request body
-- **Transform streams**: Capturing response chunks without blocking the stream
-- **Durable intake**: the response may stream immediately, but captured responses do not reach
-  terminal EOF until the R2 delivery envelope exists
-- **Deferred publication**: queue publication and recovery run through `c.executionCtx.waitUntil()`;
-  the R2 envelope remains available if publication is lost or uncertain
+See [the failure cases](../../docs/guides/trace-delivery-recovery.md) and
+[production latency measurements](../../docs/guides/proxy-latency-report-2026-12-11.md).
 
 ### Queue-Based Decoupling
 
-The proxy and agent ingest paths are decoupled from their consumers via Cloudflare Queues. This separation provides:
-
-- **Failure isolation**: Consumer failures do not affect proxy latency or collector upload acceptance after enqueue
-- **Batching efficiency**: Consumers process up to 100 messages at a time
-- **Retry semantics**: Automatic retries with dead-letter queues for failed messages
-- **Independent scaling**: Proxy and ingest workers scale for request volume; consumers scale for processing load
+The Proxy enqueues a reference after recording a delivery in R2. Agent Ingest calls Agent
+Consumer directly for admission and storage. Agent Consumer then enqueues references for fact
+processing. Both queues deliver batches of up to 100 messages and route exhausted retries to
+dead-letter queues. The [agent admission limits](../../docs/adr/0024-bounded-agent-ingestion.md)
+allow a backlog to slow new uploads before it overwhelms the consumer.
 
 ### Canonical analytics
 
@@ -104,33 +107,30 @@ Analytics data flows in one direction: ingest worker to queue to Tinybird. There
 
 ### 1. Request Capture (Proxy Worker)
 
-When a client sends an LLM request through the proxy:
-
-1. **Authentication**: Validate API key against KV namespace
-2. **Route resolution**: Map path prefix, such as `/openai/`, to provider base URL
-3. **Stream duplication**: Split request body into proxy stream and capture stream
-4. **Forward request**: Send to the LLM provider and stream all but the terminal response byte
-5. **Durable intake**: Capture the complete response and persist its R2 delivery envelope
-6. **Deferred publication**: Release terminal EOF and publish the envelope reference through `waitUntil()`
-
-The proxy handles both streaming (SSE) and non-streaming responses, extracting timing metrics like time-to-first-token from SSE events.
+1. [Validate](../../apps/proxy/src/pipeline/validateRequest.ts) the caller, provider route and
+   request body. Convex authorizes API keys. KV supplies subscription data.
+2. [Forward](../../apps/proxy/src/pipeline/forwardToUpstream.ts) with the provider credentials.
+   The proxy strips its own credentials and trace context.
+3. [Capture](../../apps/proxy/src/pipeline/attachCapture.ts) the upstream response through a
+   bounded transform. For server-sent events the parser can read usage and errors even after
+   the retained body reaches its limit.
+4. For recorded traffic, [persist](../../apps/proxy/src/transaction.ts) the metadata and optional
+   encrypted bodies. Release the stream and enqueue a reference once the write succeeds.
 
 ### 2. Queue Processing (Proxy Consumer Worker)
 
-The proxy consumer receives batches of queue messages and:
-
-1. **Route messages**: Shard by API key hash for Durable Object affinity
-2. **Build traces**: Transform queue messages into OpenTelemetry-format traces
-3. **Calculate costs**: Look up model pricing from KV and compute costs
-4. **Batch to Durable Object**: Send traces to a `TraceBatcher` Durable Object
+The [consumer](../../apps/proxy-consumer/src/index.ts) loads the referenced envelope and copies
+any encrypted body to `bodies/{requestId}`. It builds OpenTelemetry spans with pricing where
+available, then stages them by message ID in a TraceBatcher shard. After staging succeeds,
+it removes the envelope and acknowledges the queue message. A retry can complete an interrupted
+handoff without inserting those spans again.
 
 ### 3. Trace Batching (Durable Object)
 
-Each `TraceBatcher` instance:
-
-1. **Buffers traces**: Store in SQLite until batch is full or timeout triggers
-2. **Flush to Tinybird**: Send batches of up to 10,000 traces via Events API
-3. **Handle failures**: Retry with exponential backoff, preserve traces in SQLite on failure
+[TraceBatcher](../../apps/proxy-consumer/src/batcher.ts) buffers spans in SQLite and sends
+bounded batches to Tinybird. It automatically retries writes known to have failed before
+insertion. An uncertain outcome needs [reconciliation](../../docs/guides/trace-delivery-recovery.md)
+because retrying a successful append could double-count usage.
 
 ### 4. Agent Collector Ingest
 
@@ -155,46 +155,31 @@ The agent consumer receives queue batches and:
 5. **Insert facts**: Write immutable versioned rows, reconciling uncertain outcomes through delivery receipts
 6. **Publish snapshots**: Capture dirty dates and publish their manifest after every Copy succeeds
 
-### 6. Visualization (Web Dashboard)
+### 6. Dashboard and MCP queries
 
-The web dashboard queries trace and agent data:
-
-1. **Scoped authorization**: Convex mints short-lived Pipe Tokens and Body Access Tokens
-2. **Trace queries**: Frontend sends Pipe Tokens to Pipes API, which forwards queries to Tinybird
-3. **Body retrieval**: Frontend sends request-scoped Body Access Tokens to Raw API
-4. **Agent analytics**: `/app/agents` reads org-scoped `agent_*` pipes through Pipes API
+1. Convex issues a short-lived Pipe Access Grant to the browser.
+2. [Pipes API](../../apps/pipes-api/src/authorization.ts) exchanges the grant with Convex for
+   a scoped Tinybird token and forwards dashboard queries, including agent analytics.
+3. To read captured bodies, the browser sends a request-specific Body Access Token to
+   [Raw API](../../apps/api/src/index.ts). Raw API rechecks authorization with Convex and
+   enforces organization and retention limits.
+4. [MCP tools](../../packages/mcp-core/src/tinybird.ts) query Tinybird directly with scoped
+   tokens from Convex. They have no body access.
 
 ## Key Architectural Patterns
 
 ### Streaming With Capture
 
-```typescript
-const validated = await validateRequest(c);
-const forwarded = await forwardToUpstream(c, validated);
-const attached = attachCapture(forwarded);
-
-const durableCapture = async () => {
-  const drained = await drainCapture(attached);
-  const transaction = buildTransaction(drained, logger);
-  const persisted = await persistTransaction(c.env, transaction, options);
-  c.executionCtx.waitUntil(enqueuePersistedTransaction(c.env, persisted, logger));
-  attached.capture.release();
-};
-
-c.executionCtx.waitUntil(durableCapture());
-return respond(attached);
-```
+The [capture test](../../apps/proxy/src/__tests__/streaming/capture.test.ts) makes the
+durability boundary observable. Given `complete` as the response, the client reads `complet`
+while persistence is pending. Only after release does it receive the final `e` and end of stream.
 
 ### Sharded Trace Batching
 
-Queue messages are sharded across multiple `TraceBatcher` instances to prevent hot spots:
-
-```typescript
-const shardId = calculateShardId(apiKey, NUM_SHARDS);
-const batcherId = env.TRACE_BATCHER.idFromName(`batcher-${shardId}`);
-const batcher = env.TRACE_BATCHER.get(batcherId);
-await batcher.addTraces(traces);
-```
+The [shard selection](../../apps/proxy-consumer/src/index.ts) keeps a delivery and its retries
+on the same message ledger. Model requests and generic OTLP exports use the analytics key
+identifier. Imported executions use organization identity so a retry with a different API key
+in that organization reaches the same ledger.
 
 ### Agent delivery coordination
 
@@ -208,16 +193,9 @@ retirement migration permanently deletes the old fact-ledger class and its stora
 
 ### Row-Level Security
 
-Pipe Tokens include `fixed_params` that restrict query results. LLM trace scopes use API keys. Agent scopes use org identity.
-
-```typescript
-const scopesWithApiKeys = args.scopes.map((scope) => ({
-  ...scope,
-  fixed_params: {
-    api_keys: userApiKeys.join(','),
-  },
-}));
-```
+Convex [sets fixed query parameters](../../packages/convex/integrations/tinybird.ts) on
+Tinybird tokens for the caller's analytics key identifiers, organization and visibility window.
+The browser holds only the grant used to request a query.
 
 Collector Credentials are not API keys. They do not appear in API-key filters and cannot call the Proxy. They authenticate only the Agent Ingest Worker.
 
@@ -225,20 +203,20 @@ Collector Credentials are not API keys. They do not appear in API-key filters an
 
 ### Cloudflare Resources
 
-| Resource          | Purpose                                                                                            | Environment Separation               |
-| ----------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| Workers           | Proxy, Proxy Consumer, Agent Ingest, Agent Consumer, Pipes API, Raw API, MCP, Analyst Sandbox, Web | Env-specific names and bindings      |
-| Queue             | LLM trace message passing                                                                          | `trace-flow-requests-{env}`          |
-| Queue             | Agent delivery references                                                                          | `agent-ingest-{env}`                 |
-| Dead Letter Queue | Failed LLM trace messages                                                                          | `trace-flow-requests-dlq-{env}`      |
-| Dead Letter Queue | Failed agent deliveries or off-contract messages                                                   | `agent-ingest-dlq-{env}`             |
-| R2 Bucket         | Request/response bodies                                                                            | `trace-flow-storage-{env}`           |
-| R2 Bucket         | Encrypted agent deliveries                                                                         | `trace-flow-agent-deliveries-{env}`  |
-| KV Namespace      | API key validation                                                                                 | `trace-flow-api-keys-{env}`          |
-| KV Namespace      | Model pricing cache                                                                                | Separate namespace                   |
-| KV Namespace      | Collector Credential lookup                                                                        | Separate `COLLECTOR_CREDS` namespace |
-| Durable Objects   | Trace batching, agent delivery and snapshot coordination, shared dead-letter recovery              | Per-worker instances                 |
-| Rate Limit        | Agent ingest org burst guard                                                                       | `AGENT_INGEST_LIMITER`               |
+| Resource          | Purpose                                                                               | Environment Separation               |
+| ----------------- | ------------------------------------------------------------------------------------- | ------------------------------------ |
+| Workers           | Proxy, Proxy Consumer, Agent Ingest, Agent Consumer, Pipes API, Raw API, MCP, Web     | Env-specific names and bindings      |
+| Queue             | LLM trace message passing                                                             | `trace-flow-requests-{env}`          |
+| Queue             | Agent delivery references                                                             | `agent-ingest-{env}`                 |
+| Dead Letter Queue | Failed LLM trace messages                                                             | `trace-flow-requests-dlq-{env}`      |
+| Dead Letter Queue | Failed agent deliveries or off-contract messages                                      | `agent-ingest-dlq-{env}`             |
+| R2 Bucket         | Trace delivery envelopes and encrypted request/response bodies                        | `trace-flow-storage-{env}`           |
+| R2 Bucket         | Encrypted agent deliveries                                                            | `trace-flow-agent-deliveries-{env}`  |
+| KV Namespace      | Subscription snapshots                                                                | `trace-flow-api-keys-{env}`          |
+| KV Namespace      | Model pricing cache                                                                   | Separate namespace                   |
+| KV Namespace      | Collector Credential lookup                                                           | Separate `COLLECTOR_CREDS` namespace |
+| Durable Objects   | Trace batching, agent delivery and snapshot coordination, shared dead-letter recovery | Per-worker instances                 |
+| Rate Limit        | Agent ingest org burst guard                                                          | `AGENT_INGEST_LIMITER`               |
 
 ### External Services
 
@@ -254,7 +232,7 @@ Collector Credentials are not API keys. They do not appear in API-key filters an
 The system uses environment separation at the Cloudflare resource level:
 
 - **Development**: Uses `-dev` suffixed resources, deployed via `bun run deploy:dev`
-- **Preview**: Uses preview resources where configured, auto-deployed on PRs
+- **Preview**: The repository owner dispatches [PR previews](../../.github/workflows/preview.yml) manually
 - **Production**: Uses production resources, auto-deployed on merge to main
 
 Workers share the same codebase but connect to different queues, buckets, and KV namespaces based on the deployment environment. The agent analytics production path is tracked separately in `docs/guides/agent-conversation-analytics/ROADMAP.md`; production bindings exist, but the feature remains blocked until the user-facing collector, production smoke, observability, CI, and dashboard truth gates are complete.

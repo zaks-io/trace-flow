@@ -13,9 +13,11 @@ export AUTH0_CLIENT_ID="${AUTH0_CLIENT_ID:-test-client-id}"
 export AUTH0_SECRET="${AUTH0_SECRET:-test-secret-at-least-32-characters-long}"
 export AUTH0_CLIENT_SECRET="${AUTH0_CLIENT_SECRET:-test}"
 export BODY_ACCESS_JWT_SECRET="${BODY_ACCESS_JWT_SECRET:-test-body-access-secret-at-least-32-characters-long}"
+python3 -B scripts/agents/hook_guard_test.py
 node --test scripts/ci/body-retention.test.mjs scripts/ingest-recovery/worker.test.mjs
 python3 scripts/ci/ubuntu_https_sources_test.py
-bun test scripts/ci/rate-limit-namespaces.test.mjs --max-concurrency=2
+bash scripts/tinybird-performance-report.test.sh
+bun test scripts/ci/rate-limit-namespaces.test.mjs scripts/ci/worker-observability.test.mjs --max-concurrency=2
 bun run duplicates:check
 bun run imports:check
 exec bun run check "$@"

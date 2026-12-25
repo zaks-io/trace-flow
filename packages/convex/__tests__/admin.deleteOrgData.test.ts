@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThread, saveMessage } from '@convex-dev/agent';
+import { LLM_API_KEY_DATASOURCES } from '../integrations/tinybird';
 import { ANALYST_WRITE_WINDOW_MS } from '../admin/analystErasure';
 import type * as StripeModule from '../billing/stripe';
 import { api, components, internal } from '../_generated/api';
@@ -14,10 +15,14 @@ vi.mock('../billing/stripe', async (importOriginal) => ({
 }));
 
 function mockProviders() {
+  const deletes = new Map<string, string | null>();
   const ingest = vi.fn(() => Response.json({ ready: true }));
-  const tinybird = vi.fn((url: URL) => {
+  const tinybird = vi.fn((url: URL, init?: RequestInit) => {
     const match = /^\/v0\/datasources\/([^/]+)\/delete$/.exec(url.pathname);
-    if (match) return Response.json({ job_id: match[1]!.replaceAll('_', '-') });
+    if (match) {
+      deletes.set(match[1]!, new URLSearchParams(String(init?.body)).get('delete_condition'));
+      return Response.json({ job_id: match[1]!.replaceAll('_', '-') });
+    }
     const jobId = url.pathname.slice('/v0/jobs/'.length);
     return Response.json({ job_id: jobId, status: 'done' });
   });
@@ -25,16 +30,16 @@ function mockProviders() {
   vi.stubEnv('AGENT_INGEST_SHARED_SECRET', 'fixture-secret');
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: URL | string) => {
+    vi.fn(async (input: URL | string, init?: RequestInit) => {
       const url = new URL(input);
       if (url.host === 'collector.example.com') return ingest();
       if (url.pathname.startsWith('/v0/datasources/') || url.pathname.startsWith('/v0/jobs/')) {
-        return tinybird(url);
+        return tinybird(url, init);
       }
       throw new Error('Unexpected network call in organization deletion test');
     }),
   );
-  return { ingest, tinybird };
+  return { ingest, tinybird, deletes };
 }
 
 // convex-test starts each transaction at or after the previous commit, so under frozen timers a
@@ -680,7 +685,8 @@ describe('admin.deleteOrgData', () => {
     ).rejects.toThrow('attempt is no longer active');
   });
 
-  it('keeps API keys for Tinybird retries and skips the confirmed ingestion drain', async () => {
+  it('keeps active and removed key IDs through Tinybird retries, then sweeps both', async () => {
+    vi.useFakeTimers();
     const t = initConvexTest();
     const { orgId, ownerId, admin } = await seedOrg(t);
     const keyId = await t.run((ctx) =>
@@ -692,6 +698,28 @@ describe('admin.deleteOrgData', () => {
         expiresAt: Date.now() + 60_000,
       }),
     );
+    const otherErasureId = await t.run(async (ctx) => {
+      await ctx.db.patch(ownerId, { orgId });
+      const otherOrg = await ctx.db.insert('organizations', { ownerId, name: 'Retained' });
+      return ctx.db.insert('apiKeyErasures', {
+        orgId: otherOrg,
+        analyticsKeyId: `sha256:${'4'.repeat(64)}`,
+        createdAt: 1,
+        secondPassAt: 1 + 60 * 60_000,
+      });
+    });
+    const removedHash = `sha256:${'3'.repeat(64)}`;
+    const removedId = await t.run((ctx) =>
+      ctx.db.insert('apiKeys', {
+        analyticsKeyId: removedHash,
+        keyPrefix: 'removed',
+        orgId,
+        userId: ownerId,
+        expiresAt: Date.now() + 60_000,
+      }),
+    );
+    await admin.mutation(api.apiKeys.remove, { id: removedId });
+    const pending = () => t.query(internal.apiKeys.listPendingErasuresByOrgId, { orgId });
     providers.tinybird.mockReturnValueOnce(new Response(null, { status: 503 }));
     expect(
       await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true }),
@@ -700,12 +728,21 @@ describe('admin.deleteOrgData', () => {
       failed: true,
     });
     expect(await t.run((ctx) => ctx.db.get(keyId))).not.toBeNull();
+    expect(await pending()).toEqual([removedHash]);
+    providers.deletes.clear();
     expect(
       await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true }),
     ).toMatchObject({
       step: 'complete',
       convexDeleted: { apiKeys: 1 },
     });
+    for (const datasource of LLM_API_KEY_DATASOURCES) {
+      expect(providers.deletes.get(datasource)).toBe(
+        `ApiKey IN ('sha256:${'2'.repeat(64)}','${removedHash}')`,
+      );
+    }
+    expect(await pending()).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.get(otherErasureId))).not.toBeNull();
     expect(providers.ingest).toHaveBeenCalledTimes(1);
   });
 

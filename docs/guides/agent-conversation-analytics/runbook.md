@@ -153,6 +153,28 @@ latest published generation per date. The coordinator publishes one manifest onl
 and captured date succeeds. Uncertain delivery writes and unresolved Copy starts need receipt-based
 reconciliation before affected dates can be published.
 
+Hourly and daily usage Copies and hourly context call buckets group Antigravity Gemini models
+by removing a final `-low`, `-medium`, `-high`, or `-xhigh` after pricing, following the Gemini rule in
+[`resolveCatalogModelAlias`](../../../packages/pricing/src/pricing.ts). Published reads also
+group older snapshots after retry deduplication, so no backfill is needed. Model filters use
+the base name. Session filters still use the latest model, and session details and message
+facts retain the exact name.
+
+The coordinator pins `grouping_version` in `snapshot_progress` in the transaction that captures
+the generation and dirty days. Existing generations and callers omitting the version use 1
+(exact model keys). New runners request 2 (base model keys) when starting a generation.
+Older runners retry without claiming a version 2 generation. Every chunk uses the stored
+version. Recovery checks the original job parameters before attaching a missing receipt.
+Never replay a Copy under a different rule for the same organization, day and generation.
+The model is part of the replacement key, so `FINAL` cannot deduplicate raw and grouped writes.
+
+Deploy the version-aware Tinybird Copies, recovery lookup and published reads before the
+Agent Consumer. To roll back grouping, keep these pipes and the version-aware coordinator
+in place. Set only the runner’s `beginSnapshot` request to version 1. Leave `maxGroupingVersion`
+at 2 so active version 2 generations can finish before restoring an older consumer. Keep
+published normalization while either row shape is retained. Do not drop the SQLite column or
+change an active pin.
+
 Deploy schema changes through the normal CI path. For a repair or backfill, verify a bounded dev
 operation first, then promote the reviewed change through CI with production approval. Any
 repo-backed repair pipe must live under `copies/`, be unscheduled, and use a `repair_*` name.
@@ -247,6 +269,70 @@ jobless intent. It atomically retires the unpublished generation, reopens ingest
 days, and records a failure with the operator's reason. It does not submit another Copy. Inspect the
 failure, then use ordinary `/resumeSnapshot` for that failed generation to schedule a new generation.
 The retired generation can never be published, even if a late provider job appears.
+
+## Removing Copied Facts
+
+A forked Claude session copies its parent's history into a new transcript. Collectors with a parser
+older than `0.4.0` reported that history again under the fork, and ingest never retracts a fact on
+its own. `removeCopiedFacts` deletes such copies from an explicit list. It cannot delete by session,
+date range or query.
+
+Deleting facts from production is permanent. Tinybird eventually discards the deleted rows, and a
+transcript that no longer exists cannot be collected again. Before any production removal:
+
+1. Update every Collector that still holds the affected transcripts. An older one uploads the
+   copies again.
+2. Build the list from the live rows. Keep the session that sent the message first. Put a user prompt
+   in the same request as a copied response from the same two sessions, or it is refused. Unrelated
+   sessions started together can have prompts with the same time and position.
+3. Export every listed row to a private file. There is no restore command; the export is the only
+   remaining record of what was deleted.
+4. Get explicit approval for the exact list and its totals. Start with the smallest day and check
+   the totals before continuing.
+
+Each request covers one category (`messages`, `tool_events` or `file_events`) on one UTC event day,
+with at most 200 copies:
+
+```json
+{
+  "pipeline": "agent",
+  "shardId": "<org-id>",
+  "confirm": "apply-recovery",
+  "options": {
+    "category": "messages",
+    "day": "2026-12-16",
+    "reason": "Copied by session forks before parser 0.4.0",
+    "copies": [
+      {
+        "sessionPk": "<fork session_pk>",
+        "factPk": "<fork message_pk, tool_use_pk or file_event_pk>",
+        "keptSessionPk": "<original session_pk>",
+        "keptFactPk": "<original key>"
+      }
+    ]
+  }
+}
+```
+
+POST it to `/checkFactRemoval` first, which writes nothing. Then POST it to `/removeCopiedFacts` and
+repeat the same request until `phase` is `complete`. A repeated request returns the current status
+and never runs twice.
+
+Both calls read the live rows and refuse the whole request, with the position and reason of each bad
+entry, unless every copy matches a live original in another session: the same user and Claude message
+or tool id, or for prompts and file touches the same time and position. The original must have at
+least as many tokens as the copy. The delivery repeats this check while it holds the organization's
+write permit. Tinybird can confirm a deletion before queries see it, so the organization's coordinator
+also remembers removed facts for four days and refuses a request that relies on one as an original.
+Two requests therefore cannot delete both sides of a pair. For the same reason, a request is refused
+while its day has received an upload in the last 15 minutes. Earlier removals do not count.
+
+A `refused` delivery deletes nothing and does not hold up later uploads. When the response has a
+`revision`, that refusal is final for the exact request. Change its `reason` to submit the list again.
+Days within four days of leaving retention are rejected, because a waiting removal could outlast them.
+
+A removal waits its turn like an upload and marks its day for a new snapshot. Dashboards show the
+change after that snapshot is published.
 
 ## Release Gate
 

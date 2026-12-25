@@ -464,8 +464,11 @@ export const deleteOrgTraces = internalAction({
     }),
   ),
   handler: async (ctx, args) => {
-    const apiKeys = await ctx.runQuery(internal.apiKeys.listByOrgId, { orgId: args.orgId });
-    const analyticsKeyIds = apiKeys.map((apiKey) => apiKey.analyticsKeyId);
+    const [apiKeys, pending] = await Promise.all([
+      ctx.runQuery(internal.apiKeys.listByOrgId, args),
+      ctx.runQuery(internal.apiKeys.listPendingErasuresByOrgId, args),
+    ]);
+    const analyticsKeyIds = [...new Set([...apiKeys.map((key) => key.analyticsKeyId), ...pending])];
     const results = await runTraceDeleteStatements(
       buildOrgTraceDeleteConditions({ analyticsKeyIds, orgId: args.orgId }),
     );
@@ -486,6 +489,8 @@ const API_KEY_ERASURE_RETRY_BASE_MS = 60_000;
 export const deleteApiKeyTraces = internalAction({
   args: {
     analyticsKeyId: v.string(),
+    erasureId: v.optional(v.id('apiKeyErasures')),
+    pass: v.optional(v.union(v.literal('initial'), v.literal('final'))),
     attempt: v.optional(v.number()),
     datasources: v.optional(v.array(v.string())),
   },
@@ -505,7 +510,14 @@ export const deleteApiKeyTraces = internalAction({
         statements.filter((statement) => pending.includes(statement.datasource)),
       ),
     );
-    if (failed.length === 0) return null;
+    if (failed.length === 0) {
+      if (args.pass === 'final' && args.erasureId !== undefined) {
+        await ctx.runMutation(internal.apiKeys.completeApiKeyErasure, {
+          erasureId: args.erasureId,
+        });
+      }
+      return null;
+    }
 
     console.error(
       `API key analytics erasure failed on attempt ${attempt} of ${API_KEY_ERASURE_ATTEMPTS}`,
@@ -515,7 +527,7 @@ export const deleteApiKeyTraces = internalAction({
       await ctx.scheduler.runAfter(
         API_KEY_ERASURE_RETRY_BASE_MS * 2 ** (attempt - 1),
         internal.integrations.tinybird.deleteApiKeyTraces,
-        { analyticsKeyId: args.analyticsKeyId, attempt: attempt + 1, datasources: failed },
+        { ...args, attempt: attempt + 1, datasources: failed },
       );
     }
     throw new Error(`API key analytics erasure incomplete: ${failed.join(', ')}`);
