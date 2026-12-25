@@ -27,6 +27,8 @@ const MAX_BULK_BYTES = 4 * 1024 * 1024;
 const RETRY_DELAYS_MS = [30_000, 120_000, 360_000, 600_000];
 
 class KvError extends Error {
+  bulkDeletesConfirmed = false;
+
   constructor(
     readonly httpStatus: number | null,
     readonly retryable: boolean,
@@ -39,6 +41,12 @@ class KvError extends Error {
   }
 }
 
+export class CollectorCleanupError extends KvError {
+  constructor(retryAfterMs = 0) {
+    super(null, true, retryAfterMs, 'Cloudflare KV collector cleanup scheduling failed');
+  }
+}
+
 // A partially applied write still needs a race check. If both operations fail, preserve
 // Cloudflare's retry delay; a failed race check alone also requires a fresh reconciliation.
 export async function reconcileKvWrite(
@@ -48,15 +56,20 @@ export async function reconcileKvWrite(
   const [result] = await Promise.allSettled([write]);
   try {
     await repair(result.status === 'fulfilled');
-  } catch {
-    if (
-      result.status === 'rejected' &&
-      result.reason instanceof KvError &&
-      result.reason.retryable
-    ) {
-      throw result.reason;
-    }
-    throw new KvError(null, true, 0, 'Cloudflare KV reconciliation check failed');
+  } catch (cause) {
+    const retryable =
+      result.status === 'rejected' && result.reason instanceof KvError && result.reason.retryable
+        ? result.reason
+        : undefined;
+    if (cause instanceof CollectorCleanupError)
+      throw new CollectorCleanupError(retryable?.retryAfterMs);
+    if (retryable) throw retryable;
+    const error = new KvError(null, true, 0, 'Cloudflare KV reconciliation check failed');
+    // A failed race check doesn't undo deletions already confirmed by KV.
+    error.bulkDeletesConfirmed =
+      result.status === 'fulfilled' ||
+      (result.reason instanceof KvError && result.reason.bulkDeletesConfirmed);
+    throw error;
   }
   if (result.status === 'rejected') throw result.reason;
 }
@@ -176,6 +189,29 @@ export class CloudflareKvClient {
     }
   }
 
+  async reconcilePage(config: KvConfig, writes: KvEntry[], deletes: string[]): Promise<void> {
+    // Each key has only one desired state. Attempt both sets before retrying the page.
+    const results = await Promise.allSettled([
+      this.bulkDelete(config, deletes),
+      this.bulkWrite(config, writes),
+    ]);
+    const errors = results.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason as unknown] : [],
+    );
+    if (!errors.length) return;
+
+    // Retrying rereads both sets. Respect the longest delay either operation requested.
+    const retryable = errors.filter(
+      (error): error is KvError => error instanceof KvError && error.retryable,
+    );
+    const error = retryable.sort((a, b) => b.retryAfterMs - a.retryAfterMs)[0] ?? errors[0];
+    if (error instanceof KvError) {
+      this.httpStatus = error.httpStatus;
+      error.bulkDeletesConfirmed = results[0].status === 'fulfilled';
+    }
+    throw error;
+  }
+
   private async bulk(
     config: KvConfig,
     method: 'PUT' | 'POST',
@@ -271,7 +307,9 @@ export async function runCloudflareKvSync<T>(
     }
     const revocation =
       run.keyKind === 'collector_credential' &&
-      (run.operation === 'delete' || run.includesRevocation === true);
+      (error instanceof CollectorCleanupError ||
+        ((run.operation === 'delete' || run.includesRevocation === true) &&
+          !(error instanceof KvError && error.bulkDeletesConfirmed)));
     logger.error(
       revocation
         ? 'convex.cloudflare_collector_revocation_failed'

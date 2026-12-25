@@ -108,32 +108,97 @@ it('accepts bulk responses when optional successful_key_count is omitted', async
   }
 });
 
-it('logs collector revocation failure when a mixed reconcile batch includes deletes', async () => {
-  const config = { accountId: 'test-account', namespaceId: 'test-ns', apiToken: 'test-token' };
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => new Response('throttled', { status: 429 })),
-  );
-  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    await expect(
-      runCloudflareKvSync(
+it.each(['POST', 'PUT'])(
+  'honors the longer Retry-After from %s on a mixed page',
+  async (longerMethod) => {
+    const config = { accountId: 'account', apiToken: 'test', namespaceId: 'ns' };
+    const scheduleRetry = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async (_url, init) =>
+          new Response(null, {
+            status: 429,
+            headers: { 'Retry-After': init.method === longerMethod ? '180' : '60' },
+          }),
+      ),
+    );
+    try {
+      await runCloudflareKvSync(
         {
           functionName: 'cloudflare.syncAll',
           keyKind: 'collector_credential',
           operation: 'reconcile',
-          includesRevocation: true,
-          retryCount: 4,
+          scheduleRetry,
         },
-        async (kv) => {
-          await kv.bulkDelete(config, ['collector:deadbeef']);
-        },
-      ),
-    ).rejects.toThrow();
-    const serialized = errorSpy.mock.calls.map((args) => args.join(' ')).join('\n');
-    expect(serialized).toContain('convex.cloudflare_collector_revocation_failed');
-  } finally {
-    errorSpy.mockRestore();
-    vi.unstubAllGlobals();
-  }
-});
+        (kv) => kv.reconcilePage(config, [{ key: 'active', value: '{}' }], ['revoked']),
+      );
+      expect(scheduleRetry).toHaveBeenCalledOnce();
+      const [delay, attempt] = scheduleRetry.mock.calls[0]!;
+      expect(delay).toBeGreaterThanOrEqual(180_000);
+      expect(delay).toBeLessThan(186_000);
+      expect(attempt).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it.each([
+  { put: 200, post: 429, repairFails: false },
+  { put: 429, post: 200, repairFails: false },
+  { put: 200, post: 'partial', repairFails: false },
+  { put: 'partial', post: 200, repairFails: false },
+  { put: 200, post: 200, repairFails: true },
+  { put: 403, post: 200, repairFails: true },
+])(
+  'reports only unconfirmed revocations after retries (PUT $put, POST $post, repair failure $repairFails)',
+  async ({ put, post, repairFails }) => {
+    const config = { accountId: 'test-account', namespaceId: 'test-ns', apiToken: 'test-token' };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url, init) => {
+        const status = init.method === 'POST' ? post : put;
+        if (typeof status === 'number' && status !== 200) return new Response(null, { status });
+        if (post === 'partial' && init.method === 'POST') {
+          return Response.json({ success: true, result: { unsuccessful_keys: ['revoked-key'] } });
+        }
+        const count = status === 'partial' ? 0 : 1;
+        return Response.json({ success: true, result: { successful_key_count: count } });
+      }),
+    );
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(
+        runCloudflareKvSync(
+          {
+            functionName: 'cloudflare.syncAll',
+            keyKind: 'collector_credential',
+            operation: 'reconcile',
+            includesRevocation: true,
+            retryCount: 4,
+            scheduleRetry: vi.fn(),
+          },
+          (kv) =>
+            reconcileKvWrite(
+              kv.reconcilePage(config, [{ key: 'active-key', value: '{}' }], ['revoked-key']),
+              async () => {
+                if (repairFails) throw new Error('transaction failed');
+              },
+            ),
+        ),
+      ).rejects.toThrow('Cloudflare KV');
+      expect(errorSpy).toHaveBeenCalledOnce();
+      const serialized = errorSpy.mock.calls.flat().join(' ');
+      expect(serialized).toContain(
+        post !== 200
+          ? 'convex.cloudflare_collector_revocation_failed'
+          : 'convex.cloudflare_kv_sync_failed',
+      );
+      expect(serialized).not.toMatch(/revoked-key|active-key|test-token|transaction failed/);
+    } finally {
+      errorSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  },
+);
