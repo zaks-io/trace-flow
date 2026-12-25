@@ -32,6 +32,29 @@ export interface TraceSummary {
   models: string[];
 }
 
+export function readSpanThroughput(attrs: Record<string, string>) {
+  const tps = readStoredNumber(attrs, GEN_AI.TOKENS_PER_SECOND);
+  if (tps === null) return null;
+  return { tps, outputTokens: readStoredNumber(attrs, GEN_AI_USAGE.OUTPUT_TOKENS) ?? 0 };
+}
+
+export function summarizeThroughput(spans: TraceSummary['tpsSpans']) {
+  if (spans.length === 0) return null;
+  let min = Infinity;
+  let max = 0;
+  let total = 0;
+  let seconds = 0;
+  for (const { tps, outputTokens } of spans) {
+    min = Math.min(min, tps);
+    max = Math.max(max, tps);
+    total += outputTokens;
+    if (tps > 0) seconds += outputTokens / tps;
+  }
+  // A measured zero is valid on its own but cannot supply a duration for a mixed average.
+  if (min !== max && (min === 0 || seconds === 0)) return null;
+  return { min, max, total, avg: min === max ? min : total / seconds };
+}
+
 export function readCostBuckets(attrs: Record<string, string>): CostBuckets {
   const read = (key: string) => readStoredNumber(attrs, key) ?? 0;
   return {
@@ -105,13 +128,8 @@ export function summarizeTrace(spans: SummarySpan[]): TraceSummary {
       }
     }
 
-    const tps = readStoredNumber(attrs, GEN_AI.TOKENS_PER_SECOND);
-    if (tps !== null) {
-      tpsSpans.push({
-        tps,
-        outputTokens: readStoredNumber(attrs, GEN_AI_USAGE.OUTPUT_TOKENS) ?? 0,
-      });
-    }
+    const throughput = readSpanThroughput(attrs);
+    if (throughput) tpsSpans.push(throughput);
     ttftMs ??= readStoredNumber(attrs, GEN_AI.SERVER_TTFT);
 
     const requested = attrs[GEN_AI.REQUEST_MODEL];

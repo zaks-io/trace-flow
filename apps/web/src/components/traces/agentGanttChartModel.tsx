@@ -8,7 +8,7 @@ import {
 import { formatDuration as formatDurationMs } from '@/lib/format';
 import { formatRequestModel } from '@/components/requests/requestModel';
 import { readRequestCost } from '@/components/requests/requestCost';
-import { readStoredNumber, readTotalTokens } from '@/components/requests/requestUsage';
+import { readTotalTokens } from '@/components/requests/requestUsage';
 import {
   Activity,
   ArrowLeftRight,
@@ -184,13 +184,6 @@ export function getSpanType(span: TraceSpan, attrs: Record<string, string>): Spa
 
 export function getSpanTokens(attrs: Record<string, string>): number | null {
   return readTotalTokens(attrs).value;
-}
-
-export function getSpanTokensPerSecond(
-  _span: TraceSpan,
-  attrs: Record<string, string>,
-): number | null {
-  return readStoredNumber(attrs, GEN_AI.TOKENS_PER_SECOND);
 }
 
 export function getSpanCost(attrs: Record<string, string>): number | null {
@@ -456,7 +449,22 @@ export function getAdaptiveInterval(totalDurationNs: number): number {
   return selected * 1_000_000;
 }
 
-export function getMetricInterval(maxValue: number): number {
+export function getMetricScale(values: (number | null)[]) {
+  const known = values.filter((value) => value !== null);
+  const max = known.length ? Math.max(...known) : null;
+  if (max === null) return { max, positions: [] };
+  if (max === 0) return { max, positions: [0] };
+
+  const interval = getMetricInterval(max);
+  const positions = [0];
+  for (let value = interval; value < max; value += interval) {
+    positions.push((value / max) * 100);
+  }
+  positions.push(100);
+  return { max, positions };
+}
+
+function getMetricInterval(maxValue: number): number {
   const intervals = [
     1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000,
     500000, 1000000,

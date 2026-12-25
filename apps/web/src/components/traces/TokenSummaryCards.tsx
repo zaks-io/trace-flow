@@ -5,7 +5,12 @@ import { formatRequestCost } from '@/components/requests/requestCost';
 import { BarCard, type Segment, formatCompact } from '@/components/shared/BarCard';
 import { buildTokenSegments } from '@/components/shared/tokenTypes';
 import { MetricNotes } from './MetricNotes';
-import { summarizeTrace, type SummarySpan } from './traceSummary';
+import {
+  summarizeThroughput,
+  summarizeTrace,
+  type SummarySpan,
+  type TraceSummary,
+} from './traceSummary';
 import { buildUsageSegments } from './usageSegments';
 
 interface TokenSummaryCardsProps {
@@ -43,7 +48,7 @@ function tpsColor(t: number, avg: number, stddev: number): string {
   return TPS_NORMAL_COLOR;
 }
 
-function buildThroughputSegments(tpsSpans: { tps: number; outputTokens: number }[]): {
+function buildThroughputSegments(tpsSpans: TraceSummary['tpsSpans']): {
   segments: Segment[];
   total: number;
   min: number;
@@ -51,22 +56,15 @@ function buildThroughputSegments(tpsSpans: { tps: number; outputTokens: number }
   max: number;
   stddev: number;
 } | null {
-  if (tpsSpans.length === 0) return null;
-  const tpsValues = tpsSpans.map((s) => s.tps);
-  const min = Math.min(...tpsValues);
-  const max = Math.max(...tpsValues);
-  const totalTokens = tpsSpans.reduce((a, b) => a + b.outputTokens, 0);
-  const totalTime = tpsSpans.reduce((a, s) => (s.tps > 0 ? a + s.outputTokens / s.tps : a), 0);
-  // A zero rate has no recoverable duration for a weighted average.
-  if (min !== max && (min === 0 || totalTime === 0)) return null;
-  const avg = min === max ? min : totalTokens / totalTime;
+  const throughput = summarizeThroughput(tpsSpans);
+  if (!throughput) return null;
+  const { avg } = throughput;
   const stddev = Math.sqrt(
-    tpsValues.reduce((sum, v) => sum + (v - avg) ** 2, 0) / tpsValues.length,
+    tpsSpans.reduce((sum, s) => sum + (s.tps - avg) ** 2, 0) / tpsSpans.length,
   );
 
   // Sort slow→fast, sized by output tokens so width = impact
   const sorted = [...tpsSpans].sort((a, b) => a.tps - b.tps);
-  const total = sorted.reduce((a, b) => a + b.outputTokens, 0);
   const segments: Segment[] = sorted.map((s, i) => ({
     key: `tps-${i}`,
     label: `${formatTokensPerSecond(s.tps)} · ${formatCompact(s.outputTokens)} tokens`,
@@ -74,7 +72,7 @@ function buildThroughputSegments(tpsSpans: { tps: number; outputTokens: number }
     color: tpsColor(s.tps, avg, stddev),
   }));
 
-  return { segments, total, min, avg, max, stddev };
+  return { ...throughput, segments, stddev };
 }
 
 export function TokenSummaryCards({ spans }: TokenSummaryCardsProps) {

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { GEN_AI, GEN_AI_COST, GEN_AI_USAGE, TRACE_FLOW } from '@trace-flow/otel-conventions';
 import { requestAttributes as rows } from '@/components/requests/__tests__/requestFixtures';
-import { getSpanModel, getSpanTokens } from '../agentGanttChartModel';
-import { summarizeTrace } from '../traceSummary';
+import { getMetricScale, getSpanCost, getSpanModel, getSpanTokens } from '../agentGanttChartModel';
+import { summarizeThroughput, summarizeTrace } from '../traceSummary';
 
 function span(attributes: Record<string, string>) {
   return {
@@ -114,5 +114,46 @@ describe('timeline metrics', () => {
     expect(getSpanTokens(rows.totalOnly)).toBe(17);
     expect(getSpanTokens({ [GEN_AI_USAGE.INPUT_TOKENS]: '0' })).toBe(0);
     expect(getSpanTokens(rows.unknown)).toBeNull();
+  });
+});
+
+describe('timeline scale', () => {
+  it('shows only the origin when the only known cost is zero', () => {
+    expect(getMetricScale([getSpanCost(rows.exactZero), null])).toEqual({ max: 0, positions: [0] });
+  });
+
+  it('omits the scale when all estimates are missing', () => {
+    expect(getMetricScale([getSpanCost(rows.unpriced), getSpanCost(rows.unknown)])).toEqual({
+      max: null,
+      positions: [],
+    });
+  });
+
+  it.each([0.000001, 0.0000002])('keeps the measured maximum of %s dollars', (cost) => {
+    const value = getSpanCost({ [GEN_AI_COST.TOTAL]: String(cost) });
+    expect(getMetricScale([0, null, value])).toEqual({ max: cost, positions: [0, 100] });
+  });
+});
+
+describe('trace and subtree throughput', () => {
+  function throughput(...rates: number[]) {
+    const spans = rates.map((rate) =>
+      span({ ...rows.exactZero, [GEN_AI.TOKENS_PER_SECOND]: String(rate) }),
+    );
+    return summarizeThroughput(summarizeTrace(spans).tpsSpans);
+  }
+
+  it('omits an average when zero and positive rates are mixed', () => {
+    expect(throughput(0, 50)).toBeNull();
+  });
+
+  it('preserves measured zero and leaves absent rates unknown', () => {
+    expect(throughput(0)?.avg).toBe(0);
+    expect(throughput(0, 0)?.avg).toBe(0);
+    expect(throughput()).toBeNull();
+  });
+
+  it('weights positive rates by elapsed generation time', () => {
+    expect(throughput(25, 50)?.avg).toBeCloseTo(33.333);
   });
 });
