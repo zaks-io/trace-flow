@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::super::tests::{cursor_store, request_json};
+use super::super::tests::{cursor_store, fact_sync_config, request_json};
+use super::super::{CursorBatches, CursorPass, ImportWindow, SourceReport, SyncRunOutcome};
 use super::{commit_row, cursor_report, raw_response, spawn_http, CursorHarness, CYCLE_MS, NOW_MS};
+use crate::cycle::CycleOutcome;
 use collector_contracts::{AgentIngestEnvelope, AgentSource};
 use collector_sync::{ComposerCursor, UnitCursor};
 use rusqlite::Connection;
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 fn accepted() -> String {
@@ -155,6 +157,9 @@ async fn a_commit_during_upload_releases_the_wal_and_preserves_the_original_wind
     .await;
     let first = h.sync(0, false).await;
     assert!(!cursor_report(&first).is_complete());
+    let cycle = CycleOutcome::from_run(&Ok(first));
+    assert_eq!(cycle.error(), None);
+    assert!(cycle.reached_ingest());
     assert_eq!(store.last_complete_sync_at_ms().unwrap(), None);
     assert_eq!(store.cursor_db_read_cutoff_ms().unwrap(), None);
     assert!(store
@@ -183,6 +188,38 @@ async fn a_commit_during_upload_releases_the_wal_and_preserves_the_original_wind
 }
 
 #[tokio::test]
+async fn unrelated_cursor_writes_during_an_idle_pass_retry_quietly() {
+    let h = CursorHarness::new().await;
+    let store = cursor_store(h.state.path());
+    let writer = Connection::open(&h.db).unwrap();
+    writer
+        .execute_batch("CREATE TABLE ItemTable (key TEXT)")
+        .unwrap();
+    let mut batches =
+        CursorBatches::open(&h.db, ImportWindow::from_cutoff_ms(NOW_MS), false).unwrap();
+    assert!(batches.next_batch(&store).unwrap().unwrap().is_empty());
+    assert!(batches.next_batch(&store).unwrap().is_none());
+    writer
+        .execute_batch("INSERT INTO ItemTable VALUES ('ui')")
+        .unwrap();
+    let mut report = SourceReport::default();
+    CursorPass {
+        batches,
+        read: None,
+    }
+    .finish(&mut report)
+    .unwrap();
+    assert!(!report.is_complete());
+    let cycle = CycleOutcome::from_run(&Ok(SyncRunOutcome {
+        reports: vec![(AgentSource::Cursor, report)],
+        discovery_passes: 0,
+        files_read: 0,
+    }));
+    assert_eq!(cycle.error(), None);
+    assert!(cycle.reached_ingest());
+}
+
+#[tokio::test]
 async fn an_unnamed_rejection_is_settled_against_acceptance_in_another_batch() {
     let mut h = CursorHarness::new().await;
     for i in 0..15 {
@@ -201,5 +238,62 @@ async fn an_unnamed_rejection_is_settled_against_acceptance_in_another_batch() {
     let report = cursor_report(&run);
     assert_eq!(report.advanced, 16);
     assert_eq!(report.quarantined, ["rejected"]);
+    assert!(report.is_complete());
+}
+
+#[tokio::test]
+async fn a_later_read_failure_preserves_an_attributable_rejection_for_retry() {
+    let mut h = CursorHarness::new().await;
+    // c1 and d00..d14 fill the accepted batch. Only "rejected" is in scope in the
+    // second batch, and the final id forces another read after the rejection.
+    for i in 0..15 {
+        add(&h, &format!("d{i:02}"), NOW_MS);
+        add(&h, &format!("s{i:02}"), NOW_MS - 7 * 86_400_000);
+    }
+    add(&h, "rejected", NOW_MS);
+    add(&h, "z-last", NOW_MS - 7 * 86_400_000);
+    let attempts = Arc::new(AtomicU32::new(0));
+    h.ingest_url = spawn_http({
+        let db = h.db.clone();
+        let attempts = attempts.clone();
+        move |raw| {
+            if !sessions(&raw).iter().any(|id| id == "rejected") {
+                return accepted();
+            }
+            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                Connection::open(&db)
+                    .unwrap()
+                    .execute_batch("ALTER TABLE cursorDiskKV RENAME TO unavailable")
+                    .unwrap();
+            }
+            raw_response(400, "Bad Request", r#"{"error":"invalid_envelope"}"#)
+        }
+    })
+    .await;
+    let state = h.state.path();
+    let cfg = fact_sync_config(h.home.path(), state, h.ingest_url.clone(), false, NOW_MS);
+    let failed = super::super::run_with_cursor_db(cfg, Some(&h.db)).await;
+    let cycle = CycleOutcome::from_run(&failed);
+    assert_eq!(
+        cycle.error(),
+        Some("assemble cursor batch: cursor snapshot sqlite error")
+    );
+    assert!(!cycle.reached_ingest());
+    let store = cursor_store(state);
+    assert_eq!(store.list_composers(AgentSource::Cursor).unwrap().len(), 16);
+    assert_eq!(store.last_complete_sync_at_ms().unwrap(), None);
+    assert_eq!(store.cursor_db_read_cutoff_ms().unwrap(), None);
+    assert_eq!(store.parser_version().unwrap(), None);
+
+    Connection::open(&h.db)
+        .unwrap()
+        .execute_batch("ALTER TABLE unavailable RENAME TO cursorDiskKV")
+        .unwrap();
+    let retry = h.sync(7 * 86_400_000 / CYCLE_MS, false).await;
+    let report = cursor_report(&retry);
+    assert_eq!(report.selected, 1);
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(report.skipped_quarantined, 1);
+    assert_eq!(report.advanced, 0);
     assert!(report.is_complete());
 }

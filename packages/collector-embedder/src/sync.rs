@@ -251,10 +251,10 @@ async fn run_with_cursor_db(cfg: RunConfig<'_>, db: Option<&Path>) -> Result<Syn
         if source == AgentSource::Cursor {
             if let Some(mut pass) = open_cursor_pass(db, &store, &cfg, &paths, window, &mut report)?
             {
-                cursor_db_read = pass.read;
                 while let Some(units) = pass
                     .batches
                     .next_batch(&store)
+                    .map_err(cursor_read_error)
                     .context("assemble cursor batch")?
                 {
                     report.selected += units.len();
@@ -271,16 +271,21 @@ async fn run_with_cursor_db(cfg: RunConfig<'_>, db: Option<&Path>) -> Result<Syn
                         &mut unconfirmed,
                     )
                     .await?;
+                    // A retry skips accepted composers. Persist their evidence for quarantine
+                    // before another batch read or the final database check can fail.
+                    if report.advanced > 0 && !unconfirmed.is_empty() {
+                        settle_unconfirmed(
+                            &store,
+                            source,
+                            std::mem::take(&mut unconfirmed),
+                            &mut report,
+                        )?;
+                    }
                     if report.aborted_early {
                         break;
                     }
                 }
-                if !report.aborted_early && !pass.batches.is_complete()? {
-                    report.discovery_errors += 1;
-                    report
-                        .first_error
-                        .get_or_insert_with(|| "Cursor database changed during sync".into());
-                }
+                cursor_db_read = pass.finish(&mut report)?;
             }
         } else if !roots.is_empty() {
             discovery_passes += 1;
@@ -435,6 +440,21 @@ struct CursorPass {
     read: Option<CursorDbRead>,
 }
 
+// CycleOutcome displays the full error chain. Keep the class without SQLite's raw diagnostics.
+fn cursor_read_error(error: collector_sync::CursorReadError) -> anyhow::Error {
+    anyhow::Error::msg(error.to_string())
+}
+
+impl CursorPass {
+    fn finish(self, report: &mut SourceReport) -> Result<Option<CursorDbRead>> {
+        if !report.aborted_early && !self.batches.is_complete().map_err(cursor_read_error)? {
+            // Ordinary Cursor writes require another scan, but ingest is still healthy.
+            report.discovery_errors += 1;
+        }
+        Ok(self.read)
+    }
+}
+
 /// A missing DB or an unchanged DB covered by the previous window needs no read.
 fn open_cursor_pass(
     db: Option<&Path>,
@@ -482,8 +502,9 @@ fn open_cursor_pass(
         }
         _ => window,
     };
-    let batches =
-        CursorBatches::open(db, read_window, cfg.replay).context("discover cursor composers")?;
+    let batches = CursorBatches::open(db, read_window, cfg.replay)
+        .map_err(cursor_read_error)
+        .context("discover cursor composers")?;
     Ok(Some(CursorPass { batches, read }))
 }
 
