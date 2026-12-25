@@ -137,7 +137,7 @@ describe('Cloudflare live KV sync', () => {
       vi.useFakeTimers();
       const t = initConvexTest();
       const tokenIdentifier = 'retry-admin';
-      await t.run(async (ctx) => {
+      const rotated = await t.run(async (ctx) => {
         const userId = await ctx.db.insert('users', {
           tokenIdentifier,
           email: 'retry@example.test',
@@ -155,6 +155,13 @@ describe('Cloudflare live KV sync', () => {
             status,
           });
         }
+        return ctx.db.insert('collectorCredentials', {
+          orgId,
+          userId,
+          hashedSecret: 'rotated',
+          collectorId: 'collector',
+          status: 'active',
+        });
       });
       const kv = new Set(['collector:revoked']);
       let throttled = false;
@@ -178,8 +185,11 @@ describe('Cloudflare live KV sync', () => {
         retryScheduled: true,
       });
       expect(kv).toEqual(
-        throttledMethod === 'PUT' ? new Set() : new Set(['collector:active', 'collector:revoked']),
+        throttledMethod === 'PUT'
+          ? new Set()
+          : new Set(['collector:active', 'collector:rotated', 'collector:revoked']),
       );
+      await t.run((ctx) => ctx.db.patch(rotated, { status: 'revoked' }));
       await t.finishAllScheduledFunctions(vi.runAllTimers);
       expect(mock).toHaveBeenCalledTimes(4);
       expect(kv).toEqual(new Set(['collector:active']));

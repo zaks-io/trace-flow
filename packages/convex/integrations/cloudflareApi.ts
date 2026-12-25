@@ -58,7 +58,12 @@ export async function reconcileKvWrite(
     ) {
       throw result.reason;
     }
-    throw new KvError(null, true, 0, 'Cloudflare KV reconciliation check failed');
+    const error = new KvError(null, true, 0, 'Cloudflare KV reconciliation check failed');
+    // A failed race check doesn't undo deletions already confirmed by KV.
+    error.bulkDeletesConfirmed =
+      result.status === 'fulfilled' ||
+      (result.reason instanceof KvError && result.reason.bulkDeletesConfirmed);
+    throw error;
   }
   if (result.status === 'rejected') throw result.reason;
 }
