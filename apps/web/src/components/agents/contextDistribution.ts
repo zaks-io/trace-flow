@@ -2,7 +2,7 @@ import type { AgentContextHealthRow } from './types';
 
 /** Even 100K bins across the 0-1M model ceiling; the last bin is a >=900K catch-all. */
 const CONTEXT_BIN_WIDTH = 100_000;
-export const CONTEXT_BIN_COUNT = 10;
+const CONTEXT_BIN_COUNT = 10;
 
 interface ContextBin {
   /** Lower edge of the bin, in tokens. */

@@ -9,6 +9,7 @@ import {
 import { TRACE_FLOW_PROPAGATION_TARGETS } from '@trace-flow/utils/sentry-tracing';
 import { normalizeTraceRequest } from '@trace-flow/utils/ingress-tracing';
 import { withNativeTrace } from '@trace-flow/utils/native-tracing';
+import { applySecurityHeaders } from '@trace-flow/utils/security-headers';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { axiomConfigFromEnv, createWorkerLogger, type Logger } from '@trace-flow/logging';
@@ -54,6 +55,17 @@ const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use('*', (c, next) =>
   withNativeTrace((c.executionCtx as ExecutionContext).tracing, 'trace_flow.mcp_request', next),
 );
+
+app.use('*', async (c, next) => {
+  await next();
+  try {
+    applySecurityHeaders(c.res.headers);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    c.res = new Response(c.res.body, c.res);
+    applySecurityHeaders(c.res.headers);
+  }
+});
 
 const OAUTH_METADATA_PATH = '/.well-known/oauth-authorization-server';
 const MCP_SSE_HEARTBEAT_MS = 15_000;
@@ -146,7 +158,8 @@ async function proxyConnect(
   const url = new URL(path, normalizeOrigin(c.env.CONNECT_BASE_URL));
   const req = new Request(url, c.req.raw);
   for (const header of TRACE_CONTEXT_HEADERS) req.headers.delete(header);
-  return fetch(req);
+  const upstream = await fetch(req);
+  return new Response(upstream.body, upstream);
 }
 
 async function proxyToken(c: { req: { raw: Request }; env: Env }): Promise<Response> {
@@ -184,7 +197,8 @@ async function proxyToken(c: { req: { raw: Request }; env: Env }): Promise<Respo
   const body = new URLSearchParams(bodyText);
   if (!body.has('resource')) body.set('resource', mcpResourceUrl(c.req.raw));
   headers.set('content-type', 'application/x-www-form-urlencoded');
-  return fetch(url, { method: 'POST', headers, body: body.toString() });
+  const upstream = await fetch(url, { method: 'POST', headers, body: body.toString() });
+  return new Response(upstream.body, upstream);
 }
 
 function jsonResponse(body: unknown, status = 200, headers?: Record<string, string>): Response {

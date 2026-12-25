@@ -8,6 +8,14 @@ import * as Sentry from '@sentry/cloudflare';
 import { TRACE_FLOW_PROPAGATION_TARGETS } from '@trace-flow/utils/sentry-tracing';
 import { sha256Hex, sentryTracesSampleRate } from '@trace-flow/utils';
 import type { AgentConsumerEnv } from './context';
+import {
+  factRemovalReference,
+  validateFactRemoval,
+  verifyFactRemoval,
+  type FactRemoval,
+} from './fact-removal';
+import type { FactRemovalRefusal } from './removed-facts';
+import type { FactRemovalStatus } from './agent-delivery';
 import type { ResumeSnapshotInput } from './snapshot-recovery';
 import { discoverSnapshotCopy } from './snapshot-tinybird';
 import { WorkerEntrypoint } from 'cloudflare:workers';
@@ -250,6 +258,56 @@ class TraceRecoveryEntrypoint extends WorkerEntrypoint<AgentConsumerEnv> {
       ...input,
       orgId: normalized,
     });
+  }
+
+  /** Reports whether a removal would be accepted now. Writes nothing. */
+  async checkFactRemoval(
+    orgId: string,
+    input: unknown,
+  ): Promise<{ copies: number; refused: FactRemovalRefusal[] | null }> {
+    const normalized = normalizeAgentShardId(orgId);
+    const removal = validateFactRemoval(input, Date.now());
+    const refused = await this.findRemovalRefusal(normalized, removal);
+    return { copies: removal.copies.length, refused };
+  }
+
+  /**
+   * Deletes listed copies whose originals stay. Repeating a request returns its current status.
+   * The delivery checks the list again once it holds the organization's write permit.
+   */
+  async removeCopiedFacts(orgId: string, input: unknown): Promise<FactRemovalStatus> {
+    const normalized = normalizeAgentShardId(orgId);
+    const removal = validateFactRemoval(input, Date.now());
+    const proposed = await factRemovalReference(normalized, removal, Date.now());
+    const host = this.env.AGENT_DELIVERY.getByName(proposed.key);
+    const existing = await host.removalStatus(normalized);
+    if (existing) return existing;
+    const refused = await this.findRemovalRefusal(normalized, removal);
+    if (refused) return { reference: proposed, phase: 'refused', revision: null, refused };
+    const { reference, revision } = await host.registerRemoval(proposed, removal);
+    // Without a revision, the receipt's alarm registers and queues the removal once uploads resume.
+    if (revision !== null)
+      await this.env.AGENT_QUEUE.send({ ...reference, delivery_revision: revision });
+    Sentry.captureMessage('agent_consumer.fact_removal_requested', {
+      level: 'info',
+      extra: {
+        orgId: normalized,
+        key: reference.key,
+        category: removal.category,
+        day: removal.day,
+        copies: removal.copies.length,
+        reason: removal.reason,
+      },
+    });
+    return { reference, phase: 'registered', revision, refused: null };
+  }
+
+  private async findRemovalRefusal(orgId: string, removal: FactRemoval) {
+    const { refused } = await verifyFactRemoval(this.env, orgId, removal);
+    if (refused) return refused;
+    const coordinator = this.env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`);
+    const recent = await coordinator.checkRecentUpload({ day: removal.day });
+    return recent.length > 0 ? recent : null;
   }
 
   listRecovery(shardId: string, options: RecoveryPageOptions = {}): Promise<RecoveryPage> {

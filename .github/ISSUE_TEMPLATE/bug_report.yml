@@ -1,0 +1,78 @@
+name: Bug report
+description: Report a bug using synthetic reproduction data
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue. Trace Flow is shared as open source from Zaks.io's internal tooling with no support SLA (see [CONTRIBUTING.md](https://github.com/zaks-io/trace-flow/blob/main/CONTRIBUTING.md)).
+
+        **Never include real prompts, transcripts, API keys, credentials, or customer data.** Use synthetic data only. For security issues, follow [SECURITY.md](https://github.com/zaks-io/trace-flow/blob/main/SECURITY.md).
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of Trace Flow is affected?
+      options:
+        - Gateway / Proxy (apps/proxy, apps/proxy-consumer)
+        - OTLP / Imported executions
+        - Desktop Collector (apps/desktop)
+        - CLI Collector (apps/cli)
+        - Agent Ingest / Consumer (apps/agent-ingest, apps/agent-consumer)
+        - Web Dashboard (apps/web)
+        - MCP Server (apps/mcp)
+        - Trace Flow Analyst
+        - Cost Alerts
+        - Tinybird schema / pipes
+        - Local development / CI
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Commit SHA or release version, OS, and whether this is a self-hosted deployment, local stack, or hosted deployment.
+      placeholder: 'e.g. trace-flow-cli-v0.2.0, macOS 15 arm64, self-hosted'
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the actual behavior and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Provide minimal steps and synthetic inputs to reproduce the issue.
+      placeholder: |
+        1. Run ...
+        2. Send synthetic request ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant sanitized logs or output
+      description: Paste only redacted or synthetic output. Remove secrets, tokens, home paths, and private data.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: data_safety
+    attributes:
+      label: Privacy and security check
+      options:
+        - label: I confirm this report contains no real prompts, transcripts, credentials, or customer data, and is not a security vulnerability.
+          required: true

@@ -27,8 +27,6 @@ vi.mock('@trace-flow/logging', () => ({
 }));
 vi.mock('../.next/public-csp.json', () => ({ default: {} }));
 
-import { GET, HEAD } from './app/healthz/route';
-
 // The Worker imports generated OpenNext output and is excluded from Next's type check.
 const workerEntry = './worker-entry';
 const { default: worker } = await import(workerEntry);
@@ -77,15 +75,5 @@ describe('Worker health probe', () => {
     expect(mocks.createLogger).toHaveBeenCalledOnce();
     expect(mocks.flush).toHaveBeenCalledOnce();
     expect(waitUntil).toHaveBeenCalledOnce();
-  });
-
-  it.each([
-    ['GET', GET],
-    ['HEAD', HEAD],
-  ] as const)('shares the %s response with next dev', async (method, handler) => {
-    const response = handler(new Request('http://localhost/healthz', { method }));
-    expect(response.status).toBe(200);
-    expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(await response.text()).toBe(method === 'HEAD' ? '' : '{"status":"ok"}');
   });
 });

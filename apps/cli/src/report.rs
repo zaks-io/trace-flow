@@ -101,12 +101,17 @@ pub fn print_inputs(inputs: &[Input], home: &Path, show_paths: bool) {
         } else {
             String::new()
         };
-        let counts = match input.homes(home) {
+        let counts = match input.source_homes(home) {
             Ok(homes) => {
                 let source = input.source.agent_source();
-                let files: usize = input
-                    .source_homes(homes.clone())
-                    .roots(source)
+                let roots = homes.roots(source);
+                // Each Codex home contributes both live and archived session roots.
+                let count = if source == AgentSource::Codex {
+                    homes.codex_homes.len()
+                } else {
+                    roots.len()
+                };
+                let files: usize = roots
                     .iter()
                     .map(|root| {
                         collector_sync::walk_transcripts_for(root, source)
@@ -114,7 +119,7 @@ pub fn print_inputs(inputs: &[Input], home: &Path, show_paths: bool) {
                             .len()
                     })
                     .sum();
-                format!("{:>3} home(s) {files:>6} file(s)", homes.len())
+                format!("{count:>3} home(s) {files:>6} file(s)")
             }
             Err(err) => format!("error: {err:#}"),
         };

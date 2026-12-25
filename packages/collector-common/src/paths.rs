@@ -91,32 +91,5 @@ mod tests {
                 home_dir().unwrap().join(".claude/projects")
             );
         }
-
-        #[test]
-        fn claude_projects_dir_is_under_home() {
-            assert_eq!(
-                claude_projects_dir().unwrap(),
-                home_dir().unwrap().join(".claude/projects")
-            );
-        }
-
-        #[test]
-        fn codex_transcripts_dir_is_under_home() {
-            assert_eq!(
-                codex_transcripts_dir().unwrap(),
-                home_dir().unwrap().join(".codex/transcripts")
-            );
-        }
-
-        #[cfg(target_os = "macos")]
-        #[test]
-        fn cursor_workspace_storage_is_under_library() {
-            assert_eq!(
-                cursor_workspace_storage_dir().unwrap(),
-                home_dir()
-                    .unwrap()
-                    .join("Library/Application Support/Cursor/User/workspaceStorage")
-            );
-        }
     }
 }

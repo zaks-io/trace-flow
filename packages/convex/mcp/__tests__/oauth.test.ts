@@ -50,27 +50,15 @@ describe('exchangeAuth0Code', () => {
     );
   });
 
-  it('throws when AUTH0_DOMAIN is missing', async () => {
-    vi.stubEnv('AUTH0_DOMAIN', '');
+  it.each([
+    ['AUTH0_DOMAIN', 'AUTH0_DOMAIN not configured'],
+    ['AUTH0_CLIENT_ID', 'Auth0 configuration missing'],
+    ['AUTH0_CLIENT_SECRET', 'Auth0 configuration missing'],
+  ])('throws when %s is missing', async (envVar, expectedError) => {
+    vi.stubEnv(envVar, '');
 
     await expect(exchangeAuth0Code('code', 'https://example.com/callback')).rejects.toThrow(
-      'AUTH0_DOMAIN not configured',
-    );
-  });
-
-  it('throws when AUTH0_CLIENT_ID is missing', async () => {
-    vi.stubEnv('AUTH0_CLIENT_ID', '');
-
-    await expect(exchangeAuth0Code('code', 'https://example.com/callback')).rejects.toThrow(
-      'Auth0 configuration missing',
-    );
-  });
-
-  it('throws when AUTH0_CLIENT_SECRET is missing', async () => {
-    vi.stubEnv('AUTH0_CLIENT_SECRET', '');
-
-    await expect(exchangeAuth0Code('code', 'https://example.com/callback')).rejects.toThrow(
-      'Auth0 configuration missing',
+      expectedError,
     );
   });
 
@@ -123,12 +111,6 @@ describe('getAuth0UserInfo', () => {
     );
   });
 
-  it('throws when AUTH0_DOMAIN missing', async () => {
-    vi.stubEnv('AUTH0_DOMAIN', '');
-
-    await expect(getAuth0UserInfo('access-token')).rejects.toThrow('AUTH0_DOMAIN not configured');
-  });
-
   it('throws on non-200 response', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: false,
@@ -149,31 +131,6 @@ describe('signState', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
-  });
-
-  it('generates valid JWT string', async () => {
-    const payload: StatePayload = {
-      consentNonce: 'browser-nonce',
-      clientState: 'client-state-123',
-      redirectUri: 'https://example.com/callback',
-    };
-
-    const token = await signState(payload);
-
-    expect(typeof token).toBe('string');
-    expect(token.split('.')).toHaveLength(3);
-  });
-
-  it('includes PKCE params in JWT', async () => {
-    const payload: StatePayload = {
-      clientState: 'state',
-      redirectUri: 'https://example.com/callback',
-      codeChallenge: 'challenge-123',
-      codeChallengeMethod: 'S256',
-    };
-
-    const token = await signState(payload);
-    expect(typeof token).toBe('string');
   });
 
   it('throws when MCP_JWT_SECRET missing', async () => {
@@ -333,14 +290,6 @@ describe('buildAuth0AuthorizeUrl', () => {
     expect(url).toContain('scope=openid+profile+email+offline_access');
   });
 
-  it('throws when AUTH0_DOMAIN missing', () => {
-    vi.stubEnv('AUTH0_DOMAIN', '');
-
-    expect(() => buildAuth0AuthorizeUrl('state', 'https://example.com/callback')).toThrow(
-      'AUTH0_DOMAIN not configured',
-    );
-  });
-
   it('builds on a full issuer URL, such as the local stack mock issuer', () => {
     vi.stubEnv('AUTH0_DOMAIN', 'http://127.0.0.1:3230/');
     const url = new URL(
@@ -349,14 +298,6 @@ describe('buildAuth0AuthorizeUrl', () => {
 
     expect(url.origin + url.pathname).toBe('http://127.0.0.1:3230/authorize');
     expect(url.searchParams.get('state')).toBe('state-token');
-  });
-
-  it('throws when AUTH0_CLIENT_ID missing', () => {
-    vi.stubEnv('AUTH0_CLIENT_ID', '');
-
-    expect(() => buildAuth0AuthorizeUrl('state', 'https://example.com/callback')).toThrow(
-      'Auth0 configuration missing',
-    );
   });
 });
 

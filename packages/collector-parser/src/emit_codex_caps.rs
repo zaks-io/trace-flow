@@ -373,18 +373,6 @@ mod tests {
     }
 
     #[test]
-    fn content_hash_is_stable_across_reparse() {
-        let records = [session_meta(
-            json!({ "text": "deterministic" }),
-            json!([tool("a"), tool("b")]),
-            "2026-05-16T20:53:00.000Z",
-        )];
-        let first = codex_capability_facts(&records, &ctx());
-        let second = codex_capability_facts(&records, &ctx());
-        assert_eq!(first, second);
-    }
-
-    #[test]
     fn missing_dynamic_tools_emits_only_base() {
         let records = [json!({
             "type": "session_meta",

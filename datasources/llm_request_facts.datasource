@@ -39,7 +39,15 @@ SCHEMA >
     `UsageQuality` LowCardinality(String),
     `UsageMissing` UInt8,
     `CostStatus` LowCardinality(String),
-    `CostPricedTokens` UInt64
+    `CostPricedTokens` UInt64,
+    `ReportedInputTokens` Int64,
+    `ReportedOutputTokens` Int64,
+    `ReportedTotalTokens` Int64,
+    `ReportedCostUsd` Float64,
+    `TtftMs` Float64,
+    `ListInputTokens` Int64,
+    `ListOutputTokens` Int64,
+    `ListCostUsd` Float64
 
 ENGINE "MergeTree"
 ENGINE_SORTING_KEY "ApiKey, ReceivedAt, Provider, Model, OperationName, BaggageOperation, StatusCode, BaggageUserId, TraceId, SpanId"

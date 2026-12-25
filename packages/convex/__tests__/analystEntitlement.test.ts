@@ -284,7 +284,7 @@ describe('Analyst Pro entitlement', () => {
             api_keys: [await analyticsKeyId(activeKey), await analyticsKeyId(secondOrgKey)].join(
               ',',
             ),
-            retention_days: 30,
+            retention_days: 365,
             org_id: world.orgId,
           },
         },

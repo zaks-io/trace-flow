@@ -99,11 +99,6 @@ function positionsFor(
 }
 
 describe('shared cross-language agent fact identity contract (agent-ingest)', () => {
-  it('loads the version-1 shared semantic vector corpus', () => {
-    expect(fixture.version).toBe(1);
-    expect(fixture.vectors.length).toBeGreaterThan(0);
-  });
-
   for (const vector of fixture.vectors) {
     it(`verifies generated identities, conflicts, and review-unit attribution for ${vector.name}`, async () => {
       const { expected } = vector;

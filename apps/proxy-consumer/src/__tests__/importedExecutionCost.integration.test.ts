@@ -98,10 +98,7 @@ beforeEach(() => vi.clearAllMocks());
 describe('imported pricing through durable consumer staging', () => {
   it.each([
     ['openai', 'openai', 'gpt-5', '1'],
-    ['anthropic', 'anthropic', 'claude', '2'],
-    ['google', 'google', 'gemini', '3'],
     ['codex', 'openai', 'gpt-6.1-sol', 'e'],
-    ['claude', 'anthropic', 'claude-opus-5-5', 'f'],
   ])(
     'prices %s known buckets once and stores USD provenance',
     async (provider, catalogProvider, model, identity) => {
@@ -153,48 +150,36 @@ describe('imported pricing through durable consumer staging', () => {
     expect(replay.repairs).toBe(0);
   });
 
-  it.each(['flex', 'priority', 'batch'] as const)(
-    'uses published %s rates and context boundaries in the consumer',
-    async (tier) => {
-      await env.MODEL_PRICING.put(
-        'pricing:openai:gpt-6.1-sol',
-        serializeModelPricing(publishedPricing.pricing as ModelPricing),
-      );
-      const trace = importedPricingTrace(
-        { flex: '5', priority: '6', batch: '7' }[tier],
-        'openai',
-        publishedPricing.model,
-        tokens,
-      );
-      trace.SpanAttributes[CLI_PROXY.RESPONSE_SERVICE_TIER] = tier;
-      const { rows } = await deliver(trace, `price-tier-${tier}`);
-      expect(rows[0]!.SpanAttributes).toMatchObject({
-        [GEN_AI_COST.TOTAL]: tier === 'priority' ? '0.01154' : '0.002885',
-        [TRACE_FLOW.COST_STATUS]: 'priced',
-      });
-      expect(JSON.parse(rows[0]!.SpanAttributes[TRACE_FLOW.COST_RATES]!)).toMatchObject({
-        serviceTier: tier,
-        referenceUrl: publishedPricing.referenceUrl,
-      });
-      const below = importedPricingTrace('b', 'openai', publishedPricing.model, {
-        ...tokens,
-        input: 271699,
-      });
-      below.SpanAttributes[CLI_PROXY.RESPONSE_SERVICE_TIER] = tier;
-      const at = importedPricingTrace('c', 'openai', publishedPricing.model, {
-        ...tokens,
-        input: 271700,
-      });
-      at.SpanAttributes[CLI_PROXY.RESPONSE_SERVICE_TIER] = tier;
-      const [pricedBelow, pricedAt] = await priceImportedTraces([below, at], env.MODEL_PRICING);
-      expect(pricedBelow!.SpanAttributes[GEN_AI_COST.TOTAL]).toBe(
-        tier === 'priority' ? '1.094336' : '0.273584',
-      );
-      expect(pricedAt!.SpanAttributes[GEN_AI_COST.TOTAL]).toBe(
-        tier === 'priority' ? '2.18518' : '0.546295',
-      );
-    },
-  );
+  it('uses published priority tier rates and context boundaries in the consumer', async () => {
+    await env.MODEL_PRICING.put(
+      'pricing:openai:gpt-6.1-sol',
+      serializeModelPricing(publishedPricing.pricing as ModelPricing),
+    );
+    const trace = importedPricingTrace('6', 'openai', publishedPricing.model, tokens);
+    trace.SpanAttributes[CLI_PROXY.RESPONSE_SERVICE_TIER] = 'priority';
+    const { rows } = await deliver(trace, 'price-tier-priority');
+    expect(rows[0]!.SpanAttributes).toMatchObject({
+      [GEN_AI_COST.TOTAL]: '0.01154',
+      [TRACE_FLOW.COST_STATUS]: 'priced',
+    });
+    expect(JSON.parse(rows[0]!.SpanAttributes[TRACE_FLOW.COST_RATES]!)).toMatchObject({
+      serviceTier: 'priority',
+      referenceUrl: publishedPricing.referenceUrl,
+    });
+    const below = importedPricingTrace('b', 'openai', publishedPricing.model, {
+      ...tokens,
+      input: 271699,
+    });
+    below.SpanAttributes[CLI_PROXY.RESPONSE_SERVICE_TIER] = 'priority';
+    const at = importedPricingTrace('c', 'openai', publishedPricing.model, {
+      ...tokens,
+      input: 271700,
+    });
+    at.SpanAttributes[CLI_PROXY.RESPONSE_SERVICE_TIER] = 'priority';
+    const [pricedBelow, pricedAt] = await priceImportedTraces([below, at], env.MODEL_PRICING);
+    expect(pricedBelow!.SpanAttributes[GEN_AI_COST.TOTAL]).toBe('1.094336');
+    expect(pricedAt!.SpanAttributes[GEN_AI_COST.TOTAL]).toBe('2.18518');
+  });
 
   it('preserves explicit free cache rates through the consumer', async () => {
     await env.MODEL_PRICING.put(

@@ -1,5 +1,5 @@
 const DEFAULT_TTL_MS = 60_000;
-export const MAX_L1_ENTRIES = 1_000;
+const MAX_L1_ENTRIES = 1_000;
 const CACHE_URL_PREFIX = 'https://cache.internal/';
 
 interface L1Entry<T> {
@@ -112,16 +112,6 @@ export function getIsolateCached<T>(key: string): T | undefined {
 
 export function setIsolateCached<T>(key: string, value: T, ttlMs: number): void {
   l1Set(key, value, ttlMs);
-}
-
-export async function invalidate(key: string): Promise<void> {
-  l1.delete(key);
-  try {
-    const cache = caches.default;
-    await cache.delete(new Request(CACHE_URL_PREFIX + key));
-  } catch {
-    // Non-fatal
-  }
 }
 
 /** Visible for testing — clears L1 and best-effort clears L2 for keys known to L1 */

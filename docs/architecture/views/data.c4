@@ -126,7 +126,7 @@ views 'Data' {
       | --- | --- | --- | --- | --- |
       | [[traceflow.requestQueue]] | Trace Delivery Message | `type: delivery`, `key`, optional `sentry_trace_context` | [[traceflow.proxy.delivery]], [[traceflow.proxy.deliverySweep]] | [[traceflow.proxyConsumer.queueRouter]] |
       | [[traceflow.requestDlq]] | the same message after five retries | unchanged | Cloudflare Queues | [[traceflow.proxyConsumer.queueRouter]], kept as a recovery record |
-      | [[traceflow.storage]] | `trace-deliveries/{namespace}-{uuid}` | Trace Delivery Envelope: `version`, span `message`, optional encrypted `body` | [[traceflow.proxy.delivery]] | [[traceflow.proxyConsumer.envelopeResolver]], which deletes it after staging |
+      | [[traceflow.storage]] | `trace-deliveries/{namespace}-{uuid}` and `trace-deliveries/provisional-{namespace}-{uuid}` | Trace Delivery Envelope: `version`, span `message`, optional encrypted `body`; provisional OTLP envelopes live under a separate rollback-safe prefix with `provisional` and `orgId` custom metadata and require `UsageTracker` acceptance before sweep recovery | [[traceflow.proxy.delivery]] | [[traceflow.proxyConsumer.envelopeResolver]], which deletes it after staging (or [[traceflow.proxy.deliverySweep]] for unaccepted provisional envelopes) |
       | [[traceflow.storage]] | `bodies/{requestId}` | Body Object: AES-GCM payload of the redacted request and response | [[traceflow.proxyConsumer.envelopeResolver]] | [[traceflow.rawApi.bodyLoader]] |
       | [[traceflow.apiKeysKv]] | `sub:{orgId}` | tier, status, Monthly Units, add-on units, period and overage settings | [[traceflow.convex.kvSync]] | [[traceflow.proxy.recordingPolicy]] |
       | [[traceflow.modelPricing]] | `pricing:{provider}:{model}`, `catalog:openrouter:v1` | per-token rates and the OpenRouter fallback catalog | [[traceflow.convex.kvSync]] | [[traceflow.proxyConsumer.pricing]], [[traceflow.agentConsumer.pricing]] |
@@ -185,8 +185,9 @@ views 'Data' {
     traceflow.proxyConsumer -> traceflow.tinybird.spans 'priced Root and child spans (proxy) or prebuilt spans (OTLP)'
     traceflow.tinybird.spans -> traceflow.tinybird.materializations 'new span rows'
     traceflow.tinybird.materializations -> traceflow.tinybird.llmUsage 'request facts (trace_flow.source in proxy, imported_execution) and usage rollups (Source = proxy)'
-    traceflow.tinybird.llmUsage -> traceflow.tinybird.endpoints 'row-filtered usage pipes'
-    traceflow.tinybird.spans -> traceflow.tinybird.endpoints 'trace list and trace detail pipes read span rows directly'
+    traceflow.tinybird.materializations -> traceflow.tinybird.spans 'indexes GenAI requests and derives 35-day filter options from request facts'
+    traceflow.tinybird.llmUsage -> traceflow.tinybird.endpoints 'proxy rollups for usage totals and request facts for user filters, per-user operation breakdowns and MCP traces'
+    traceflow.tinybird.spans -> traceflow.tinybird.endpoints 'indexed requests for dashboard lists, filter options for controls, and raw spans for detail'
     traceflow.tinybird.endpoints -> traceflow.pipesApi 'JSON rows'
     traceflow.pipesApi -> traceflow.web 'cached query results' {
       navigateTo dashboardQuery

@@ -46,6 +46,15 @@ describe('priced delivery persistence', () => {
     );
   });
 
+  it('accepts facts without the optional review attribution array', async () => {
+    const { kv } = makeKv({});
+    const body = queueMessage();
+    delete (body.facts as Partial<typeof body.facts>).review_unit_attributions;
+    const result = await priceDelivery(body, 1, Date.now() + 60_000, kv);
+    expect(result.rows.messages).toHaveLength(1);
+    expect(result.rows.review_unit_attributions).toEqual([]);
+  });
+
   it('preserves the priced value across retries and binds ciphertext to tenant, key and revision', async () => {
     const { kv } = makeKv({});
     const delivery = await priceDelivery(queueMessage(), 12, Date.now() + 60_000, kv);

@@ -10,6 +10,10 @@ use std::path::{Path, PathBuf};
 use collector_contracts::AgentSource;
 use serde::{Deserialize, Serialize};
 
+#[path = "t3_profiles.rs"]
+mod t3_profiles;
+pub use t3_profiles::{T3Home, T3_ANTIGRAVITY_GLOB};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Support {
     Ready,
@@ -43,6 +47,10 @@ pub struct SourceHomes {
     pub codex_homes: Vec<PathBuf>,
     pub antigravity_homes: Vec<PathBuf>,
     pub muse_homes: Vec<PathBuf>,
+    /// Re-evaluate profiles on every pass. Never turn an observed profile into a trusted,
+    /// persisted home. Explicit input lists start with no automatic discovery.
+    #[serde(skip)]
+    pub t3_homes: Vec<T3Home>,
 }
 
 impl SourceHomes {
@@ -68,6 +76,7 @@ impl SourceHomes {
                 gemini.join("antigravity-acp"),
             ],
             muse_homes,
+            t3_homes: vec![T3Home::Current(home.to_owned())],
         }
     }
 
@@ -116,11 +125,18 @@ impl SourceHomes {
         self.antigravity_homes
             .extend(other.antigravity_homes.iter().cloned());
         self.muse_homes.extend(other.muse_homes.iter().cloned());
+        self.t3_homes.extend(other.t3_homes.iter().cloned());
         self.normalize();
     }
 
     pub fn roots(&self, source: AgentSource) -> Vec<PathBuf> {
-        match source {
+        self.scan_roots(source).0
+    }
+
+    /// Return readable roots and the number of discovery errors that must hold the watermark.
+    pub fn scan_roots(&self, source: AgentSource) -> (Vec<PathBuf>, usize) {
+        let mut errors = 0;
+        let roots = match source {
             AgentSource::Claude => self
                 .claude_config_dirs
                 .iter()
@@ -132,17 +148,27 @@ impl SourceHomes {
                 .flat_map(|dir| [dir.join("sessions"), dir.join("archived_sessions")])
                 .collect(),
             AgentSource::Cursor => Vec::new(),
-            AgentSource::Antigravity => self
-                .antigravity_homes
-                .iter()
-                .map(|dir| dir.join("brain"))
-                .collect(),
+            AgentSource::Antigravity => {
+                let mut homes = self.antigravity_homes.clone();
+                for home in &self.t3_homes {
+                    errors += home.collect(&mut homes);
+                }
+                let mut seen = HashSet::new();
+                homes
+                    .into_iter()
+                    .map(|dir| dir.join("brain"))
+                    .filter(|root| {
+                        seen.insert(root.canonicalize().unwrap_or_else(|_| root.clone()))
+                    })
+                    .collect()
+            }
             AgentSource::Muse => self
                 .muse_homes
                 .iter()
                 .map(|dir| dir.join("sessions"))
                 .collect(),
-        }
+        };
+        (roots, errors)
     }
 
     fn normalize(&mut self) {
@@ -150,10 +176,11 @@ impl SourceHomes {
         dedupe_paths(&mut self.codex_homes);
         dedupe_paths(&mut self.antigravity_homes);
         dedupe_paths(&mut self.muse_homes);
+        dedupe_paths(&mut self.t3_homes);
     }
 }
 
-fn dedupe_paths(paths: &mut Vec<PathBuf>) {
+fn dedupe_paths<T: Clone + Eq + std::hash::Hash>(paths: &mut Vec<T>) {
     let mut seen = HashSet::new();
     paths.retain(|path| seen.insert(path.clone()));
 }
@@ -290,6 +317,7 @@ mod tests {
             codex_homes: Vec::new(),
             antigravity_homes: vec![PathBuf::from("/agy")],
             muse_homes: vec![PathBuf::from("/muse")],
+            t3_homes: Vec::new(),
         };
         let detected = detect_with(&homes, Path::new("/home/u"), |_, _| 2, |_| false);
         let claude = detected
@@ -307,17 +335,5 @@ mod tests {
             .find(|source| source.source == AgentSource::Muse)
             .unwrap();
         assert_eq!(muse.file_count, 2);
-    }
-
-    #[test]
-    fn display_root_never_leaks_home() {
-        for source in ingestable_sources() {
-            let detected = DetectedSource {
-                source,
-                support: Support::Ready,
-                file_count: 0,
-            };
-            assert!(!detected.display_root().contains("Users"));
-        }
     }
 }

@@ -41,7 +41,7 @@ jobs:
               }
             }
             // Preserve the shared workflows' explicit integration bot allowlist.
-            const allowedBots = ['blacksmith-sh[bot]', 'useotto[bot]'];
+            const allowedBots = ['blacksmith-sh[bot]'];
             if (context.eventName !== 'issues') allowedBots.push('useotto-dev[bot]');
             if (context.payload.sender?.type === 'Bot') {
               core.setOutput('allowed', String(allowedBots.includes(context.actor)));

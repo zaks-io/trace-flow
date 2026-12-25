@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_API_KEY_NAME,
-  formatApiKeyPrefix,
   getPrimaryApiKey,
-  isApiKeyActive,
-  shouldAutoCreateDefaultApiKeyOnUsage,
   sortApiKeys,
   type ApiKeyLike,
 } from '../useDefaultApiKey.shared';
@@ -106,70 +103,5 @@ describe('getPrimaryApiKey', () => {
     ]);
 
     expect(primary?.keyPrefix).toBe('active-key');
-  });
-});
-
-describe('isApiKeyActive', () => {
-  it('returns false for expired keys', () => {
-    expect(isApiKeyActive(makeApiKey({ expiresAt: 10 }), 20)).toBe(false);
-  });
-
-  it('returns true for unexpired keys', () => {
-    expect(isApiKeyActive(makeApiKey({ expiresAt: 20 }), 10)).toBe(true);
-  });
-});
-
-describe('formatApiKeyPrefix', () => {
-  it('masks non-empty prefixes and falls back to bullets when empty', () => {
-    expect(formatApiKeyPrefix('550e8400')).toBe('550e8400••••••••');
-    expect(formatApiKeyPrefix('')).toBe('••••••••');
-  });
-});
-
-describe('shouldAutoCreateDefaultApiKeyOnUsage', () => {
-  it('enables auto-creation only when onboarding is confirmed visible with no traces', () => {
-    expect(
-      shouldAutoCreateDefaultApiKeyOnUsage({
-        hasUser: true,
-        onboardingCompleted: false,
-        firstTraceResolved: true,
-        tinybirdHasTraces: false,
-      }),
-    ).toBe(true);
-  });
-
-  it('disables auto-creation when session is missing, onboarding is complete, trace check is pending, or traces exist', () => {
-    expect(
-      shouldAutoCreateDefaultApiKeyOnUsage({
-        hasUser: false,
-        onboardingCompleted: false,
-        firstTraceResolved: true,
-        tinybirdHasTraces: false,
-      }),
-    ).toBe(false);
-    expect(
-      shouldAutoCreateDefaultApiKeyOnUsage({
-        hasUser: true,
-        onboardingCompleted: true,
-        firstTraceResolved: true,
-        tinybirdHasTraces: false,
-      }),
-    ).toBe(false);
-    expect(
-      shouldAutoCreateDefaultApiKeyOnUsage({
-        hasUser: true,
-        onboardingCompleted: false,
-        firstTraceResolved: false,
-        tinybirdHasTraces: false,
-      }),
-    ).toBe(false);
-    expect(
-      shouldAutoCreateDefaultApiKeyOnUsage({
-        hasUser: true,
-        onboardingCompleted: false,
-        firstTraceResolved: true,
-        tinybirdHasTraces: true,
-      }),
-    ).toBe(false);
   });
 });

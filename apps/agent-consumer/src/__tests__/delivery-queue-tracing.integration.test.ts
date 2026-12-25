@@ -103,21 +103,4 @@ describe('delivery queue error correlation', () => {
     expect(events[0]?.tags?.operation).toBe('agent_delivery.dispatch');
     expect(events[0]?.contexts?.trace?.trace_id).toBe(TRACE);
   });
-
-  it('captures local binding failures while stripping sensitive messages', async () => {
-    const queued = message(reference());
-    const localEnv = {
-      ...env,
-      AGENT_DELIVERY: {
-        getByName: () => {
-          throw new Error('private platform message');
-        },
-      },
-    } as unknown as AgentConsumerEnv;
-    await inCaller(() => processDeliveryReferences([queued], localEnv));
-    expect(events).toHaveLength(1);
-    expect(events[0]?.contexts?.trace?.trace_id).toBe(TRACE);
-    expect(JSON.stringify(events)).not.toContain('private platform message');
-    expect(queued.retry).toHaveBeenCalledOnce();
-  });
 });

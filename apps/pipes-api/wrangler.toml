@@ -6,6 +6,9 @@ upload_source_maps = true
 
 logpush = true
 
+[observability]
+redact_query_string = true
+
 [observability.traces]
 enabled = true
 destinations = ["axiom-traces"]
@@ -19,10 +22,11 @@ head_sampling_rate = 1
 [version_metadata]
 binding = "CF_VERSION_METADATA"
 
-# CONVEX_SITE_URL is injected by deploy workflows.
+# Production and Preview set their own CONVEX_SITE_URL; env sections do not inherit [vars].
 # Secrets: AXIOM_TOKEN, SENTRY_DSN, PIPES_API_SHARED_SECRET
 
 [vars]
+CONVEX_SITE_URL = "https://hardy-iguana-812.convex.site"
 SENTRY_ENVIRONMENT = "development"
 TINYBIRD_API_URL = "https://api.us-west-2.aws.tinybird.co"
 AXIOM_DATASET = "cloudflare"

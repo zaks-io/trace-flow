@@ -323,12 +323,6 @@ mod tests {
     }
 
     #[test]
-    fn current_connection_omits_expiry() {
-        let value = serde_json::to_value(conn()).unwrap();
-        assert_eq!(value.get("expires_at"), None);
-    }
-
-    #[test]
     fn disconnect_removes_connection_and_cursor_db_idempotently() {
         let dir = crate::test_support::private_tempdir();
         let paths = Paths::at(dir.path().join("state"));

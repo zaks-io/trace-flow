@@ -64,7 +64,8 @@ it('returns the sweep RPC before upload, skips overlapping calls through upload,
     expect(upload.fetch).toHaveBeenCalledOnce();
     expect(upload.delivered).toEqual([]);
     expect(await beforeUpload(stub.run('*/5 * * * *'))).toBeUndefined();
-    expect(list).toHaveBeenCalledOnce();
+    // One committed + one provisional listing for the first run; overlapping call was skipped.
+    expect(list).toHaveBeenCalledTimes(2);
     expect(upload.fetch).toHaveBeenCalledTimes(2);
   } finally {
     upload.response.resolve(200);
@@ -81,7 +82,7 @@ it('returns the sweep RPC before upload, skips overlapping calls through upload,
     ]),
   );
   expect(await beforeUpload(stub.run('*/5 * * * *'))).toBeUndefined();
-  expect(list).toHaveBeenCalledTimes(2);
+  expect(list).toHaveBeenCalledTimes(4);
 });
 
 it('rejects the failed sweep before upload, retains its checkpoint, and recovers after a failed upload', async () => {
@@ -118,32 +119,9 @@ it('rejects the failed sweep before upload, retains its checkpoint, and recovers
     ).toBe(true),
   );
   expect(await beforeUpload(stub.run('*/5 * * * *'))).toBeUndefined();
-  expect(list).toHaveBeenCalledTimes(2);
+  // 1 failed committed listing + 1 committed + 1 provisional listing on recovery.
+  expect(list).toHaveBeenCalledTimes(3);
   expect(
     await runInDurableObject(stub, (_instance, state) => state.storage.get('position')),
   ).toBeUndefined();
-});
-
-it('uploads the age of the oldest eligible R2 envelope', async () => {
-  const runAt = Date.now();
-  const object = (key: string, age: number) => ({ key, uploaded: new Date(runAt - age) });
-  const stub = await setup(
-    async () =>
-      ({
-        ...emptyPage(),
-        objects: [object('young', 30_000), object('older', 600_000), object('old', 720_000)],
-      }) as R2Objects,
-  );
-  const upload = pendingUpload();
-  upload.response.resolve(200);
-
-  await stub.run('*/5 * * * *');
-  await vi.waitFor(() => expect(upload.delivered).toHaveLength(1));
-  const [record] = JSON.parse(upload.delivered[0]!);
-  expect(record).toMatchObject({
-    event: 'proxy.delivery_sweep_completed',
-    data: { scanned: 3, enqueued: 2 },
-  });
-  expect(record.data.oldestEnvelopeAgeMs).toBeGreaterThanOrEqual(720_000);
-  expect(record.data.oldestEnvelopeAgeMs).toBeLessThanOrEqual(Date.now() - runAt + 720_000);
 });

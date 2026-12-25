@@ -37,15 +37,6 @@ async function render() {
 }
 
 describe('Analyst conversation usage', () => {
-  it('shows the Analyst tokens and cost with a matching total', async () => {
-    hooks.useQuery.mockReturnValue({
-      analyst: { totalTokens: 1234, totalCost: 0.0025, hasCost: true },
-    });
-    await render();
-    const rows = Array.from(container.querySelectorAll('tbody tr, tfoot tr'));
-    expect(rows.map((row) => row.textContent)).toEqual(['Analyst1.2K$0.0025', 'Total1.2K$0.0025']);
-  });
-
   it('keeps token usage visible without inventing an unavailable dollar amount', async () => {
     hooks.useQuery.mockReturnValue({ analyst: { totalTokens: 25, totalCost: 0, hasCost: false } });
     await render();

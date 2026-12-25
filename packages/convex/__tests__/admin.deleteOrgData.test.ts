@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThread, saveMessage } from '@convex-dev/agent';
+import { LLM_API_KEY_DATASOURCES } from '../integrations/tinybird';
 import { ANALYST_WRITE_WINDOW_MS } from '../admin/analystErasure';
 import type * as StripeModule from '../billing/stripe';
 import { api, components, internal } from '../_generated/api';
@@ -14,10 +15,14 @@ vi.mock('../billing/stripe', async (importOriginal) => ({
 }));
 
 function mockProviders() {
+  const deletes = new Map<string, string | null>();
   const ingest = vi.fn(() => Response.json({ ready: true }));
-  const tinybird = vi.fn((url: URL) => {
+  const tinybird = vi.fn((url: URL, init?: RequestInit) => {
     const match = /^\/v0\/datasources\/([^/]+)\/delete$/.exec(url.pathname);
-    if (match) return Response.json({ job_id: match[1]!.replaceAll('_', '-') });
+    if (match) {
+      deletes.set(match[1]!, new URLSearchParams(String(init?.body)).get('delete_condition'));
+      return Response.json({ job_id: match[1]!.replaceAll('_', '-') });
+    }
     const jobId = url.pathname.slice('/v0/jobs/'.length);
     return Response.json({ job_id: jobId, status: 'done' });
   });
@@ -25,16 +30,16 @@ function mockProviders() {
   vi.stubEnv('AGENT_INGEST_SHARED_SECRET', 'fixture-secret');
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: URL | string) => {
+    vi.fn(async (input: URL | string, init?: RequestInit) => {
       const url = new URL(input);
       if (url.host === 'collector.example.com') return ingest();
       if (url.pathname.startsWith('/v0/datasources/') || url.pathname.startsWith('/v0/jobs/')) {
-        return tinybird(url);
+        return tinybird(url, init);
       }
       throw new Error('Unexpected network call in organization deletion test');
     }),
   );
-  return { ingest, tinybird };
+  return { ingest, tinybird, deletes };
 }
 
 // convex-test starts each transaction at or after the previous commit, so under frozen timers a
@@ -680,7 +685,8 @@ describe('admin.deleteOrgData', () => {
     ).rejects.toThrow('attempt is no longer active');
   });
 
-  it('keeps API keys for Tinybird retries and skips the confirmed ingestion drain', async () => {
+  it('keeps active and removed key IDs through Tinybird retries, then sweeps both', async () => {
+    vi.useFakeTimers();
     const t = initConvexTest();
     const { orgId, ownerId, admin } = await seedOrg(t);
     const keyId = await t.run((ctx) =>
@@ -692,6 +698,28 @@ describe('admin.deleteOrgData', () => {
         expiresAt: Date.now() + 60_000,
       }),
     );
+    const otherErasureId = await t.run(async (ctx) => {
+      await ctx.db.patch(ownerId, { orgId });
+      const otherOrg = await ctx.db.insert('organizations', { ownerId, name: 'Retained' });
+      return ctx.db.insert('apiKeyErasures', {
+        orgId: otherOrg,
+        analyticsKeyId: `sha256:${'4'.repeat(64)}`,
+        createdAt: 1,
+        secondPassAt: 1 + 60 * 60_000,
+      });
+    });
+    const removedHash = `sha256:${'3'.repeat(64)}`;
+    const removedId = await t.run((ctx) =>
+      ctx.db.insert('apiKeys', {
+        analyticsKeyId: removedHash,
+        keyPrefix: 'removed',
+        orgId,
+        userId: ownerId,
+        expiresAt: Date.now() + 60_000,
+      }),
+    );
+    await admin.mutation(api.apiKeys.remove, { id: removedId });
+    const pending = () => t.query(internal.apiKeys.listPendingErasuresByOrgId, { orgId });
     providers.tinybird.mockReturnValueOnce(new Response(null, { status: 503 }));
     expect(
       await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true }),
@@ -700,12 +728,21 @@ describe('admin.deleteOrgData', () => {
       failed: true,
     });
     expect(await t.run((ctx) => ctx.db.get(keyId))).not.toBeNull();
+    expect(await pending()).toEqual([removedHash]);
+    providers.deletes.clear();
     expect(
       await admin.action(api.admin.admin.deleteOrgData, { orgId, reportProgress: true }),
     ).toMatchObject({
       step: 'complete',
       convexDeleted: { apiKeys: 1 },
     });
+    for (const datasource of LLM_API_KEY_DATASOURCES) {
+      expect(providers.deletes.get(datasource)).toBe(
+        `ApiKey IN ('sha256:${'2'.repeat(64)}','${removedHash}')`,
+      );
+    }
+    expect(await pending()).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.get(otherErasureId))).not.toBeNull();
     expect(providers.ingest).toHaveBeenCalledTimes(1);
   });
 
@@ -731,15 +768,15 @@ describe('admin.deleteOrgData', () => {
     expect(providers.ingest).toHaveBeenCalledTimes(2);
   });
 
-  it("deletes all of a member's retired alerts before marking it removed, across batches", async () => {
+  it("deletes all of a member's MCP refresh tokens before marking it removed, across batches", async () => {
     const t = initConvexTest();
     const { orgId, userId, membershipId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {
-        email: 'alerts@example.com',
+        email: 'tokens@example.com',
         enabled: true,
-        tokenIdentifier: 'alerts',
+        tokenIdentifier: 'tokens',
       });
-      const orgId = await ctx.db.insert('organizations', { name: 'Alerts', ownerId: userId });
+      const orgId = await ctx.db.insert('organizations', { name: 'Tokens', ownerId: userId });
       const membershipId = await ctx.db.insert('organizationMembers', {
         orgId,
         userId,
@@ -747,18 +784,14 @@ describe('admin.deleteOrgData', () => {
         status: 'active',
         joinedAt: 1,
       });
-      // One more alert than a batch can delete.
+      // One more refresh token than a batch can delete.
       for (let i = 0; i <= 500; i++) {
-        await ctx.db.insert('alerts', {
-          name: `Alert ${i}`,
-          field: 'cost',
-          operator: '>',
-          value: i,
-          severity: 'warning',
-          enabled: true,
+        await ctx.db.insert('mcpRefreshTokens', {
+          hashedTokenId: `token-hash-${i}`,
           userId,
-          createdAt: 1,
-          updatedAt: 1,
+          auth0RefreshToken: `enc:v1:token-${i}`,
+          encryptionVersion: 1,
+          expiresAt: 100_000,
         });
       }
       return { orgId, userId, membershipId };
@@ -776,18 +809,18 @@ describe('admin.deleteOrgData', () => {
     }
 
     const state = await t.run(async (ctx) => ({
-      alerts: await ctx.db
-        .query('alerts')
+      tokens: await ctx.db
+        .query('mcpRefreshTokens')
         .withIndex('by_user_id', (q) => q.eq('userId', userId))
         .collect(),
       membership: await ctx.db.get(membershipId),
     }));
     expect(batches).toBeGreaterThan(1);
-    expect(state.alerts).toEqual([]);
+    expect(state.tokens).toEqual([]);
     expect(state.membership).toMatchObject({ status: 'removed' });
   });
 
-  it('keeps the retired alerts of a member who has already joined another organization', async () => {
+  it('keeps the MCP refresh tokens of a member who has already joined another organization', async () => {
     const t = initConvexTest();
     const { orgId, userId, membershipId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert('users', {
@@ -805,16 +838,12 @@ describe('admin.deleteOrgData', () => {
         status: 'active',
         joinedAt: 1,
       });
-      await ctx.db.insert('alerts', {
-        name: 'Alert in the new organization',
-        field: 'cost',
-        operator: '>',
-        value: 1,
-        severity: 'warning',
-        enabled: true,
+      await ctx.db.insert('mcpRefreshTokens', {
+        hashedTokenId: 'moved-member-token',
         userId,
-        createdAt: 1,
-        updatedAt: 1,
+        auth0RefreshToken: 'enc:v1:moved-token',
+        encryptionVersion: 1,
+        expiresAt: 100_000,
       });
       return { orgId, userId, membershipId };
     });
@@ -823,14 +852,44 @@ describe('admin.deleteOrgData', () => {
     const batch = await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
 
     const state = await t.run(async (ctx) => ({
-      alerts: await ctx.db
-        .query('alerts')
+      tokens: await ctx.db
+        .query('mcpRefreshTokens')
         .withIndex('by_user_id', (q) => q.eq('userId', userId))
         .collect(),
       membership: await ctx.db.get(membershipId),
     }));
     expect(batch.hasMore).toBe(false);
-    expect(state.alerts).toHaveLength(1);
+    expect(state.tokens).toHaveLength(1);
     expect(state.membership).toMatchObject({ status: 'removed' });
+    const status = await t.query(internal.admin.orgDeletion.getOrgDeletionStatus, { orgId });
+    expect(status?.convexDeleted.alerts).toBe(0);
+  });
+
+  it('preserves historical convexDeleted.alerts counts on pre-existing orgDeletions records', async () => {
+    const t = initConvexTest();
+    const orgId = await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', {
+        email: 'legacy-count@example.com',
+        enabled: true,
+        tokenIdentifier: 'legacy-count',
+      });
+      return ctx.db.insert('organizations', { name: 'Legacy Count', ownerId: userId });
+    });
+
+    const run = await beginDeletionSweep(t, orgId);
+    await t.run(async (ctx) => {
+      const deletion = await ctx.db
+        .query('orgDeletions')
+        .withIndex('by_org', (q) => q.eq('orgId', orgId))
+        .unique();
+      if (!deletion) throw new Error('Expected deletion record');
+      await ctx.db.patch(deletion._id, {
+        convexDeleted: { ...deletion.convexDeleted, alerts: 2 },
+      });
+    });
+
+    await t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
+    const status = await t.query(internal.admin.orgDeletion.getOrgDeletionStatus, { orgId });
+    expect(status?.convexDeleted.alerts).toBe(2);
   });
 });

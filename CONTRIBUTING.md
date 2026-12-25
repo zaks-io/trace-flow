@@ -18,7 +18,8 @@ A passing unit test does not establish that a hosted integration works. State wh
 verify. Do not point tests or deployment commands at the company production environment.
 
 Use synthetic fixtures. Never submit credentials, real conversations, customer data, local database
-copies, or private operational logs. Report security issues through [SECURITY.md](./SECURITY.md).
+copies, or private operational logs. Report security issues through [SECURITY.md](./SECURITY.md),
+and follow [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) in all repository interactions.
 
 By intentionally submitting a contribution for inclusion, you agree to license it under Apache-2.0,
 as described in section 5 of [LICENSE](./LICENSE). Submit work you have the right to contribute and

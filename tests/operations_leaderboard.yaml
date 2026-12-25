@@ -1,0 +1,20 @@
+- name: merge_unique_users_across_buckets
+  description: Repeated users count once and empty user IDs are excluded from the distinct count
+  expected_http_status: 200
+  parameters: api_keys=llm-rollup-visibility-fixture&retention_days=365
+  expected_result: |
+    {"operation":"rollup-visibility","request_count":4,"input_tokens":40,"uncached_input_tokens":40,"output_tokens":8,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":4,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"total_cost_usd":15,"input_cost_usd":15,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":48,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"unique_user_count":2,"cost_per_request_usd":3.75,"cost_per_user_usd":7.5,"cache_hit_rate":null}
+
+- name: older_rollups_preserve_distinct_users
+  description: Historical daily and monthly states merge with recent states under the Pro window
+  expected_http_status: 200
+  parameters: api_keys=llm-rollup-visibility-fixture&start_time_ns=1&retention_days=365
+  expected_result: |
+    {"operation":"rollup-visibility","request_count":6,"input_tokens":60,"uncached_input_tokens":60,"output_tokens":12,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":6,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"total_cost_usd":63,"input_cost_usd":63,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":72,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"unique_user_count":3,"cost_per_request_usd":10.5,"cost_per_user_usd":21,"cache_hit_rate":null}
+
+- name: baggage_user_filter_excludes_old_and_imported_facts
+  description: A user filter aggregates recent matching proxy facts and counts the user once
+  expected_http_status: 200
+  parameters: api_keys=llm-rollup-visibility-fixture&start_time_ns=1&retention_days=365&baggage_user_id=u1
+  expected_result: |
+    {"operation":"rollup-visibility","request_count":2,"input_tokens":20,"uncached_input_tokens":20,"output_tokens":4,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0,"unclassified_tokens":0,"usage_complete_count":2,"usage_inconsistent_count":0,"usage_unclassified_count":0,"usage_missing_count":0,"total_cost_usd":3,"input_cost_usd":3,"output_cost_usd":0,"cache_read_cost_usd":0,"cache_creation_cost_usd":0,"reasoning_cost_usd":0,"prompt_baseline_cost_usd":0,"cache_impact_cost_usd":0,"upstream_cost_usd":0,"total_tokens":24,"avg_duration_ms":100,"max_duration_ms":100,"p95_duration_ms":100,"unique_user_count":1,"cost_per_request_usd":1.5,"cost_per_user_usd":3,"cache_hit_rate":null}

@@ -1,0 +1,20 @@
+DESCRIPTION >
+    Incremental trace filter dimensions from LLM request facts.
+
+NODE rollup
+SQL >
+    WITH toDateTime(intDiv(ReceivedAt, 1000000000)) AS seen
+    SELECT
+        ApiKey,
+        Provider,
+        Model,
+        StatusCode,
+        BaggageOperation,
+        maxState(ReceivedAt) AS LastSeenAt,
+        max(seen) AS LastSeen
+    FROM llm_request_facts
+    GROUP BY ApiKey, Provider, Model, StatusCode, BaggageOperation,
+        toYYYYMM(seen)
+
+TYPE MATERIALIZED
+DATASOURCE trace_filter_options

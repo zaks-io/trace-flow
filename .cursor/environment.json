@@ -1,0 +1,4 @@
+{
+  "name": "Trace Flow",
+  "install": "npx --yes bun@1.3.5 install --frozen-lockfile && npx --yes skills@1.7.0 add zaks-io/skills -g -a cursor --skill '*' -y"
+}

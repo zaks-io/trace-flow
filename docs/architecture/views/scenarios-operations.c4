@@ -80,6 +80,7 @@ views 'Scenarios' {
     traceflow.convex.erasure -> traceflow.convexDb.deletionTables 'confirms the agentIngestion step'
 
     traceflow.convex.erasure -> traceflow.convex.readGrants 'deleteOrgTraces'
+    traceflow.convex.readGrants -> traceflow.convex.apiKeys 'collects current and pending analytics key IDs for this organization'
     traceflow.convex.readGrants -> traceflow.tinybird.spans 'deletes span, filter and request rows for the organization\'s analytics key IDs'
     traceflow.convex.readGrants -> traceflow.tinybird.llmUsage 'deletes hourly, daily and monthly usage rows'
     traceflow.convex.readGrants -> traceflow.tinybird.agentFacts 'deletes agent fact versions, receipts and snapshots by organization'
@@ -88,7 +89,7 @@ views 'Scenarios' {
 
     loop 'until no organization records remain' {
       traceflow.convex.erasure -> traceflow.convexDb.alertTables 'deletes cost alert monitors and alerts'
-      traceflow.convex.erasure -> traceflow.convexDb.apiKeyTables 'deletes API keys'
+      traceflow.convex.erasure -> traceflow.convexDb.apiKeyTables 'deletes API keys and pending key erasure records'
       traceflow.convex.erasure -> traceflow.convexDb.collectorTables 'deletes Collector Credentials'
       traceflow.convex.erasure -> traceflow.convex.kvSync 'schedules each credential record\'s removal'
       traceflow.convex.kvSync -> traceflow.collectorCreds 'deletes collector:{sha256}'
@@ -131,6 +132,36 @@ views 'Scenarios' {
         traceflow.agentConsumer.recoveryRpc -> traceflow.agentConsumer.deadLetters 'marks the record resolved and keeps the payload'
       }
     }
+  }
+
+  dynamic view copiedFactRemoval {
+    title 'Operations / Remove copied agent facts'
+    description '''
+      An operator deletes facts that a forked Claude session reported twice. The request is an
+      explicit list, and each entry names the original that must stay. One bad entry refuses the
+      whole list.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/runbook.md 'Ingestion and snapshot runbook'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/fact-removal.ts 'Removal contract'
+    order 6
+    variant sequence
+
+    operator -> traceflow.agentConsumer.recoveryRpc 'checkFactRemoval, then removeCopiedFacts'
+    traceflow.agentConsumer.recoveryRpc -> traceflow.tinybird.deliveryPipes 'reads the live copies and originals'
+    traceflow.agentConsumer.recoveryRpc -> traceflow.agentConsumer.delivery 'registers the list under a key derived from its content'
+    traceflow.agentConsumer.recoveryRpc -> traceflow.agentQueue 'queues the delivery reference'
+    traceflow.agentQueue -> traceflow.agentConsumer.queueRouter 'delivers the reference'
+    traceflow.agentConsumer.queueRouter -> traceflow.agentConsumer.delivery 'processes the removal'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'takes the organization write permit'
+    traceflow.agentConsumer.delivery -> traceflow.tinybird.deliveryPipes 'repeats the check' {
+      notes 'If any entry no longer matches, the delivery completes without deleting anything.'
+    }
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'claims the list, refused after a recent upload to the day or if an original was removed' {
+      notes 'Tinybird can confirm an insert before queries see it, so the coordinator remembers recent removals and uploads.'
+    }
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.factWriter 'writes one tombstone per copy'
+    traceflow.agentConsumer.factWriter -> traceflow.tinybird.agentFacts 'inserts the tombstones'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'finishes and marks the day for a new snapshot'
   }
 
   dynamic view traceCorrelation {
@@ -180,7 +211,7 @@ views 'Scenarios' {
       | [[traceflow.convex.costAlerts]] | Convex scheduler and cron | Hourly per enabled monitor; at :05 each hour, reschedules up to 50 overdue monitors; Sundays at 04:15 UTC, prunes cost alert deliveries older than 90 days |
       | [[traceflow.convex.collectorControl]] | Convex cron | Sundays at 04:30 UTC, prunes Agent Session ownership claims inactive for over 370 days |
       | [[traceflow.convex.snapshotCleanup]] | Convex cron | Hourly at :20 |
-      | [[traceflow.convex.pricingCatalog]] | Convex cron | Daily at 06:30 UTC from models.dev and 06:45 UTC from OpenRouter |
+      | [[traceflow.convex.pricingCatalog]] | Convex cron | Hourly at :30 from models.dev and daily at 06:45 UTC from OpenRouter |
       | [[traceflow.convex.billing]] | Convex cron | Sundays at 04:00 UTC, prunes processed Stripe events older than 90 days |
       | [[traceflow.convex.erasure]] | Convex scheduler | 30 days after Stripe deletes a subscription. See [[view:organizationDeletion]] |
       | [[traceflow.proxy.usageTracker]] | Durable Object alarm | 60 seconds after a charge, posts the usage outbox to Convex. See [[view:subscriptionChange]] |

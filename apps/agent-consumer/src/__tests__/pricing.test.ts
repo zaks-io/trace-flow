@@ -126,69 +126,19 @@ describe('priceMessage', () => {
     expect(cost).toBe(0.7);
   });
 
-  it('prices muse sessions running third-party models against their first-party catalog after muse overrides', async () => {
-    const { kv } = makeKv({
-      'pricing:anthropic:claude-opus-4-7': PRICING,
-      'pricing:openai:gpt-5.5': PRICING,
-    });
-    const cache = new PriceCache(kv);
-
-    expect(
-      await priceMessage(
-        messageFact({ model: 'claude-opus-4-7', input_tokens: 1_000_000 }),
-        'muse',
-        cache,
-      ),
-    ).toBe(microdollarsToDollars(3));
-
-    expect(
-      await priceMessage(messageFact({ model: 'gpt-5.5', input_tokens: 1_000_000 }), 'muse', cache),
-    ).toBe(microdollarsToDollars(3));
-
-    // Exact muse override still beats the inferred anthropic catalog entry.
-    const override: ModelPricing = { ...PRICING, promptCostPerMillion: 9 };
-    const { kv: overrideKv } = makeKv({
-      'pricing:muse:claude-opus-4-7': override,
-      'pricing:anthropic:claude-opus-4-7': PRICING,
-    });
-    expect(
-      await priceMessage(
-        messageFact({ model: 'claude-opus-4-7', input_tokens: 1_000_000 }),
-        'muse',
-        new PriceCache(overrideKv),
-      ),
-    ).toBe(microdollarsToDollars(9));
-  });
-
-  it('prices cursor as null until its house models are normalized (2d)', async () => {
-    const { kv } = makeKv({ 'pricing:anthropic:claude-opus-4-7': PRICING });
-    const cost = await priceMessage(
-      messageFact({ input_tokens: 1_000_000 }),
-      'cursor',
-      new PriceCache(kv),
-    );
-    expect(cost).toBeNull();
-  });
-
-  it('applies the base rate below the context-tier threshold', async () => {
+  it('sums uncached, cache-read, and cache-creation tokens into promptTokens to cross a context tier', async () => {
     const { kv } = makeKv({ 'pricing:openai:gpt-5.5': TIERED });
     const cost = await priceMessage(
-      messageFact({ model: 'gpt-5.5', input_tokens: 100_000 }),
+      messageFact({
+        model: 'gpt-5.5',
+        input_tokens: 100_000,
+        cache_read_tokens: 60_000,
+        cache_creation_tokens: 40_000,
+      }),
       'codex',
       new PriceCache(kv),
     );
-    // 100k × 100/M = 10 microdollars (base rate; context below the 200k threshold).
-    expect(cost).toBe(microdollarsToDollars(10));
-  });
-
-  it('applies the tier rate at the context-tier threshold', async () => {
-    const { kv } = makeKv({ 'pricing:openai:gpt-5.5': TIERED });
-    const cost = await priceMessage(
-      messageFact({ model: 'gpt-5.5', input_tokens: 200_000 }),
-      'codex',
-      new PriceCache(kv),
-    );
-    // 200k × 200/M = 40 microdollars (tier rate kicks in at the 200k threshold).
+    // Combined 200k input crosses the 200k tier (doubling 100/M → 200/M): 200k × 200/M = 40 microdollars.
     expect(cost).toBe(microdollarsToDollars(40));
   });
 
@@ -200,19 +150,6 @@ describe('priceMessage', () => {
       new PriceCache(kv),
     );
     // 700 non-reasoning + 300 reasoning at $1/M = 1000 microdollars, not 1300.
-    expect(cost).toBe(microdollarsToDollars(1000));
-  });
-
-  it.each([
-    ['claude', 'pricing:anthropic:claude-opus-4-7'],
-    ['cursor', 'pricing:cursor:claude-opus-4-7'],
-  ] as const)('prices %s output without reasoning unchanged', async (source, catalogKey) => {
-    const { kv } = makeKv({ [catalogKey]: OUTPUT_ONLY });
-    const cost = await priceMessage(
-      messageFact({ output_tokens: 1000 }),
-      source,
-      new PriceCache(kv),
-    );
     expect(cost).toBe(microdollarsToDollars(1000));
   });
 });

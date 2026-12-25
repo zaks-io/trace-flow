@@ -10,14 +10,6 @@ const repoRoot = new URL('../../../../', import.meta.url);
 const contextHealthPipePath = new URL('pipes/agent_context_health.pipe', repoRoot);
 
 describe('agent context-health threshold contract', () => {
-  it('defines the expected canonical threshold bounds and default', () => {
-    expect(MIN_ATTENTION_THRESHOLD_TOKENS).toBe(1);
-    expect(DEFAULT_ATTENTION_THRESHOLD_TOKENS).toBe(140_000);
-    expect(MAX_ATTENTION_THRESHOLD_TOKENS).toBe(2_000_000);
-    expect(MIN_ATTENTION_THRESHOLD_TOKENS).toBeLessThanOrEqual(DEFAULT_ATTENTION_THRESHOLD_TOKENS);
-    expect(DEFAULT_ATTENTION_THRESHOLD_TOKENS).toBeLessThanOrEqual(MAX_ATTENTION_THRESHOLD_TOKENS);
-  });
-
   it('matches the SQL default and clamp bounds in pipes/agent_context_health.pipe', () => {
     const pipeSql = readFileSync(contextHealthPipePath, 'utf8');
     const match = pipeSql.match(

@@ -31,6 +31,12 @@ detection, the sync drive loop, prod endpoint defaults), so the CLI and the desk
 - **Credential storage** - the OS keychain (via `collector-embedder::keychain`, service
   `trace-flow-collector`). Never argv, config, or logs.
 - **Sources** - Claude Code, Codex CLI, Antigravity, and Muse Code use their local JSONL stores.
+  Each scan checks `~/.t3/userdata/providers/antigravity/*/antigravity-acp/brain` alongside
+  the standard Gemini homes and any saved overrides. New T3 profiles appear without a restart.
+  The Collector skips linked profile directories and counts duplicate roots once.
+  If a profile is unreadable, the Collector syncs readable sources and holds the watermark for retry.
+  Upgrades and newly discovered profiles keep the existing sync window. For older transcripts,
+  use the [CLI history import](../cli/README.md) with `trace-flow sync --since 1y`.
   Cursor is supported on macOS through a read-only snapshot of its global `state.vscdb`; Windows
   Cursor support is not implemented.
 

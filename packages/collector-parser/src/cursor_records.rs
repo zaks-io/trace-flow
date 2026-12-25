@@ -180,15 +180,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn reads_injected_session_fields() {
-        let r = bubble("comp-9", "gpt-5.2", BUBBLE_TYPE_ASSISTANT, json!({}));
-        assert_eq!(composer_id(&r), Some("comp-9"));
-        assert_eq!(bubble_model(&r), Some("gpt-5.2"));
-        assert_eq!(bubble_type(&r), Some(BUBBLE_TYPE_ASSISTANT));
-        assert_eq!(bubble_id(&r), Some("bub-1"));
-    }
-
-    #[test]
     fn bubble_thinking_reads_text_and_ignores_empty() {
         let with = bubble(
             "c",

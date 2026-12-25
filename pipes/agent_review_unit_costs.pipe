@@ -68,7 +68,9 @@ SQL >
       AND source IN splitByChar(',', {{ String(sources) }})
       {% end %}
       {% if defined(models) %}
-      AND model IN splitByChar(',', {{ String(models) }})
+      AND if(source = 'antigravity',
+          replaceRegexpOne(model, '^(gemini-.+)-(low|medium|high|xhigh)$', '\\1'),
+          model) IN splitByChar(',', {{ String(models) }})
       {% end %}
 
 NODE attributed_sessions

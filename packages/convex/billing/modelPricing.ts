@@ -14,6 +14,8 @@ import {
   indexOpenRouterModels,
   OPENROUTER_MODELS_URL,
   parseModelPricing,
+  type ContextTierPricing,
+  type ModelRates,
   type OpenRouterModel,
 } from '@trace-flow/pricing';
 import { convexToJson, v, type Infer } from 'convex/values';
@@ -444,47 +446,13 @@ export const syncDefaults = action({
 
 const MODELS_DEV_API_URL = 'https://models.dev/api.json';
 
-// Bound the fetch so a hung models.dev never wedges the daily cron action.
+// Bound the fetch so a hung models.dev never wedges the hourly cron action.
 const MODELS_DEV_FETCH_TIMEOUT_MS = 15_000;
 
 /** models.dev re-lists ~25 gateway providers; pin only the first parties (ADR + ROADMAP watch-item). */
 export const MODELS_DEV_FIRST_PARTY_PROVIDERS = ['anthropic', 'openai', 'google', 'meta'] as const;
 
-interface ModelsDevTierCost {
-  input: number;
-  output: number;
-  cache_read?: number;
-  cache_write?: number;
-  tier: { type: string; size: number };
-}
-
-interface ModelsDevCost {
-  input: number;
-  output: number;
-  cache_read?: number;
-  cache_write?: number;
-  tiers?: ModelsDevTierCost[];
-}
-
-interface ModelsDevModel {
-  cost?: ModelsDevCost;
-}
-
-interface ConvertedTier {
-  thresholdTokens: number;
-  promptCostPerMillion: number;
-  completionCostPerMillion: number;
-  cacheReadCostPerMillion?: number;
-  cacheWriteCostPerMillion?: number;
-}
-
-interface ConvertedPricing {
-  promptCostPerMillion: number;
-  completionCostPerMillion: number;
-  cacheReadCostPerMillion?: number;
-  cacheWriteCostPerMillion?: number;
-  contextTier?: ConvertedTier;
-}
+type ModelsDevProvider = (typeof MODELS_DEV_FIRST_PARTY_PROVIDERS)[number];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -495,7 +463,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * Returns null for a non-finite, negative, or overflowing rate so untrusted JSON can't corrupt a
  * pricing row (and every downstream cost) with NaN/Infinity/negative microdollars.
  */
-function dollarsToMicrodollars(dollarsPerMillion: unknown): number | null {
+function dollarsToMicrodollars(dollarsPerMillion: unknown, multiplier = 1): number | null {
   if (
     typeof dollarsPerMillion !== 'number' ||
     !Number.isFinite(dollarsPerMillion) ||
@@ -503,18 +471,48 @@ function dollarsToMicrodollars(dollarsPerMillion: unknown): number | null {
   ) {
     return null;
   }
-  const microdollars = Math.round(dollarsPerMillion * 1_000_000);
+  const microdollars = Math.round(dollarsPerMillion * multiplier * 1_000_000);
   return Number.isSafeInteger(microdollars) ? microdollars : null;
 }
 
-/** Optional rate: a present-but-invalid value is dropped (undefined), an absent one stays absent. */
-function optionalMicrodollars(dollarsPerMillion: unknown): number | undefined {
-  if (dollarsPerMillion === undefined) return undefined;
-  return dollarsToMicrodollars(dollarsPerMillion) ?? undefined;
+function convertModelsDevRates(
+  provider: ModelsDevProvider,
+  cost: Record<string, unknown>,
+): ModelRates | null {
+  const promptCostPerMillion = dollarsToMicrodollars(cost.input);
+  const completionCostPerMillion = dollarsToMicrodollars(cost.output);
+  if (promptCostPerMillion === null || completionCostPerMillion === null) return null;
+
+  return {
+    promptCostPerMillion,
+    completionCostPerMillion,
+    cacheReadCostPerMillion: dollarsToMicrodollars(cost.cache_read) ?? undefined,
+    cacheWriteCostPerMillion: dollarsToMicrodollars(cost.cache_write) ?? undefined,
+    // Anthropic bills one-hour writes at twice the tier's input price. models.dev lists only 5m.
+    // https://platform.claude.com/docs/en/about-claude/pricing#prompt-caching
+    cacheWrite1hCostPerMillion:
+      provider === 'anthropic' ? (dollarsToMicrodollars(cost.input, 2) ?? undefined) : undefined,
+  };
 }
 
-function validContextThreshold(size: unknown): number | null {
-  return typeof size === 'number' && Number.isSafeInteger(size) && size > 0 ? size : null;
+function convertModelsDevContextTier(
+  provider: ModelsDevProvider,
+  tiers: unknown,
+): ContextTierPricing | undefined {
+  if (!Array.isArray(tiers)) return undefined;
+  for (const entry of tiers) {
+    if (!isRecord(entry) || !isRecord(entry.tier) || entry.tier.type !== 'context') continue;
+    const thresholdTokens = entry.tier.size;
+    if (
+      typeof thresholdTokens !== 'number' ||
+      !Number.isSafeInteger(thresholdTokens) ||
+      thresholdTokens <= 0
+    )
+      return undefined;
+    const rates = convertModelsDevRates(provider, entry);
+    return rates ? { ...rates, thresholdTokens } : undefined;
+  }
+  return undefined;
 }
 
 /**
@@ -524,45 +522,20 @@ function validContextThreshold(size: unknown): number | null {
  * `input`/`output` rate, so the caller skips them rather than storing a misleading or corrupt rate.
  * Exported for the headless conversion unit test.
  */
-export function convertModelsDevModel(model: ModelsDevModel): ConvertedPricing | null {
-  const cost = isRecord(model) ? model.cost : undefined;
-  if (!isRecord(cost)) return null;
-
-  const promptCostPerMillion = dollarsToMicrodollars(cost.input);
-  const completionCostPerMillion = dollarsToMicrodollars(cost.output);
-  if (promptCostPerMillion === null || completionCostPerMillion === null) return null;
-
-  const contextTierCost = Array.isArray(cost.tiers)
-    ? cost.tiers.find(
-        (t): t is ModelsDevTierCost => isRecord(t) && isRecord(t.tier) && t.tier.type === 'context',
-      )
-    : undefined;
-  const tierThreshold = contextTierCost ? validContextThreshold(contextTierCost.tier.size) : null;
-  const tierPrompt = contextTierCost ? dollarsToMicrodollars(contextTierCost.input) : null;
-  const tierCompletion = contextTierCost ? dollarsToMicrodollars(contextTierCost.output) : null;
-  // Drop a context tier whose threshold or required rates are invalid rather than store a corrupt tier.
-  const contextTier: ConvertedTier | undefined =
-    contextTierCost && tierThreshold !== null && tierPrompt !== null && tierCompletion !== null
-      ? {
-          thresholdTokens: tierThreshold,
-          promptCostPerMillion: tierPrompt,
-          completionCostPerMillion: tierCompletion,
-          cacheReadCostPerMillion: optionalMicrodollars(contextTierCost.cache_read),
-          cacheWriteCostPerMillion: optionalMicrodollars(contextTierCost.cache_write),
-        }
-      : undefined;
-
-  return {
-    promptCostPerMillion,
-    completionCostPerMillion,
-    cacheReadCostPerMillion: optionalMicrodollars(cost.cache_read),
-    cacheWriteCostPerMillion: optionalMicrodollars(cost.cache_write),
-    contextTier,
-  };
+export function convertModelsDevModel(
+  provider: ModelsDevProvider,
+  model: unknown,
+): ModelRates | null {
+  if (!isRecord(model) || !isRecord(model.cost)) return null;
+  const cost = model.cost;
+  const rates = convertModelsDevRates(provider, cost);
+  return rates
+    ? { ...rates, contextTier: convertModelsDevContextTier(provider, cost.tiers) }
+    : null;
 }
 
 /**
- * Daily-cron import: refresh first-party `anthropic`/`openai`/`google`/`meta` pricing from
+ * Hourly import: refresh first-party `anthropic`/`openai`/`google`/`meta` pricing from
  * models.dev. Each model is stored verbatim by its models.dev key (which publishes both dated and
  * undated family keys, so `getPricing`'s exact-then-date-stripped lookup resolves either form),
  * then pushed to the worker-facing KV catalog so the proxy and agent consumers price against the
@@ -595,7 +568,7 @@ export const importFromModelsDevInternal = internalAction({
 
       for (const [model, entry] of Object.entries(models)) {
         try {
-          const converted = convertModelsDevModel(entry as ModelsDevModel);
+          const converted = convertModelsDevModel(provider, entry);
           if (!converted) {
             skipped++;
             continue;

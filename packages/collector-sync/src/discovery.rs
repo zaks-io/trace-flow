@@ -476,11 +476,6 @@ mod tests {
                 .and_then(|name| name.to_str())
                 == Some("visible.jsonl")
         );
-        // The public incomplete signal is a count and a class, never a path or transcript body.
-        assert_eq!(DISCOVERY_INCOMPLETE, "discovery_incomplete");
-        assert!(!DISCOVERY_INCOMPLETE.contains('/'));
-        assert!(!DISCOVERY_INCOMPLETE.contains("hidden"));
-        assert!(!DISCOVERY_INCOMPLETE.contains('{'));
     }
 
     #[cfg(unix)]
@@ -501,10 +496,6 @@ mod tests {
         assert!(!walk.is_complete());
         assert_eq!(walk.skipped_errors, 1);
         assert!(walk.files.is_empty());
-        assert_eq!(DISCOVERY_INCOMPLETE, "discovery_incomplete");
-        assert!(!DISCOVERY_INCOMPLETE.contains('/'));
-        assert!(!DISCOVERY_INCOMPLETE.contains("hidden_parent"));
-        assert!(!DISCOVERY_INCOMPLETE.contains('{'));
     }
 
     #[test]

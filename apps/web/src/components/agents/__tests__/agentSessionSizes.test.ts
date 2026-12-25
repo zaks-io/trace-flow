@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  axisLabel,
   buildConcentrationCurve,
   buildDistributionBins,
-  buildPercentiles,
   buildSkewSummary,
-  formatAxisValue,
   generatedTokenShare,
 } from '../agentSessionSizes';
 import type { AgentCostDistributionRow } from '../types';
@@ -111,29 +108,6 @@ describe('buildDistributionBins', () => {
   });
 });
 
-describe('buildPercentiles', () => {
-  it('reads cost percentiles plus the prior-window p50 on the cost axis', () => {
-    const p = buildPercentiles(
-      makeRow({ cost_p50: 0.8, cost_p90: 4, cost_p95: 5, cost_max: 12, prior_cost_p50: 0.5 }),
-      'cost',
-    );
-    expect(p).toEqual({ p50: 0.8, p90: 4, p95: 5, max: 12, priorP50: 0.5 });
-  });
-
-  it('reads generated-token percentiles on the token axis', () => {
-    const p = buildPercentiles(
-      makeRow({
-        generated_tokens_p50: 5000,
-        generated_tokens_p95: 90000,
-        generated_tokens_max: 200000,
-        prior_generated_tokens_p50: 4000,
-      }),
-      'tokens',
-    );
-    expect(p).toMatchObject({ p50: 5000, p95: 90000, max: 200000, priorP50: 4000 });
-  });
-});
-
 describe('buildSkewSummary', () => {
   it('reports the top-10% concentration and the p95/p50 stretch', () => {
     const skew = buildSkewSummary(
@@ -164,46 +138,6 @@ describe('buildSkewSummary', () => {
 });
 
 describe('buildConcentrationCurve', () => {
-  // Mirrors the pipe fixture: costs {0.1, 0.8, 4.0}, total 4.9, n/(n-1)-corrected gini 0.7959
-  // (population 0.5306 * 3/2), half in 1 conversation.
-  const fixtureRow = makeRow({
-    session_count: 3,
-    total_cost_usd: 4.9,
-    top_10pct_cost_usd: 4,
-    top_10pct_session_count: 1,
-    gini: 0.7959,
-    half_spend_conv_count: 1,
-    lorenz_conv_pct: [0, 1 / 3, 2 / 3, 1],
-    lorenz_cost_pct: [0, 4 / 4.9, 4.8 / 4.9, 1],
-  });
-
-  it('reads the derived scalars straight from the row', () => {
-    const curve = buildConcentrationCurve(fixtureRow);
-    expect(curve.gini).toBeCloseTo(0.7959);
-    expect(curve.halfSpendCount).toBe(1);
-    expect(curve.topCount).toBe(1);
-    expect(curve.topCostShare).toBeCloseTo(4 / 4.9);
-    expect(curve.totalCost).toBe(4.9);
-    expect(curve.sessionCount).toBe(3);
-  });
-
-  it('plots a monotonic non-decreasing curve that ends at (1, 1)', () => {
-    const { points } = buildConcentrationCurve(fixtureRow);
-    expect(points[0]).toEqual({ convPct: 0, costPct: 0 });
-    expect(points[points.length - 1]).toEqual({ convPct: 1, costPct: 1 });
-    for (let i = 1; i < points.length; i++) {
-      expect(points[i].convPct).toBeGreaterThanOrEqual(points[i - 1].convPct);
-      expect(points[i].costPct).toBeGreaterThanOrEqual(points[i - 1].costPct);
-    }
-  });
-
-  it('bows above the diagonal (priciest-first => spend share leads conversation share)', () => {
-    const { points } = buildConcentrationCurve(fixtureRow);
-    for (const p of points) {
-      expect(p.costPct).toBeGreaterThanOrEqual(p.convPct - 1e-9);
-    }
-  });
-
   it('returns an empty curve and zeroed facts for a no-spend row', () => {
     const curve = buildConcentrationCurve(makeRow());
     expect(curve.points).toEqual([]);
@@ -233,18 +167,6 @@ describe('buildConcentrationCurve', () => {
       makeRow({ lorenz_conv_pct: [0, 0.5, 1], lorenz_cost_pct: [0, 0.9] }),
     );
     expect(curve.points).toHaveLength(2);
-  });
-});
-
-describe('formatAxisValue / axisLabel', () => {
-  it('formats cost as currency and tokens as a plain count', () => {
-    expect(formatAxisValue('cost', 4.2)).toBe('$4.20');
-    expect(formatAxisValue('tokens', 12000)).toBe('12.0K');
-  });
-
-  it('labels the axes with standard terms', () => {
-    expect(axisLabel('cost')).toBe('Cost');
-    expect(axisLabel('tokens')).toBe('Tokens generated');
   });
 });
 

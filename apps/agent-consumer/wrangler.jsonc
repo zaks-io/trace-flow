@@ -9,6 +9,7 @@
   "compatibility_flags": ["nodejs_compat", "no_nodejs_compat_v2"],
   "upload_source_maps": true,
   "observability": {
+    "redact_query_string": true,
     "traces": {
       "enabled": true,
       "destinations": ["axiom-traces"],
@@ -101,6 +102,7 @@
       "workers_dev": false,
       "preview_urls": false,
       "observability": {
+        "redact_query_string": true,
         "traces": {
           "enabled": true,
           "destinations": ["axiom-traces"],
@@ -169,6 +171,7 @@
       "name": "trace-flow-agent-consumer",
       "workers_dev": false,
       "observability": {
+        "redact_query_string": true,
         "traces": {
           "enabled": true,
           "destinations": ["axiom-traces"],

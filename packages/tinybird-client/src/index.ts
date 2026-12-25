@@ -35,6 +35,6 @@ export type {
   ReplayDlqInput,
 } from './recovery';
 
-export { startDeleteRows, waitForDeleteRows } from './deleteRows';
-export type { DeleteRowsOptions } from './deleteRows';
+export { listActiveDeleteJobs, startDeleteRows, waitForDeleteRows } from './deleteRows';
+export type { DeleteRowsOptions, ListActiveDeleteJobsOptions } from './deleteRows';
 export { AGENT_SNAPSHOT_TARGETS } from './agentDatasources';

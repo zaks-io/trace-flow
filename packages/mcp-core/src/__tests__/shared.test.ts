@@ -2,9 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   TRACE_ID_PATTERN,
   buildTimeRangeNs,
-  noApiKeysError,
-  invalidTraceIdError,
-  traceNotFoundError,
   jsonReplacer,
   stripNulls,
   splitPatterns,
@@ -86,222 +83,62 @@ describe('clampAnalyticsLimit', () => {
   });
 });
 
-describe('noApiKeysError', () => {
-  it('returns error with isError true', () => {
-    const result = noApiKeysError();
-    expect(result.isError).toBe(true);
-  });
-
-  it('returns text content about no API keys', () => {
-    const result = noApiKeysError();
-    expect(result.content).toHaveLength(1);
-    const item = result.content[0];
-    expect(item).toBeDefined();
-    expect(item?.type).toBe('text');
-    expect(item?.text).toContain('No API keys');
-  });
-});
-
-describe('invalidTraceIdError', () => {
-  it('returns error with isError true', () => {
-    const result = invalidTraceIdError();
-    expect(result.isError).toBe(true);
-  });
-
-  it('returns text content about invalid trace ID', () => {
-    const result = invalidTraceIdError();
-    expect(result.content).toHaveLength(1);
-    expect(result.content[0]!.type).toBe('text');
-    expect(result.content[0]!.text).toContain('Invalid trace ID');
-    expect(result.content[0]!.text).toContain('32-character hex');
-  });
-});
-
-describe('traceNotFoundError', () => {
-  it('returns error with isError true', () => {
-    const result = traceNotFoundError('abc123');
-    expect(result.isError).toBe(true);
-  });
-
-  it('includes trace ID in error message', () => {
-    const traceId = 'abcdef0123456789abcdef0123456789';
-    const result = traceNotFoundError(traceId);
-    expect(result.content[0]!.text).toContain(traceId);
-  });
-
-  it('returns text content about trace not found', () => {
-    const result = traceNotFoundError('test123');
-    expect(result.content).toHaveLength(1);
-    expect(result.content[0]!.type).toBe('text');
-    expect(result.content[0]!.text).toContain('Trace not found');
-  });
-});
-
 describe('jsonReplacer', () => {
-  it('rounds floating point numbers', () => {
-    const result = jsonReplacer('key', 0.123456789);
-    expect(result).toBe(0.123457);
-  });
-
-  it('rounds negative floating point numbers', () => {
-    const result = jsonReplacer('key', -0.123456789);
-    expect(result).toBe(-0.123457);
-  });
-
-  it('leaves NaN unchanged', () => {
-    const result = jsonReplacer('key', NaN);
-    expect(result).toBeNaN();
-  });
-
-  it('leaves Infinity unchanged', () => {
-    const result = jsonReplacer('key', Infinity);
-    expect(result).toBe(Infinity);
-  });
-
-  it('leaves very large numbers unchanged', () => {
-    const result = jsonReplacer('key', 1e20);
-    expect(result).toBe(1e20);
-  });
-
-  it('leaves integers unchanged', () => {
-    const result = jsonReplacer('key', 42);
-    expect(result).toBe(42);
-  });
-
-  it('leaves zero unchanged', () => {
-    const result = jsonReplacer('key', 0);
-    expect(result).toBe(0);
-  });
-
-  it('leaves strings unchanged', () => {
-    const result = jsonReplacer('key', 'test');
-    expect(result).toBe('test');
-  });
-
-  it('leaves objects unchanged', () => {
+  it('rounds finite decimals while leaving non-finite, large, integer, and non-number values intact', () => {
+    expect(jsonReplacer('k', 0.123456789)).toBe(0.123457);
+    expect(jsonReplacer('k', -0.123456789)).toBe(-0.123457);
+    expect(jsonReplacer('k', Number.NaN)).toBeNaN();
+    expect(jsonReplacer('k', Number.POSITIVE_INFINITY)).toBe(Number.POSITIVE_INFINITY);
+    expect(jsonReplacer('k', 1e20)).toBe(1e20);
+    expect(jsonReplacer('k', 42)).toBe(42);
+    expect(jsonReplacer('k', 0)).toBe(0);
     const obj = { nested: 'value' };
-    const result = jsonReplacer('key', obj);
-    expect(result).toBe(obj);
-  });
-
-  it('leaves arrays unchanged', () => {
     const arr = [1, 2, 3];
-    const result = jsonReplacer('key', arr);
-    expect(result).toBe(arr);
+    expect(jsonReplacer('k', 'test')).toBe('test');
+    expect(jsonReplacer('k', obj)).toBe(obj);
+    expect(jsonReplacer('k', arr)).toBe(arr);
   });
 });
 
 describe('stripNulls', () => {
-  it('returns undefined for null', () => {
-    const result = stripNulls(null);
-    expect(result).toBeUndefined();
+  it('recursively strips null/undefined and collapses emptied containers', () => {
+    expect(stripNulls(null)).toBeUndefined();
+    expect(stripNulls(undefined)).toBeUndefined();
+    expect(stripNulls([])).toBeUndefined();
+    expect(stripNulls([null, undefined])).toBeUndefined();
+    expect(stripNulls({ a: null, b: undefined })).toBeUndefined();
+
+    expect(stripNulls([1, null, 2, undefined, 3])).toEqual([1, 2, 3]);
+    expect(
+      stripNulls({
+        a: 1,
+        b: null,
+        c: undefined,
+        nested: { keep: 'root', drop: null, deep: { value: 42, empty: undefined } },
+      }),
+    ).toEqual({
+      a: 1,
+      nested: { keep: 'root', deep: { value: 42 } },
+    });
   });
 
-  it('returns undefined for undefined', () => {
-    const result = stripNulls(undefined);
-    expect(result).toBeUndefined();
-  });
-
-  it('returns primitive values as-is', () => {
+  it('preserves primitives and non-plain objects', () => {
     expect(stripNulls('test')).toBe('test');
     expect(stripNulls(42)).toBe(42);
     expect(stripNulls(true)).toBe(true);
-  });
-
-  it('removes null values from objects', () => {
-    const result = stripNulls({ a: 1, b: null, c: 'test' });
-    expect(result).toEqual({ a: 1, c: 'test' });
-  });
-
-  it('removes undefined values from objects', () => {
-    const result = stripNulls({ a: 1, b: undefined, c: 'test' });
-    expect(result).toEqual({ a: 1, c: 'test' });
-  });
-
-  it('recursively strips nested objects', () => {
-    const result = stripNulls({
-      a: 1,
-      nested: { x: null, y: 2 },
-    });
-    expect(result).toEqual({ a: 1, nested: { y: 2 } });
-  });
-
-  it('recursively strips deeply nested objects', () => {
-    const result = stripNulls({
-      level1: {
-        keep: 'root',
-        drop: null,
-        level2: {
-          level3: {
-            value: 42,
-            empty: undefined,
-          },
-        },
-      },
-    });
-    expect(result).toEqual({ level1: { keep: 'root', level2: { level3: { value: 42 } } } });
-  });
-
-  it('filters null values from arrays', () => {
-    const result = stripNulls([1, null, 2, undefined, 3]);
-    expect(result).toEqual([1, 2, 3]);
-  });
-
-  it('returns undefined for empty arrays', () => {
-    const result = stripNulls([]);
-    expect(result).toBeUndefined();
-  });
-
-  it('returns undefined for empty object after stripping', () => {
-    const result = stripNulls({ a: null, b: undefined });
-    expect(result).toBeUndefined();
-  });
-
-  it('returns undefined after stripping all null/undefined array elements', () => {
-    const result = stripNulls([null, undefined]);
-    expect(result).toBeUndefined();
-  });
-
-  it('leaves non-plain objects unchanged', () => {
     const date = new Date('2026-01-01T00:00:00.000Z');
     expect(stripNulls(date)).toBe(date);
   });
 });
 
 describe('splitPatterns', () => {
-  it('separates exact patterns from wildcard prefixes', () => {
-    const result = splitPatterns(['gen_ai.request', 'http.*', 'db.query']);
-    expect(result.exact).toEqual(['gen_ai.request', 'db.query']);
-    expect(result.prefixes).toEqual(['http.']);
-  });
-
-  it('handles patterns ending with .*', () => {
-    const result = splitPatterns(['gen_ai.*', 'gen_ai.*']);
-    expect(result.exact).toEqual([]);
-    expect(result.prefixes).toEqual(['gen_ai.', 'gen_ai.']);
-  });
-
-  it('returns empty arrays for empty input', () => {
-    const result = splitPatterns([]);
-    expect(result.exact).toEqual([]);
-    expect(result.prefixes).toEqual([]);
-  });
-
-  it('handles all exact patterns', () => {
-    const result = splitPatterns(['gen_ai.request', 'gen_ai.response', 'http.request']);
-    expect(result.exact).toEqual(['gen_ai.request', 'gen_ai.response', 'http.request']);
-    expect(result.prefixes).toEqual([]);
-  });
-
-  it('handles single wildcard pattern', () => {
-    const result = splitPatterns(['gen_ai.*']);
-    expect(result.exact).toEqual([]);
-    expect(result.prefixes).toEqual(['gen_ai.']);
-  });
-
-  it('supports trailing star prefixes for root span names', () => {
-    const result = splitPatterns(['chat *', 'embeddings *', 'gen_ai.response.*']);
-    expect(result.exact).toEqual([]);
-    expect(result.prefixes).toEqual(['chat ', 'embeddings ', 'gen_ai.response.']);
+  it('separates exact matches from trailing-star prefixes', () => {
+    expect(splitPatterns([])).toEqual({ exact: [], prefixes: [] });
+    expect(
+      splitPatterns(['gen_ai.request', 'http.*', 'db.query', 'chat *', 'gen_ai.response.*']),
+    ).toEqual({
+      exact: ['gen_ai.request', 'db.query'],
+      prefixes: ['http.', 'chat ', 'gen_ai.response.'],
+    });
   });
 });

@@ -55,6 +55,7 @@
     "materialize_agent_tool_usage_hourly",
     "materialize_agent_usage_daily",
     "materialize_agent_usage_hourly",
+    "materialize_trace_filter_options",
     "operations_filter_options",
     "otel_traces_mv",
     "repair_agent_capability_snapshots_versions_baseline",

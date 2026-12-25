@@ -12,7 +12,7 @@ let verifiedRootKey: string | null = null;
  * no boot hook with bindings, so the check runs on the first request per isolate
  * and is memoized on the secret's value.
  */
-export function assertStartupConfig(env: Pick<ProxyEnv, 'BODY_ENCRYPTION_ROOT_KEY'>): void {
+function assertStartupConfig(env: Pick<ProxyEnv, 'BODY_ENCRYPTION_ROOT_KEY'>): void {
   if (verifiedRootKey !== null && env.BODY_ENCRYPTION_ROOT_KEY === verifiedRootKey) return;
   assertBodyEncryptionRootKey(env.BODY_ENCRYPTION_ROOT_KEY);
   verifiedRootKey = env.BODY_ENCRYPTION_ROOT_KEY;

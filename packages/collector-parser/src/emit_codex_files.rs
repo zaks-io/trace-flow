@@ -215,18 +215,15 @@ mod tests {
     }
 
     #[test]
-    fn path_outside_repo_collapses_to_sentinel() {
-        let patch = "*** Update File: ../other-repo/secrets.rs\n";
-        let f = &codex_file_facts(&[apply_patch(patch, "2026-05-16T20:53:00.000Z")], &ctx())[0];
-        assert_eq!(f.normalized_repo_path, OUTSIDE_REPO);
-    }
-
-    #[test]
-    fn absolute_home_path_does_not_leak() {
-        let patch = "*** Update File: /Users/janedoe/secrets/.env\n";
-        let f = &codex_file_facts(&[apply_patch(patch, "2026-05-16T20:53:00.000Z")], &ctx())[0];
-        assert_eq!(f.normalized_repo_path, OUTSIDE_REPO);
-        assert!(!f.normalized_repo_path.contains("janedoe"));
+    fn paths_outside_repo_collapse_to_sentinel_without_leaking_home() {
+        for patch in [
+            "*** Update File: ../other-repo/secrets.rs\n",
+            "*** Update File: /Users/janedoe/secrets/.env\n",
+        ] {
+            let f = &codex_file_facts(&[apply_patch(patch, "2026-05-16T20:53:00.000Z")], &ctx())[0];
+            assert_eq!(f.normalized_repo_path, OUTSIDE_REPO);
+            assert!(!f.normalized_repo_path.contains("janedoe"));
+        }
     }
 
     #[test]
@@ -313,10 +310,5 @@ mod tests {
             &ctx(),
         );
         assert!(f.is_empty());
-    }
-
-    #[test]
-    fn empty_session_emits_no_facts() {
-        assert!(codex_file_facts(&[], &ctx()).is_empty());
     }
 }

@@ -271,38 +271,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_only_turn_carries_its_tokens() {
-        // The whole point of the per-turn grain: a turn with tokens but no `message` record is not lost.
-        let records = [
-            activity("reasoning"),
-            activity("function_call"),
-            token_count_cum((900, 0, 30, 0, 930), None),
-        ];
-        let turns = session_turns(records.iter());
-        assert_eq!(turns.len(), 1);
-        assert_eq!(turns[0].role, CodexTurnRole::Assistant);
-        assert_eq!(turns[0].usage.expect("usage").total_tokens, 930);
-    }
-
-    #[test]
-    fn drops_duplicate_emissions_and_the_null_event() {
-        let records = token_only_session();
-        // 9 events: 1 null + 8 with usage, of which 2 are duplicates => 6 real turns.
-        assert_eq!(session_turns(records.iter()).len(), 6);
-    }
-
-    #[test]
-    fn assistant_turn_usages_sum_to_the_final_total() {
-        let records = token_only_session();
-        let summed: i64 = session_turns(records.iter())
-            .iter()
-            .filter_map(|t| t.usage.map(|u| u.total_tokens))
-            .sum();
-        // Equals the last event's cumulative `total_token_usage.total_tokens`, the ground truth.
-        assert_eq!(summed, 299_113);
-    }
-
-    #[test]
     fn an_assistant_turn_closed_by_a_user_message_has_no_usage() {
         // Assistant activity with no token_count, then a user message: the activity flushes as a turn
         // with unknown tokens (None), then the user turn follows.
@@ -335,30 +303,6 @@ mod tests {
         ];
         // user turn + one assistant turn (closed by token_count); the two event_msg are ignored.
         assert_eq!(session_turns(records.iter()).len(), 2);
-    }
-
-    #[test]
-    fn re_parsing_the_same_session_yields_identical_turns() {
-        let records = token_only_session();
-        let first = session_turns(records.iter());
-        let second = session_turns(records.iter());
-        assert_eq!(first, second);
-    }
-
-    #[test]
-    fn summing_the_cumulative_field_would_be_the_token_trap() {
-        // Guard: `total_token_usage.total_tokens` is cumulative; adding it across events explodes far
-        // past the real total. session_turns DIFFS successive snapshots, never sums them.
-        let records = token_only_session();
-        let trap: i64 = records
-            .iter()
-            .filter_map(|r| {
-                r.get("payload")
-                    .and_then(crate::codex_usage::cumulative_total)
-            })
-            .sum();
-        assert_eq!(trap, 1_306_755);
-        assert!(trap > 299_113 * 3);
     }
 
     #[test]

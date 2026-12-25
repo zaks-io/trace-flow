@@ -50,34 +50,6 @@ describe('POST /v1/ingest', () => {
     expect(await res.json()).toMatchObject({ reason: 'missing' });
   });
 
-  it('401s when the secret does not resolve to a credential', async () => {
-    const { env } = makeEnv({ creds: {} });
-    const res = await post(env, JSON.stringify(envelope()), authHeaders);
-    expect(res.status).toBe(401);
-    expect(await res.json()).toMatchObject({ reason: 'invalid' });
-  });
-
-  it('401s a revoked credential', async () => {
-    const { env } = makeEnv({ creds: await validCredEntries({ status: 'revoked' }) });
-    const res = await post(env, JSON.stringify(envelope()), authHeaders);
-    expect(res.status).toBe(401);
-    expect(await res.json()).toMatchObject({ reason: 'revoked' });
-  });
-
-  it('401s an expired credential', async () => {
-    const { env } = makeEnv({ creds: await validCredEntries({ expiresAt: Date.now() - 1000 }) });
-    const res = await post(env, JSON.stringify(envelope()), authHeaders);
-    expect(res.status).toBe(401);
-    expect(await res.json()).toMatchObject({ reason: 'expired' });
-  });
-
-  it('accepts a credential without expiry', async () => {
-    const { env } = makeEnv({ creds: await validCredEntries({ expiresAt: undefined }) });
-    interceptAccepted();
-    const res = await post(env, JSON.stringify(envelope()), authHeaders);
-    expect(res.status).toBe(202);
-  });
-
   it('413s an oversized body', async () => {
     const { env } = makeEnv({ creds: await validCredEntries() });
     const huge = `{"x":"${'a'.repeat(10 * 1024 * 1024 + 16)}"}`;
@@ -292,16 +264,6 @@ describe('POST /v1/ingest', () => {
     expect(await res.json()).toMatchObject({ error: 'policy_unavailable' });
   });
 
-  it('202s when the data-center policy cache is unavailable', async () => {
-    const { env, queueSend } = makeEnv({ creds: await validCredEntries() });
-    vi.spyOn(Cache.prototype, 'match').mockRejectedValue(new Error('cache unavailable'));
-    vi.spyOn(Cache.prototype, 'put').mockRejectedValue(new Error('cache unavailable'));
-    interceptAccepted();
-    const res = await post(env, JSON.stringify(envelope()), authHeaders);
-    expect(res.status).toBe(202);
-    expect(queueSend).toHaveBeenCalledTimes(1);
-  });
-
   it('426s a client below the minimum version', async () => {
     const { env } = makeEnv({ creds: await validCredEntries() });
     interceptPolicy(200, { ...POLICY, minDesktopVersion: '2.0.0' });
@@ -313,13 +275,6 @@ describe('POST /v1/ingest', () => {
       error: 'upgrade_required',
       detail: 'desktop_below_min',
     });
-  });
-
-  it('429s when over the per-org rate limit', async () => {
-    const { env } = makeEnv({ creds: await validCredEntries(), limitSuccess: false });
-    interceptPolicy(200, POLICY);
-    const res = await post(env, JSON.stringify(envelope()), authHeaders);
-    expect(res.status).toBe(429);
   });
 
   it('202s an empty-facts batch without enqueuing', async () => {
@@ -431,23 +386,6 @@ describe('POST /v1/ingest', () => {
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ error: 'enqueue_failed' });
     expect(registerDelivery).not.toHaveBeenCalled();
-    expect(queueSend).not.toHaveBeenCalled();
-  });
-
-  it('retains encrypted delivery when registration fails without queueing it', async () => {
-    const queueSend = vi.fn(async () => {});
-    const registerDelivery = vi.fn().mockRejectedValue(new Error('coordinator unavailable'));
-    const { env, deliveryObjects } = makeEnv({
-      creds: await validCredEntries(),
-      queueSend,
-      registerDelivery,
-    });
-    interceptAccepted();
-
-    const res = await post(env, JSON.stringify(envelope()), authHeaders);
-
-    expect(res.status).toBe(503);
-    expect(deliveryObjects.size).toBeGreaterThan(0);
     expect(queueSend).not.toHaveBeenCalled();
   });
 

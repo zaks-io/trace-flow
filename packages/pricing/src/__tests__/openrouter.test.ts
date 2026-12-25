@@ -14,6 +14,7 @@ const openRouterModel = {
     completion: '0.000015',
     input_cache_read: '0.0000003',
     input_cache_write: '0.00000375',
+    input_cache_write_1h: '0.000006',
     internal_reasoning: '0.000015',
   },
 };
@@ -33,6 +34,7 @@ describe('OpenRouter pricing conversion', () => {
       completionCostPerMillion: 15000000,
       cacheReadCostPerMillion: 300000,
       cacheWriteCostPerMillion: 3750000,
+      cacheWrite1hCostPerMillion: 6000000,
       reasoningCostPerMillion: 15000000,
     });
   });
@@ -43,6 +45,7 @@ describe('OpenRouter pricing conversion', () => {
       completionCostPerMillion: 15000000,
       cacheReadCostPerMillion: 300000,
       cacheWriteCostPerMillion: 3750000,
+      cacheWrite1hCostPerMillion: 6000000,
       reasoningCostPerMillion: 15000000,
       updatedAt: 123,
       source: 'openrouter',

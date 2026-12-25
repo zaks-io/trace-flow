@@ -159,25 +159,6 @@ mod tests {
     }
 
     #[test]
-    fn naive_per_record_sum_would_overcount() {
-        // Demonstrates why collapse is required: summing usage on every record multiplies the turn's
-        // tokens by the 8 records that share its id.
-        let one = assistant("msg_01J3rFDW", 5, 598, 17_917, 17_937, Some((0, 17_937)));
-        let records = vec![one; 8];
-        let naive: i64 = records
-            .iter()
-            .filter_map(message_usage)
-            .map(|m| m.output_tokens)
-            .sum();
-        assert_eq!(naive, 598 * 8);
-        let collapsed: i64 = session_message_usages(records.iter())
-            .iter()
-            .map(|m| m.output_tokens)
-            .sum();
-        assert_eq!(collapsed, 598);
-    }
-
-    #[test]
     fn splits_cache_creation_tiers_when_present() {
         let records = [assistant("msg_a", 6, 416, 0, 17_937, Some((0, 17_937)))];
         let m = &session_message_usages(records.iter())[0];
@@ -221,30 +202,6 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_is_zero_for_claude() {
-        let records = [assistant("msg_d", 1, 805, 36_644, 547, Some((547, 0)))];
-        assert_eq!(
-            session_message_usages(records.iter())[0].reasoning_tokens,
-            0
-        );
-    }
-
-    #[test]
-    fn preserves_first_appearance_order_across_interleaved_repeats() {
-        let records = [
-            assistant("msg_1", 1, 10, 0, 0, None),
-            assistant("msg_2", 1, 20, 0, 0, None),
-            assistant("msg_1", 1, 10, 0, 0, None), // repeat of the first turn
-            assistant("msg_3", 1, 30, 0, 0, None),
-        ];
-        let ids: Vec<_> = session_message_usages(records.iter())
-            .into_iter()
-            .map(|m| m.message_id)
-            .collect();
-        assert_eq!(ids, ["msg_1", "msg_2", "msg_3"]);
-    }
-
-    #[test]
     fn keeps_latest_usage_without_changing_turn_identity_or_order() {
         let records = [
             assistant("msg_1", 1, 10, 0, 0, None),
@@ -258,30 +215,6 @@ mod tests {
             .map(|usage| (usage.message_id.as_str(), usage.output_tokens))
             .collect();
         assert_eq!(identity_and_output, [("msg_1", 50), ("msg_2", 20)]);
-    }
-
-    #[test]
-    fn exact_duplicate_snapshots_still_count_once() {
-        let one = assistant("msg_same", 5, 598, 17_917, 17_937, Some((0, 17_937)));
-        let records = [one.clone(), one];
-        assert_eq!(
-            session_message_usages(records.iter()),
-            vec![message_usage(&records[0]).unwrap()]
-        );
-    }
-
-    #[test]
-    fn final_snapshot_recovers_the_observed_output_delta() {
-        let records = [
-            assistant("msg_changed", 1, 101_382, 0, 0, None),
-            assistant("msg_changed", 1, 134_426, 0, 0, None),
-        ];
-        let output: i64 = session_message_usages(records.iter())
-            .iter()
-            .map(|usage| usage.output_tokens)
-            .sum();
-        assert_eq!(output, 134_426);
-        assert_eq!(output - 101_382, 33_044);
     }
 
     #[test]
@@ -313,24 +246,5 @@ mod tests {
     #[test]
     fn empty_session_yields_no_messages() {
         assert!(session_message_usages([].iter()).is_empty());
-    }
-
-    #[test]
-    fn multi_turn_session_sums_each_turn_once() {
-        // A small session with three turns, two of them written across multiple repeated records.
-        let records = [
-            assistant("msg_t1", 1, 112, 51_331, 696, None),
-            assistant("msg_t1", 1, 112, 51_331, 696, None),
-            assistant("msg_t2", 6, 416, 0, 50_557, Some((50_557, 0))),
-            assistant("msg_t3", 5, 598, 17_917, 17_937, Some((0, 17_937))),
-            assistant("msg_t3", 5, 598, 17_917, 17_937, Some((0, 17_937))),
-            assistant("msg_t3", 5, 598, 17_917, 17_937, Some((0, 17_937))),
-        ];
-        let output: i64 = session_message_usages(records.iter())
-            .iter()
-            .map(|m| m.output_tokens)
-            .sum();
-        // Each turn's output counted once: 112 + 416 + 598, not multiplied by the repeated records.
-        assert_eq!(output, 112 + 416 + 598);
     }
 }

@@ -41,3 +41,10 @@
   parameters: org_id=org_1c&start_time_ms=1779321600000&end_time_ms=1779408000000&retention_days=7
   expected_result: |
     {"estimated_cost_usd":0,"total_tokens":0,"message_count":0,"session_count":0,"priced_message_count":0,"coverage_pct":null,"prior_cost_usd":0,"prior_total_tokens":0,"prior_message_count":0,"prior_session_count":0}
+
+- name: summary_all_gemini_fixture_models
+  description: model grouping preserves totals across all sources and includes one unpriced message
+  expected_http_status: 200
+  parameters: org_id=org_gemini&start_time_ms=1779235200000&end_time_ms=1779321600000&retention_days=20000
+  expected_result: |
+    {"estimated_cost_usd":2.5,"total_tokens":288,"message_count":8,"session_count":5,"priced_message_count":7,"coverage_pct":0.875,"prior_cost_usd":0,"prior_total_tokens":0,"prior_message_count":0,"prior_session_count":0}

@@ -6,25 +6,13 @@
  */
 import * as Sentry from '@sentry/cloudflare';
 import type { SentryTraceContext } from '@trace-flow/types';
+import { scrubUrl } from './url';
 export { captureSafeException } from './sentry-exception';
 
 type RequestPrivacyOptions = Pick<
   Sentry.CloudflareOptions,
   'integrations' | 'beforeSend' | 'beforeSendTransaction'
 >;
-
-function scrubUrl(value: string): string {
-  try {
-    const url = new URL(value);
-    url.search = '';
-    url.hash = '';
-    url.username = '';
-    url.password = '';
-    return url.toString();
-  } catch {
-    return value.split(/[?#]/, 1)[0]!;
-  }
-}
 
 function scrubRequestAttributes(data: Record<string, unknown> | undefined): void {
   if (!data) return;

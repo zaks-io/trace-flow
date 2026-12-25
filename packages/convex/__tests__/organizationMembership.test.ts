@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../_generated/api';
+import { api, internal } from '../_generated/api';
 import { seedOrganizationMembership, type MembershipWorld } from './organizationMembership.setup';
 
 const mocks = vi.hoisted(() => ({ flag: vi.fn(), portal: vi.fn(), retrieve: vi.fn() }));
@@ -286,5 +286,18 @@ describe('organization membership authorization across public handlers', () => {
     await expect(
       world.member.mutation(api.auth.organizations.completeOnboarding, {}),
     ).rejects.toThrow('Active organization membership required');
+  });
+
+  it('resolves a tool call thread only for an active member of its org', async () => {
+    const world = await seedOrganizationMembership();
+    const lookup = () =>
+      world.t.query(internal.analyst.getThreadByAgentThreadIdForAction, {
+        agentThreadId: 'agent-thread',
+        userId: world.ownerId,
+      });
+    await expect(lookup()).resolves.toMatchObject({ _id: world.threadId });
+
+    await world.t.run((ctx) => ctx.db.patch(world.ownerMembershipId, { status: 'removed' }));
+    await expect(lookup()).resolves.toBeNull();
   });
 });

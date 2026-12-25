@@ -56,13 +56,21 @@ export function BentoCell({
       onClick={(event) => {
         if (!selectable) return;
         const target = event.target as HTMLElement;
-        if (target !== event.currentTarget && target.closest('button,a,input,select,textarea')) {
+        if (
+          target !== event.currentTarget &&
+          target.closest('button,a,input,select,textarea,summary')
+        ) {
           return;
         }
         toggleSelection();
       }}
       onKeyDown={(event) => {
-        if (!selectable || (event.key !== 'Enter' && event.key !== ' ')) return;
+        if (
+          event.target !== event.currentTarget ||
+          !selectable ||
+          (event.key !== 'Enter' && event.key !== ' ')
+        )
+          return;
         event.preventDefault();
         toggleSelection();
       }}

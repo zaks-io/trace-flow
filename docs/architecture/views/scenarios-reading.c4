@@ -82,16 +82,17 @@ views 'Scenarios' {
 
   dynamic view exploreUsage {
     title 'Reading data / Inspect LLM spend and operations'
+    description 'Pro rollup reads reach back 365 days. Per-user operation breakdowns and baggage user filters read request facts with the 30-day Pro window. Both paths use 7-day visibility on Hobby.'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/features/llm-usage-reporting.md 'Separate usage page (proposal)'
     order 3
     variant sequence
-    user -> traceflow.web.usageViews 'selects a time range and filters on /app or /app/operations'
+    user -> traceflow.web.usageViews 'selects a time range and filters on /app?view=api or /app/operations'
     traceflow.web.usageViews -> traceflow.web.pipeClient 'requests usage, model breakdowns or the operations leaderboard'
     traceflow.web.pipeClient -> traceflow.pipesApi.router 'sends the query with a scoped grant' {
       navigateTo dashboardQuery
     }
     traceflow.pipesApi.tinybirdAdapter -> traceflow.tinybird.endpoints 'calls the requested endpoint on cache miss'
-    traceflow.tinybird.endpoints -> traceflow.tinybird.llmUsage 'reads scoped usage facts and rollups'
+    traceflow.tinybird.endpoints -> traceflow.tinybird.llmUsage 'reads scoped rollups or request facts when the query needs individual requests'
     traceflow.web.usageViews <- traceflow.web.pipeClient 'renders totals, time series and breakdowns'
   }
 
@@ -111,8 +112,8 @@ views 'Scenarios' {
     link https://github.com/zaks-io/trace-flow/blob/main/specs/features/agent-analytics-query-engine.md 'Statistical query engine (proposal)'
     order 4
     variant sequence
-    user -> traceflow.web.agentViews 'opens /app/agents and selects filters'
-    traceflow.web.agentViews -> traceflow.web.pipeClient 'requests session summaries, usage and drill-downs'
+    user -> traceflow.web.agentViews 'filters agent usage on /app or opens the full analysis at /app/agents'
+    traceflow.web.agentViews -> traceflow.web.pipeClient 'requests session summaries, grouped local days for current and prior usage, and drill-downs'
     traceflow.web.pipeClient -> traceflow.pipesApi.router 'sends the scoped query' {
       navigateTo dashboardQuery
     }
@@ -127,7 +128,7 @@ views 'Scenarios' {
         traceflow.tinybird.endpoints -> traceflow.tinybird.agentFacts 'reads fact versions for cost by depth or review-unit costs'
       }
     }
-    traceflow.web.agentViews <- traceflow.web.pipeClient 'renders sessions and metrics for the selected window'
+    traceflow.web.agentViews <- traceflow.web.pipeClient 'compares daily cost, tokens or turns by source, model or project alongside session metrics'
   }
 
   dynamic view mcpToolCall {

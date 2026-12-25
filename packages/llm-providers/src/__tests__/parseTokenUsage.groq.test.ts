@@ -29,25 +29,6 @@ describe('parseTokenUsage (groq)', () => {
     });
   });
 
-  it('should parse basic tokens without reasoning', () => {
-    const body = JSON.stringify({
-      usage: {
-        prompt_tokens: 100,
-        completion_tokens: 50,
-        total_tokens: 150,
-      },
-    });
-
-    const result = parseTokenUsage(body, 'groq');
-
-    expect(result).toEqual({
-      promptTokens: 100,
-      uncachedInputTokens: 100,
-      completionTokens: 50,
-      totalTokens: 150,
-    });
-  });
-
   it('should return undefined when no token fields found', () => {
     const body = JSON.stringify({ id: 'chat-123', choices: [] });
     expect(parseTokenUsage(body, 'groq')).toBeUndefined();

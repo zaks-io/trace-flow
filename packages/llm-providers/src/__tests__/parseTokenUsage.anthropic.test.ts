@@ -22,24 +22,6 @@ describe('parseTokenUsage (anthropic)', () => {
     });
   });
 
-  it('should handle basic input/output without cache tokens', () => {
-    const body = JSON.stringify({
-      usage: {
-        input_tokens: 100,
-        output_tokens: 50,
-      },
-    });
-
-    const result = parseTokenUsage(body, 'anthropic');
-
-    expect(result).toEqual({
-      promptTokens: 100,
-      uncachedInputTokens: 100,
-      completionTokens: 50,
-      totalTokens: 150,
-    });
-  });
-
   it('should handle cache_creation_input_tokens', () => {
     const body = JSON.stringify({
       usage: {
@@ -92,28 +74,6 @@ describe('parseTokenUsage (anthropic)', () => {
     });
   });
 
-  it('should handle zero cache case', () => {
-    const body = JSON.stringify({
-      usage: {
-        input_tokens: 500,
-        output_tokens: 100,
-        cache_creation_input_tokens: 0,
-        cache_read_input_tokens: 0,
-      },
-    });
-
-    const result = parseTokenUsage(body, 'anthropic');
-
-    expect(result).toEqual({
-      promptTokens: 500,
-      uncachedInputTokens: 500,
-      completionTokens: 100,
-      totalTokens: 600,
-      cacheCreationTokens: 0,
-      cacheReadTokens: 0,
-    });
-  });
-
   it('should return undefined when no token fields found', () => {
     const body = JSON.stringify({ id: 'msg_123', type: 'message' });
     expect(parseTokenUsage(body, 'anthropic')).toBeUndefined();
@@ -145,26 +105,6 @@ describe('parseTokenUsage (anthropic)', () => {
       cacheCreation5mTokens: 456,
       cacheCreation1hTokens: 100,
     });
-  });
-
-  it('should handle ephemeral breakdown with all zeros', () => {
-    const body = JSON.stringify({
-      usage: {
-        input_tokens: 643,
-        output_tokens: 43,
-        cache_creation_input_tokens: 0,
-        cache_read_input_tokens: 2640,
-        cache_creation: {
-          ephemeral_5m_input_tokens: 0,
-          ephemeral_1h_input_tokens: 0,
-        },
-      },
-    });
-
-    const result = parseTokenUsage(body, 'anthropic');
-
-    expect(result?.cacheCreation5mTokens).toBe(0);
-    expect(result?.cacheCreation1hTokens).toBe(0);
   });
 
   it('should return undefined for invalid JSON', () => {

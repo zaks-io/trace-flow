@@ -5,6 +5,7 @@ import { Check } from 'lucide-react';
 import { useOptionalAnalyst } from '@/components/analyst/AnalystContext';
 import type { AnalystPageContextReference } from '@/components/analyst/pageContext';
 import { cn } from '@/lib/utils';
+import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
 import { DeltaBadge } from './DeltaBadge';
 
 /**
@@ -14,8 +15,10 @@ import { DeltaBadge } from './DeltaBadge';
 export function StatTile({
   label,
   value,
+  loading,
   sub,
   delta,
+  deltaLoading,
   deltaMode = 'percent',
   invertDelta,
   chip,
@@ -24,10 +27,12 @@ export function StatTile({
 }: {
   label: string;
   value: string;
+  loading?: boolean;
   /** Secondary line under the value (e.g. a rate or context). */
   sub?: ReactNode;
   /** Percent (deltaMode='percent') or ratio (deltaMode='ratio'); null = no prior baseline. */
   delta?: number | null;
+  deltaLoading?: boolean;
   deltaMode?: 'percent' | 'ratio';
   invertDelta?: boolean;
   chip?: string;
@@ -67,22 +72,40 @@ export function StatTile({
         </span>
       )}
       <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <div className="mt-1 flex items-baseline gap-2">
-        <p className="font-mono text-2xl font-semibold tabular-nums text-foreground">{value}</p>
-        {chip && (
-          <span
-            className="cursor-help rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
-            title={chipTitle}
-          >
-            {chip}
-          </span>
-        )}
-      </div>
-      {sub && <p className="mt-1 text-xs text-muted-foreground">{sub}</p>}
-      {delta !== undefined && (
-        <div className="mt-2">
-          <DeltaBadge value={delta} mode={deltaMode} invert={invertDelta} />
-        </div>
+      {loading ? (
+        <AnalyticsSkeleton
+          label={label.toLowerCase()}
+          variant="value"
+          className="mt-2 mb-5 h-8 w-28"
+        />
+      ) : (
+        <>
+          <div className="mt-1 flex items-baseline gap-2">
+            <p className="font-mono text-2xl font-semibold tabular-nums text-foreground">{value}</p>
+            {chip && (
+              <span
+                className="cursor-help rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+                title={chipTitle}
+              >
+                {chip}
+              </span>
+            )}
+          </div>
+          {sub && <p className="mt-1 text-xs text-muted-foreground">{sub}</p>}
+          {deltaLoading ? (
+            <AnalyticsSkeleton
+              variant="value"
+              label={label.toLowerCase() + ' comparison'}
+              className="mt-2 h-5 w-16"
+            />
+          ) : (
+            delta !== undefined && (
+              <div className="mt-2">
+                <DeltaBadge value={delta} mode={deltaMode} invert={invertDelta} />
+              </div>
+            )
+          )}
+        </>
       )}
     </div>
   );

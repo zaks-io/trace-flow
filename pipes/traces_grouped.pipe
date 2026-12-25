@@ -10,7 +10,7 @@ SQL >
     %
     SELECT DISTINCT TraceId
     FROM otel_genai_spans
-    WHERE JSONExtractString(SpanAttributes, 'trace_flow.source') IN ('proxy', 'imported_execution')
+    WHERE Source IN ('proxy', 'imported_execution')
         AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
         AND ReceivedAt >= toInt64(toUnixTimestamp(now() - toIntervalDay({{ Int32(retention_days, 7) }}))) * 1000000000
         {% if defined(after_received_at) %}
@@ -37,10 +37,10 @@ SQL >
         {% if defined(account) %}
         -- Must match AccountKey in materialize_llm_execution_accounts so account drilldowns reconcile.
         AND if(
-                JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution',
+                Source = 'imported_execution',
                 concat(
                     lower(JSONExtractString(ResourceAttributes, 'cliproxyapi.installation.id')), '/',
-                    JSONExtractString(SpanAttributes, 'gen_ai.system'), '/',
+                    Provider, '/',
                     JSONExtractString(SpanAttributes, 'cliproxyapi.account.coverage'), '/',
                     JSONExtractString(SpanAttributes, 'cliproxyapi.account.ref')
                 ),
@@ -54,7 +54,7 @@ NODE endpoint
 DESCRIPTION >
     Aggregate spans for the filtered traces.
     When filters are active, uses MV subquery for efficient indexed lookup.
-    When no filters, queries otel_trace_spans directly to avoid subquery overhead.
+    When no filters, queries the indexed spans directly to avoid subquery overhead.
 SQL >
     %
     SELECT
@@ -68,40 +68,40 @@ SQL >
         max(Duration) as MaxDuration,
         countIf(StatusCode = 'STATUS_CODE_ERROR') as ErrorCount,
         groupArray(DISTINCT
-          if(JSONExtractString(SpanAttributes, 'gen_ai.system') != '',
-            concat(JSONExtractString(SpanAttributes, 'gen_ai.system'), '/',
-              if(position(JSONExtractString(SpanAttributes, 'gen_ai.request.model'), '/') > 0,
-                substringUTF8(JSONExtractString(SpanAttributes, 'gen_ai.request.model'),
-                  position(JSONExtractString(SpanAttributes, 'gen_ai.request.model'), '/') + 1),
-                JSONExtractString(SpanAttributes, 'gen_ai.request.model'))),
-            JSONExtractString(SpanAttributes, 'gen_ai.request.model'))
+          if(Provider != '',
+            concat(Provider, '/',
+              if(position(Model, '/') > 0,
+                substringUTF8(Model,
+                  position(Model, '/') + 1),
+                Model)),
+            Model)
         ) as Models,
-        groupArray(DISTINCT JSONExtractString(SpanAttributes, 'baggage.operation')) as Operations,
+        groupArray(DISTINCT BaggageOperation) as Operations,
         -- NULL when no span in the trace reported the metric, so missing usage never reads as zero.
         if(
             countIf(JSONHas(SpanAttributes, 'gen_ai.usage.total_tokens') OR JSONHas(SpanAttributes, 'gen_ai.usage.input_tokens') OR JSONHas(SpanAttributes, 'gen_ai.usage.output_tokens')) = 0,
             NULL,
-            sum(if(JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution', toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.total_tokens')), toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.input_tokens')) + toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.output_tokens'))))
+            sum(if(Source = 'imported_execution', toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.total_tokens')), toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.input_tokens')) + toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.output_tokens'))))
         ) as TotalTokens,
         if(countIf(JSONHas(SpanAttributes, 'gen_ai.usage.input_tokens')) = 0, NULL, sum(toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.input_tokens')))) as PromptTokens,
         if(countIf(JSONHas(SpanAttributes, 'gen_ai.usage.output_tokens')) = 0, NULL, sum(toInt64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.usage.output_tokens')))) as CompletionTokens,
         if(countIf(JSONHas(SpanAttributes, 'gen_ai.server.time_to_first_token')) = 0, NULL, max(toFloat64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.server.time_to_first_token')))) as MaxTTFT,
         if(countIf(JSONHas(SpanAttributes, 'gen_ai.cost.total')) = 0, NULL, sum(toFloat64OrZero(JSONExtractString(SpanAttributes, 'gen_ai.cost.total')))) as TotalCost,
         countIf(JSONExtractString(SpanAttributes, 'gen_ai.usage.missing') = 'true') as UsageMissingCount
-    FROM otel_trace_spans
+    FROM otel_genai_spans
     WHERE {% if defined(provider) or defined(model) or defined(status) or defined(operation) or defined(search) or defined(api_key_filter) or defined(account) %}
         TraceId IN (SELECT TraceId FROM filter_traces)
         AND {% end %}
-        JSONExtractString(SpanAttributes, 'trace_flow.source') IN ('proxy', 'imported_execution')
+        Source IN ('proxy', 'imported_execution')
         AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
         AND ReceivedAt >= toInt64(toUnixTimestamp(now() - toIntervalDay({{ Int32(retention_days, 7) }}))) * 1000000000
         {% if defined(account) %}
         -- Must match AccountKey in materialize_llm_execution_accounts so account drilldowns reconcile.
         AND if(
-                JSONExtractString(SpanAttributes, 'trace_flow.source') = 'imported_execution',
+                Source = 'imported_execution',
                 concat(
                     lower(JSONExtractString(ResourceAttributes, 'cliproxyapi.installation.id')), '/',
-                    JSONExtractString(SpanAttributes, 'gen_ai.system'), '/',
+                    Provider, '/',
                     JSONExtractString(SpanAttributes, 'cliproxyapi.account.coverage'), '/',
                     JSONExtractString(SpanAttributes, 'cliproxyapi.account.ref')
                 ),

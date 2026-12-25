@@ -103,11 +103,11 @@ model {
 
       usageTracker = durableObject 'UsageTracker' {
         #bottleneck
-        summary 'One per organization. Counts Monthly Units in SQLite and syncs snapshots to Convex from an outbox on its alarm'
+        summary 'One per organization. Counts Monthly Units in SQLite, atomically records accepted provisional OTLP delivery keys, syncs snapshots to Convex and cleans up consumed provisional keys on its alarm'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/usage-tracker.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/usage-period.ts 'SQLite schema'
         metadata {
-          sqliteTables ['config', 'counters', 'usage_outbox']
+          sqliteTables ['config', 'counters', 'usage_outbox', 'provisional_deliveries']
         }
       }
 
@@ -144,7 +144,7 @@ model {
 
       deliverySweep = durableObject 'TraceDeliverySweep' {
         #scheduled #bottleneck
-        summary 'Singleton that pages through envelopes with a stored cursor and republishes those older than five minutes'
+        summary 'Singleton that runs separate committed and provisional checkpointed passes, republishes committed and accepted provisional envelopes older than five minutes, isolates per-org UsageTracker errors, and discards unaccepted provisional envelopes'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/src/trace-delivery-sweep.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/trace-delivery-recovery.md 'Delivery recovery runbook'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Schedule'
@@ -202,6 +202,14 @@ model {
       }
       otlpIngest -> delivery 'persists prebuilt spans' {
         navigateTo importExecution
+      }
+      otlpIngest -> usageTracker 'revokes provisional acceptance on ambiguous discard or write failures' {
+        technology 'Durable Object fetch'
+        navigateTo importExecution
+      }
+      deliverySweep -> usageTracker 'verifies whether aged provisional OTLP envelopes were accepted' {
+        technology 'Durable Object fetch'
+        navigateTo staleDeliveryRecovery
       }
     }
 
@@ -316,7 +324,7 @@ model {
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/storage.ts 'Body Object schema'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/queue.ts 'Trace Delivery Envelope schema'
       metadata {
-        keyPrefixes ['trace-deliveries/{namespace}-{uuid}', 'bodies/{requestId}']
+        keyPrefixes ['trace-deliveries/{namespace}-{uuid}', 'trace-deliveries/provisional-{namespace}-{uuid}', 'bodies/{requestId}']
       }
     }
 
@@ -432,7 +440,10 @@ model {
   traceflow.proxy.delivery -[async]-> traceflow.requestQueue 'publishes a delivery reference in waitUntil' {
     navigateTo spanHandoff
   }
-  traceflow.proxy.deliverySweep -> traceflow.storage 'lists envelopes older than five minutes' {
+  traceflow.proxy.deliverySweep -> traceflow.storage 'lists envelopes older than five minutes and deletes unaccepted provisional ones' {
+    navigateTo staleDeliveryRecovery
+  }
+  traceflow.proxy.usageTracker -> traceflow.storage 'checks via R2 head whether consumed provisional envelopes can be pruned' {
     navigateTo staleDeliveryRecovery
   }
   traceflow.proxy.deliverySweep -[async]-> traceflow.requestQueue 'republishes stale delivery references' {

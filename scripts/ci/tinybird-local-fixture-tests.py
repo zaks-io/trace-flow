@@ -25,6 +25,11 @@ SNAPSHOT_TARGETS = (
     "agent_usage_daily_snapshots",
     "agent_usage_hourly_snapshots",
 )
+MODEL_TARGETS = (
+    "agent_usage_hourly_snapshots",
+    "agent_usage_daily_snapshots",
+    "agent_context_call_buckets_hourly_snapshots",
+)
 VERSION_DAYS = (
     ("agent_capability_snapshot_fact_versions", "EventAt"),
     ("agent_file_event_fact_versions", "EventAt"),
@@ -81,26 +86,49 @@ def published_days(client) -> dict[str, list[str]]:
 
 
 def seed_published_snapshots(client) -> None:
-    generation = 1
-    manifests = []
-    for org_id, days in published_days(client).items():
-        params = {
-            "org_id": org_id,
-            "snapshot_days": ",".join(days),
-            "snapshot_generation": str(generation),
-            "copy_attempt": str(generation),
-        }
-        for target in SNAPSHOT_TARGETS:
-            run_copy(client, f"repair_{target}", params)
-        manifests.append(
-            {
+    organizations = published_days(client)
+    if "org_gemini" not in organizations:
+        raise RuntimeError("Missing Gemini grouping fixtures")
+    for generation in (1, 2):
+        manifests = []
+        for org_id, days in organizations.items():
+            if generation == 2 and org_id != "org_gemini":
+                continue
+            params = {
+                "org_id": org_id,
+                "snapshot_days": ",".join(days),
+                "snapshot_generation": str(generation),
+                "copy_attempt": str(generation),
+            }
+            for target in SNAPSHOT_TARGETS:
+                pipe = f"repair_{target}"
+                if org_id != "org_gemini" or target not in MODEL_TARGETS:
+                    run_copy(client, pipe, params)
+                    continue
+                # Retry a legacy unversioned write with an explicit v1, then duplicate v2.
+                versioned = {**params, "grouping_version": str(generation)}
+                run_copy(client, pipe, params if generation == 1 else versioned)
+                run_copy(client, pipe, versioned)
+                verify_model_groups(client, target, generation)
+                if generation == 2:
+                    try:
+                        run_copy(client, pipe, {**params, "grouping_version": "3"})
+                    except Exception as error:
+                        if "Invalid snapshot grouping version" not in str(error):
+                            raise
+                    else:
+                        raise RuntimeError(f"{pipe} accepted an unknown grouping version")
+            manifests.append({
                 "OrgId": org_id,
                 "SnapshotGeneration": generation,
                 "SnapshotDays": days,
                 "PublishedAt": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
-            }
-        )
+            })
+        publish_manifests(client, manifests)
+        verify_published_groups(client, generation)
 
+
+def publish_manifests(client, manifests: list[dict]) -> None:
     payload = "\n".join(json.dumps(row, separators=(",", ":")) for row in manifests)
     receipt = client._req(
         "/v0/events?name=agent_snapshot_manifest&wait=true",
@@ -112,16 +140,125 @@ def seed_published_snapshots(client) -> None:
         raise RuntimeError("Snapshot manifest fixture insert was not fully acknowledged")
 
 
+def verify_model_groups(client, target: str, generation: int) -> None:
+    # Published normalization alone could mask a Copy regression. Check replacement keys after FINAL.
+    context = target == "agent_context_call_buckets_hourly_snapshots"
+    counts = ("finalizeAggregation(CallCount) AS messages, session_pk AS detail" if context else
+              "finalizeAggregation(MessageCount) AS messages, finalizeAggregation(SessionCount) AS detail")
+    rows = query_rows(client, f"""
+        SELECT source, model, {counts}
+        FROM {target} FINAL
+        WHERE OrgId = 'org_gemini' AND SnapshotGeneration = {generation}
+    """)
+    actual = sorted((r["source"], r["model"], r["messages"], r["detail"]) for r in rows)
+    expected = [
+        ("antigravity", "gemini-4-neon-max", 1, "g3" if context else 1),
+        ("antigravity", "claude-opus-4-7-high", 1, "g4" if context else 1),
+        ("cursor", "gemini-4-neon-high", 1, "g5" if context else 1),
+    ]
+    if generation == 1:
+        for suffix in ("", "-low", "-medium", "-high", "-xhigh"):
+            session = "g2" if suffix == "-xhigh" else "g1"
+            expected.append(("antigravity", "gemini-4-neon" + suffix, 1, session if context else 1))
+    elif context:
+        expected.extend([("antigravity", "gemini-4-neon", 4, "g1"), ("antigravity", "gemini-4-neon", 1, "g2")])
+    else:
+        expected.append(("antigravity", "gemini-4-neon", 5, 2))
+    if actual != sorted(expected):
+        raise RuntimeError(f"Unexpected {target} generation {generation} groups: {actual}")
+
+
+def verify_published_groups(client, generation: int) -> None:
+    params = "org_id=org_gemini&models=gemini-4-neon&retention_days=20000"
+    for window in ("start_time_ms=1779235200000&end_time_ms=1779321600000",
+                   "start_time_ms=1776211200000&end_time_ms=1779667200000"):
+        rows = client._req(f"/v0/pipes/agent_usage_timeseries.json?{params}&{window}&group_by=model")["data"]
+        totals = [(r["group_value"], r["message_count"], r["session_count"], r["total_tokens"],
+                   r["cost_usd"], r["priced_message_count"]) for r in rows]
+        if totals != [("gemini-4-neon", 5, 2, 180, 1, 4)]:
+            raise RuntimeError(f"Unexpected generation {generation} usage: {totals}")
+    rows = client._req(f"/v0/pipes/agent_context_health.json?{params}&dimension=model"
+                       "&start_time_ms=1779235200000&end_time_ms=1779321600000")["data"]
+    if [(r["model_call_count"], r["session_count"]) for r in rows] != [(5, 2)]:
+        raise RuntimeError(f"Unexpected generation {generation} context calls: {rows}")
+
+
+def seed_llm_rollup_visibility(client) -> None:
+    # Keep both recent and expired facts physically present so the endpoint tests exercise
+    # their visibility predicates even after the static fixtures age out.
+    now = int(time.time())
+    requests = (
+        (2, "u1", 1, "proxy"),
+        (3, "u1", 2, "proxy"),
+        (2, "u2", 4, "proxy"),
+        (2, "", 8, "proxy"),
+        (60, "u1", 16, "proxy"),
+        (360, "u3", 32, "proxy"),
+        (366, "u4", 64, "proxy"),
+        (2, "u1", 128, "imported_execution"),
+    )
+    spans = []
+    for index, (age_days, user_id, cost, source) in enumerate(requests, start=1):
+        timestamp_ns = (now - age_days * 86400) * 1000000000
+        spans.append(
+            {
+                "ReceivedAt": timestamp_ns,
+                "Timestamp": timestamp_ns,
+                "TraceId": f"519{index:029x}",
+                "SpanId": f"{index:016x}",
+                "ParentSpanId": "",
+                "TraceState": "",
+                "SpanName": "chat rollup-test-model",
+                "SpanKind": "SPAN_KIND_CLIENT",
+                "ServiceName": "fixture",
+                "ResourceAttributes": "{}",
+                "StatusCode": "STATUS_CODE_OK",
+                "StatusMessage": "",
+                "ApiKey": "llm-rollup-visibility-fixture",
+                "Duration": 100000000,
+                "TierAtIngestion": "pro",
+                "RetentionExpiresAt": (now + 86400) * 1000000000,
+                "SpanAttributes": json.dumps(
+                    {
+                        "trace_flow.source": source,
+                        "gen_ai.system": "openai",
+                        "gen_ai.request.model": "rollup-test-model",
+                        "gen_ai.operation.name": "chat",
+                        "gen_ai.usage.input_tokens": 10,
+                        "gen_ai.usage.output_tokens": 2,
+                        "gen_ai.usage.quality": "complete",
+                        "gen_ai.cost.input": cost,
+                        "gen_ai.cost.total": cost,
+                        "baggage.operation": "rollup-visibility",
+                        "baggage.user_id": user_id,
+                    }
+                ),
+            }
+        )
+    payload = "\n".join(json.dumps(span, separators=(",", ":")) for span in spans)
+    receipt = client._req(
+        "/v0/events?name=otel_trace_spans&wait=true",
+        method="POST",
+        data=payload.encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    successful = receipt.get("successful_rows")
+    quarantined = receipt.get("quarantined_rows")
+    if successful != len(spans) or quarantined != 0:
+        raise RuntimeError(f"LLM rollup fixture insert returned {successful} rows and {quarantined} quarantined")
+
+
 def main() -> None:
     config = {"path": str(ROOT), "name": "trace_flow_prod"}
     project = Project(folder=str(ROOT), workspace_name="trace_flow_prod", max_depth=3)
     client, _ = get_tinybird_local_client(config, test=True, silent=True)
 
-    def build_with_published_snapshots(*args, **kwargs):
+    def build_with_derived_fixtures(*args, **kwargs):
         error = build_project(*args, **kwargs)
         if not error:
             # The official fixture runner has no setup hook between its isolated build and
             # assertions, so seed snapshots from directly loaded versioned fixtures at this exact boundary.
+            seed_llm_rollup_visibility(client)
             seed_published_snapshots(client)
         return error
 
@@ -137,7 +274,7 @@ def main() -> None:
                 time.monotonic() - started_at
             ) * 1000
 
-    test_common.build_project = build_with_published_snapshots
+    test_common.build_project = build_with_derived_fixtures
     test_common.get_pipe_data = timed_pipe_data
     test_common.run_tests(tuple(sys.argv[1:]), project, client, config)
     for pipe_name, family in PERFORMANCE_FAMILIES.items():

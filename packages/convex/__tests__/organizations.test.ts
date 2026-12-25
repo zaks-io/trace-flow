@@ -77,29 +77,6 @@ describe('createOrgWithDefaultBilling', () => {
       }),
     );
   });
-
-  it('uses default org name when name not provided', async () => {
-    const ctx = makeBootstrapCtx() as any;
-    const userId = 'user_1' as any;
-
-    await createOrgWithDefaultBilling(ctx, userId);
-
-    expect(ctx._dbInsert).toHaveBeenCalledWith(
-      'organizations',
-      expect.objectContaining({
-        name: 'My Organization',
-      }),
-    );
-  });
-
-  it('schedules subscription KV sync with a named organization', async () => {
-    const ctx = makeBootstrapCtx() as any;
-    const userId = 'user_1' as any;
-
-    await createOrgWithDefaultBilling(ctx, userId, 'Bob');
-
-    expect(ctx._schedulerRunAfter).toHaveBeenCalledTimes(1);
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -136,7 +113,6 @@ describe('ensureOrgHasSubscription', () => {
       status: 'active',
       monthlyUnits: TIER_CONFIG.hobby.monthlyUnits,
     });
-    expect(dbInsert.mock.calls[0][1]).not.toHaveProperty('seatQuantity');
     expect(schedulerRunAfter).toHaveBeenCalledTimes(1);
     expect(schedulerRunAfter.mock.calls[0][2]).toMatchObject({
       orgId,

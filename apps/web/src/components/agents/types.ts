@@ -1,33 +1,14 @@
-import type { ChartConfig } from '@/components/ui/chart';
-import { TOKEN_TYPE_SERIES } from '@/components/shared/tokenTypes';
-
 /** Canonical agent sources (the static Source filter options). */
 export const AGENT_SOURCES = ['claude', 'codex', 'cursor', 'antigravity', 'muse'] as const;
 
-/** Hero-chart metric switcher. Cost is the default and is always an estimate. */
-export type AgentMetric = 'cost' | 'tokens' | 'messages' | 'sessions' | 'tool-events';
+export type AgentMetric = 'cost_usd' | 'total_tokens' | 'message_count';
+export type AgentUsageGroupBy = 'source' | 'model' | 'repo';
 
-export const AGENT_METRICS: AgentMetric[] = [
-  'cost',
-  'tokens',
-  'messages',
-  'sessions',
-  'tool-events',
-];
-
-/** In-chart split dimension. Tool Events carry no model, so model is usage-only. */
-export type AgentGroupBy = 'none' | 'source' | 'model' | 'repo';
-
-export type AgentUsageGroupBy = Exclude<AgentGroupBy, 'none'>;
-
-export const AGENT_GROUP_BY: AgentGroupBy[] = ['none', 'source', 'model', 'repo'];
-
-export const AGENT_GROUP_BY_LABEL: Record<AgentGroupBy, string> = {
-  none: 'None',
+export const AGENT_GROUP_BY_LABEL = {
   source: 'Source',
   model: 'Model',
-  repo: 'Repo',
-};
+  repo: 'Project',
+} as const;
 
 /** High-cardinality usage splits cap the chart at the top-N series plus "Other". */
 export const USAGE_GROUP_TOP_N = 8;
@@ -48,15 +29,6 @@ export interface AgentUsageBreakdownRow {
   total_tokens: number;
   cost_usd: number;
 }
-
-/** Stacked area shows composition + total; line un-stacks to compare trends across series. */
-export type AgentChartStyle = 'stacked' | 'line';
-
-/**
- * Hero-chart bucket size. 'auto' defers to the pipe (hourly <= 30d, daily beyond); 'hour'
- * and 'day' force a grain regardless of window. Only the time-series honors it.
- */
-export type AgentGranularity = 'auto' | 'hour' | 'day';
 
 /** Single-row output of `pipes/agent_usage_summary.pipe` — current window + prior period. */
 export interface AgentSummaryRow {
@@ -85,7 +57,7 @@ export interface AgentContextHealthRow {
   prior_session_count: number;
   first_call_context_p50: number;
   prior_first_call_context_p50: number;
-  /** Per-TURN context percentiles (true weighted quantiles), NOT per-conversation. */
+  /** Per-turn context percentiles weighted by call count in each 1,000-token bin. */
   context_p10: number;
   prior_context_p10: number;
   context_p50: number;
@@ -96,7 +68,7 @@ export interface AgentContextHealthRow {
   prior_context_p95: number;
   context_max: number;
   prior_context_max: number;
-  /** Count of individual turns whose context exceeded the threshold (the 140K signal). */
+  /** Count of turns whose context, rounded down to 1,000 tokens, exceeded the threshold. */
   calls_over_threshold: number;
   prior_calls_over_threshold: number;
   pct_calls_over_threshold: number;
@@ -156,82 +128,6 @@ export interface AgentTimeseriesRow {
   tool_failure_count: number;
   tool_unknown_count: number;
 }
-
-export type AgentMetricKey = Exclude<keyof AgentTimeseriesRow, 'bucket_start' | 'group_value'>;
-
-// Cost has no per-component breakdown in the agent data model (one estimated cost_usd
-// per Agent Message), so it renders as a single series. Tokens stack by component and
-// tool-events by outcome. Config keys are the AgentTimeseriesRow dataKeys the chart reads.
-const agentCostChartConfig = {
-  cost_usd: { label: 'Estimated Cost', color: 'var(--color-chart-1)' },
-} satisfies ChartConfig;
-
-const agentTokensChartConfig = {
-  input_tokens: TOKEN_TYPE_SERIES.input,
-  cache_read_tokens: TOKEN_TYPE_SERIES.cacheRead,
-  cache_creation_tokens: TOKEN_TYPE_SERIES.cacheWrite,
-  output_tokens: TOKEN_TYPE_SERIES.output,
-  reasoning_tokens: TOKEN_TYPE_SERIES.reasoning,
-} satisfies ChartConfig;
-
-const agentMessagesChartConfig = {
-  message_count: { label: 'Messages', color: 'var(--color-chart-4)' },
-} satisfies ChartConfig;
-
-const agentSessionsChartConfig = {
-  session_count: { label: 'Sessions', color: 'var(--color-chart-7)' },
-} satisfies ChartConfig;
-
-const agentToolEventsChartConfig = {
-  tool_success_count: { label: 'Success', color: 'var(--color-status-good)' },
-  tool_failure_count: { label: 'Failure', color: 'var(--color-status-critical)' },
-  tool_unknown_count: { label: 'Unknown', color: 'var(--color-muted-foreground)' },
-} satisfies ChartConfig;
-
-/** dataKeys stacked for each metric, in render order. Drives the chart and its legend. */
-export const AGENT_METRIC_KEYS: Record<AgentMetric, readonly AgentMetricKey[]> = {
-  cost: ['cost_usd'],
-  // Shared token-type order (TOKEN_TYPES); the color validation depends on it.
-  tokens: [
-    'input_tokens',
-    'cache_read_tokens',
-    'cache_creation_tokens',
-    'output_tokens',
-    'reasoning_tokens',
-  ],
-  messages: ['message_count'],
-  sessions: ['session_count'],
-  'tool-events': ['tool_success_count', 'tool_failure_count', 'tool_unknown_count'],
-};
-
-export const AGENT_METRIC_CONFIG: Record<AgentMetric, ChartConfig> = {
-  cost: agentCostChartConfig,
-  tokens: agentTokensChartConfig,
-  messages: agentMessagesChartConfig,
-  sessions: agentSessionsChartConfig,
-  'tool-events': agentToolEventsChartConfig,
-};
-
-/** 'currency' formats the y-axis/tooltip as estimated USD; 'count' as a plain number. */
-export const AGENT_METRIC_VALUE_KIND: Record<AgentMetric, 'currency' | 'count'> = {
-  cost: 'currency',
-  tokens: 'count',
-  messages: 'count',
-  sessions: 'count',
-  'tool-events': 'count',
-};
-
-/**
- * The single AgentTimeseriesRow scalar each metric collapses to when grouped by a
- * dimension (the chart then stacks that scalar by group value instead of by component).
- */
-export const AGENT_GROUPED_METRIC_KEY: Record<AgentMetric, keyof AgentTimeseriesRow> = {
-  cost: 'cost_usd',
-  tokens: 'total_tokens',
-  messages: 'message_count',
-  sessions: 'session_count',
-  'tool-events': 'tool_event_count',
-};
 
 /** Palette for dynamic group-value series; cycles when there are more groups than colors. */
 export const AGENT_GROUP_COLORS = [
