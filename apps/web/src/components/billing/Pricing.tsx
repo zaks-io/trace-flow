@@ -56,6 +56,11 @@ function focusInView(target: HTMLElement | null) {
   target?.scrollIntoView({ block: 'center', inline: 'nearest' });
 }
 
+// A held Enter can follow focus into the form and back to its opener.
+function preventRepeatedEnter(event: React.KeyboardEvent) {
+  if (event.key === 'Enter' && event.repeat) event.preventDefault();
+}
+
 export default function Pricing({
   preloadedPricing,
 }: {
@@ -320,6 +325,7 @@ export default function Pricing({
           </button>
           <button
             ref={addButton}
+            onKeyDown={preventRepeatedEnter}
             onClick={(event) => openForm(event.currentTarget)}
             disabled={isSaving}
             className="inline-flex items-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:bg-primary/90 hover:shadow-md hover:shadow-primary/20 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-background"
@@ -351,7 +357,11 @@ export default function Pricing({
           <h3 className="mb-4 text-lg font-medium">
             {editingId ? 'Edit Pricing' : 'Add New Pricing'}
           </h3>
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          <form
+            onKeyDown={preventRepeatedEnter}
+            onSubmit={(e) => void handleSubmit(e)}
+            className="space-y-4"
+          >
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label
@@ -525,6 +535,7 @@ export default function Pricing({
                     </td>
                     <td className="whitespace-nowrap px-6 py-4 text-right text-sm">
                       <button
+                        onKeyDown={preventRepeatedEnter}
                         onClick={(event) => openForm(event.currentTarget, item)}
                         disabled={isSaving}
                         className="mr-3 font-medium text-primary transition-colors hover:text-primary/80"

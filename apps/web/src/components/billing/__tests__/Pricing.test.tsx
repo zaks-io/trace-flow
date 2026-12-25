@@ -95,6 +95,26 @@ async function type(name: string, text: string) {
 }
 
 describe('model pricing', () => {
+  it('prevents only repeated Enter in the editor and on its openers', async () => {
+    const add = await click('Add Pricing');
+    const edit = await click('Edit');
+    const provider = input('Provider');
+    function prevented(target: HTMLElement, key: string, repeat: boolean) {
+      const event = new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    for (const target of [add, edit, provider, ...provider.form!.querySelectorAll('button')]) {
+      expect(prevented(target, 'Enter', true)).toBe(true);
+      expect(prevented(target, 'Enter', false)).toBe(false);
+      for (const key of [' ', 'Tab', 'ArrowLeft', 'a']) {
+        expect(prevented(target, key, true)).toBe(false);
+      }
+    }
+    expect(prevented(container.querySelector('select')!, 'Enter', true)).toBe(false);
+  });
+
   it('focuses the current editor and returns to the last row on Cancel', async () => {
     expect(document.activeElement).toBe(document.body);
     await click('Edit');
