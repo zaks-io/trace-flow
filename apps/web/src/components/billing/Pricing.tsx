@@ -9,15 +9,15 @@ import { PageToolbar } from '@/components/shared/PageToolbar';
 
 type ModelPricing = Doc<'modelPricing'>;
 
-interface PricingFormData {
-  provider: string;
-  model: string;
-  promptCostPerMillion: number;
-  completionCostPerMillion: number;
-  cacheReadCostPerMillion?: number;
-  cacheWriteCostPerMillion?: number;
-  reasoningCostPerMillion?: number;
-}
+const emptyForm = {
+  provider: '',
+  model: '',
+  promptCostPerMillion: '',
+  completionCostPerMillion: '',
+  cacheReadCostPerMillion: '',
+  cacheWriteCostPerMillion: '',
+  reasoningCostPerMillion: '',
+};
 
 function formatMicrodollarsToDisplay(microdollars: number): string {
   // Convert from microdollars per million to dollars per million. Show cents by default but keep
@@ -28,17 +28,26 @@ function formatMicrodollarsToDisplay(microdollars: number): string {
   return `$${str}`;
 }
 
-/** Render a stored microdollars-per-million value for a numeric input without truncating precision. */
 function microToInputValue(microdollars: number | undefined): string {
-  if (!microdollars) return microdollars === 0 ? '0' : '';
-  return String(parseFloat((microdollars / 1_000_000).toFixed(6)));
+  if (microdollars === undefined) return '';
+  if (!Number.isSafeInteger(microdollars)) return String(microdollars / 1_000_000);
+  const digits = String(microdollars).padStart(7, '0');
+  return `${digits.slice(0, -6)}.${digits.slice(-6)}`.replace(/\.?0+$/, '');
 }
 
-function displayToDollarsPerMillion(display: string): number {
-  // Parse display value (e.g., "3.00") to microdollars per million
-  const value = parseFloat(display);
-  if (isNaN(value)) return 0;
-  return Math.round(value * 1_000_000);
+function parseRate(text: string, label: string): number {
+  if (!/^(?:\d+|\d*\.\d{1,6}0*)$/.test(text)) {
+    throw new Error(`${label} must be a nonnegative price with up to six decimal places.`);
+  }
+  const [whole, fraction = ''] = text.split('.');
+  // Shift the decimal point as text so even the last supported digit is exact.
+  const rate = Number(whole + fraction.padEnd(6, '0').slice(0, 6));
+  if (!Number.isSafeInteger(rate)) throw new Error(`${label} is too large.`);
+  return rate;
+}
+
+function optionalRate(text: string, label: string) {
+  return text === '' ? undefined : parseRate(text, label);
 }
 
 export default function Pricing({
@@ -63,12 +72,8 @@ export default function Pricing({
   const [success, setSuccess] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<Id<'modelPricing'> | null>(null);
-  const [formData, setFormData] = useState<PricingFormData>({
-    provider: '',
-    model: '',
-    promptCostPerMillion: 0,
-    completionCostPerMillion: 0,
-  });
+  const [formData, setFormData] = useState(emptyForm);
+  const [isSaving, setIsSaving] = useState(false);
   const [filterProvider, setFilterProvider] = useState<string>('');
 
   const handleImportFromOpenRouter = async () => {
@@ -137,47 +142,84 @@ export default function Pricing({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     setError(null);
     setSuccess(null);
 
+    const { provider, model } = formData;
+    // Upsert replaces the row at this key. Only service tiers are retained server-side.
+    const existing = pricing.find((item) => item.provider === provider && item.model === model);
+    setIsSaving(true);
     try {
       await upsertPricing({
-        provider: formData.provider,
-        model: formData.model,
-        promptCostPerMillion: formData.promptCostPerMillion,
-        completionCostPerMillion: formData.completionCostPerMillion,
-        cacheReadCostPerMillion: formData.cacheReadCostPerMillion,
-        cacheWriteCostPerMillion: formData.cacheWriteCostPerMillion,
-        reasoningCostPerMillion: formData.reasoningCostPerMillion,
+        provider,
+        model,
+        promptCostPerMillion: parseRate(formData.promptCostPerMillion, 'Input cost'),
+        completionCostPerMillion: parseRate(formData.completionCostPerMillion, 'Output cost'),
+        cacheReadCostPerMillion: optionalRate(formData.cacheReadCostPerMillion, 'Cache read cost'),
+        cacheWriteCostPerMillion: optionalRate(
+          formData.cacheWriteCostPerMillion,
+          'Cache write cost',
+        ),
+        reasoningCostPerMillion: optionalRate(formData.reasoningCostPerMillion, 'Reasoning cost'),
+        cacheWrite1hCostPerMillion: existing?.cacheWrite1hCostPerMillion,
+        contextTier: existing?.contextTier,
         source: 'manual',
       });
       setSuccess(editingId ? 'Pricing updated successfully' : 'Pricing created successfully');
       setShowForm(false);
       setEditingId(null);
-      setFormData({
-        provider: '',
-        model: '',
-        promptCostPerMillion: 0,
-        completionCostPerMillion: 0,
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save pricing');
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const handleEdit = (item: NonNullable<typeof pricing>[0]) => {
-    setEditingId(item._id);
-    setFormData({
-      provider: item.provider,
-      model: item.model,
-      promptCostPerMillion: item.promptCostPerMillion,
-      completionCostPerMillion: item.completionCostPerMillion,
-      cacheReadCostPerMillion: item.cacheReadCostPerMillion,
-      cacheWriteCostPerMillion: item.cacheWriteCostPerMillion,
-      reasoningCostPerMillion: item.reasoningCostPerMillion,
-    });
+  const openForm = (item?: ModelPricing) => {
+    setError(null);
+    setSuccess(null);
+    setEditingId(item?._id ?? null);
+    setFormData(
+      item
+        ? {
+            provider: item.provider,
+            model: item.model,
+            promptCostPerMillion: microToInputValue(item.promptCostPerMillion),
+            completionCostPerMillion: microToInputValue(item.completionCostPerMillion),
+            cacheReadCostPerMillion: microToInputValue(item.cacheReadCostPerMillion),
+            cacheWriteCostPerMillion: microToInputValue(item.cacheWriteCostPerMillion),
+            reasoningCostPerMillion: microToInputValue(item.reasoningCostPerMillion),
+          }
+        : emptyForm,
+    );
     setShowForm(true);
   };
+
+  function rateInput(
+    field: Exclude<keyof typeof emptyForm, 'provider' | 'model'>,
+    label: string,
+    example?: string,
+  ) {
+    return (
+      <div>
+        <label htmlFor={field} className="mb-1 block text-sm font-medium text-foreground">
+          {label}
+        </label>
+        <input
+          id={field}
+          type="text"
+          inputMode="decimal"
+          value={formData[field]}
+          onChange={(e) => setFormData({ ...formData, [field]: e.target.value })}
+          placeholder={example ?? 'Optional'}
+          className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+          required={field === 'promptCostPerMillion' || field === 'completionCostPerMillion'}
+          readOnly={isSaving}
+        />
+      </div>
+    );
+  }
 
   const filteredPricing = pricing?.filter(
     (p: ModelPricing) => !filterProvider || p.provider === filterProvider,
@@ -236,16 +278,8 @@ export default function Pricing({
             )}
           </button>
           <button
-            onClick={() => {
-              setShowForm(true);
-              setEditingId(null);
-              setFormData({
-                provider: '',
-                model: '',
-                promptCostPerMillion: 0,
-                completionCostPerMillion: 0,
-              });
-            }}
+            onClick={() => openForm()}
+            disabled={isSaving}
             className="inline-flex items-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-sm transition-all hover:bg-primary/90 hover:shadow-md hover:shadow-primary/20 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-background"
           >
             Add Pricing
@@ -254,7 +288,10 @@ export default function Pricing({
       </PageToolbar>
 
       {error && (
-        <div className="mb-4 rounded-xl border border-destructive/50 bg-destructive/10 p-4">
+        <div
+          role="alert"
+          className="mb-4 rounded-xl border border-destructive/50 bg-destructive/10 p-4"
+        >
           <p className="text-sm text-destructive">{error}</p>
         </div>
       )}
@@ -273,9 +310,16 @@ export default function Pricing({
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-sm font-medium text-foreground">Provider</label>
+                <label
+                  htmlFor="pricingProvider"
+                  className="mb-1 block text-sm font-medium text-foreground"
+                >
+                  Provider
+                </label>
                 <input
+                  id="pricingProvider"
                   type="text"
+                  readOnly={isSaving}
                   value={formData.provider}
                   onChange={(e) => setFormData({ ...formData, provider: e.target.value })}
                   placeholder="e.g., openai, anthropic"
@@ -284,9 +328,16 @@ export default function Pricing({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-sm font-medium text-foreground">Model</label>
+                <label
+                  htmlFor="pricingModel"
+                  className="mb-1 block text-sm font-medium text-foreground"
+                >
+                  Model
+                </label>
                 <input
+                  id="pricingModel"
                   type="text"
+                  readOnly={isSaving}
                   value={formData.model}
                   onChange={(e) => setFormData({ ...formData, model: e.target.value })}
                   placeholder="e.g., gpt-4-turbo, claude-3-5-sonnet"
@@ -296,111 +347,20 @@ export default function Pricing({
               </div>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-sm font-medium text-foreground">
-                  Input Cost ($/M tokens)
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  value={microToInputValue(formData.promptCostPerMillion)}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      promptCostPerMillion: displayToDollarsPerMillion(e.target.value),
-                    })
-                  }
-                  placeholder="e.g., 3.00"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                  required
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-foreground">
-                  Output Cost ($/M tokens)
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  value={microToInputValue(formData.completionCostPerMillion)}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      completionCostPerMillion: displayToDollarsPerMillion(e.target.value),
-                    })
-                  }
-                  placeholder="e.g., 15.00"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                  required
-                />
-              </div>
+              {rateInput('promptCostPerMillion', 'Input Cost ($/M tokens)', 'e.g., 3.00')}
+              {rateInput('completionCostPerMillion', 'Output Cost ($/M tokens)', 'e.g., 15.00')}
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-sm font-medium text-foreground">
-                  Cache Read Cost ($/M)
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  value={microToInputValue(formData.cacheReadCostPerMillion)}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      cacheReadCostPerMillion: e.target.value
-                        ? displayToDollarsPerMillion(e.target.value)
-                        : undefined,
-                    })
-                  }
-                  placeholder="Optional"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-foreground">
-                  Cache Write Cost ($/M)
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  value={microToInputValue(formData.cacheWriteCostPerMillion)}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      cacheWriteCostPerMillion: e.target.value
-                        ? displayToDollarsPerMillion(e.target.value)
-                        : undefined,
-                    })
-                  }
-                  placeholder="Optional"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-sm font-medium text-foreground">
-                  Reasoning Cost ($/M)
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  value={microToInputValue(formData.reasoningCostPerMillion)}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      reasoningCostPerMillion: e.target.value
-                        ? displayToDollarsPerMillion(e.target.value)
-                        : undefined,
-                    })
-                  }
-                  placeholder="Optional"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
+              {rateInput('cacheReadCostPerMillion', 'Cache Read Cost ($/M)')}
+              {rateInput('cacheWriteCostPerMillion', 'Cache Write Cost ($/M)')}
+              {rateInput('reasoningCostPerMillion', 'Reasoning Cost ($/M)')}
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
+                disabled={isSaving}
                 onClick={() => {
+                  setError(null);
                   setShowForm(false);
                   setEditingId(null);
                 }}
@@ -410,9 +370,10 @@ export default function Pricing({
               </button>
               <button
                 type="submit"
+                disabled={isSaving}
                 className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-all hover:bg-primary/90"
               >
-                {editingId ? 'Update' : 'Create'}
+                {isSaving ? 'Saving...' : editingId ? 'Update' : 'Create'}
               </button>
             </div>
           </form>
@@ -505,7 +466,8 @@ export default function Pricing({
                     </td>
                     <td className="whitespace-nowrap px-6 py-4 text-right text-sm">
                       <button
-                        onClick={() => handleEdit(item)}
+                        onClick={() => openForm(item)}
+                        disabled={isSaving}
                         className="mr-3 font-medium text-primary transition-colors hover:text-primary/80"
                       >
                         Edit
