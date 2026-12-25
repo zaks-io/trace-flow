@@ -513,7 +513,7 @@ model {
     navigateTo collectorSignIn
   }
   traceflow.desktop.engine -> codingAgents.codex 'reads local JSONL rollouts'
-  traceflow.desktop.engine -> codingAgents.cursor 'reads a SQLite snapshot on macOS'
+  traceflow.desktop.engine -> codingAgents.cursor 'reads bounded composer batches in short SQLite snapshots on macOS'
   traceflow.desktop.engine -> codingAgents.antigravity 'checks Gemini and T3 profiles for compact transcript.jsonl sessions'
   traceflow.desktop.engine -> codingAgents.muse 'reads local session.jsonl streams'
   traceflow.desktop.quota -> codingAgents.codex 'asks codex app-server which account is signed in and what is left' {
@@ -530,7 +530,7 @@ model {
   traceflow.cli.watch -> codingAgents.codex 'scans configured Codex inputs' {
     navigateTo cliSync
   }
-  traceflow.cli.watch -> codingAgents.cursor 'reads supported Cursor inputs on macOS'
+  traceflow.cli.watch -> codingAgents.cursor 'reads bounded composer batches in short SQLite snapshots on macOS'
   traceflow.cli.watch -> codingAgents.antigravity 'scans configured Antigravity homes including opted-in T3 profiles'
   traceflow.cli.watch -> codingAgents.muse 'scans configured Muse Code inputs'
   traceflow.desktop.engine -> traceflow.collectorState 'reads and advances cursors after 2xx' {

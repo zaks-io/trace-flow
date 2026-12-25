@@ -8,14 +8,14 @@
 //! Cursor `state.vscdb` reader: discovery + assembly for the SQLite source.
 //!
 //! Cursor is one multi-GB SQLite DB, not a `.jsonl` corpus, so it can't ride the file walker. This module
-//! is its adapter: [`assemble_cursor_units`] snapshots the live DB read-only, lists every `composerData:`
+//! is its adapter: [`CursorBatches`] scans the live DB read-only, lists each header or bubble-backed
 //! session, decides which changed since their stored [`ComposerCursor`], and assembles each into the same
 //! [`SyncUnit`] the drive loop POSTs — so `run_sync_cycle` (batching, POST, advance-only-after-2xx) is
-//! reused unchanged. The unit's `next_cursor` is a [`UnitCursor::Composer`] watermark, not a file cursor.
+//! reused unchanged. The unit's `next_cursor` is a [`crate::UnitCursor::Composer`] watermark, not a file cursor.
 //!
-//! **Snapshot safety (ADR).** The live DB is opened read-only and every query runs inside one read
-//! transaction, so the pass sees a single committed state, including committed WAL frames, and never
-//! writes, checkpoints, or copies the database or its WAL. Materializing a copy instead
+//! **Snapshot safety (ADR).** Each batch reads headers and bubbles in one read-only transaction,
+//! including committed WAL frames. No transaction spans a network await. The reader never writes,
+//! checkpoints, or copies the database or its WAL. Materializing a copy instead
 //! (`VACUUM INTO`) rewrote the whole multi-GB DB every cycle, most of it `agentKv:` rows this reader
 //! never selects.
 //!
@@ -28,20 +28,19 @@
 //! re-assembled in full so session-level parsing stays correct; the sync cycle sends only new or changed
 //! fact hashes, and the server-side fact ledger blocks repeat physical Tinybird inserts.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
-use collector_contracts::AgentSource;
 use collector_parser::cursor_session::{cursor_repo_hint, cursor_session_fields};
 use collector_parser::session_context::SessionContext;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
 
 use crate::cursor::{content_hash, ComposerCursor, CursorStore, CursorStoreError};
 use crate::git_remote::normalize_git_remote;
 use crate::import::ImportWindow;
-use crate::sync_cycle::{SyncUnit, UnitCursor};
+use crate::sync_cycle::SyncUnit;
 
 /// A failure reading a Cursor `state.vscdb`: opening or querying it (`Sqlite`), or persisting/loading the
 /// per-composer watermark (`Store`). A malformed or skippable bubble is never an error; only an unusable
@@ -67,7 +66,7 @@ pub struct CursorSnapshot {
 }
 
 impl CursorSnapshot {
-    /// Open the live DB read-only and pin its current committed state for this pass.
+    /// Open the live DB read-only and pin its current committed state.
     pub fn open(live_db: &Path) -> Result<Self, CursorReadError> {
         let conn = Connection::open_with_flags(live_db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(LIVE_DB_BUSY_TIMEOUT)?;
@@ -136,90 +135,75 @@ fn glob_escape(literal: &str) -> String {
     out
 }
 
-/// Read a `cursorDiskKV.value` cell as raw bytes regardless of its SQLite storage class. The column is
-/// declared `BLOB`, but SQLite is dynamically typed and Cursor has written both BLOB and TEXT values over
-/// time, so a fixed `get::<Vec<u8>>` (BLOB-only) or `get::<String>` (TEXT-only) errors on the other. We
-/// take the dynamic `rusqlite::types::Value` and accept Blob/Text (UTF-8 bytes), mapping anything else to
-/// empty so a stray NULL/number degrades to a skipped row rather than failing the whole scan.
-fn value_bytes(row: &rusqlite::Row, idx: usize) -> rusqlite::Result<Vec<u8>> {
+/// Cursor has used both BLOB and TEXT. Other storage classes are not JSON records.
+fn value_bytes<'a>(row: &'a rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<&'a [u8]> {
     use rusqlite::types::ValueRef;
     Ok(match row.get_ref(idx)? {
-        ValueRef::Blob(b) => b.to_vec(),
-        ValueRef::Text(t) => t.to_vec(),
-        _ => Vec::new(),
+        ValueRef::Blob(b) | ValueRef::Text(b) => b,
+        _ => &[],
     })
 }
 
-/// Parse a value cell's bytes as JSON, or `Null` when empty / not valid JSON.
 fn value_json(bytes: &[u8]) -> Value {
     serde_json::from_slice(bytes).unwrap_or(Value::Null)
 }
 
-/// List every composer represented by either a header or retained bubbles. Headerless composers keep
-/// their real key-derived id and carry no invented model or start timestamp.
-///
-/// # Errors
-/// [`CursorReadError::Sqlite`] if the prepared statement or row read fails. A row with an unreadable
-/// value is skipped, not an error.
-pub fn list_composers(snap: &CursorSnapshot) -> Result<Vec<ComposerRow>, CursorReadError> {
-    let mut stmt = snap
-        .conn
-        .prepare("SELECT key, value FROM cursorDiskKV WHERE key GLOB 'composerData:*'")?;
-    let rows = stmt.query_map([], |row| {
-        let key: String = row.get(0)?;
-        let value = value_bytes(row, 1)?;
-        Ok((key, value))
-    })?;
-
-    let mut composers = BTreeMap::new();
-    for row in rows {
-        let (key, value) = row?;
-        // The id is the key suffix; the value JSON repeats it as `composerId`, but the key is canonical.
-        let composer_id = key
-            .strip_prefix("composerData:")
-            .unwrap_or(&key)
-            .to_string();
-        let parsed: Value = value_json(&value);
-        let model_name = parsed
-            .get("modelConfig")
-            .and_then(|m| m.get("modelName"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let created_at_ms = parsed.get("createdAt").and_then(Value::as_i64);
-        composers.insert(
-            composer_id.clone(),
-            ComposerRow {
-                composer_id,
-                model_name,
-                created_at_ms,
-            },
-        );
-    }
-
-    let mut bubble_keys = snap
-        .conn
-        .prepare("SELECT key FROM cursorDiskKV WHERE key GLOB 'bubbleId:*'")?;
-    let rows = bubble_keys.query_map([], |row| row.get::<_, String>(0))?;
-    for row in rows {
-        let key = row?;
-        let Some((composer_id, _bubble_id)) = key
-            .strip_prefix("bubbleId:")
-            .and_then(|suffix| suffix.split_once(':'))
-        else {
-            continue;
-        };
-        if composer_id.is_empty() {
-            continue;
+/// Walk the covering key index once per prefix. Carry only unique ids across uploads.
+fn composer_ids(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
+    let mut ids = BTreeSet::new();
+    for prefix in ["composerData:", "bubbleId:"] {
+        let mut stmt = conn.prepare("SELECT key FROM cursorDiskKV WHERE key GLOB ?1")?;
+        let mut rows = stmt.query([format!("{prefix}*")])?;
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            let suffix = &key[prefix.len()..];
+            let id = if prefix == "bubbleId:" {
+                let Some((id, _)) = suffix.split_once(':') else {
+                    continue;
+                };
+                id
+            } else {
+                suffix
+            };
+            if !id.is_empty() && !ids.contains(id) {
+                ids.insert(id.to_owned());
+            }
         }
-        composers
-            .entry(composer_id.to_string())
-            .or_insert_with(|| ComposerRow {
-                composer_id: composer_id.to_string(),
-                model_name: None,
-                created_at_ms: None,
-            });
     }
-    Ok(composers.into_values().collect())
+    Ok(ids)
+}
+
+fn composer_header(conn: &Connection, id: &str) -> rusqlite::Result<Option<ComposerRow>> {
+    conn.prepare_cached("SELECT value FROM cursorDiskKV WHERE key = ?1")?
+        .query_row([format!("composerData:{id}")], |row| {
+            let parsed = value_json(value_bytes(row, 0)?);
+            Ok(ComposerRow {
+                composer_id: id.to_owned(),
+                model_name: parsed
+                    .get("modelConfig")
+                    .and_then(|m| m.get("modelName"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                created_at_ms: parsed.get("createdAt").and_then(Value::as_i64),
+            })
+        })
+        .optional()
+}
+
+fn headerless(id: String) -> ComposerRow {
+    ComposerRow {
+        composer_id: id,
+        model_name: None,
+        created_at_ms: None,
+    }
+}
+
+/// List headers and bubble-only composers in the supplied snapshot.
+pub fn list_composers(snap: &CursorSnapshot) -> Result<Vec<ComposerRow>, CursorReadError> {
+    composer_ids(&snap.conn)?
+        .into_iter()
+        .map(|id| Ok(composer_header(&snap.conn, &id)?.unwrap_or_else(|| headerless(id))))
+        .collect()
 }
 
 const BUBBLE_QUERY: &str = "SELECT value FROM cursorDiskKV WHERE key GLOB ?1";
@@ -227,18 +211,25 @@ const BUBBLE_QUERY: &str = "SELECT value FROM cursorDiskKV WHERE key GLOB ?1";
 /// Read every bubble for one composer, ordered by `(createdAt, bubbleId)`, normalized into the records
 /// the Cursor emitters consume: the raw bubble Value with the session's `__composer_id` and `__model`
 /// stamped on (the bubble body carries neither — the key holds the id, the composer holds the model).
-fn read_bubbles(
-    snap: &CursorSnapshot,
+fn read_bubbles_bounded(
+    conn: &Connection,
     composer: &ComposerRow,
-) -> Result<Vec<Value>, CursorReadError> {
+    budget: usize,
+) -> Result<Option<(Vec<Value>, usize)>, CursorReadError> {
     let pattern = format!("bubbleId:{}:*", glob_escape(&composer.composer_id));
-    let mut stmt = snap.conn.prepare(BUBBLE_QUERY)?;
-    let rows = stmt.query_map([&pattern], |row| value_bytes(row, 0))?;
-
+    let mut stmt = conn.prepare_cached(BUBBLE_QUERY)?;
+    let mut rows = stmt.query([&pattern])?;
+    let mut bytes = 0usize;
+    let metadata = composer.composer_id.len() + composer.model_name.as_ref().map_or(0, String::len);
     let mut bubbles: Vec<Value> = Vec::new();
-    for row in rows {
-        let value = row?;
-        let mut bubble = value_json(&value);
+    while let Some(row) = rows.next()? {
+        let value = value_bytes(row, 0)?;
+        bytes = bytes.saturating_add(value.len()).saturating_add(metadata);
+        if bytes > budget {
+            // Leave this id for a fresh transaction. Never split a composer or keep a partial read.
+            return Ok(None);
+        }
+        let mut bubble = value_json(value);
         if bubble.is_null() {
             continue; // a NULL or malformed bubble is skipped, not fatal — the rest still syncs
         }
@@ -263,7 +254,7 @@ fn read_bubbles(
             .cmp(&bubble_created_at_ms(b).unwrap_or(i64::MIN))
             .then_with(|| bubble_id(a).cmp(bubble_id(b)))
     });
-    Ok(bubbles)
+    Ok(Some((bubbles, bytes)))
 }
 
 /// A bubble's `createdAt` as epoch ms, from either the ISO-8601 string Cursor writes today or a numeric
@@ -365,49 +356,21 @@ fn in_window(window: ImportWindow, session_start: Option<i64>, max_bubble: Optio
     }
 }
 
-/// Discover changed composers in the snapshot and assemble each into a [`SyncUnit`]. Previously unseen
-/// composers must fall inside `window`. A parser change also retries previously quarantined composers
-/// without an accepted cursor. Known composers compare their hash regardless of `createdAt`,
-/// which is a creation timestamp rather than a modification timestamp. Replay additionally selects known,
-/// unchanged composers inside the requested window. Sync (no async): the reader does no git shell-out.
-///
-/// # Errors
-/// [`CursorReadError`]: `Sqlite` if opening the snapshot or a query fails, `Store` if loading a
-/// composer's stored watermark fails. A malformed bubble within a composer is skipped, not an error.
+#[path = "cursor_batches.rs"]
+mod cursor_batches;
+pub use cursor_batches::CursorBatches;
+
+/// Collect all selected units for the offline CLI dry run. Uploads use [`CursorBatches`] directly.
 pub fn assemble_cursor_units(
     live_db: &Path,
     store: &CursorStore,
     window: ImportWindow,
     replay: bool,
 ) -> Result<Vec<SyncUnit>, CursorReadError> {
-    let snap = CursorSnapshot::open(live_db)?;
+    let mut batches = CursorBatches::open(live_db, window, replay)?;
     let mut units = Vec::new();
-    for composer in list_composers(&snap)? {
-        let records = read_bubbles(&snap, &composer)?;
-        let in_window = in_window(
-            window,
-            composer.created_at_ms,
-            max_bubble_created_at(&records),
-        );
-        let stored = store.get_composer(AgentSource::Cursor, &composer.composer_id)?;
-        let next = watermark(
-            &composer.composer_id,
-            &records,
-            store.active_parser_version.as_deref(),
-        )?;
-        let selected = match stored.as_ref() {
-            None => in_window || store.has_stale_composer_quarantine(&composer.composer_id)?,
-            Some(_) => is_changed(stored.as_ref(), &next) || (replay && in_window),
-        };
-        if !selected {
-            continue;
-        }
-        let ctx = build_cursor_context(&records);
-        units.push(SyncUnit {
-            records,
-            ctx,
-            next_cursor: UnitCursor::Composer(next),
-        });
+    while let Some(batch) = batches.next_batch(store)? {
+        units.extend(batch);
     }
     Ok(units)
 }
@@ -415,8 +378,20 @@ pub fn assemble_cursor_units(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::UnitCursor;
+    use collector_contracts::AgentSource;
     use serde_json::json;
+    use std::collections::BTreeMap;
     use std::fs;
+
+    fn read_bubbles(
+        snap: &CursorSnapshot,
+        composer: &ComposerRow,
+    ) -> Result<Vec<Value>, CursorReadError> {
+        Ok(read_bubbles_bounded(&snap.conn, composer, usize::MAX)?
+            .unwrap()
+            .0)
+    }
 
     /// An in-memory `cursorDiskKV` fixture.
     /// The real `cursorDiskKV` schema (`key TEXT UNIQUE …, value BLOB`); the `UNIQUE` index is what the
@@ -1007,6 +982,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(units.len(), 1);
+    }
+
+    #[test]
+    fn byte_budget_defers_a_whole_composer_and_allows_one_oversized_composer() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("state.vscdb");
+        write_db(&db, &[]);
+        let conn = Connection::open(&db).unwrap();
+        // The second composer would overflow the first batch on its second bubble.
+        for (key, mib) in [("a:1", 9), ("b:1", 1), ("b:2", 7), ("c:1", 17), ("d:1", 1)] {
+            conn.execute(
+                r#"INSERT INTO cursorDiskKV VALUES (?1, printf('{"type":1,"text":"%0*d"}', ?2, 0))"#,
+                rusqlite::params![format!("bubbleId:{key}"), mib * 1024 * 1024],
+            ).unwrap();
+        }
+        let store = CursorStore::open_in_memory("org").unwrap();
+        let mut reader = CursorBatches::open(&db, open_window(), false).unwrap();
+        for (id, bubbles) in [("a", 1), ("b", 2), ("c", 1), ("d", 1)] {
+            let batch = reader.next_batch(&store).unwrap().unwrap();
+            assert_eq!(batch.len(), 1);
+            assert_eq!(batch[0].ctx.vendor_session_id, id);
+            assert_eq!(batch[0].records.len(), bubbles);
+        }
+        assert!(reader.next_batch(&store).unwrap().is_none());
+        assert!(reader.is_complete().unwrap());
     }
 
     /// Write a `cursorDiskKV` DB to a real file so assembly opens a live DB end to end. The WAL cases

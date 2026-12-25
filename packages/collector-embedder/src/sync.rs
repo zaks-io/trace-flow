@@ -34,8 +34,9 @@ pub use collector_api_client::InvalidEnvelopeCause;
 use collector_api_client::{CollectorApiClient, CollectorApiClientConfig};
 use collector_contracts::AgentSource;
 use collector_sync::{
-    assemble_cursor_units, cursor_db_state, run_sync_cycle, BatchMeta, CursorStore, GitRemoteCache,
-    HistoryPreset, ImportWindow, Orchestrator, SyncUnit, Trigger, UnconfirmedRejection,
+    cursor_db_state, cursor_reader::CursorBatches, run_sync_cycle, BatchMeta, CursorStore,
+    GitRemoteCache, HistoryPreset, ImportWindow, Orchestrator, SyncUnit, Trigger,
+    UnconfirmedRejection,
 };
 
 use crate::connection::Paths;
@@ -176,6 +177,11 @@ pub async fn run(cfg: RunConfig<'_>) -> Result<Vec<(AgentSource, SourceReport)>>
 }
 
 pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
+    let db = cursor_db_path(cfg.home);
+    run_with_cursor_db(cfg, db.as_deref()).await
+}
+
+async fn run_with_cursor_db(cfg: RunConfig<'_>, db: Option<&Path>) -> Result<SyncRunOutcome> {
     let resolved_source_homes;
     let source_homes = match cfg.source_homes {
         Some(homes) => homes,
@@ -243,20 +249,38 @@ pub async fn run_detailed(cfg: RunConfig<'_>) -> Result<SyncRunOutcome> {
         store.set_replay_facts(cfg.replay);
         let mut cursor_db_read = None;
         if source == AgentSource::Cursor {
-            let (units, read) =
-                assemble_cursor_source_units(&store, &cfg, &paths, window, &mut report)?;
-            cursor_db_read = read;
-            if !units.is_empty() {
-                apply_fact_cycle(
-                    &client,
-                    &store,
-                    &meta,
-                    &units,
-                    &mut mint,
-                    &mut report,
-                    &mut unconfirmed,
-                )
-                .await?;
+            if let Some(mut pass) = open_cursor_pass(db, &store, &cfg, &paths, window, &mut report)?
+            {
+                cursor_db_read = pass.read;
+                while let Some(units) = pass
+                    .batches
+                    .next_batch(&store)
+                    .context("assemble cursor batch")?
+                {
+                    report.selected += units.len();
+                    if units.is_empty() {
+                        continue;
+                    }
+                    apply_fact_cycle(
+                        &client,
+                        &store,
+                        &meta,
+                        &units,
+                        &mut mint,
+                        &mut report,
+                        &mut unconfirmed,
+                    )
+                    .await?;
+                    if report.aborted_early {
+                        break;
+                    }
+                }
+                if !report.aborted_early && !pass.batches.is_complete()? {
+                    report.discovery_errors += 1;
+                    report
+                        .first_error
+                        .get_or_insert_with(|| "Cursor database changed during sync".into());
+                }
             }
         } else if !roots.is_empty() {
             discovery_passes += 1;
@@ -406,19 +430,22 @@ struct CursorDbRead {
     _gate: std::fs::File,
 }
 
-/// Discover + assemble units for the Cursor source: snapshot `state.vscdb` read-only and assemble each
-/// changed composer, plus the read those units came from. A missing DB (Cursor not installed,
-/// or a non-macOS host) is a clean no-op. So is a DB that has not changed since the last complete pass
-/// over at least this window: reading the whole multi-GB store again would find nothing new.
-fn assemble_cursor_source_units(
+struct CursorPass {
+    batches: CursorBatches,
+    read: Option<CursorDbRead>,
+}
+
+/// A missing DB or an unchanged DB covered by the previous window needs no read.
+fn open_cursor_pass(
+    db: Option<&Path>,
     store: &CursorStore,
     cfg: &RunConfig<'_>,
     paths: &Paths,
     window: ImportWindow,
     report: &mut SourceReport,
-) -> Result<(Vec<SyncUnit>, Option<CursorDbRead>)> {
-    let Some(db) = cursor_db_path(cfg.home).filter(|p| p.exists()) else {
-        return Ok((Vec::new(), None));
+) -> Result<Option<CursorPass>> {
+    let Some(db) = db.filter(|p| p.exists()) else {
+        return Ok(None);
     };
     // For the Cursor source, "files scanned" is the single state.vscdb; "selected" is the changed
     // composers the snapshot assembled.
@@ -430,14 +457,14 @@ fn assemble_cursor_source_units(
             // Invalidate reads that used content-only composer hashes, even on parser 0.4.0.
             let db_state = format!(
                 "composer-v2 parser {PARSER_VERSION} {}",
-                cursor_db_state(&db).context("read cursor db state")?
+                cursor_db_state(db).context("read cursor db state")?
             );
             if !cfg.replay
                 && store
                     .skip_cursor_db_pass(&db_state, window.cutoff_ms())
                     .context("read cursor db sync state")?
             {
-                return Ok((Vec::new(), None));
+                return Ok(None);
             }
             Some(CursorDbRead {
                 db_state,
@@ -455,10 +482,9 @@ fn assemble_cursor_source_units(
         }
         _ => window,
     };
-    let units = assemble_cursor_units(&db, store, read_window, cfg.replay)
-        .context("assemble cursor units")?;
-    report.selected = units.len();
-    Ok((units, read))
+    let batches =
+        CursorBatches::open(db, read_window, cfg.replay).context("discover cursor composers")?;
+    Ok(Some(CursorPass { batches, read }))
 }
 
 /// Parse a `--since` value into a [`Window`]. Accepts the ADR presets only; an unknown value is a
@@ -478,7 +504,7 @@ pub fn window_from_since(since: &str) -> Result<Window> {
 #[path = "session_git_tests.rs"]
 mod session_git_tests;
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 #[path = "cursor_source_tests.rs"]
 mod cursor_source_tests;
 
@@ -655,7 +681,19 @@ mod tests {
         replay: bool,
         now_ms: i64,
     ) -> SyncRunOutcome {
-        run_detailed(RunConfig {
+        run_detailed(fact_sync_config(home, state, ingest_url, replay, now_ms))
+            .await
+            .unwrap()
+    }
+
+    pub(super) fn fact_sync_config<'a>(
+        home: &'a Path,
+        state: &'a Path,
+        ingest_url: String,
+        replay: bool,
+        now_ms: i64,
+    ) -> RunConfig<'a> {
+        RunConfig {
             ingest_url,
             credential: "tfc_secret".to_string(),
             org_id: "org_1",
@@ -667,9 +705,7 @@ mod tests {
             batch_id_prefix: "test",
             app_version: TEST_APP_VERSION,
             state_dir: Some(state),
-        })
-        .await
-        .unwrap()
+        }
     }
 
     #[tokio::test]
