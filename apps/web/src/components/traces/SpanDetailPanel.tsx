@@ -3,11 +3,15 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAction } from 'convex/react';
 import { Clock, Hash, GitBranch, ChevronRight, ChevronDown, AlertTriangle } from 'lucide-react';
+import { useSheetFocus } from '@/components/requests/useSheetFocus';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
+  CLI_PROXY,
   GEN_AI,
   GEN_AI_COST,
   GEN_AI_USAGE,
+  HTTP,
+  TRACE_FLOW,
   BAGGAGE_PREFIX,
   normalizeSpanStatus,
   statusLabel,
@@ -31,9 +35,21 @@ import {
   SheetDescription,
 } from '@/components/ui/sheet';
 import { Badge } from '@/components/ui/badge';
-import { BarCard, formatCompact, formatCostCompact } from '@/components/shared/BarCard';
+import { BarCard, formatCompact } from '@/components/shared/BarCard';
 import { buildTokenSegments } from '@/components/shared/tokenTypes';
+import { NO_HTTP_STATUS, readHttpStatus } from '@/components/requests/requestHttpStatus';
+import { formatRequestCost, readRequestCost } from '@/components/requests/requestCost';
+import {
+  formatRequestCacheHitRate,
+  readCacheHitRate,
+  readStoredNumber,
+  readTokenBuckets,
+  readTotalTokens,
+} from '@/components/requests/requestUsage';
 import { ModelPill } from '@/components/traces/spans-table/ModelPill';
+import { MetricNotes } from './MetricNotes';
+import { readCostBuckets, sumBuckets } from './traceSummary';
+import { buildUsageSegments } from './usageSegments';
 import { DecisionBodyDetails } from './DecisionBodyDetails';
 import { parseDecisionBody } from './decisionBody';
 import { fetchStoredBodies, formatStoredBodiesForDisplay, getBodyAccessToken } from '@/lib/bodies';
@@ -181,6 +197,7 @@ const displayedKeys = new Set<string>([
   GEN_AI.SYSTEM,
   GEN_AI.REQUEST_MODEL,
   GEN_AI.RESPONSE_MODEL,
+  CLI_PROXY.REQUEST_MODEL_ALIAS,
   GEN_AI_USAGE.INPUT_TOKENS,
   GEN_AI_USAGE.INPUT_TOKENS_UNCACHED,
   GEN_AI_USAGE.OUTPUT_TOKENS,
@@ -198,6 +215,8 @@ const displayedKeys = new Set<string>([
   GEN_AI_COST.PROMPT_BASELINE,
   GEN_AI_COST.CACHE_IMPACT,
   GEN_AI_COST.UPSTREAM,
+  TRACE_FLOW.COST_STATUS,
+  TRACE_FLOW.COST_REASONS,
   GEN_AI.REQUEST_ID,
   `${BAGGAGE_PREFIX}operation`,
 ]);
@@ -483,6 +502,7 @@ export function SpanDetailPanel({
   isOpen,
   onClose,
 }: SpanDetailPanelProps) {
+  const sheetFocus = useSheetFocus();
   const [requestBody, setRequestBody] = useState<FormattedBody | null>(null);
   const [responseBody, setResponseBody] = useState<FormattedBody | null>(null);
   const [bodiesLoading, setBodiesLoading] = useState(false);
@@ -503,93 +523,54 @@ export function SpanDetailPanel({
     [span],
   );
   const allAttributes = useMemo(
-    () => ({ ...spanAttributes, ...resourceAttributes }),
+    () => ({ ...resourceAttributes, ...spanAttributes }),
     [spanAttributes, resourceAttributes],
   );
 
   const provider = allAttributes[GEN_AI.SYSTEM] ?? '';
   const model = allAttributes[GEN_AI.REQUEST_MODEL] ?? '';
   const resolvedModel = allAttributes[GEN_AI.RESPONSE_MODEL] ?? '';
+  const modelAlias = allAttributes[CLI_PROXY.REQUEST_MODEL_ALIAS] ?? '';
   const isDecision = allAttributes[GEN_AI.OPERATION_NAME] === 'decision';
   const operation = allAttributes[`${BAGGAGE_PREFIX}operation`] ?? '';
   const spanStatus = normalizeSpanStatus(span?.StatusCode);
 
-  // Token data
-  const promptTokens = parseInt(allAttributes[GEN_AI_USAGE.INPUT_TOKENS] ?? '0', 10);
-  const completionTokens = parseInt(allAttributes[GEN_AI_USAGE.OUTPUT_TOKENS] ?? '0', 10);
-  const reasoningTokens = parseInt(allAttributes[GEN_AI_USAGE.REASONING_TOKENS] ?? '0', 10);
-  const cacheReadTokens = parseInt(allAttributes[GEN_AI_USAGE.CACHE_READ_INPUT_TOKENS] ?? '0', 10);
-  const cacheWriteTokens = parseInt(
-    allAttributes[GEN_AI_USAGE.CACHE_CREATION_INPUT_TOKENS] ?? '0',
-    10,
-  );
-  const ttftMs = allAttributes[GEN_AI.SERVER_TTFT]
-    ? parseFloat(allAttributes[GEN_AI.SERVER_TTFT])
-    : null;
-  // Cost breakdown
-  const costInput = allAttributes[GEN_AI_COST.INPUT]
-    ? parseFloat(allAttributes[GEN_AI_COST.INPUT])
-    : 0;
-  const costOutput = allAttributes[GEN_AI_COST.OUTPUT]
-    ? parseFloat(allAttributes[GEN_AI_COST.OUTPUT])
-    : 0;
-  const costCacheRead = allAttributes[GEN_AI_COST.CACHE_READ]
-    ? parseFloat(allAttributes[GEN_AI_COST.CACHE_READ])
-    : 0;
-  const costCacheWrite = allAttributes[GEN_AI_COST.CACHE_CREATION]
-    ? parseFloat(allAttributes[GEN_AI_COST.CACHE_CREATION])
-    : 0;
-  const costReasoning = allAttributes[GEN_AI_COST.REASONING]
-    ? parseFloat(allAttributes[GEN_AI_COST.REASONING])
-    : 0;
-  const costPromptBaseline = allAttributes[GEN_AI_COST.PROMPT_BASELINE]
-    ? parseFloat(allAttributes[GEN_AI_COST.PROMPT_BASELINE])
-    : 0;
-  const costCacheImpact = allAttributes[GEN_AI_COST.CACHE_IMPACT]
-    ? parseFloat(allAttributes[GEN_AI_COST.CACHE_IMPACT])
-    : 0;
-  const hasUpstreamCost = allAttributes[GEN_AI_COST.UPSTREAM] !== undefined;
-  const costUpstream = hasUpstreamCost ? parseFloat(allAttributes[GEN_AI_COST.UPSTREAM]) : 0;
-  const hasCalculatedCost = allAttributes[GEN_AI_COST.TOTAL] !== undefined;
-  const costTotal = hasCalculatedCost
-    ? parseFloat(allAttributes[GEN_AI_COST.TOTAL])
-    : costInput + costOutput + costCacheRead + costCacheWrite + costReasoning;
-  const hasTokenUsage =
-    allAttributes[GEN_AI_USAGE.INPUT_TOKENS] !== undefined ||
-    allAttributes[GEN_AI_USAGE.OUTPUT_TOKENS] !== undefined;
+  const isRequest = span !== null && isLLMRequestSpan(span);
+  const httpStatus = readHttpStatus(spanAttributes);
+  const ttftMs = readStoredNumber(allAttributes, GEN_AI.SERVER_TTFT);
+  const promptBaseline = readStoredNumber(allAttributes, GEN_AI_COST.PROMPT_BASELINE);
+  // Cache impact is negative when cache writes cost more than they saved.
+  const cacheImpact = Number(allAttributes[GEN_AI_COST.CACHE_IMPACT] ?? 0) || 0;
+  const providerCost = readStoredNumber(allAttributes, GEN_AI_COST.UPSTREAM);
 
-  const inputTokens = allAttributes[GEN_AI_USAGE.INPUT_TOKENS_UNCACHED]
-    ? parseInt(allAttributes[GEN_AI_USAGE.INPUT_TOKENS_UNCACHED], 10)
-    : Math.max(0, promptTokens - cacheReadTokens - cacheWriteTokens);
-  const totalTokens =
-    inputTokens + cacheReadTokens + cacheWriteTokens + completionTokens + reasoningTokens;
+  const tokenBuckets = useMemo(() => readTokenBuckets(allAttributes), [allAttributes]);
+  const { value: totalTokens, note: tokenNote } = readTotalTokens(allAttributes);
+  const costBuckets = useMemo(() => readCostBuckets(allAttributes), [allAttributes]);
+  const cost = readRequestCost(allAttributes);
+  // Other instrumentation can record cost parts without a total.
+  const totalCost = cost.value ?? (isRequest ? null : sumBuckets(costBuckets) || null);
+  const cacheHitRate = readCacheHitRate(allAttributes);
+  const showTokens = isRequest || totalTokens !== null;
+  const showCost = isRequest || totalCost !== null;
+
+  const metricNotes = isRequest
+    ? [
+        ['Operation', operation ? null : 'No operation was recorded.'],
+        ['HTTP', httpStatus === null ? NO_HTTP_STATUS : null],
+        ['Tokens', tokenNote],
+        ['Cache hit rate', cacheHitRate.note],
+        ['Cost', cost.note],
+      ].flatMap(([label, note]) => (note ? [`${label}: ${note}`] : []))
+    : [];
 
   const tokenSegments = useMemo(
-    () =>
-      buildTokenSegments({
-        input: inputTokens,
-        cacheRead: cacheReadTokens,
-        cacheWrite: cacheWriteTokens,
-        output: completionTokens,
-        reasoning: reasoningTokens,
-      }),
-    [inputTokens, cacheReadTokens, cacheWriteTokens, completionTokens, reasoningTokens],
+    () => (tokenBuckets ? buildUsageSegments(tokenBuckets) : []),
+    [tokenBuckets],
   );
-
-  const costSegments = useMemo(
-    () =>
-      buildTokenSegments({
-        input: costInput,
-        cacheRead: costCacheRead,
-        cacheWrite: costCacheWrite,
-        output: costOutput,
-        reasoning: costReasoning,
-      }),
-    [costInput, costCacheRead, costCacheWrite, costOutput, costReasoning],
-  );
+  const costSegments = useMemo(() => buildTokenSegments(costBuckets), [costBuckets]);
 
   const remainingAttributes = Object.entries(allAttributes).filter(
-    ([key]) => !displayedKeys.has(key),
+    ([key]) => !displayedKeys.has(key) && !(isRequest && key === HTTP.RESPONSE_STATUS_CODE),
   );
 
   // Output span detection
@@ -675,13 +656,14 @@ export function SpanDetailPanel({
   return (
     <Sheet open={isOpen} onOpenChange={onClose}>
       <SheetContent
+        {...sheetFocus}
         side="right"
         className="flex w-full flex-col overflow-hidden p-0 sm:max-w-[680px]"
       >
         {/* ── Header ── */}
         <SheetHeader className="flex-shrink-0 space-y-2 border-b border-border/50 p-4">
           <div className="pr-8">
-            <SheetTitle className="text-base font-medium text-foreground">
+            <SheetTitle className="wrap-anywhere text-base font-medium text-foreground">
               {span?.SpanName ?? 'Span Details'}
             </SheetTitle>
             <SheetDescription className="mt-0.5 flex items-center gap-2 text-xs">
@@ -714,18 +696,24 @@ export function SpanDetailPanel({
           </div>
 
           {/* Model + Provider */}
-          {(model || resolvedModel) && (
+          {(model || modelAlias || resolvedModel) && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {model && (
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  {resolvedModel && resolvedModel !== model && (
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
+                  {(modelAlias || resolvedModel) && (
                     <span className="text-[11px] text-muted-foreground">Requested</span>
                   )}
                   <ModelPill model={model} provider={provider || undefined} />
                 </div>
               )}
-              {resolvedModel && resolvedModel !== model && (
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {modelAlias && (
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
+                  <span className="text-[11px] text-muted-foreground">Alias</span>
+                  <ModelPill model={modelAlias} />
+                </div>
+              )}
+              {resolvedModel && (
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
                   <span className="text-[11px] text-muted-foreground">Resolved</span>
                   <ModelPill model={resolvedModel} provider={provider || undefined} />
                 </div>
@@ -735,7 +723,7 @@ export function SpanDetailPanel({
 
           {/* Metadata line */}
           {span && (
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <CopyableValue label="Span" value={span.SpanId} />
               {span.ParentSpanId && span.ParentSpanId !== '' && (
                 <>
@@ -757,66 +745,73 @@ export function SpanDetailPanel({
           {span && (
             <>
               {/* Token + Cost BarCards + stat badges */}
-              {(hasTokenUsage ||
-                hasCalculatedCost ||
-                totalTokens > 0 ||
-                costTotal > 0 ||
-                hasUpstreamCost) && (
+              {(showTokens || showCost || providerCost !== null) && (
                 <div className="space-y-2">
                   <div
-                    className={`grid gap-2 ${(hasCalculatedCost || costTotal > 0) && (hasTokenUsage || totalTokens > 0) ? 'grid-cols-2' : 'grid-cols-1'}`}
+                    className={`grid gap-2 ${showTokens && showCost ? 'grid-cols-2' : 'grid-cols-1'}`}
                   >
-                    {(hasTokenUsage || totalTokens > 0) && (
+                    {showTokens && (
                       <BarCard
                         label="Tokens"
-                        value={formatCompact(totalTokens)}
+                        value={totalTokens === null ? '-' : formatCompact(totalTokens)}
                         segments={tokenSegments}
-                        total={totalTokens}
+                        total={totalTokens ?? 0}
                         accent="from-chart-3/20 to-chart-3/5"
                         formatter={formatCompact}
                         compact
                       />
                     )}
-                    {(hasCalculatedCost || costTotal > 0) && (
+                    {showCost && (
                       <BarCard
                         label={isDecision ? 'Estimated cost' : 'Cost'}
-                        value={formatCostCompact(costTotal)}
+                        value={totalCost === null ? '-' : formatRequestCost(totalCost)}
                         segments={costSegments}
-                        total={costTotal}
+                        total={totalCost ?? 0}
                         accent="from-chart-7/20 to-chart-7/5"
-                        formatter={formatCostCompact}
+                        formatter={formatRequestCost}
                         compact
                       />
                     )}
                   </div>
-                  {(ttftMs !== null ||
-                    costPromptBaseline > 0 ||
-                    costCacheImpact !== 0 ||
-                    hasUpstreamCost) && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {ttftMs !== null && (
-                        <Badge variant="outline" className="font-mono text-[11px]">
-                          TTFT {ttftMs.toFixed(0)}ms
-                        </Badge>
-                      )}
-                      {costPromptBaseline > 0 && (
-                        <Badge variant="outline" className="font-mono text-[11px]">
-                          Baseline {formatCostCompact(costPromptBaseline)}
-                        </Badge>
-                      )}
-                      {costCacheImpact !== 0 && (
-                        <Badge variant="outline" className="font-mono text-[11px]">
-                          Impact {formatCostCompact(costCacheImpact)}
-                        </Badge>
-                      )}
-                      {hasUpstreamCost && (
-                        <Badge variant="outline" className="font-mono text-[11px]">
-                          {isDecision ? 'Reported cost' : 'Upstream'}{' '}
-                          {formatCostCompact(costUpstream)}
-                        </Badge>
-                      )}
-                    </div>
-                  )}
+                  <div className="flex flex-wrap gap-1.5 empty:hidden">
+                    {isRequest && httpStatus !== null && (
+                      <Badge variant="outline" className="font-mono text-[11px]">
+                        HTTP {httpStatus}
+                      </Badge>
+                    )}
+                    {isRequest && cacheHitRate.value !== null && (
+                      <Badge variant="outline" className="font-mono text-[11px]">
+                        Cache hit rate {formatRequestCacheHitRate(cacheHitRate.value)}
+                      </Badge>
+                    )}
+                    {isRequest && cost.status && (
+                      <Badge variant="outline" className="font-mono text-[11px]">
+                        Cost {cost.status}
+                      </Badge>
+                    )}
+                    {ttftMs !== null && (
+                      <Badge variant="outline" className="font-mono text-[11px]">
+                        TTFT {ttftMs.toFixed(0)}ms
+                      </Badge>
+                    )}
+                    {promptBaseline !== null && promptBaseline > 0 && (
+                      <Badge variant="outline" className="font-mono text-[11px]">
+                        Baseline {formatRequestCost(promptBaseline)}
+                      </Badge>
+                    )}
+                    {cacheImpact !== 0 && (
+                      <Badge variant="outline" className="font-mono text-[11px]">
+                        Impact {formatRequestCost(cacheImpact)}
+                      </Badge>
+                    )}
+                    {providerCost !== null && (
+                      <Badge variant="outline" className="font-mono text-[11px]">
+                        {isDecision ? 'Reported cost' : 'Upstream'}{' '}
+                        {formatRequestCost(providerCost)}
+                      </Badge>
+                    )}
+                  </div>
+                  <MetricNotes notes={metricNotes} />
                 </div>
               )}
 

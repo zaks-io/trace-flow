@@ -1,20 +1,21 @@
 import { useMemo, useRef, useState } from 'react';
 import { parseSpanAttributes } from '@trace-flow/spans';
 import { GEN_AI, GEN_AI_USAGE, STATUS_CODE, isErrorStatus } from '@trace-flow/otel-conventions';
-import { formatCurrency, formatNumber } from '@/lib/format';
+import { sumKnown } from '@/components/requests/requestUsage';
+import { formatRequestCost } from '@/components/requests/requestCost';
+import { formatNumber } from '@/lib/format';
 import { AlertCircle, ChevronDown, ChevronRight, ChevronsUpDown } from 'lucide-react';
 import {
   formatDuration,
   getAdaptiveInterval,
   getBaggageAttributes,
   getMessageIndex,
-  getMetricInterval,
+  getMetricScale,
   getOperationName,
   getPrimaryLabel,
   getSpanCost,
   getSpanModel,
   getSpanTokens,
-  getSpanTokensPerSecond,
   getSpanType,
   getTypeColor,
   getTypeIcon,
@@ -26,6 +27,7 @@ import {
   type TimelineMode,
   type TraceSpan,
 } from './agentGanttChartModel';
+import { readSpanThroughput, summarizeThroughput, type TraceSummary } from './traceSummary';
 
 export function AgentGanttChart({
   spans,
@@ -140,12 +142,12 @@ export function AgentGanttChart({
     const subtreeMetrics = new Map<
       string,
       {
-        tokens: number;
-        cost: number;
+        tokens: number | null;
+        cost: number | null;
         models: Set<string>;
         operations: Set<string>;
         hasError: boolean;
-        tpsSpans: { tps: number; outputTokens: number }[];
+        tpsSpans: TraceSummary['tpsSpans'];
       }
     >();
 
@@ -156,12 +158,12 @@ export function AgentGanttChart({
       const children = childrenByParent.get(spanId) ?? [];
       const attrs = span ? parsedAttrs.get(spanId)! : {};
 
-      let tokens = span ? (getSpanTokens(attrs) ?? 0) : 0;
-      let cost = span ? (getSpanCost(attrs) ?? 0) : 0;
+      let tokens = span ? getSpanTokens(attrs) : null;
+      let cost = span ? getSpanCost(attrs) : null;
       const models = new Set<string>();
       const operations = new Set<string>();
       let hasError = isErrorStatus(span?.StatusCode);
-      const tpsSpans: { tps: number; outputTokens: number }[] = [];
+      const tpsSpans: TraceSummary['tpsSpans'] = [];
 
       if (span) {
         const model = getSpanModel(attrs);
@@ -170,17 +172,14 @@ export function AgentGanttChart({
         const op = attrs['baggage.operation'];
         if (op) operations.add(op);
 
-        const tps = getSpanTokensPerSecond(span, attrs);
-        const outputTokens = parseInt(attrs[GEN_AI_USAGE.OUTPUT_TOKENS] ?? '0', 10);
-        if (tps !== null && outputTokens > 0) {
-          tpsSpans.push({ tps, outputTokens });
-        }
+        const throughput = readSpanThroughput(attrs);
+        if (throughput) tpsSpans.push(throughput);
       }
 
       for (const child of children) {
         const childMetrics = computeMetrics(child.SpanId);
-        tokens += childMetrics.tokens;
-        cost += childMetrics.cost;
+        tokens = sumKnown(tokens, childMetrics.tokens);
+        cost = sumKnown(cost, childMetrics.cost);
         for (const m of childMetrics.models) models.add(m);
         for (const o of childMetrics.operations) operations.add(o);
         hasError = hasError || childMetrics.hasError;
@@ -215,7 +214,7 @@ export function AgentGanttChart({
         model: getSpanModel(attrs),
         operationName: getOperationName(attrs),
         tokens: getSpanTokens(attrs),
-        tokensPerSecond: getSpanTokensPerSecond(span, attrs),
+        tokensPerSecond: readSpanThroughput(attrs)?.tps ?? null,
         messageIndex: getMessageIndex(attrs),
         cost: getSpanCost(attrs),
         baggage: getBaggageAttributes(attrs),
@@ -224,11 +223,7 @@ export function AgentGanttChart({
         subtreeCost: metrics.cost,
         subtreeModels: metrics.models,
         subtreeOperations: metrics.operations,
-        subtreeTps:
-          metrics.tpsSpans.length > 0
-            ? metrics.tpsSpans.reduce((sum, s) => sum + s.outputTokens, 0) /
-              metrics.tpsSpans.reduce((sum, s) => sum + s.outputTokens / s.tps, 0)
-            : null,
+        subtreeTps: summarizeThroughput(metrics.tpsSpans)?.avg ?? null,
         hasErrorDescendant: metrics.hasError,
       };
     };
@@ -324,52 +319,26 @@ export function AgentGanttChart({
     });
   }, [spanRows, expandedSpans]);
 
-  // Compute bar layout for tokens/cost modes
+  // Each subtree includes its own nonnegative measurement, even for leaf rows.
   const barLayout = useMemo(() => {
     if (timelineMode === 'duration') return null;
-
-    const getValue = (row: SpanRow): number => {
-      const hasChildren = childrenMap.has(row.span.SpanId);
-      const isExpanded = expandedSpans.has(row.span.SpanId);
-      const own = timelineMode === 'tokens' ? row.tokens : row.cost;
-      const subtree = timelineMode === 'tokens' ? row.subtreeTokens : row.subtreeCost;
-
-      // When collapsed with children, show subtree total.
-      // When expanded, show the larger of own value or subtree so
-      // the parent bar is never smaller than any child bar.
-      if (hasChildren) {
-        if (!isExpanded) return subtree;
-        return Math.max(own ?? 0, subtree);
-      }
-      return own ?? 0;
-    };
-
-    const maxValue = Math.max(...visibleRows.map(getValue), Number.EPSILON);
-    const layout = new Map<string, { left: number; width: number }>();
-    for (const row of visibleRows) {
-      const value = getValue(row);
-      const widthPct = value > 0 ? (value / maxValue) * 100 : 0;
-      layout.set(row.span.SpanId, { left: 0, width: widthPct > 0 ? Math.max(widthPct, 0.5) : 0 });
+    const values = visibleRows.map((row) =>
+      timelineMode === 'tokens' ? row.subtreeTokens : row.subtreeCost,
+    );
+    const { max, positions } = getMetricScale(values);
+    const widths = new Map<string, number>();
+    if (max !== null && max > 0) {
+      values.forEach((value, index) => {
+        if (value !== null && value > 0) {
+          widths.set(visibleRows[index].span.SpanId, Math.max((value / max) * 100, 0.5));
+        }
+      });
     }
+    return { widths, max, positions };
+  }, [timelineMode, visibleRows]);
 
-    return { layout, maxValue };
-  }, [timelineMode, visibleRows, expandedSpans, childrenMap]);
-
-  // Adaptive tick lines based on trace duration or metric mode
   const tickLines = useMemo(() => {
-    if (timelineMode !== 'duration') {
-      const maxValue = barLayout?.maxValue ?? 0;
-      if (maxValue === 0) return [];
-      const interval = getMetricInterval(maxValue);
-      const lines: number[] = [];
-      let position = interval;
-      while (position < maxValue) {
-        lines.push((position / maxValue) * 100);
-        position += interval;
-      }
-      return lines;
-    }
-
+    if (barLayout) return barLayout.positions.slice(1, -1);
     if (totalDuration === 0) return [];
     const intervalNs = getAdaptiveInterval(totalDuration);
     const lines: number[] = [];
@@ -379,7 +348,7 @@ export function AgentGanttChart({
       position += intervalNs;
     }
     return lines;
-  }, [totalDuration, timelineMode, barLayout]);
+  }, [totalDuration, barLayout]);
 
   const toggleExpand = (spanId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -415,15 +384,15 @@ export function AgentGanttChart({
   }
 
   // Markers aligned with tick lines (0%, tick positions, 100%)
-  const timeMarkers = [0, ...tickLines, 100].map((pct) => {
+  const timeMarkers = (barLayout?.positions ?? [0, ...tickLines, 100]).map((pct) => {
     if (timelineMode === 'duration') {
       return { position: pct, label: formatDuration((pct / 100) * totalDuration) };
     }
-    const maxValue = barLayout?.maxValue ?? 0;
+    const maxValue = barLayout?.max ?? 0;
     const value = (pct / 100) * maxValue;
     return {
       position: pct,
-      label: timelineMode === 'tokens' ? formatNumber(Math.round(value)) : formatCurrency(value),
+      label: timelineMode === 'tokens' ? formatNumber(Math.round(value)) : formatRequestCost(value),
     };
   });
 
@@ -452,7 +421,7 @@ export function AgentGanttChart({
       onMouseLeave={handleMouseLeave}
     >
       {/* Sticky header */}
-      <div className="sticky top-0 z-20 flex border-b border-border/30 bg-muted/80 backdrop-blur-sm">
+      <div className="sticky top-0 z-20 flex min-w-[820px] border-b border-border/30 bg-muted/80 backdrop-blur-sm">
         <div className="flex w-[500px] shrink-0 items-center border-r border-border/30 px-4 py-2">
           <div className="flex flex-1 items-center justify-between pr-4">
             <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -521,7 +490,7 @@ export function AgentGanttChart({
       </div>
 
       {parentSpanId && (
-        <div className="flex border-b border-border/30 bg-muted/30">
+        <div className="flex min-w-[820px] border-b border-border/30 bg-muted/30">
           <div className="flex w-[500px] shrink-0 items-center border-r border-border/30 px-4 py-2">
             <span className="text-xs text-muted-foreground">Parent Span</span>
           </div>
@@ -531,7 +500,7 @@ export function AgentGanttChart({
         </div>
       )}
 
-      <div className="relative">
+      <div className="relative min-w-[820px]">
         {/* Background tick lines - full height solid lines */}
         <div
           className="pointer-events-none absolute inset-y-0 right-4"
@@ -626,8 +595,10 @@ export function AgentGanttChart({
                     {(() => {
                       const label = getPrimaryLabel(row);
                       return (
-                        <span
-                          className={`text-xs ${label.isOperation ? 'shrink-0' : 'truncate'} ${
+                        <button
+                          type="button"
+                          disabled={!onSpanSelect && !hasChildren}
+                          className={`text-left text-xs focus-visible:outline-2 focus-visible:outline-ring ${label.isOperation ? 'shrink-0' : 'truncate'} ${
                             isError
                               ? 'text-red-400 font-medium'
                               : label.isOperation
@@ -639,7 +610,7 @@ export function AgentGanttChart({
                           }
                         >
                           {label.text}
-                        </span>
+                        </button>
                       );
                     })()}
                     {isError && <AlertCircle className="ml-1 h-3 w-3 shrink-0 text-red-500" />}
@@ -653,7 +624,7 @@ export function AgentGanttChart({
                 <div className="flex w-20 shrink-0 flex-col items-end justify-center text-right text-xs tabular-nums">
                   {row.tokens !== null ? (
                     <span className="text-muted-foreground">{formatNumber(row.tokens)}</span>
-                  ) : hasChildren && row.subtreeTokens > 0 ? (
+                  ) : hasChildren && row.subtreeTokens !== null ? (
                     <span className="text-muted-foreground/60">
                       {formatNumber(row.subtreeTokens)}
                     </span>
@@ -668,9 +639,11 @@ export function AgentGanttChart({
                 </div>
                 <div className="flex w-20 shrink-0 flex-col items-end justify-center text-right text-xs tabular-nums">
                   {row.cost !== null ? (
-                    <span className="text-emerald-400/90">${row.cost.toFixed(4)}</span>
-                  ) : hasChildren && row.subtreeCost > 0 ? (
-                    <span className="text-emerald-400/50">${row.subtreeCost.toFixed(4)}</span>
+                    <span className="text-emerald-400/90">{formatRequestCost(row.cost)}</span>
+                  ) : hasChildren && row.subtreeCost !== null ? (
+                    <span className="text-emerald-400/50">
+                      {formatRequestCost(row.subtreeCost)}
+                    </span>
                   ) : (
                     <span className="text-muted-foreground/40">-</span>
                   )}
@@ -680,6 +653,8 @@ export function AgentGanttChart({
               <div className="relative flex flex-1 items-center px-4 py-2">
                 <div className="relative h-5 w-full">
                   {(() => {
+                    const width = barLayout ? barLayout.widths.get(row.span.SpanId) : row.width;
+                    if (width === undefined) return null;
                     const barHeight =
                       row.depth === 0 ? 'h-full' : row.depth === 1 ? 'h-3' : 'h-1.5';
                     const barCenter =
@@ -695,12 +670,8 @@ export function AgentGanttChart({
                           row.depth,
                         )} ${row.isCacheHit ? 'bg-[repeating-linear-gradient(45deg,transparent,transparent_4px,rgba(255,255,255,0.05)_4px,rgba(255,255,255,0.05)_8px)]' : ''}`}
                         style={{
-                          left: barLayout
-                            ? `${barLayout.layout.get(row.span.SpanId)?.left ?? 0}%`
-                            : `${row.startOffset}%`,
-                          width: barLayout
-                            ? `${barLayout.layout.get(row.span.SpanId)?.width ?? 0.5}%`
-                            : `${row.width}%`,
+                          left: barLayout ? 0 : `${row.startOffset}%`,
+                          width: `${width}%`,
                           minWidth: '4px',
                         }}
                       />
@@ -714,9 +685,9 @@ export function AgentGanttChart({
       </div>
 
       {/* Sticky footer */}
-      <div className="sticky bottom-0 z-20 flex border-t border-border/30 bg-card/95 backdrop-blur-sm">
+      <div className="sticky bottom-0 z-20 flex min-w-[820px] border-t border-border/30 bg-card/95 backdrop-blur-sm">
         <div className="w-[500px] shrink-0 border-r border-border/30" />
-        <div className="relative flex h-8 flex-1 justify-between px-4 py-3">
+        <div className="relative mx-4 flex h-8 flex-1 justify-between py-3">
           {timeMarkers.map((marker, i) => (
             <span
               key={i}
@@ -779,7 +750,7 @@ export function AgentGanttChart({
                 </div>
               )}
               <div className="mt-1 flex flex-wrap items-center gap-2">
-                {hoveredRow.subtreeTokens > 0 && (
+                {hoveredRow.subtreeTokens !== null && (
                   <span className="tabular-nums text-muted-foreground">
                     {formatNumber(hoveredRow.subtreeTokens)} tokens
                   </span>
@@ -792,11 +763,11 @@ export function AgentGanttChart({
                     </span>
                   </>
                 )}
-                {hoveredRow.subtreeCost > 0 && (
+                {hoveredRow.subtreeCost !== null && (
                   <>
                     <span className="text-muted-foreground">·</span>
                     <span className="tabular-nums text-emerald-400">
-                      ${hoveredRow.subtreeCost.toFixed(6)}
+                      {formatRequestCost(hoveredRow.subtreeCost)}
                     </span>
                   </>
                 )}
@@ -837,7 +808,7 @@ export function AgentGanttChart({
                   <>
                     <span className="text-muted-foreground">·</span>
                     <span className="tabular-nums text-emerald-400">
-                      ${hoveredRow.cost.toFixed(6)}
+                      {formatRequestCost(hoveredRow.cost)}
                     </span>
                   </>
                 )}

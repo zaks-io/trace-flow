@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from '@/lib/utils';
-import { formatModelDisplay } from '@/lib/format';
+import { formatRequestModel } from '@/components/requests/requestModel';
 
 const PROVIDER_STYLES: Record<string, string> = {
   gpt: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25',
@@ -40,7 +40,7 @@ export function ModelPill({ model, provider }: { model: string; provider?: strin
         getProviderStyle(model, provider),
       )}
     >
-      {formatModelDisplay(model, provider)}
+      {formatRequestModel(model, provider)}
     </code>
   );
 }

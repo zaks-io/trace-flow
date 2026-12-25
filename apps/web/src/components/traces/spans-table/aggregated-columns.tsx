@@ -1,9 +1,10 @@
 'use client';
 
 import type { ColumnDef, VisibilityState } from '@tanstack/react-table';
+import { formatRequestCost } from '@/components/requests/requestCost';
 import { ModelPill } from './ModelPill';
-import { formatRelativeTime } from '@/lib/format';
-import { formatNumber, formatCurrency } from '@/lib/format';
+import { formatNumber, formatRelativeTime } from '@/lib/format';
+import { UnavailableMetric } from '@/components/requests/UnavailableMetric';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 export interface SpanGroupRow {
@@ -133,8 +134,10 @@ export const spanGroupColumns: ColumnDef<SpanGroupRow>[] = [
     header: 'Tokens',
     size: 90,
     cell: ({ getValue }) => {
-      const tokens = getValue<number>();
-      if (!tokens) return <span className="text-muted-foreground/40">—</span>;
+      const tokens = getValue<number | null>();
+      if (tokens === null) {
+        return <UnavailableMetric label="Tokens" note="No token usage was recorded." />;
+      }
       return (
         <span className="font-mono text-sm tabular-nums text-muted-foreground">
           {formatNumber(tokens)}
@@ -149,11 +152,13 @@ export const spanGroupColumns: ColumnDef<SpanGroupRow>[] = [
     header: 'Cost',
     size: 80,
     cell: ({ getValue }) => {
-      const cost = getValue<number>();
-      if (!cost) return <span className="text-muted-foreground/40">—</span>;
+      const cost = getValue<number | null>();
+      if (cost === null) {
+        return <UnavailableMetric label="Cost" note="No cost estimate was recorded." />;
+      }
       return (
         <span className="font-mono text-sm tabular-nums text-emerald-400">
-          {formatCurrency(cost)}
+          {formatRequestCost(cost)}
         </span>
       );
     },

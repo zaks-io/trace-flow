@@ -2,22 +2,24 @@
 
 import type { ColumnDef, VisibilityState } from '@tanstack/react-table';
 import { parseSpanAttributes } from '@trace-flow/spans';
-import {
-  GEN_AI,
-  GEN_AI_COST,
-  GEN_AI_USAGE,
-  HTTP,
-  SOURCE_IMPORTED_EXECUTION,
-  TRACE_FLOW,
-  normalizeSpanStatus,
-  statusLabel,
-} from '@trace-flow/otel-conventions';
+import { GEN_AI, normalizeSpanStatus, statusLabel } from '@trace-flow/otel-conventions';
 import { cn } from '@/lib/utils';
-import { formatCurrency, formatNumber, formatRelativeTime } from '@/lib/format';
-import { calculateCacheHitRate } from '@/lib/cacheMetrics';
+import { formatNumber, formatRelativeTime } from '@/lib/format';
 import type { RequestRow } from '@/types/requests';
 import { ModelPill } from '@/components/traces/spans-table/ModelPill';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { MetricCell } from '../MetricCell';
+import { UnavailableMetric } from '../UnavailableMetric';
+import { formatRequestCost, readRequestCost, type RequestCost } from '../requestCost';
+import { NO_HTTP_STATUS, readHttpStatus } from '../requestHttpStatus';
+import {
+  formatRequestCacheHitRate,
+  readCacheHitRate,
+  readInputTokens,
+  readOutputTokens,
+  readTotalTokens,
+  type StoredMetric,
+} from '../requestUsage';
 import { accountColumns } from './accountColumns';
 
 function getSpanAttribute(row: RequestRow, key: string): string | undefined {
@@ -81,7 +83,7 @@ export const allColumns: ColumnDef<RequestRow>[] = [
       return value ? (
         <span className="text-sm font-medium text-foreground">{value}</span>
       ) : (
-        <span className="text-sm italic text-muted-foreground/50">unnamed</span>
+        <UnavailableMetric label="Operation" note="No operation was recorded." />
       );
     },
     meta: { category: 'standard', label: 'Operation' },
@@ -105,65 +107,64 @@ export const allColumns: ColumnDef<RequestRow>[] = [
   },
   {
     id: 'promptTokens',
-    accessorFn: (row) => getSpanAttribute(row, GEN_AI_USAGE.INPUT_TOKENS),
+    accessorFn: (row) => readInputTokens(parseSpanAttributes(row.SpanAttributes)),
     header: 'Prompt',
-    cell: ({ getValue }) => {
-      const value = getValue<string | undefined>();
-      if (!value) return <span className="text-muted-foreground/50">-</span>;
-      const num = parseInt(value, 10);
-      return (
-        <span className="font-mono text-sm tabular-nums text-muted-foreground">
-          {formatNumber(num)}
-        </span>
-      );
-    },
+    cell: ({ getValue }) => (
+      <MetricCell
+        label="Prompt tokens"
+        metric={getValue<StoredMetric>()}
+        qualifier="Partial"
+        format={formatNumber}
+        className="font-mono text-sm tabular-nums text-muted-foreground"
+      />
+    ),
     meta: { category: 'ai', label: 'Prompt Tokens' },
   },
   {
     id: 'completionTokens',
-    accessorFn: (row) => getSpanAttribute(row, GEN_AI_USAGE.OUTPUT_TOKENS),
+    accessorFn: (row) => readOutputTokens(parseSpanAttributes(row.SpanAttributes)),
     header: 'Completion',
-    cell: ({ getValue }) => {
-      const value = getValue<string | undefined>();
-      if (!value) return <span className="text-muted-foreground/50">-</span>;
-      const num = parseInt(value, 10);
-      return (
-        <span className="font-mono text-sm tabular-nums text-muted-foreground">
-          {formatNumber(num)}
-        </span>
-      );
-    },
+    cell: ({ getValue }) => (
+      <MetricCell
+        label="Completion tokens"
+        metric={getValue<StoredMetric>()}
+        qualifier="Partial"
+        format={formatNumber}
+        className="font-mono text-sm tabular-nums text-muted-foreground"
+      />
+    ),
     meta: { category: 'ai', label: 'Completion Tokens' },
   },
   {
     id: 'cost',
-    accessorFn: (row) => getSpanAttribute(row, GEN_AI_COST.TOTAL),
+    accessorFn: (row) => readRequestCost(parseSpanAttributes(row.SpanAttributes)),
     header: 'Cost',
     cell: ({ getValue }) => {
-      const value = getValue<string | undefined>();
-      if (!value) return <span className="text-muted-foreground/50">-</span>;
-      const cost = parseFloat(value);
-      return <span className="font-mono text-sm text-emerald-400">{formatCurrency(cost)}</span>;
+      const cost = getValue<RequestCost>();
+      return (
+        <MetricCell
+          label="Cost"
+          metric={cost}
+          format={formatRequestCost}
+          className="font-mono text-sm text-emerald-400"
+          qualifier={cost.status}
+        />
+      );
     },
     meta: { category: 'ai', label: 'Cost' },
   },
   {
     id: 'cacheHitRate',
-    accessorFn: (row) => {
-      const attrs = parseSpanAttributes(row.SpanAttributes);
-      const cacheRead = parseInt(attrs[GEN_AI_USAGE.CACHE_READ_INPUT_TOKENS] ?? '0', 10) || 0;
-      const cacheCreation =
-        parseInt(attrs[GEN_AI_USAGE.CACHE_CREATION_INPUT_TOKENS] ?? '0', 10) || 0;
-      const promptTotal = parseInt(attrs[GEN_AI_USAGE.INPUT_TOKENS] ?? '0', 10) || 0;
-      return calculateCacheHitRate(cacheRead, cacheCreation, promptTotal);
-    },
+    accessorFn: (row) => readCacheHitRate(parseSpanAttributes(row.SpanAttributes)),
     header: 'Cache',
     cell: ({ getValue }) => {
-      const value = getValue<number | null>();
-      if (value === null) return <span className="text-muted-foreground/50">-</span>;
-      const percent = Math.round(value);
+      const rate = getValue<StoredMetric>();
+      const percent = rate.value ?? 0;
       return (
-        <span
+        <MetricCell
+          label="Cache hit rate"
+          metric={rate}
+          format={formatRequestCacheHitRate}
           className={cn(
             'font-mono text-sm',
             percent >= 80
@@ -172,32 +173,30 @@ export const allColumns: ColumnDef<RequestRow>[] = [
                 ? 'text-amber-400'
                 : 'text-muted-foreground',
           )}
-        >
-          {percent}%
-        </span>
+        />
       );
     },
     meta: { category: 'ai', label: 'Cache Hit Rate' },
   },
   {
     id: 'httpStatusCode',
-    accessorFn: (row) => getSpanAttribute(row, HTTP.RESPONSE_STATUS_CODE),
+    accessorFn: (row) => readHttpStatus(parseSpanAttributes(row.SpanAttributes)),
     header: 'HTTP',
     cell: ({ getValue }) => {
-      const value = getValue<string | undefined>();
-      if (!value) return <span className="text-muted-foreground/50">-</span>;
-
-      const statusNum = parseInt(value, 10);
+      const status = getValue<number | null>();
+      if (status === null) {
+        return <UnavailableMetric label="HTTP status" note={NO_HTTP_STATUS} />;
+      }
       return (
         <span
           className={cn(
             'font-mono text-xs',
-            statusNum >= 200 && statusNum < 300 && 'text-emerald-400',
-            statusNum >= 400 && statusNum < 500 && 'text-amber-400',
-            statusNum >= 500 && 'text-destructive',
+            status >= 200 && status < 300 && 'text-emerald-400',
+            status >= 400 && status < 500 && 'text-amber-400',
+            status >= 500 && 'text-destructive',
           )}
         >
-          {value}
+          {status}
         </span>
       );
     },
@@ -279,28 +278,16 @@ export const allColumns: ColumnDef<RequestRow>[] = [
   },
   {
     id: 'totalTokens',
-    accessorFn: (row) => {
-      const attrs = parseSpanAttributes(row.SpanAttributes);
-      if (attrs[TRACE_FLOW.SOURCE] === SOURCE_IMPORTED_EXECUTION) {
-        const totalRaw = attrs[GEN_AI_USAGE.TOTAL_TOKENS];
-        return totalRaw === undefined ? undefined : Number(totalRaw);
-      }
-      const inputRaw = attrs[GEN_AI_USAGE.INPUT_TOKENS];
-      const outputRaw = attrs[GEN_AI_USAGE.OUTPUT_TOKENS];
-      if (inputRaw === undefined && outputRaw === undefined) return undefined;
-      return (parseInt(inputRaw ?? '0', 10) || 0) + (parseInt(outputRaw ?? '0', 10) || 0);
-    },
+    accessorFn: (row) => readTotalTokens(parseSpanAttributes(row.SpanAttributes)),
     header: 'Tokens',
-    cell: ({ getValue }) => {
-      const value = getValue<number | undefined>();
-      return value !== undefined ? (
-        <span className="font-mono text-sm tabular-nums text-muted-foreground">
-          {formatNumber(value)}
-        </span>
-      ) : (
-        <span className="text-muted-foreground/50">-</span>
-      );
-    },
+    cell: ({ getValue }) => (
+      <MetricCell
+        label="Tokens"
+        metric={getValue<StoredMetric>()}
+        format={formatNumber}
+        className="font-mono text-sm tabular-nums text-muted-foreground"
+      />
+    ),
     meta: { category: 'ai', label: 'Total Tokens' },
   },
 ];

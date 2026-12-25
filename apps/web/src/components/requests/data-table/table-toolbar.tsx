@@ -261,7 +261,7 @@ export function TableToolbar<TData>({
   const showFilters = onFilterChange && filters && filterOptions;
 
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2">
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-3 py-2">
       {/* Search Section */}
       {showFilters && (
         <div className="relative w-full max-w-[280px]">
@@ -293,7 +293,7 @@ export function TableToolbar<TData>({
       {showFilters && <div className="h-5 w-px bg-border/60" />}
 
       {/* Filters Section */}
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         {showFilters && (
           <>
             <FilterDropdown

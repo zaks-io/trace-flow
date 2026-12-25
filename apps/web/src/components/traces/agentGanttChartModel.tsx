@@ -1,13 +1,14 @@
 import type { TraceSpanRow } from '@trace-flow/spans';
 import {
   GEN_AI,
-  GEN_AI_COST,
-  GEN_AI_USAGE,
   SPAN_NAME_PREFIXES,
   SPAN_NAMES,
   isErrorStatus,
 } from '@trace-flow/otel-conventions';
 import { formatDuration as formatDurationMs } from '@/lib/format';
+import { formatRequestModel } from '@/components/requests/requestModel';
+import { readRequestCost } from '@/components/requests/requestCost';
+import { readTotalTokens } from '@/components/requests/requestUsage';
 import {
   Activity,
   ArrowLeftRight,
@@ -74,8 +75,8 @@ export interface SpanRow {
   operationName: string | null;
   baggage: Record<string, string>;
   isCacheHit: boolean;
-  subtreeTokens: number;
-  subtreeCost: number;
+  subtreeTokens: number | null;
+  subtreeCost: number | null;
   subtreeModels: Set<string>;
   subtreeOperations: Set<string>;
   subtreeTps: number | null;
@@ -84,14 +85,9 @@ export interface SpanRow {
 
 export function getSpanModel(attrs: Record<string, string>): string | null {
   const raw =
-    [attrs[GEN_AI.REQUEST_MODEL], attrs['llm.request.model'], attrs[GEN_AI.SYSTEM]].find((value) =>
-      Boolean(value),
-    ) ?? null;
-  if (!raw) return null;
-  const provider = attrs[GEN_AI.SYSTEM];
-  if (!provider) return raw;
-  const name = raw.includes('/') ? raw.split('/').slice(1).join('/') : raw;
-  return `${provider}/${name}`;
+    [attrs[GEN_AI.REQUEST_MODEL], attrs['llm.request.model']].find((value) => Boolean(value)) ??
+    null;
+  return raw ? formatRequestModel(raw, attrs[GEN_AI.SYSTEM]) : null;
 }
 
 export function shortenModelName(model: string): string {
@@ -187,24 +183,11 @@ export function getSpanType(span: TraceSpan, attrs: Record<string, string>): Spa
 }
 
 export function getSpanTokens(attrs: Record<string, string>): number | null {
-  const input = parseInt(attrs[GEN_AI_USAGE.INPUT_TOKENS] ?? '0', 10);
-  const output = parseInt(attrs[GEN_AI_USAGE.OUTPUT_TOKENS] ?? '0', 10);
-  const total = input + output;
-
-  return total > 0 ? total : null;
-}
-
-export function getSpanTokensPerSecond(
-  _span: TraceSpan,
-  attrs: Record<string, string>,
-): number | null {
-  const tps = attrs[GEN_AI.TOKENS_PER_SECOND];
-  return tps ? parseFloat(tps) : null;
+  return readTotalTokens(attrs).value;
 }
 
 export function getSpanCost(attrs: Record<string, string>): number | null {
-  const cost = attrs[GEN_AI_COST.TOTAL];
-  return cost ? parseFloat(cost) : null;
+  return readRequestCost(attrs).value;
 }
 
 export function getBaggageAttributes(attrs: Record<string, string>): Record<string, string> {
@@ -466,7 +449,22 @@ export function getAdaptiveInterval(totalDurationNs: number): number {
   return selected * 1_000_000;
 }
 
-export function getMetricInterval(maxValue: number): number {
+export function getMetricScale(values: (number | null)[]) {
+  const known = values.filter((value) => value !== null);
+  const max = known.length ? Math.max(...known) : null;
+  if (max === null) return { max, positions: [] };
+  if (max === 0) return { max, positions: [0] };
+
+  const interval = getMetricInterval(max);
+  const positions = [0];
+  for (let value = interval; value < max; value += interval) {
+    positions.push((value / max) * 100);
+  }
+  positions.push(100);
+  return { max, positions };
+}
+
+function getMetricInterval(maxValue: number): number {
   const intervals = [
     1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000,
     500000, 1000000,

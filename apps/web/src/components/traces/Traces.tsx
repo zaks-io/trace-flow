@@ -14,6 +14,7 @@ import { useUpstreamAccountOptions } from '@/hooks/useUpstreamAccountOptions';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { SetupCallout } from '@/components/onboarding/SetupCallout';
 import type { ColumnDef } from '@tanstack/react-table';
+import { sumKnown } from '@/components/requests/requestUsage';
 import { DataTable, TableToolbar } from '@/components/requests/data-table';
 import {
   spanGroupColumns,
@@ -155,11 +156,9 @@ export default function Traces({ preloadedApiKeys }: TracesProps) {
             Operations: [
               ...new Set([...(existing.Operations ?? []), ...(newGroup.Operations ?? [])]),
             ],
-            // Matches traces_grouped: sum the costs that were reported, null only when none were.
-            TotalCost:
-              existing.TotalCost === null && newGroup.TotalCost === null
-                ? null
-                : (existing.TotalCost ?? 0) + (newGroup.TotalCost ?? 0),
+            // Live batches contain only the new spans for each trace.
+            TotalTokens: sumKnown(existing.TotalTokens, newGroup.TotalTokens),
+            TotalCost: sumKnown(existing.TotalCost, newGroup.TotalCost),
           });
         } else {
           existingMap.set(newGroup.TraceId, newGroup);
