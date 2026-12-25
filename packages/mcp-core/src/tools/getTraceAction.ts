@@ -67,7 +67,8 @@ export async function getTrace(
 
   const summaryRow = summaryData[0];
 
-  if (!summaryRow) {
+  // An aggregate without GROUP BY returns one all-zero row when no span matches.
+  if (!summaryRow || summaryRow.span_count === 0) {
     return traceNotFoundError(traceId);
   }
 
