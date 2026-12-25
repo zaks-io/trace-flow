@@ -108,21 +108,21 @@ function getPlot(chart: HTMLElement) {
   return plot;
 }
 
-async function touchStart(chart: HTMLElement) {
+async function pointerDown(chart: HTMLElement, pointerType: string) {
   const plot = getPlot(chart);
   await act(async () => {
-    plot.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+    plot.dispatchEvent(new PointerEvent('pointerdown', { pointerType, bubbles: true }));
   });
   return plot;
 }
 
-async function tapPlot(chart: HTMLElement, pageX = 140) {
-  const plot = await touchStart(chart);
+async function tapPlot(chart: HTMLElement, pageX = 140, pageY = 120, pointerType = 'touch') {
+  const plot = await pointerDown(chart, pointerType);
   await act(async () => {
     // happy-dom omits the page coordinates Recharts reads.
     const tap = new MouseEvent('click', { bubbles: true });
-    plot.dispatchEvent(Object.assign(tap, { pageX, pageY: 120 }));
-    plot.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    plot.dispatchEvent(Object.assign(tap, { pageX, pageY }));
+    if (pointerType === 'touch') plot.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
   });
 }
 
@@ -219,7 +219,7 @@ describe('UsageTimeseriesPanel', () => {
     expect(reading()).toContain('Dec 2, 2026 (UTC)');
     await act(async () => chart.blur());
 
-    const plot = await touchStart(chart);
+    const plot = await pointerDown(chart, 'touch');
     expect(reading()).toBe('');
     await act(async () => {
       plot.dispatchEvent(
@@ -232,6 +232,36 @@ describe('UsageTimeseriesPanel', () => {
     await tapPlot(chart, 190);
     expect(reading()).toContain('Dec 5, 2026 (UTC)');
   });
+
+  it.each(['mouse', 'pen'])(
+    'keeps a dismissed point hidden until a stationary %s click hits the plot',
+    async (pointerType) => {
+      await renderPanel();
+      const chart = await focusChart();
+      await press(chart, 'ArrowRight');
+      await press(chart, 'ArrowRight');
+      expect(reading()).toContain('Dec 5, 2026 (UTC)');
+      await act(async () => chart.blur());
+
+      for (const [x, y] of [
+        [15, 120],
+        [140, 290],
+      ]) {
+        await tapPlot(chart, x, y, pointerType);
+        expect(reading()).toBe('');
+        expect(chart.querySelector('.recharts-active-dot')).toBeNull();
+      }
+
+      await tapPlot(chart, 90, 120, pointerType);
+      if (pointerType === 'pen') {
+        await act(async () => {
+          getPlot(chart).dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+        });
+      }
+      expect(reading()).toContain('Dec 1, 2026 (UTC)');
+      expect(reading()).toContain('$0.000004');
+    },
+  );
 
   it('separates failed, loading and empty data', async () => {
     await renderPanel({ data: [], failed: true });

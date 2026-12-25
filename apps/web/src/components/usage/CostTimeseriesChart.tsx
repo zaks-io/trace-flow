@@ -50,9 +50,9 @@ export function CostTimeseriesChart({
         const next = (selectedIndex ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1);
         setInteraction(Math.max(0, Math.min(next, points.length - 1)));
       }}
-      onPointerDownCapture={(event) =>
-        setInteraction(event.pointerType === 'touch' ? 'idle' : 'hover')
-      }
+      onPointerDownCapture={(event) => {
+        if (event.pointerType !== 'mouse' || interaction !== 'hover') setInteraction('idle');
+      }}
       onPointerCancel={() => setInteraction('idle')}
       onPointerMove={(event) => {
         // Recharts needs its hover handler installed before the first mousemove after a tap.
