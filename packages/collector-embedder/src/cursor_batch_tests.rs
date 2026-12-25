@@ -70,14 +70,14 @@ async fn upgrade_resumes_after_a_fatal_batch_without_repeating_the_accepted_pref
     }
     add(&h, "unknown", old);
 
-    let reject = Arc::new(AtomicBool::new(true));
+    // A sibling POST can still be queued after the 401 ends the pass. Keep its
+    // endpoint's rejection policy fixed even after the retry starts.
     let sent = Arc::new(Mutex::new(Vec::new()));
     h.ingest_url = spawn_http({
-        let reject = reject.clone();
         let sent = sent.clone();
         move |raw| {
             let ids = sessions(&raw);
-            if reject.load(Ordering::SeqCst) && ids.iter().any(|id| id.as_str() >= "s16") {
+            if ids.iter().any(|id| id.as_str() >= "s16") {
                 return raw_response(401, "Unauthorized", r#"{"reason":"credential_revoked"}"#);
             }
             sent.lock().unwrap().extend(ids);
@@ -93,7 +93,14 @@ async fn upgrade_resumes_after_a_fatal_batch_without_repeating_the_accepted_pref
     assert_eq!(store.last_complete_sync_at_ms().unwrap(), Some(NOW_MS));
     assert_eq!(store.cursor_db_read_cutoff_ms().unwrap(), cutoff);
 
-    reject.store(false, Ordering::SeqCst);
+    h.ingest_url = spawn_http({
+        let sent = sent.clone();
+        move |raw| {
+            sent.lock().unwrap().extend(sessions(&raw));
+            accepted()
+        }
+    })
+    .await;
     let retried = h.sync(2, false).await;
     assert!(cursor_report(&retried).is_complete());
     assert_eq!(
