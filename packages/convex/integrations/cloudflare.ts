@@ -15,6 +15,7 @@ import { getActiveOrganizationMembership, isLiveOrganization } from '../auth/use
 import type { Doc, Id } from '../_generated/dataModel';
 import {
   CloudflareKvClient,
+  CollectorCleanupError,
   KV_BATCH_SIZE,
   reconcileKvWrite,
   runCloudflareKvSync,
@@ -364,9 +365,13 @@ async function scheduleCollectorCleanup(ctx: ActionCtx, hashes: string[]) {
     hashes,
   });
   if (inactive.length) {
-    await ctx.scheduler.runAfter(0, internal.integrations.cloudflare.deleteCollectorBatchFromKV, {
-      hashes: inactive,
-    });
+    try {
+      await ctx.scheduler.runAfter(0, internal.integrations.cloudflare.deleteCollectorBatchFromKV, {
+        hashes: inactive,
+      });
+    } catch {
+      throw new CollectorCleanupError();
+    }
   }
 }
 

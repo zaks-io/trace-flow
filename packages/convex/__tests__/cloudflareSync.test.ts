@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, internal } from '../_generated/api';
 import { initConvexTest } from './convexTest.setup';
+import { resumeSyncAll } from '../integrations/cloudflare';
 import { KV_BATCH_SIZE } from '../integrations/cloudflareApi';
 
 beforeEach(() => {
@@ -195,6 +196,34 @@ describe('Cloudflare live KV sync', () => {
       expect(kv).toEqual(new Set(['collector:active']));
     },
   );
+
+  it('reports a newly inactive credential when cleanup scheduling fails after confirmed deletes', async () => {
+    const records = [
+      { key: 'collector:original', value: null },
+      { key: 'collector:racing', value: '{}' },
+    ];
+    const runQuery = vi
+      .fn()
+      .mockResolvedValueOnce({ records, isDone: true })
+      .mockResolvedValueOnce(['racing']);
+    const runAfter = vi.fn().mockRejectedValue(new Error('private scheduler details'));
+    const ctx = { runQuery, scheduler: { runAfter } };
+    const args = { keyKind: 'collector_credential', cursor: null, retryCount: 4 };
+    const action = resumeSyncAll as unknown as {
+      _handler: (context: typeof ctx, input: typeof args) => Promise<unknown>;
+    };
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(action._handler(ctx, args)).rejects.toThrow('Cloudflare KV');
+      expect(runAfter).toHaveBeenCalledWith(0, expect.anything(), { hashes: ['racing'] });
+      expect(errors).toHaveBeenCalledOnce();
+      const logged = errors.mock.calls.flat().join(' ');
+      expect(logged).toContain('convex.cloudflare_collector_revocation_failed');
+      expect(logged).not.toMatch(/original|racing|private scheduler details/);
+    } finally {
+      errors.mockRestore();
+    }
+  });
 
   it('clears a Collector Credential revoked while a bulk write is in flight', async () => {
     vi.useFakeTimers();

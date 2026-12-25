@@ -41,6 +41,12 @@ class KvError extends Error {
   }
 }
 
+export class CollectorCleanupError extends KvError {
+  constructor(retryAfterMs = 0) {
+    super(null, true, retryAfterMs, 'Cloudflare KV collector cleanup scheduling failed');
+  }
+}
+
 // A partially applied write still needs a race check. If both operations fail, preserve
 // Cloudflare's retry delay; a failed race check alone also requires a fresh reconciliation.
 export async function reconcileKvWrite(
@@ -50,14 +56,14 @@ export async function reconcileKvWrite(
   const [result] = await Promise.allSettled([write]);
   try {
     await repair(result.status === 'fulfilled');
-  } catch {
-    if (
-      result.status === 'rejected' &&
-      result.reason instanceof KvError &&
-      result.reason.retryable
-    ) {
-      throw result.reason;
-    }
+  } catch (cause) {
+    const retryable =
+      result.status === 'rejected' && result.reason instanceof KvError && result.reason.retryable
+        ? result.reason
+        : undefined;
+    if (cause instanceof CollectorCleanupError)
+      throw new CollectorCleanupError(retryable?.retryAfterMs);
+    if (retryable) throw retryable;
     const error = new KvError(null, true, 0, 'Cloudflare KV reconciliation check failed');
     // A failed race check doesn't undo deletions already confirmed by KV.
     error.bulkDeletesConfirmed =
@@ -301,8 +307,9 @@ export async function runCloudflareKvSync<T>(
     }
     const revocation =
       run.keyKind === 'collector_credential' &&
-      (run.operation === 'delete' || run.includesRevocation === true) &&
-      !(error instanceof KvError && error.bulkDeletesConfirmed);
+      (error instanceof CollectorCleanupError ||
+        ((run.operation === 'delete' || run.includesRevocation === true) &&
+          !(error instanceof KvError && error.bulkDeletesConfirmed)));
     logger.error(
       revocation
         ? 'convex.cloudflare_collector_revocation_failed'
