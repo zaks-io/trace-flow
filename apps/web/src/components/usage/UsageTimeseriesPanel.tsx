@@ -34,19 +34,19 @@ export function UsageTimeseriesPanel({
 
   return (
     <div className="rounded-xl bg-card/40 p-4 sm:p-6">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="@container mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <MetricIcon className="h-4 w-4 text-muted-foreground" />
           <h2 className="text-base font-medium text-foreground">{title}</h2>
         </div>
-        <div className="flex flex-wrap rounded-lg border border-border bg-background">
+        <div className="grid w-full max-w-80 grid-cols-2 rounded-lg border border-border bg-background @min-[17rem]:grid-cols-4">
           {METRICS.map((m) => (
             <button
               key={m}
               type="button"
               aria-pressed={metric === m}
               onClick={() => setMetric(m)}
-              className={`px-2 py-1 text-xs font-medium capitalize transition-colors sm:px-3 ${
+              className={`rounded-md px-1 py-1 text-xs font-medium capitalize transition-colors focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 metric === m
                   ? 'bg-primary/10 text-primary'
                   : 'text-muted-foreground hover:text-foreground'
