@@ -151,7 +151,7 @@ The user-facing org-scoped credential sent as `X-Trace-Flow-Api-Key` for proxied
 _Avoid_: shortening to "key" without context.
 
 **Collector Credential**:
-A hidden desktop-ingest credential minted for **Trace Flow Desktop**, scoped to one **Organization**, one **User**, one **Collector**, and allowed Collector capabilities. It authenticates Agent Session fact upload (and, if the separate **Provider Usage Tracking** feature ships, **Provider Usage Snapshots**), but it is not a user-facing **API Key**, cannot proxy LLM Requests, and must not appear in API key lists, filters, alerts, or Tinybird API-key JWT scopes. It can be revoked through a separate Connected Desktops/security surface or support/admin path without exposing the secret. Rotating, replacing, or revoking it must not fragment Agent Session identity.
+A hidden desktop-ingest credential minted for **Trace Flow Desktop**, scoped to one **Organization**, one **User**, one **Collector**, and allowed Collector capabilities. It authenticates Agent Session fact upload and, only with the `provider_quota` scope the **User** approves at sign-in, **Provider Quota Readings**, but it is not a user-facing **API Key**, cannot proxy LLM Requests, and must not appear in API key lists, filters, alerts, or Tinybird API-key JWT scopes. It can be revoked through a separate Connected Desktops/security surface or support/admin path without exposing the secret. Rotating, replacing, or revoking it must not fragment Agent Session identity.
 _Avoid_: "desktop API key" when discussing the product surface.
 
 **Project**:
@@ -250,7 +250,7 @@ A named Tinybird query, e.g. `trace_detail.pipe`. Frontend calls Pipes via the T
 A Tinybird table, e.g. `otel_trace_spans.datasource`. Has an attached `_quarantine` datasource for schema-rejected rows.
 
 **Pipe Token**:
-Short-lived JWT (HS256, 10-minute TTL) signed by Convex with `fixed_params` for row-level read constraints. Proxied **LLM Request** pipes use `api_keys` and `retention_days`; agent-analytics pipes use organization scope; the separate **Provider Usage Tracking** feature adds user scope for user-private **Provider Usage Snapshots**. The Web sends Pipe Tokens to the **Pipes API Worker**, which forwards them to Tinybird; Convex is the only Tinybird admin-token holder.
+Short-lived JWT (HS256, 10-minute TTL) signed by Convex with `fixed_params` for row-level read constraints. Proxied **LLM Request** pipes use `api_keys` and `retention_days`; agent-analytics pipes use organization scope. **Provider Quota Readings** are not in Tinybird. The Web sends Pipe Tokens to the **Pipes API Worker**, which forwards them to Tinybird; Convex is the only Tinybird admin-token holder.
 _Avoid_: "user token", "JWT" (too generic).
 
 **Admin Token**:
@@ -406,9 +406,13 @@ _Avoid_: joining a Delivery Signal to individual **Agent Sessions** or **Pull Re
 The side-by-side presentation of **Repo Daily Authoring Cost** and one or more **Delivery Signals** on a shared `(Repo or Project, day)` axis. It is a _correlation of parallel trends_ — two independent series the viewer compares — never a causal or per-artifact claim. Rolls up from **Repo** to **Project** via **Project Claims**; **Unattributed** Repos render on their own until claimed.
 _Avoid_: stating or implying causation; allocating cost to the delivery artifacts it is shown beside; hiding the unattributed remainder.
 
-**Provider Usage Snapshot**:
-A point-in-time personal provider subscription, quota, credit, or rate-limit observation collected by **Trace Flow Desktop** through optional external tooling such as `codexbar` and uploaded with a **Collector Credential**. It is connected to a **User** inside an **Organization**, but not to a **Project**, **Repo**, **Agent Session**, or **Pull Request**. Provider account identity is grouped by a stable hash; human labels are redacted hints, such as `i***@zaks.io`, never full raw emails. Provider Usage Snapshots belong to the separate **Provider Usage Tracking** feature, not Collector v1.
-_Avoid_: mixing with **Agent Message** token usage or **Pull Request Authoring Cost**; storing raw provider account emails as identity.
+**Provider Quota Reading**:
+How much of one personal coding subscription, such as a Codex plan, is used at one moment, as that provider's own signed-in CLI reports it. **Trace Flow Desktop** collects it once the **User** turns on **Provider Usage Tracking** ([ADR 0016](docs/adr/0016-provider-usage-tracking.md)) and saves it to Convex with a **Collector Credential** that has the `provider_quota` scope. Each reading holds one or more **Quota Windows**. It is private to a **User** inside an **Organization** and is not connected to a **Project**, **Repo**, **Agent Session**, or **Pull Request**. Provider account identity is grouped by a stable hash; human labels are redacted hints, such as `u***@example.com`, never full raw emails.
+_Avoid_: "Provider Usage Snapshot" (the retired proposal's name); mixing with **Agent Message** token usage or **Pull Request Authoring Cost**; storing raw provider account emails as identity; showing a limit the provider did not report as 0% or 100%.
+
+**Quota Window**:
+One limit inside a **Provider Quota Reading**, such as the five-hour or weekly one: its length, the percentage used, and when it resets. The percentage belongs to the window that was open when it was read, so it says nothing once the reset time has passed.
+_Avoid_: treating a window's percentage as tokens or cost.
 
 **StartedAt**:
 The earliest point of an **Agent Session** that Trace Flow can observe from conversation-turn records. Deliberately "first activity we can see," distinct from the **Source**'s own declared session start. It is session metadata, not the retention or partitioning key.
@@ -472,7 +476,7 @@ _Avoid_: "hung" or "crashed" (the Supervisor observes silence, not process death
 - **Agent Ingest** validates the upload, claims **Agent Session** ownership through Convex, and submits validated groups to **Agent Consumer**.
 - **Agent Consumer** prices deliveries once, writes versioned agent facts, and publishes snapshots to `agent_*` **Datasources** for `/app/agents`.
 - A **Pipe Token** is scoped to an **Organization**'s **API Keys** and **Retention Window**.
-- Agent-analytics reads are scoped by **Organization** and do not use user-facing **API Keys** as identity; the separate **Provider Usage Tracking** feature adds **User** scope for user-private **Provider Usage Snapshots**.
+- Agent-analytics reads are scoped by **Organization** and do not use user-facing **API Keys** as identity. **Provider Quota Readings** are scoped to one **User** and never join them.
 - **Context Bloat** consumes part of an **Agent Session**'s working context and can increase **Context Rot Exposure**, but it is not the same signal.
 
 ## Example dialogue

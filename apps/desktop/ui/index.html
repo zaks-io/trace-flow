@@ -101,6 +101,20 @@
         opacity: 0.5;
         cursor: default;
       }
+      .setting {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        cursor: pointer;
+      }
+      .setting input {
+        accent-color: var(--accent);
+        margin: 3px 0 0;
+      }
+      .setting strong,
+      .setting .src-meta {
+        display: block;
+      }
       .stack > * + * {
         margin-top: 8px;
       }
@@ -121,6 +135,12 @@
       .msg {
         color: var(--warn);
         min-height: 18px;
+      }
+      .card .msg {
+        margin: 8px 0 0;
+      }
+      .card .msg:empty {
+        display: none;
       }
       .footer {
         color: var(--muted);
@@ -144,6 +164,19 @@
     <div class="card">
       <div class="row"><strong>Detected sources</strong></div>
       <div id="sources"></div>
+    </div>
+
+    <div class="card">
+      <label class="setting">
+        <input type="checkbox" id="track-limits" aria-describedby="track-limits-help" />
+        <span>
+          <strong>Track subscription limits</strong>
+          <span class="src-meta" id="track-limits-help">
+            Shows how much of your Codex plan is left in the menu bar and saves it to Trace Flow.
+          </span>
+        </span>
+      </label>
+      <p class="msg" id="track-limits-msg" role="alert"></p>
     </div>
 
     <div class="stack">

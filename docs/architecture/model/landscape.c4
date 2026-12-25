@@ -46,7 +46,7 @@ model {
       summary 'JSONL transcripts under ~/.claude/projects and any CLAUDE_CONFIG_DIR'
     }
     codex = external 'Codex' {
-      summary 'Rollout files under ~/.codex/sessions and archived_sessions, including compressed archives'
+      summary 'Rollout files under ~/.codex/sessions and archived_sessions, including compressed archives. Its signed-in CLI also reports subscription limits'
     }
     cursor = external 'Cursor' {
       summary 'cursorDiskKV rows in User/globalStorage/state.vscdb, read from a read-only SQLite snapshot on macOS'

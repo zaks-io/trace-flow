@@ -693,6 +693,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "thiserror 1.0.69",
  "tiny_http",
  "tokio",
  "tokio-util",
@@ -5196,6 +5197,7 @@ name = "trace-flow-desktop"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "collector-api-client",
  "collector-contracts",
  "collector-embedder",
  "getrandom 0.4.4",

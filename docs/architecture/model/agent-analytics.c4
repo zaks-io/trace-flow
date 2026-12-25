@@ -19,16 +19,16 @@ model {
       link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0015-trace-flow-desktop-collector.md 'ADR 0015 · Desktop Collector'
       link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0012-agent-conversation-analytics.md 'ADR 0012 · Agent conversation analytics'
       link https://github.com/zaks-io/trace-flow/blob/main/specs/features/local-agent-monitoring.md 'Local monitoring (proposal)'
-      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md 'ADR 0016 · Provider usage tracking (proposal)'
+      link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md 'ADR 0016 · Provider usage tracking'
 
       ui = component 'Window UI' {
-        summary 'Connection, source, sync and diagnostics screens'
+        summary 'Connection, source, sync and diagnostics screens, and the subscription limits setting'
         technology 'HTML, JavaScript WebView'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/desktop/ui 'Source'
       }
 
       tray = component 'Tray menu' {
-        summary 'Open, reconnect, sync now, pause, autostart, dashboard, logs, update and quit actions'
+        summary 'Open, reconnect, sync now, pause, subscription limits, autostart, dashboard, logs, update and quit actions'
         technology 'Tauri tray'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/tray.rs 'Source'
       }
@@ -40,7 +40,7 @@ model {
       }
 
       connector = component 'Connector' {
-        summary 'Owns the single in-flight browser sign-in shared by the window and tray'
+        summary 'Owns the single in-flight browser sign-in shared by the window and tray. Asks for the provider_quota scope only while the user tracks subscription limits'
         technology 'Rust, collector-embedder login'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/connector.rs 'Source'
       }
@@ -51,8 +51,17 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/engine.rs 'Source'
       }
 
+      quota = component 'Subscription limits' {
+        summary 'Off until the user turns it on. Asks the signed-in Codex CLI how much of its plan is left when turned on, every 5 minutes and on request, saves it and shows it in the tray, which says nothing about limits while this is off. Stops at once when turned off, paused or signed in again'
+        technology 'Rust, Tokio, codex app-server over stdio'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/quota/poll.rs 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/quota/view.rs 'Menu text'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/collector-embedder/src/quota/codex.rs 'Codex reader'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md 'ADR 0016 · Provider usage tracking'
+      }
+
       settings = component 'Settings' {
-        summary 'Persists sync authorization, backfill state and source homes in settings.json'
+        summary 'Persists sync authorization, backfill state and source homes in settings.json, and the subscription limits choice in quota.json'
         technology 'JSON file in the Tauri config dir'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/desktop/src-tauri/src/settings.rs 'Source'
       }
@@ -78,6 +87,15 @@ model {
       }
       tray -> engine 'syncs now, pauses or starts syncing' {
         navigateTo desktopTray
+      }
+      tray -> quota 'asks for a fresh reading' {
+        navigateTo subscriptionLimits
+      }
+      commands -> quota 'turns tracking on or off' {
+        navigateTo subscriptionLimits
+      }
+      quota -> settings 'persists the choice in quota.json' {
+        navigateTo subscriptionLimits
       }
       tray -> autostart 'toggles start at login' {
         navigateTo desktopTray
@@ -147,7 +165,7 @@ model {
       link https://github.com/zaks-io/trace-flow/blob/main/apps/cli/src/watch.rs 'CLI service state'
       metadata {
         sqliteTables ['file_cursors', 'composer_cursors', 'fact_cursors', 'file_parser_versions', 'quarantined_units', 'cursor_meta', 'session_git']
-        files ['connection.json', 'settings.json (Desktop)', 'service-state.json (CLI)', 'cursors-{org}.sqlite3', 'cursor-gate-{org}.lock']
+        files ['connection.json', 'settings.json (Desktop)', 'quota.json (Desktop)', 'service-state.json (CLI)', 'cursors-{org}.sqlite3', 'cursor-gate-{org}.lock']
       }
     }
 
@@ -155,7 +173,7 @@ model {
 
     collectorCreds = keyValue 'COLLECTOR_CREDS' {
       #agent-analytics
-      summary 'collector:<sha256> records with organization, user, collector, status and expiry. Never the plaintext secret'
+      summary 'collector:<sha256> records with organization, user, collector, status, scopes and expiry. Never the plaintext secret'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/utils/src/collector-auth.ts 'Collector credential record'
       metadata {
         keyFormats ['collector:{sha256}']
@@ -203,7 +221,7 @@ model {
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/agent-ingest-schema.ts 'Upload schema'
 
       routes = component 'Routes' {
-        summary 'GET /healthz, POST /v1/ingest and POST /internal/organization-erasure'
+        summary 'GET /healthz, POST /v1/ingest, POST /v1/provider-quota and POST /internal/organization-erasure'
         technology 'Workers fetch handler'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/index.ts 'Source'
 
@@ -224,6 +242,16 @@ model {
           }
         }
 
+        providerQuota = route 'POST /v1/provider-quota' {
+          summary 'Saves how much of the user\'s coding subscriptions is left and returns their current accounts. Needs the provider_quota scope'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/provider-quota.ts 'Handler'
+          link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/provider-quota.ts 'Request and response'
+          metadata {
+            methods ['POST']
+            path '/v1/provider-quota'
+          }
+        }
+
         erasure = route 'POST /internal/organization-erasure' {
           summary 'Convex-only organization erasure, authenticated with a shared secret'
           link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/organization-erasure.ts 'Handler'
@@ -241,7 +269,7 @@ model {
       }
 
       agentIngestLimiter = rateLimiter 'AGENT_INGEST_LIMITER' {
-        summary '600 requests per 60 seconds per organization in each Cloudflare location. The Collector sends up to 10 sessions or 256 KiB per upload by default'
+        summary '600 requests per 60 seconds per organization in each Cloudflare location, counted separately for uploads and for subscription limits. The Collector sends up to 10 sessions or 256 KiB per upload by default'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/wrangler.jsonc 'Binding'
         metadata {
           limit '600'
@@ -290,6 +318,22 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/organization-erasure.ts 'Source'
       }
 
+      quotaIntake = component 'Provider quota intake' {
+        summary 'Checks the provider_quota scope, the organization\'s rate limit, a 32 KiB size cap and the exact report shape, then hands the readings to Convex. Rejects an email that is not redacted'
+        technology 'TypeScript'
+        link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-ingest/src/provider-quota.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0016-provider-usage-tracking.md 'ADR 0016 · Provider usage tracking'
+      }
+
+      routes.providerQuota -> quotaIntake 'hands the report to the handler' {
+        navigateTo subscriptionLimits
+      }
+      quotaIntake -> credentialGate 'authenticates the credential and reads its scopes' {
+        navigateTo subscriptionLimits
+      }
+      quotaIntake -> agentIngestLimiter 'checks the organization once per report' {
+        navigateTo subscriptionLimits
+      }
       routes.ingest -> intake 'hands the upload to the handler' {
         navigateTo agentUpload
       }
@@ -471,6 +515,16 @@ model {
   traceflow.desktop.engine -> codingAgents.cursor 'reads a SQLite snapshot on macOS'
   traceflow.desktop.engine -> codingAgents.antigravity 'checks Gemini and T3 profiles for compact transcript.jsonl sessions'
   traceflow.desktop.engine -> codingAgents.muse 'reads local session.jsonl streams'
+  traceflow.desktop.quota -> codingAgents.codex 'asks codex app-server which account is signed in and what is left' {
+    technology 'JSON-RPC over stdio: account/read, account/rateLimits/read'
+    navigateTo subscriptionLimits
+  }
+  traceflow.desktop.quota -> osCredentialStore 'reads the Collector Credential' {
+    navigateTo subscriptionLimits
+  }
+  traceflow.desktop.quota -> traceflow.collectorState 'reads connection.json' {
+    navigateTo subscriptionLimits
+  }
   traceflow.cli.watch -> codingAgents.claudeCode 'scans configured Claude Code inputs'
   traceflow.cli.watch -> codingAgents.codex 'scans configured Codex inputs' {
     navigateTo cliSync
@@ -501,6 +555,11 @@ model {
     #agent-analytics
     technology 'HTTPS POST /v1/ingest, gzip JSON, X-Trace-Flow-Collector-Secret'
     navigateTo agentUpload
+  }
+  traceflow.desktop.quota -> traceflow.agentIngest.routes.providerQuota 'saves readings and gets the user\'s current accounts' {
+    #agent-analytics
+    technology 'HTTPS POST /v1/provider-quota, JSON, X-Trace-Flow-Collector-Secret'
+    navigateTo subscriptionLimits
   }
   traceflow.cli.watch -> traceflow.agentIngest.routes.ingest 'uploads redacted fact envelopes' {
     #agent-analytics
@@ -558,6 +617,10 @@ model {
   traceflow.agentIngest.ownership -> traceflow.convex.collectorControl.claimSessions 'claims Agent Session ownership' {
     technology 'HTTPS POST /agent-ingest/claim-sessions, shared secret'
     navigateTo agentUpload
+  }
+  traceflow.agentIngest.quotaIntake -> traceflow.convex.collectorControl.providerQuota 'saves readings for the credential\'s user' {
+    technology 'HTTPS POST /agent-ingest/provider-quota, shared secret'
+    navigateTo subscriptionLimits
   }
   traceflow.agentIngest.stager -> traceflow.agentDeliveries 'writes retry manifests' {
     navigateTo agentUpload

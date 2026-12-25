@@ -41,6 +41,7 @@ async function refreshStatus() {
   el('start').disabled = !ready;
   el('sync-now').disabled = !ready;
   el('disconnect').disabled = !status.connected;
+  el('track-limits').checked = status.tracks_limits;
   applyUpdateStatus(status.update);
 }
 
@@ -113,6 +114,17 @@ el('sync-now').addEventListener('click', async () => {
     await invoke('run_sync');
   } catch (err) {
     msg(`${err}`);
+  }
+  await refresh();
+});
+
+el('track-limits').addEventListener('change', async (event) => {
+  const problem = el('track-limits-msg');
+  problem.textContent = '';
+  try {
+    await invoke('track_limits', { enabled: event.target.checked });
+  } catch (err) {
+    problem.textContent = `Couldn't save this setting: ${err}`;
   }
   await refresh();
 });

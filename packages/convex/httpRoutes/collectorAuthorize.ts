@@ -1,3 +1,4 @@
+import { parseCollectorScopes } from '@trace-flow/utils';
 import type { HonoWithConvex } from 'convex-helpers/server/hono';
 import { getCookie } from 'hono/cookie';
 import type { ActionCtx } from '../_generated/server';
@@ -41,6 +42,17 @@ export function registerCollectorAuthorizeRoutes(
       return c.json({ error: 'code_challenge must be an S256 PKCE challenge' }, 400);
     }
 
+    // Only a PKCE sign-in can carry a scope: the older flow puts the credential in a redirect.
+    const scope = url.searchParams.get('scope') ?? undefined;
+    if (
+      scope !== undefined &&
+      (codeChallenge === undefined || parseCollectorScopes(scope) === null)
+    ) {
+      logger.warn('convex.collector_authorize_bad_scope');
+      await logger.flush();
+      return c.json({ error: 'scope is unknown, or was sent without a code_challenge' }, 400);
+    }
+
     // Loopback or out-of-band only, so the result never travels to a third party. Out-of-band
     // shows the code on a page instead of redirecting, which only PKCE makes safe to display.
     const outOfBand = redirectUri === OUT_OF_BAND_REDIRECT;
@@ -60,7 +72,7 @@ export function registerCollectorAuthorizeRoutes(
     // Anyone can open this URL in a signed-in browser, and Auth0 may then sign in without a
     // prompt. So every new connection needs an explicit approval from this browser (RFC 8252
     // section 8.6), bound to exactly this request and to a nonce cookie the callback checks again.
-    const request = { clientState, redirectUri, codeChallenge };
+    const request = { clientState, redirectUri, codeChallenge, scope };
     const consentToken = url.searchParams.get('consent_token');
     const consent = consentToken ? await oauth.verifyCollectorConsent(consentToken) : null;
     const consentNonce = getCookie(c, COLLECTOR_CONSENT_COOKIE);
@@ -71,6 +83,7 @@ export function registerCollectorAuthorizeRoutes(
         clientState,
         redirectUri,
         ...(codeChallenge === undefined ? {} : { codeChallenge }),
+        ...(scope === undefined ? {} : { scope }),
       });
       await logger.flush();
       return new Response(renderCollectorConsentPage(request, nextConsentToken), {
@@ -87,6 +100,7 @@ export function registerCollectorAuthorizeRoutes(
       clientState: `collector:${clientState}`,
       redirectUri,
       ...(codeChallenge === undefined ? {} : { codeChallenge, codeChallengeMethod: 'S256' }),
+      ...(scope === undefined ? {} : { collectorScope: scope }),
     });
     const auth0Url = oauth.buildAuth0AuthorizeUrl(state, callbackUrl);
 

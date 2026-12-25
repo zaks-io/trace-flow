@@ -23,6 +23,7 @@ model {
   traceflow.convex .imports traceflow.packages.tinybirdClient
   traceflow.convex .imports traceflow.packages.types
   traceflow.convex .imports traceflow.packages.utils
+  traceflow.desktop .imports traceflow.packages.collectorApiClient
   traceflow.desktop .imports traceflow.packages.collectorContracts
   traceflow.desktop .imports traceflow.packages.collectorEmbedder
   traceflow.mcp .imports traceflow.packages.logging

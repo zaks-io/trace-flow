@@ -80,7 +80,7 @@ async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
     for (const item of items) {
       if (ops >= PAGE_SIZE) return true;
       await ctx.db.delete(item._id);
-      counts[key]++;
+      counts[key] = (counts[key] ?? 0) + 1;
       ops++;
     }
     // A batch that consumes the whole page budget may have left more rows behind (a full
@@ -101,6 +101,18 @@ async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
     .withIndex('by_org_session', (q) => q.eq('orgId', orgId))
     .take(PAGE_SIZE - ops);
   if (await deleteBatch(sessionOwners, 'agentSessionOwners')) return { counts, hasMore: true };
+
+  const quotas = await ctx.db
+    .query('providerQuotas')
+    .withIndex('by_org_user_account', (q) => q.eq('orgId', orgId))
+    .take(PAGE_SIZE - ops);
+  if (await deleteBatch(quotas, 'providerQuotas')) return { counts, hasMore: true };
+
+  const quotaSamples = await ctx.db
+    .query('providerQuotaSamples')
+    .withIndex('by_org_user_window', (q) => q.eq('orgId', orgId))
+    .take(PAGE_SIZE - ops);
+  if (await deleteBatch(quotaSamples, 'providerQuotaSamples')) return { counts, hasMore: true };
 
   const apiKeys = await ctx.db
     .query('apiKeys')
@@ -216,7 +228,7 @@ export const deleteOrgRecordsBatch = internalMutation({
     const { counts, hasMore } = await deleteOrgRecords(ctx, org._id);
     const convexDeleted = deletion.convexDeleted;
     for (const key of activeDeleteCountKeys) {
-      convexDeleted[key] += counts[key];
+      convexDeleted[key] = (convexDeleted[key] ?? 0) + (counts[key] ?? 0);
     }
     await ctx.db.patch(deletion._id, { convexDeleted });
     if (hasMore) return { counts, hasMore };

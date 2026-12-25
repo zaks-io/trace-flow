@@ -15,6 +15,8 @@ use tokio::net::TcpListener;
 
 #[path = "admission_tests.rs"]
 mod admission_tests;
+#[path = "quota_tests.rs"]
+mod quota_tests;
 
 fn minimal_envelope() -> AgentIngestEnvelope {
     AgentIngestEnvelope {

@@ -126,6 +126,7 @@ function collectorValue(credential: Doc<'collectorCredentials'>): string {
     expiresAt: credential.expiresAt,
     status: credential.status,
     createdAt: credential._creationTime,
+    scopes: credential.scopes,
   });
 }
 

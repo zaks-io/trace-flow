@@ -1,9 +1,11 @@
+import type { FunctionArgs } from 'convex/server';
 import type { HonoWithConvex } from 'convex-helpers/server/hono';
 import { traceContextFromHeaders, type TraceContext } from '@trace-flow/logging';
+import { PROVIDER_QUOTA_SCOPE } from '@trace-flow/utils';
 import type { ActionCtx } from '../_generated/server';
-import type { Id } from '../_generated/dataModel';
 import { internal } from '../_generated/api';
-import { getRequestLogger, hasValidBearerSecret, isConvexDocumentId } from './shared';
+import { verifyCollectorIdentity, type ClaimedCollectorIdentity } from './collectorIdentity';
+import { getRequestLogger, hasValidBearerSecret } from './shared';
 
 export function registerAgentIngestRoutes(app: HonoWithConvex<ActionCtx>): void {
   // Agent ingest: Worker claims first-writer ownership of Agent Sessions before
@@ -20,14 +22,9 @@ export function registerAgentIngestRoutes(app: HonoWithConvex<ActionCtx>): void 
       return c.json({ error: 'Unauthorized' }, 401);
     }
 
-    const body = await c.req.json<{
-      orgId: string;
-      userId: string;
-      collectorId: string;
-      hashedSecret: string;
-      sessionPks: string[];
-      traceContext?: TraceContext;
-    }>();
+    const body = await c.req.json<
+      ClaimedCollectorIdentity & { sessionPks: string[]; traceContext?: TraceContext }
+    >();
     const logger = getRequestLogger(c.req.raw, {
       operation: 'agent_claim_sessions',
       ...(body.traceContext ?? requestTraceContext),
@@ -43,50 +40,13 @@ export function registerAgentIngestRoutes(app: HonoWithConvex<ActionCtx>): void 
       return c.json({ error: `sessionPks must be an array of at most ${MAX_SESSION_PKS}` }, 400);
     }
 
-    if (!isConvexDocumentId(body.orgId)) {
-      logger.warn('convex.agent_claim_org_id_invalid');
+    const identity = await verifyCollectorIdentity(ctx, body);
+    if (!identity.ok) {
+      logger.warn(`convex.agent_claim_${identity.reason}`);
       await logger.flush();
-      return c.json({ error: 'Invalid organization id' }, 400);
+      return c.json({ error: identity.error }, identity.status);
     }
-
-    const orgId = body.orgId as Id<'organizations'>;
-    const org = await ctx.runQuery(internal.auth.organizations.getByIdInternal, { id: orgId });
-    if (!org || org.deletionStartedAt !== undefined || org.deletedAt !== undefined) {
-      logger.warn('convex.agent_claim_org_not_found');
-      await logger.flush();
-      return c.json({ error: 'Organization not found' }, 404);
-    }
-
-    if (!isConvexDocumentId(body.userId)) {
-      logger.warn('convex.agent_claim_user_id_invalid');
-      await logger.flush();
-      return c.json({ error: 'Invalid user id' }, 400);
-    }
-
-    const userId = body.userId as Id<'users'>;
-    if (!/^[a-f0-9]{64}$/u.test(body.hashedSecret)) {
-      logger.warn('convex.agent_claim_credential_invalid');
-      await logger.flush();
-      return c.json({ error: 'Collector credential not found' }, 404);
-    }
-    const [user, activeMembership, credential] = await Promise.all([
-      ctx.runQuery(internal.auth.users.getUserById, { id: userId }),
-      ctx.runQuery(internal.auth.users.hasActiveOrganizationMembership, { userId }),
-      ctx.runQuery(internal.integrations.cloudflare.getCollectorCredentialSyncData, {
-        hashedSecret: body.hashedSecret,
-      }),
-    ]);
-    if (
-      user?.orgId !== orgId ||
-      !activeMembership ||
-      credential?.orgId !== orgId ||
-      credential.userId !== userId ||
-      credential.collectorId !== body.collectorId
-    ) {
-      logger.warn('convex.agent_claim_user_invalid', { userIdValid: Boolean(user) });
-      await logger.flush();
-      return c.json({ error: 'User not found in organization' }, 404);
-    }
+    const { orgId, userId } = identity;
 
     // One batched mutation for the whole envelope's sessions: a single OCC transaction instead of one
     // round-trip per session. OCC still enforces first-writer per (orgId, session_pk) across
@@ -111,6 +71,46 @@ export function registerAgentIngestRoutes(app: HonoWithConvex<ActionCtx>): void 
 
     await logger.flush();
     return c.json({ results });
+  });
+
+  // Agent ingest: Worker stores this machine's validated quota readings and gets back the user's
+  // current accounts. The scope is checked here as well because this record, not KV, is authoritative.
+  app.post('/agent-ingest/provider-quota', async (c) => {
+    const ctx = c.env;
+    let logger = getRequestLogger(c.req.raw, { operation: 'provider_quota_report' });
+    const reject = async (reason: string, error: string, status: 400 | 401 | 403 | 404) => {
+      logger.warn('convex.provider_quota_rejected', { reason });
+      await logger.flush();
+      return c.json({ error }, status);
+    };
+    if (
+      !hasValidBearerSecret(c.req.header('Authorization'), process.env.AGENT_INGEST_SHARED_SECRET)
+    ) {
+      return reject('unauthorized', 'Unauthorized', 401);
+    }
+
+    const body = await c.req.json<
+      ClaimedCollectorIdentity & {
+        readings: FunctionArgs<typeof internal.providerQuota.report>['readings'];
+      }
+    >();
+    logger = logger.child({ orgId: body.orgId });
+
+    const identity = await verifyCollectorIdentity(ctx, body);
+    if (!identity.ok) return reject(identity.reason, identity.error, identity.status);
+    if (!identity.credential.scopes?.includes(PROVIDER_QUOTA_SCOPE)) {
+      return reject('scope_required', 'scope_required', 403);
+    }
+
+    const accounts = await ctx.runMutation(internal.providerQuota.report, {
+      orgId: identity.orgId,
+      userId: identity.userId,
+      readings: body.readings,
+    });
+    if (!accounts) return reject('org_not_found', 'Organization not found', 404);
+
+    await logger.flush();
+    return c.json({ accounts });
   });
 
   // Agent ingest: Worker fetches the compatibility policy (it edge-caches the
