@@ -1,6 +1,11 @@
 import { createServer } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OPENROUTER_MODELS_URL, OPENROUTER_PRICING_TTL_SECONDS } from '@trace-flow/pricing';
+import {
+  calculateCost,
+  parseModelPricing,
+  OPENROUTER_MODELS_URL,
+  OPENROUTER_PRICING_TTL_SECONDS,
+} from '@trace-flow/pricing';
 import { api, internal } from '../_generated/api';
 import { KV_BATCH_SIZE } from '../integrations/cloudflareApi';
 import { initConvexTest } from './convexTest.setup';
@@ -275,6 +280,53 @@ describe('pricing import KV batches', () => {
       }
     },
   );
+
+  it('republishes existing Opus prices with the one-hour rate and prices mixed writes', async () => {
+    const t = initConvexTest();
+    const opus = { provider: 'anthropic', model: 'claude-opus-5-6' };
+    await t.run((ctx) =>
+      ctx.db.insert('modelPricing', {
+        ...opus,
+        source: 'models.dev',
+        promptCostPerMillion: 4_000_000,
+        completionCostPerMillion: 20_000_000,
+        cacheReadCostPerMillion: 200_000,
+        cacheWriteCostPerMillion: 5_000_000,
+        updatedAt: 1,
+        kvPublishedUpdatedAt: 1,
+      }),
+    );
+    const catalog = {
+      anthropic: {
+        models: {
+          [opus.model]: { cost: { input: 4, output: 20, cache_read: 0.2, cache_write: 5 } },
+        },
+      },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === 'https://models.dev/api.json') return Response.json(catalog);
+      expect(String(input)).toMatch(/\/bulk$/);
+      expect(init?.method).toBe('PUT');
+      return result(1);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const refresh = internal.billing.modelPricing.importFromModelsDevInternal;
+    await expect(t.action(refresh, {})).resolves.toEqual({ imported: 1, skipped: 0 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const [, request] = fetchMock.mock.calls[1]!;
+    const [entry] = JSON.parse(String(request?.body));
+    expect(entry.key).toBe('pricing:anthropic:claude-opus-5-6');
+    const rates = parseModelPricing(JSON.parse(entry.value));
+    expect(rates.cacheWrite1hCostPerMillion).toBe(8_000_000);
+    const mixed = { cacheCreation5mTokens: 1_000, cacheCreation1hTokens: 2_000 };
+    expect(calculateCost(mixed, rates).totalCostMicrodollars).toBe(21_000);
+
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    await expect(t.action(refresh, {})).resolves.toEqual({ imported: 0, skipped: 1 });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+  });
 
   it('retries a partially applied 429 and a partial bulk envelope without deleting prices', async () => {
     const t = await setup();

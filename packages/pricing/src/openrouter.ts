@@ -14,6 +14,7 @@ export interface OpenRouterModel {
     completion: string;
     input_cache_read?: string;
     input_cache_write?: string;
+    input_cache_write_1h?: string;
     internal_reasoning?: string;
   };
 }
@@ -23,6 +24,7 @@ export interface OpenRouterModelRates {
   completionCostPerMillion: number;
   cacheReadCostPerMillion?: number;
   cacheWriteCostPerMillion?: number;
+  cacheWrite1hCostPerMillion?: number;
   reasoningCostPerMillion?: number;
 }
 
@@ -52,6 +54,7 @@ export function convertOpenRouterModelRates(model: OpenRouterModel): OpenRouterM
     completionCostPerMillion: requiredPriceStringToMicrodollars(model.pricing.completion),
     cacheReadCostPerMillion: priceStringToMicrodollars(model.pricing.input_cache_read),
     cacheWriteCostPerMillion: priceStringToMicrodollars(model.pricing.input_cache_write),
+    cacheWrite1hCostPerMillion: priceStringToMicrodollars(model.pricing.input_cache_write_1h),
     reasoningCostPerMillion: priceStringToMicrodollars(model.pricing.internal_reasoning),
   };
 }

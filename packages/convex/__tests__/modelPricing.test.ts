@@ -9,7 +9,7 @@ import { convertModelsDevModel } from '../billing/modelPricing';
 describe('convertModelsDevModel', () => {
   it('converts a flat first-party rate to microdollars', () => {
     // claude-opus-4-7 shape: input/output/cache_read/cache_write in dollars per million.
-    const converted = convertModelsDevModel({
+    const converted = convertModelsDevModel('anthropic', {
       cost: { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 },
     });
 
@@ -18,13 +18,44 @@ describe('convertModelsDevModel', () => {
       completionCostPerMillion: 25_000_000,
       cacheReadCostPerMillion: 500_000,
       cacheWriteCostPerMillion: 6_250_000,
+      cacheWrite1hCostPerMillion: 10_000_000,
       contextTier: undefined,
     });
   });
 
+  it('uses the corresponding Anthropic input rate for each one-hour cache tier', () => {
+    const model = {
+      cost: {
+        input: 0.1,
+        output: 0.5,
+        cache_write: 0.125,
+        tiers: [
+          { input: 0.5, output: 2.5, cache_write: 0.625, tier: { type: 'context', size: 100_000 } },
+        ],
+      },
+    };
+    expect(convertModelsDevModel('anthropic', model)).toMatchObject({
+      cacheWriteCostPerMillion: 125_000,
+      cacheWrite1hCostPerMillion: 200_000,
+      contextTier: {
+        cacheWriteCostPerMillion: 625_000,
+        cacheWrite1hCostPerMillion: 1_000_000,
+      },
+    });
+    const other = convertModelsDevModel('google', model);
+    expect(other?.cacheWrite1hCostPerMillion).toBeUndefined();
+    expect(other?.contextTier?.cacheWrite1hCostPerMillion).toBeUndefined();
+  });
+
+  it('drops a derived rate that would overflow safe microdollars', () => {
+    const rates = convertModelsDevModel('anthropic', { cost: { input: 5e9, output: 25 } });
+    expect(rates?.promptCostPerMillion).toBe(5e15);
+    expect(rates?.cacheWrite1hCostPerMillion).toBeUndefined();
+  });
+
   it('maps a context-tier rate set onto contextTier with its threshold', () => {
     // gpt-5.5 shape: a single `tier.type === 'context'` entry at 272k tokens.
-    const converted = convertModelsDevModel({
+    const converted = convertModelsDevModel('openai', {
       cost: {
         input: 5,
         output: 30,
@@ -49,7 +80,7 @@ describe('convertModelsDevModel', () => {
   });
 
   it('ignores non-context tiers (no contextTier emitted)', () => {
-    const converted = convertModelsDevModel({
+    const converted = convertModelsDevModel('openai', {
       cost: {
         input: 1,
         output: 2,
@@ -61,19 +92,19 @@ describe('convertModelsDevModel', () => {
   });
 
   it('returns null for an entry with no cost block (e.g. image models)', () => {
-    expect(convertModelsDevModel({})).toBeNull();
+    expect(convertModelsDevModel('openai', {})).toBeNull();
   });
 
   it('returns null when a required rate is negative or non-finite (untrusted JSON cannot corrupt a row)', () => {
-    expect(convertModelsDevModel({ cost: { input: -1, output: 25 } })).toBeNull();
+    expect(convertModelsDevModel('openai', { cost: { input: -1, output: 25 } })).toBeNull();
     expect(
-      convertModelsDevModel({ cost: { input: 5, output: Number.POSITIVE_INFINITY } }),
+      convertModelsDevModel('openai', { cost: { input: 5, output: Number.POSITIVE_INFINITY } }),
     ).toBeNull();
   });
 
   it('drops a present-but-invalid optional cache rate instead of storing NaN/negative', () => {
     expect(
-      convertModelsDevModel({ cost: { input: 5, output: 25, cache_read: -0.5 } }),
+      convertModelsDevModel('openai', { cost: { input: 5, output: 25, cache_read: -0.5 } }),
     ).toMatchObject({
       promptCostPerMillion: 5_000_000,
       completionCostPerMillion: 25_000_000,
@@ -82,7 +113,7 @@ describe('convertModelsDevModel', () => {
   });
 
   it('drops a context tier with an invalid required rate but keeps the valid base rates', () => {
-    const converted = convertModelsDevModel({
+    const converted = convertModelsDevModel('openai', {
       cost: {
         input: 5,
         output: 25,
@@ -97,7 +128,7 @@ describe('convertModelsDevModel', () => {
   it.each([0, -1, 272_000.5, Number.NaN, Number.POSITIVE_INFINITY])(
     'drops a context tier with invalid threshold %s while keeping valid base rates',
     (size) => {
-      const converted = convertModelsDevModel({
+      const converted = convertModelsDevModel('openai', {
         cost: {
           input: 5,
           output: 25,
@@ -114,21 +145,13 @@ describe('convertModelsDevModel', () => {
   );
 
   it('ignores malformed tier elements and skips overflowing base rates', () => {
-    const converted = convertModelsDevModel({
+    const converted = convertModelsDevModel('openai', {
       cost: {
         input: 5,
         output: 25,
         tiers: [
-          null as unknown as {
-            input: number;
-            output: number;
-            tier: { type: string; size: number };
-          },
-          { input: 10, output: 45 } as unknown as {
-            input: number;
-            output: number;
-            tier: { type: string; size: number };
-          },
+          null,
+          { input: 10, output: 45 },
           { input: 10, output: 45, tier: { type: 'context', size: 272_000 } },
         ],
       },
@@ -139,6 +162,6 @@ describe('convertModelsDevModel', () => {
       promptCostPerMillion: 10_000_000,
       completionCostPerMillion: 45_000_000,
     });
-    expect(convertModelsDevModel({ cost: { input: 1e305, output: 25 } })).toBeNull();
+    expect(convertModelsDevModel('openai', { cost: { input: 1e305, output: 25 } })).toBeNull();
   });
 });

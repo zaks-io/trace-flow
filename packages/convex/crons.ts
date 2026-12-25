@@ -34,9 +34,9 @@ crons.hourly(
   internal.costAlerts.recoverStaleMonitors,
 );
 
-crons.daily(
+crons.hourly(
   'import model pricing from models.dev',
-  { hourUTC: 6, minuteUTC: 30 },
+  { minuteUTC: 30 },
   internal.billing.modelPricing.importFromModelsDevInternal,
 );
 
