@@ -69,10 +69,10 @@ Rust gates (run by the workspace `rust` CI job): `bun run rust:fmt`, `rust:check
 
 ## Release
 
-Desktop releases run automatically when desktop or shared Collector code lands on `main`. CI signs
-and notarizes the macOS arm64 app, builds the Windows x64 installer, signs both platforms' updater
-artifacts with Tauri, and publishes them to the public R2 download channel. The manifest is written
-last, so a partial upload never becomes the current release.
+Desktop releases run automatically when changes to the release workflow, Desktop code, or shared
+Collector code land on `main`. CI signs and notarizes the macOS arm64 app, builds the Windows x64
+installer, signs both platforms' updater artifacts with Tauri, and publishes them to the public R2
+download channel. The manifest is written last, so a partial upload never becomes the current release.
 
 The version is generated as `{configured major}.{configured minor}.{GitHub run number}`. This keeps
 every published build newer than the previous one without a version-bump commit. CI rejects a release
@@ -84,7 +84,8 @@ Use a manual run for a rebuild or a platform-only test:
 gh workflow run desktop-release.yml --ref main -f platform=both -f release_notes='Release notes'
 ```
 
-Only a `both` run from `main` publishes. Single-platform runs build signed CI artifacts without
+Both `build` and `publish` use the `Production` GitHub Actions environment, which allows only
+`main`. Only a `both` run publishes. Single-platform runs build signed CI artifacts without
 changing the public update channel.
 
 Published paths:
@@ -98,7 +99,10 @@ Builds installed before the updater plugin shipped need one manual install from 
 link. After that, **Update to latest** in the window or tray installs signed updates and restarts the
 app.
 
-Required repository secrets:
+Before merging the `build` environment gate into `main`, a repository administrator must configure
+the ten Apple and Tauri secrets below in `Production`. Remove the repository copies and verify
+that all ten names appear only in `Production` (TRA-547).
+See [GitHub's environment secret setup](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments#creating-an-environment).
 
 | Secret                               | Purpose                                     |
 | ------------------------------------ | ------------------------------------------- |

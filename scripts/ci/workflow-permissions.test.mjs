@@ -309,6 +309,29 @@ describe('credentialed CI checks', () => {
   });
 });
 
+describe('Desktop release signing-secret boundary', () => {
+  const secretReference = /\bsecrets\s*[.\[]/i;
+
+  test.each(['build', 'publish'])('%s runs in Production', (jobName) => {
+    expect(desktopRelease.jobs[jobName].environment).toBe('Production');
+  });
+
+  test('setup resolves the release matrix without secrets or an environment', () => {
+    expect(desktopRelease.jobs.setup).not.toHaveProperty('environment');
+    expect(JSON.stringify(desktopRelease.jobs.setup)).not.toMatch(secretReference);
+  });
+
+  test('every job that references a secret runs in Production', () => {
+    const unprotectedJobs = Object.entries(desktopRelease.jobs)
+      .filter(
+        ([, job]) => job.environment !== 'Production' && secretReference.test(JSON.stringify(job)),
+      )
+      .map(([name]) => name);
+
+    expect(unprotectedJobs).toEqual([]);
+  });
+});
+
 describe('production Worker secret boundary', () => {
   test.each(['deploy-agent-ingest', 'deploy-agent-consumer'])(
     '%s binds the Axiom token to the released Worker version',
