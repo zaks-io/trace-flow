@@ -2,12 +2,12 @@ import type { TraceSpanRow } from '@trace-flow/spans';
 import {
   GEN_AI,
   GEN_AI_COST,
-  GEN_AI_USAGE,
   SPAN_NAME_PREFIXES,
   SPAN_NAMES,
   isErrorStatus,
 } from '@trace-flow/otel-conventions';
 import { formatDuration as formatDurationMs } from '@/lib/format';
+import { readTotalTokens } from '@/components/requests/requestUsage';
 import {
   Activity,
   ArrowLeftRight,
@@ -84,9 +84,8 @@ export interface SpanRow {
 
 export function getSpanModel(attrs: Record<string, string>): string | null {
   const raw =
-    [attrs[GEN_AI.REQUEST_MODEL], attrs['llm.request.model'], attrs[GEN_AI.SYSTEM]].find((value) =>
-      Boolean(value),
-    ) ?? null;
+    [attrs[GEN_AI.REQUEST_MODEL], attrs['llm.request.model']].find((value) => Boolean(value)) ??
+    null;
   if (!raw) return null;
   const provider = attrs[GEN_AI.SYSTEM];
   if (!provider) return raw;
@@ -187,11 +186,7 @@ export function getSpanType(span: TraceSpan, attrs: Record<string, string>): Spa
 }
 
 export function getSpanTokens(attrs: Record<string, string>): number | null {
-  const input = parseInt(attrs[GEN_AI_USAGE.INPUT_TOKENS] ?? '0', 10);
-  const output = parseInt(attrs[GEN_AI_USAGE.OUTPUT_TOKENS] ?? '0', 10);
-  const total = input + output;
-
-  return total > 0 ? total : null;
+  return readTotalTokens(attrs).value;
 }
 
 export function getSpanTokensPerSecond(

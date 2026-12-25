@@ -4,9 +4,11 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { parseSpanAttributes } from '@trace-flow/spans';
 import {
+  BAGGAGE_PREFIX,
+  CLI_PROXY,
   GEN_AI,
+  GEN_AI_COST,
   HTTP,
-  SOURCE_IMPORTED_EXECUTION,
   TRACE_FLOW,
   normalizeSpanStatus,
   statusLabel,
@@ -25,28 +27,26 @@ import {
   ChevronDown,
   Globe,
   Clock,
-  Hash,
-  Server,
   Link2,
   FileJson,
   ExternalLink,
   Waypoints,
   UserRound,
-  DollarSign,
 } from 'lucide-react';
 import { mergeSSEEvents, type FormattedBody, type ParsedSSEEvent } from '@trace-flow/utils';
 import { useAction } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
 import { fetchStoredBodies, formatStoredBodiesForDisplay, getBodyAccessToken } from '@/lib/bodies';
-import { formatModelDisplay } from '@/lib/format';
 import {
   accountOptionLabel,
   requestSourceLabel,
   tryParseAccountKey,
   UNRECOGNIZED_ACCOUNT_LABEL,
 } from '@/lib/upstreamAccount';
-import { importedCostStatusLabel } from '@/components/usage/costCoverage';
 import type { RequestRow } from '@/types/requests';
+import { AttributeCard } from './AttributeCard';
+import { RequestMetricCards } from './RequestMetricCards';
+import { RequestModelCards } from './RequestModelCards';
 
 interface RequestDetailSidePanelProps {
   request: RequestRow | null;
@@ -57,32 +57,6 @@ interface RequestDetailSidePanelProps {
 function accountCardLabel(key: string): string {
   const account = tryParseAccountKey(key);
   return account ? accountOptionLabel(account) : `${UNRECOGNIZED_ACCOUNT_LABEL} (${key})`;
-}
-
-interface AttributeCardProps {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  mono?: boolean;
-}
-
-function AttributeCard({ icon, label, value, mono = false }: AttributeCardProps) {
-  return (
-    <div className="flex items-start gap-2.5 rounded-lg border border-border/40 bg-muted/20 px-3 py-2">
-      <div className="mt-0.5 text-muted-foreground/60">{icon}</div>
-      <div className="min-w-0 flex-1">
-        <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
-          {label}
-        </div>
-        <div
-          className={`truncate text-sm text-foreground ${mono ? 'font-mono' : ''}`}
-          title={value}
-        >
-          {value}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function BodySkeleton() {
@@ -117,20 +91,20 @@ export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDeta
 
   const requestId = parsedAttributes[GEN_AI.REQUEST_ID];
   const provider = parsedAttributes[GEN_AI.SYSTEM] ?? '';
-  const model = parsedAttributes[GEN_AI.REQUEST_MODEL] ?? '';
   const targetUrl = parsedAttributes[HTTP.URL] ?? '';
-  const statusCode = parsedAttributes[HTTP.RESPONSE_STATUS_CODE] ?? '';
   const spanStatus = normalizeSpanStatus(request?.StatusCode);
   const responseId = parsedAttributes[GEN_AI.RESPONSE_ID] ?? '';
-  const rawSource = parsedAttributes[TRACE_FLOW.SOURCE];
-  const sourceLabel = requestSourceLabel(rawSource);
-  const isImported = rawSource === SOURCE_IMPORTED_EXECUTION;
+  const sourceLabel = requestSourceLabel(parsedAttributes[TRACE_FLOW.SOURCE]);
   const accountKey = request?.AccountKey;
 
   const remainingAttributes = useMemo(() => {
     const displayedKeys = new Set<string>([
       GEN_AI.SYSTEM,
       GEN_AI.REQUEST_MODEL,
+      GEN_AI.RESPONSE_MODEL,
+      CLI_PROXY.REQUEST_MODEL_ALIAS,
+      GEN_AI_COST.TOTAL,
+      GEN_AI_COST.UPSTREAM,
       HTTP.URL,
       HTTP.RESPONSE_STATUS_CODE,
       GEN_AI.RESPONSE_ID,
@@ -138,6 +112,8 @@ export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDeta
       'service.name',
       TRACE_FLOW.SOURCE,
       TRACE_FLOW.COST_STATUS,
+      TRACE_FLOW.COST_REASONS,
+      `${BAGGAGE_PREFIX}operation`,
     ]);
     return Object.entries(parsedAttributes).filter(([key]) => !displayedKeys.has(key));
   }, [parsedAttributes]);
@@ -277,7 +253,7 @@ export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDeta
 
   return (
     <Sheet open={isOpen} onOpenChange={handleOpenChange}>
-      <SheetContent side="right" className="w-[560px] sm:max-w-[560px] overflow-y-auto p-0">
+      <SheetContent side="right" className="w-full overflow-y-auto p-0 sm:max-w-[560px]">
         <SheetHeader className="sticky top-0 z-10 flex-row items-center justify-between border-b border-border/50 bg-background px-6 py-4 space-y-0">
           <div className="min-w-0 flex-1">
             <SheetTitle className="text-base font-medium">
@@ -328,22 +304,11 @@ export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDeta
                     value={provider}
                   />
                 )}
-                {model && (
-                  <AttributeCard
-                    icon={<Server className="h-3.5 w-3.5" />}
-                    label="Model"
-                    value={formatModelDisplay(model, provider ?? undefined)}
-                    mono
-                  />
-                )}
-                {statusCode && (
-                  <AttributeCard
-                    icon={<Hash className="h-3.5 w-3.5" />}
-                    label="HTTP Status"
-                    value={statusCode}
-                    mono
-                  />
-                )}
+                <RequestModelCards attributes={parsedAttributes} />
+                <RequestMetricCards
+                  attributes={parsedAttributes}
+                  operation={request.BaggageOperation}
+                />
                 <AttributeCard
                   icon={<Clock className="h-3.5 w-3.5" />}
                   label="Timestamp"
@@ -354,13 +319,6 @@ export function RequestDetailSidePanel({ request, isOpen, onClose }: RequestDeta
                     icon={<Waypoints className="h-3.5 w-3.5" />}
                     label="Source"
                     value={sourceLabel}
-                  />
-                )}
-                {isImported && (
-                  <AttributeCard
-                    icon={<DollarSign className="h-3.5 w-3.5" />}
-                    label="Cost Estimate"
-                    value={importedCostStatusLabel(parsedAttributes[TRACE_FLOW.COST_STATUS])}
                   />
                 )}
               </div>

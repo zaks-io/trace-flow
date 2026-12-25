@@ -1,8 +1,6 @@
 'use client';
 
 import { useMemo } from 'react';
-import { parseSpanAttributes, type TraceSpanRow } from '@trace-flow/spans';
-import { GEN_AI, GEN_AI_COST, GEN_AI_USAGE } from '@trace-flow/otel-conventions';
 import {
   BarCard,
   type Segment,
@@ -10,124 +8,12 @@ import {
   formatCostCompact,
 } from '@/components/shared/BarCard';
 import { buildTokenSegments } from '@/components/shared/tokenTypes';
-import { formatModelDisplay } from '@/lib/format';
-
-type TraceSpan = Pick<TraceSpanRow, 'SpanAttributes' | 'Duration' | 'Timestamp'>;
+import { MetricNotes } from './MetricNotes';
+import { summarizeTrace, type SummarySpan } from './traceSummary';
+import { buildUsageSegments } from './usageSegments';
 
 interface TokenSummaryCardsProps {
-  spans: TraceSpan[];
-}
-
-interface AggregatedSummary {
-  tokens: {
-    input: number;
-    cacheRead: number;
-    cacheWrite: number;
-    output: number;
-    reasoning: number;
-  };
-  cost: {
-    input: number;
-    cacheRead: number;
-    cacheWrite: number;
-    output: number;
-    reasoning: number;
-  };
-  ttftMs: number | null;
-  ttftValues: number[];
-  totalDuration: number;
-  tpsSpans: { tps: number; outputTokens: number }[];
-  models: string[];
-}
-
-function aggregateSummary(spans: TraceSpan[]): AggregatedSummary {
-  const summary: AggregatedSummary = {
-    tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 },
-    cost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 },
-    ttftMs: null,
-    ttftValues: [],
-    totalDuration: 0,
-    tpsSpans: [],
-    models: [],
-  };
-
-  const modelCosts = new Map<string, number>();
-  let minTimestamp = Infinity;
-  let maxEndTimestamp = 0;
-
-  for (const span of spans) {
-    const attrs = parseSpanAttributes(span.SpanAttributes);
-
-    const inputTokens = parseInt(attrs[GEN_AI_USAGE.INPUT_TOKENS] ?? '0', 10);
-    const uncachedInputTokens = parseInt(attrs[GEN_AI_USAGE.INPUT_TOKENS_UNCACHED] ?? '0', 10);
-    const outputTokens = parseInt(attrs[GEN_AI_USAGE.OUTPUT_TOKENS] ?? '0', 10);
-    const cacheRead = parseInt(attrs[GEN_AI_USAGE.CACHE_READ_INPUT_TOKENS] ?? '0', 10);
-    const cacheWrite = parseInt(attrs[GEN_AI_USAGE.CACHE_CREATION_INPUT_TOKENS] ?? '0', 10);
-    const reasoning = parseInt(attrs[GEN_AI_USAGE.REASONING_TOKENS] ?? '0', 10);
-
-    summary.tokens.input +=
-      uncachedInputTokens > 0
-        ? uncachedInputTokens
-        : Math.max(0, inputTokens - cacheRead - cacheWrite);
-    summary.tokens.cacheRead += cacheRead;
-    summary.tokens.cacheWrite += cacheWrite;
-    summary.tokens.output += outputTokens;
-    summary.tokens.reasoning += reasoning;
-
-    let spanCost = 0;
-    if (attrs[GEN_AI_COST.INPUT]) {
-      const v = parseFloat(attrs[GEN_AI_COST.INPUT]);
-      summary.cost.input += v;
-      spanCost += v;
-    }
-    if (attrs[GEN_AI_COST.OUTPUT]) {
-      const v = parseFloat(attrs[GEN_AI_COST.OUTPUT]);
-      summary.cost.output += v;
-      spanCost += v;
-    }
-    if (attrs[GEN_AI_COST.CACHE_READ]) {
-      const v = parseFloat(attrs[GEN_AI_COST.CACHE_READ]);
-      summary.cost.cacheRead += v;
-      spanCost += v;
-    }
-    if (attrs[GEN_AI_COST.CACHE_CREATION]) {
-      const v = parseFloat(attrs[GEN_AI_COST.CACHE_CREATION]);
-      summary.cost.cacheWrite += v;
-      spanCost += v;
-    }
-    if (attrs[GEN_AI_COST.REASONING]) {
-      const v = parseFloat(attrs[GEN_AI_COST.REASONING]);
-      summary.cost.reasoning += v;
-      spanCost += v;
-    }
-
-    if (attrs[GEN_AI.TOKENS_PER_SECOND]) {
-      const tps = parseFloat(attrs[GEN_AI.TOKENS_PER_SECOND]);
-      if (tps > 0) summary.tpsSpans.push({ tps, outputTokens });
-    }
-    if (attrs[GEN_AI.SERVER_TTFT]) {
-      const ttft = parseFloat(attrs[GEN_AI.SERVER_TTFT]);
-      if (ttft > 0) {
-        summary.ttftValues.push(ttft);
-        if (summary.ttftMs === null) summary.ttftMs = ttft;
-      }
-    }
-
-    const rawModel = attrs[GEN_AI.REQUEST_MODEL];
-    if (rawModel) {
-      const display = formatModelDisplay(rawModel, attrs[GEN_AI.SYSTEM]);
-      modelCosts.set(display, (modelCosts.get(display) ?? 0) + spanCost);
-    }
-
-    minTimestamp = Math.min(minTimestamp, span.Timestamp);
-    maxEndTimestamp = Math.max(maxEndTimestamp, span.Timestamp + span.Duration);
-  }
-
-  summary.totalDuration = spans.length > 0 ? maxEndTimestamp - minTimestamp : 0;
-  summary.models = Array.from(modelCosts.entries())
-    .sort((a, b) => b[1] - a[1])
-    .map(([model]) => model);
-  return summary;
+  spans: SummarySpan[];
 }
 
 function formatDuration(nanoseconds: number): string {
@@ -194,17 +80,9 @@ function buildThroughputSegments(tpsSpans: { tps: number; outputTokens: number }
 }
 
 export function TokenSummaryCards({ spans }: TokenSummaryCardsProps) {
-  const summary = useMemo(() => aggregateSummary(spans), [spans]);
-
-  const totalTokens = useMemo(
-    () => Object.values(summary.tokens).reduce((a, b) => a + b, 0),
-    [summary.tokens],
-  );
-  const totalCost = useMemo(
-    () => Object.values(summary.cost).reduce((a, b) => a + b, 0),
-    [summary.cost],
-  );
-  const tokenSegments = useMemo(() => buildTokenSegments(summary.tokens), [summary.tokens]);
+  const summary = useMemo(() => summarizeTrace(spans), [spans]);
+  const { totalTokens, totalCost } = summary;
+  const tokenSegments = useMemo(() => buildUsageSegments(summary.tokens), [summary.tokens]);
   const costSegments = useMemo(() => buildTokenSegments(summary.cost), [summary.cost]);
   const durationSegments = useMemo(
     () => buildDurationSegments(summary.ttftMs, summary.totalDuration),
@@ -212,26 +90,26 @@ export function TokenSummaryCards({ spans }: TokenSummaryCardsProps) {
   );
   const throughput = useMemo(() => buildThroughputSegments(summary.tpsSpans), [summary.tpsSpans]);
 
-  const hasCost = totalCost > 0;
-  const gridCols = hasCost ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-3';
+  const showCost = totalCost !== null || summary.requestCount > 0;
+  const gridCols = showCost ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-3';
 
   return (
     <div className="space-y-3">
       <div className={`grid min-w-0 gap-3 ${gridCols}`}>
         <BarCard
           label="Tokens"
-          value={totalTokens > 0 ? formatCompact(totalTokens) : '-'}
+          value={totalTokens === null ? '-' : formatCompact(totalTokens)}
           segments={tokenSegments}
-          total={totalTokens}
+          total={totalTokens ?? 0}
           accent="from-chart-3/20 to-chart-3/5"
           formatter={formatCompact}
         />
-        {hasCost && (
+        {showCost && (
           <BarCard
             label="Cost"
-            value={formatCostCompact(totalCost)}
+            value={totalCost === null ? '-' : formatCostCompact(totalCost)}
             segments={costSegments}
-            total={totalCost}
+            total={totalCost ?? 0}
             accent="from-chart-7/20 to-chart-7/5"
             formatter={formatCostCompact}
           />
@@ -280,6 +158,7 @@ export function TokenSummaryCards({ spans }: TokenSummaryCardsProps) {
           }
         />
       </div>
+      <MetricNotes notes={summary.notes} />
       {summary.models.length > 0 && (
         <div className="flex items-baseline gap-2 rounded-xl bg-linear-to-br from-chart-5/20 to-chart-5/5 px-5 py-3">
           <span className="shrink-0 text-xs font-medium tracking-wide text-muted-foreground">
