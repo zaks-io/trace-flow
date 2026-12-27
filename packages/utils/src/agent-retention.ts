@@ -1,6 +1,6 @@
 export const MAX_AGENT_ANALYTICS_DAY_BUCKETS = 367;
 
-/** Tinybird facts expire with toIntervalYear(1); a leap-spanning year has 367 inclusive day buckets. */
+/** The calendar year of facts that can still change; a leap-spanning year has 367 inclusive day buckets. */
 export function agentAnalyticsDayBounds(now: number): {
   oldestDay: string;
   today: string;

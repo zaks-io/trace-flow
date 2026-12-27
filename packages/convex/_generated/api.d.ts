@@ -1492,6 +1492,15 @@ export declare const internal: {
       >;
     };
   };
+  agentHistoryExpiry: {
+    expiringOrganizations: FunctionReference<
+      "query",
+      "internal",
+      { cursor: string | null },
+      { nextCursor: string | null; orgIds: Array<Id<"organizations">> }
+    >;
+    run: FunctionReference<"action", "internal", {}, null>;
+  };
   agentIngestionErasure: {
     eraseOrganization: FunctionReference<
       "action",

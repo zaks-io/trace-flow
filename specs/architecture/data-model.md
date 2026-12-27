@@ -408,7 +408,7 @@ The sentinels `__NO_KEYS__` and `__NO_ORG__` keep an empty value from matching r
 has no API keys or organization. `retention_days` caps reads at the Subscription Tier's Visibility
 Window for the data the pipe reads. Hobby gets 7 days across all three data classes. Pro gets 30 days
 on raw span and request fact pipes, 365 days on rollup-backed LLM usage pipes, and 366 days on
-`agent_*` pipes to cover the one-calendar-year agent fact TTL. User-filtered branches of rollup
+`agent_*` pipes to cover the one calendar year of agent facts they keep. User-filtered branches of rollup
 pipes cap their fact scans at 7 days on Hobby and 30 on Pro. A `retention_days` above 365, which only
 Unlimited has, reads everything still stored. Convex derives the window from the organization's tier.
 
@@ -560,7 +560,10 @@ Tinybird, can still land; dropping those at ingestion is tracked in TRA-460.
 ### Agent Facts
 
 1. **Creation**: Agent Consumer inserts versioned facts under an organization write permit
-2. **Retention**: Canonical facts and snapshots follow the one-year agent analytics retention model
+2. **Retention**: One calendar year on Hobby and Pro, indefinite on Unlimited. The Tinybird TTL is 50
+   years because a table cannot vary it by tier. A weekly Convex job (`agentHistoryExpiry`) deletes older
+   facts, snapshots and manifest rows for every organization that is not Unlimited. Ingestion rejects
+   facts older than one year on every tier
 3. **Retries**: Delivery receipts prevent repeating completed writes
 4. **Corrections**: Later revisions replace matching identities and tombstone old event dates
 5. **Publication**: A manifest exposes captured dates only after every snapshot target succeeds

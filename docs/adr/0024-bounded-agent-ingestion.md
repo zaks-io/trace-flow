@@ -108,10 +108,17 @@ with target-scoped `APPEND` despite the Jobs API documentation. Isaac approved t
 token provisioning script creates and verifies this separate operational token. The runner uses it
 only for job-detail GETs; Copy starts, discovery and manifest writes retain their resource token.
 Facts and snapshots retain their
-one-year TTL; transport receipts have four-day retention. Day-grain snapshot and identity metadata
+one-year TTL (amended below); transport receipts have four-day retention. Day-grain snapshot and identity metadata
 expires one calendar year plus one day after its bucket timestamp. The boundary day prevents metadata
 from disappearing at midnight while canonical facts from later that date still survive. It does not
 extend canonical fact retention.
+
+Amendment, 2026-12-27: the private Unlimited tier keeps agent history indefinitely. A Tinybird TTL
+applies to a whole table, so facts, snapshots and the manifest now carry a 50-year TTL, and the weekly
+`agentHistoryExpiry` job in Convex deletes rows older than one calendar year for every other
+organization. Each delete names the organizations to expire, so an organization missing from the list
+keeps its rows. Identity metadata keeps its one-year TTL, and ingestion and corrections still stop at
+one year, so older history is frozen. A downgrade from Unlimited deletes older history on the next run.
 
 ## Migration and erasure
 

@@ -177,11 +177,11 @@ Purchased block of `UNITS_PER_ADDON` (100k) units beyond the Monthly Units allot
 _Avoid_: "topup" (means the auto-recharge feature, a different thing).
 
 **Retention Window**:
-How long data is physically stored before deletion. Proxy Spans: Tier-based (hobby 7d, pro 30d, unlimited 50 years, meaning indefinitely; Pro Spans received before 2027-02-01 are stored until 2100), stamped as `RetentionExpiresAt` at write-time. Agent facts: a flat one-year, Tier-independent horizon keyed by **EventAt**; **Agent Session** summaries are keyed by **LastEventAt**. May exceed the **Visibility Window**.
+How long data is physically stored before deletion. Proxy Spans: Tier-based (hobby 7d, pro 30d, unlimited 50 years, meaning indefinitely; Pro Spans received before 2027-02-01 are stored until 2100), stamped as `RetentionExpiresAt` at write-time. Agent facts: one year on Hobby and Pro, 50 years on Unlimited, by **EventAt** day; a weekly job deletes expired facts and snapshots. May exceed the **Visibility Window**.
 _Avoid_: "TTL" as the user-facing name; conflating with **Visibility Window**.
 
 **Visibility Window**:
-How far back a Subscription Tier may query, enforced at read-time. Can be shorter than what is retained, so upgrading a Tier reveals already-stored history without re-ingesting. For proxy Spans and user-filtered LLM usage it equals the 7-day Hobby or 30-day Pro Retention Window. For LLM usage rollups it is 7 days on Hobby and 365 days on Pro. Unlimited sees everything still stored. For agent facts a Hobby organization sees only the last week of a longer-retained store.
+How far back a Subscription Tier may query, enforced at read-time. Can be shorter than what is retained, so upgrading a Tier reveals already-stored history without re-ingesting. For proxy Spans and user-filtered LLM usage it equals the 7-day Hobby or 30-day Pro Retention Window. For LLM usage rollups it is 7 days on Hobby and 365 days on Pro. Unlimited sees everything still stored. For agent facts a Hobby organization sees only the last week of a longer-retained store, and Pro sees 366 days.
 _Avoid_: "retention" when you mean what a Tier can see.
 
 ### Environments

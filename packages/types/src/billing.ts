@@ -34,14 +34,14 @@ export const LLM_ROLLUP_VISIBILITY_DAYS = {
 } as const;
 
 /**
- * How far back each tier may read agent facts. Agent facts keep a one-calendar-year TTL whatever
- * the tier, so Pro and Unlimited see all of it (366 days when the year spans February 29) and Hobby
- * only its last week (ADR 0012, Retention and visibility).
+ * How far back each tier may read agent facts. Hobby and Pro facts are deleted after one calendar
+ * year, so Pro sees all of it (366 days when the year spans February 29) and Hobby only its last week
+ * (ADR 0012, Retention and visibility). Unlimited facts are kept.
  */
 export const AGENT_VISIBILITY_DAYS = {
   hobby: 7,
   pro: 366,
-  unlimited: 366,
+  unlimited: UNLIMITED_DAYS,
 } as const;
 
 export interface SubscriptionKVData {

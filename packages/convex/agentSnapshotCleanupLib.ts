@@ -610,7 +610,7 @@ async function reconcileUncertainDeleteSlot(
   throw new Error('Tinybird deletion has not completed before its deadline');
 }
 
-async function deleteRowsAndWait(
+export async function deleteRowsAndWait(
   env: CleanupEnv,
   datasource: string,
   condition: string,
@@ -703,7 +703,7 @@ function isValidIsoDate(value: string): boolean {
   return new Date(parsed).toISOString().slice(0, 10) === value;
 }
 
-function sqlLiteral(value: string): string {
+export function sqlLiteral(value: string): string {
   return `'${value
     .replaceAll('\\', '\\\\')
     .replaceAll("'", "\\'")

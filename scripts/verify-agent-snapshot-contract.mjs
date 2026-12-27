@@ -94,7 +94,7 @@ for (const name of serving) {
   );
   requireMatch(
     datasource,
-    /ENGINE_TTL "toDateTime\(SnapshotDay\) \+ toIntervalYear\(1\) \+ toIntervalDay\(1\)"/,
+    /ENGINE_TTL "toDateTime\(SnapshotDay\) \+ toIntervalYear\(50\) \+ toIntervalDay\(1\)"/,
     'day-grain snapshots must outlive every fact timestamp in the retained day',
   );
   const sortingKey =
@@ -124,7 +124,7 @@ for (const name of serving) {
   requireMatch(
     published,
     /SnapshotDay >= if\([\s\S]*addYears\(today\(\), -1\)[\s\S]*SnapshotDay <= today\(\)/,
-    'published manifest expansion must stay inside the calendar-year fact window',
+    'published manifest expansion must stay inside the calendar-year window except for Unlimited',
   );
   requireMatch(
     published,
@@ -173,7 +173,7 @@ requireMatch(
 );
 requireMatch(
   'datasources/agent_snapshot_manifest.datasource',
-  /ENGINE_TTL "toDateTime\(PublishedAt\) \+ toIntervalYear\(1\) \+ toIntervalDay\(1\)"/,
+  /ENGINE_TTL "toDateTime\(PublishedAt\) \+ toIntervalYear\(50\) \+ toIntervalDay\(1\)"/,
   'manifest metadata must outlive the day-grain snapshots it publishes',
 );
 requireMatch(

@@ -558,7 +558,7 @@ Explicitly out of v1, to be added when a real need appears:
 
 - Eventual consistency. Facts appear seconds after a sync, like the proxy path.
 - Collector-side reconciliation means the desktop app owns more parsing logic, but it keeps the payload to one row per tool invocation and the consumer simple.
-- Fact retention remains tier-independent at one year while visibility is tiered. Raw Transcript retention is a separate explicit Pro Conversation Archive capability and does not change fact visibility.
+- Fact retention is one year on Hobby and Pro while visibility is tiered. The private Unlimited tier keeps facts indefinitely (ADR 0024, amended 2026-12-27). Raw Transcript retention is a separate explicit Pro Conversation Archive capability and does not change fact visibility.
 - No agent batching DO means no second batching tier; we rely on the Collector pre-batching and accept slightly larger per-invocation inserts.
 - Replay, deep analysis, structural re-derivation, and lossless export require Conversation Archive enrollment. Unenrolled Organizations accept that those capabilities require a fresh local import if the Source still exists; training datasets remain future rebuildable projections rather than a second canonical store.
 

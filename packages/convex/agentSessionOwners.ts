@@ -12,7 +12,7 @@ import { isLiveOrganization } from './auth/userHelpers';
 // conflicts across concurrent Collector batches while keeping active long-lived sessions alive.
 const LAST_SEEN_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
-// Retain session ownership past the 1-year (366-day leap year) Tinybird agent fact TTL.
+// Retain session ownership past the one year (366 days in a leap year) in which ingestion accepts facts.
 export const SESSION_OWNER_RETENTION_MS = 370 * 24 * 60 * 60 * 1000;
 const CLEANUP_BATCH_SIZE = 500;
 

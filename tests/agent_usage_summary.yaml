@@ -48,3 +48,17 @@
   parameters: org_id=org_gemini&start_time_ms=1779235200000&end_time_ms=1779321600000&retention_days=20000
   expected_result: |
     {"estimated_cost_usd":2.5,"total_tokens":288,"message_count":8,"session_count":5,"priced_message_count":7,"coverage_pct":0.875,"prior_cost_usd":0,"prior_total_tokens":0,"prior_message_count":0,"prior_session_count":0}
+
+- name: unlimited_reads_history_older_than_a_year
+  description: the Unlimited window reads a 2024 fact, which also proves the table still stores it
+  expected_http_status: 200
+  parameters: org_id=org_history&start_time_ms=1717200000000&end_time_ms=1717286400000&retention_days=18250
+  expected_result: |
+    {"estimated_cost_usd":0.5,"total_tokens":36,"message_count":1,"session_count":1,"priced_message_count":1,"coverage_pct":1,"prior_cost_usd":0,"prior_total_tokens":0,"prior_message_count":0,"prior_session_count":0}
+
+- name: pro_window_hides_history_older_than_a_year
+  description: the 366-day Pro window hides the same 2024 fact
+  expected_http_status: 200
+  parameters: org_id=org_history&start_time_ms=1717200000000&end_time_ms=1717286400000&retention_days=366
+  expected_result: |
+    {"estimated_cost_usd":0,"total_tokens":0,"message_count":0,"session_count":0,"priced_message_count":0,"coverage_pct":null,"prior_cost_usd":0,"prior_total_tokens":0,"prior_message_count":0,"prior_session_count":0}

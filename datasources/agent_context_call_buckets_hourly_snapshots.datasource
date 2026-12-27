@@ -19,29 +19,11 @@ SCHEMA >
     `CopyAttempt` UInt64,
     `SourceContributor` LowCardinality(String)
 
-FORWARD_QUERY >
-    SELECT
-        BucketStart,
-        OrgId,
-        source,
-        model,
-        repo_fingerprint,
-        session_pk,
-        context_tokens,
-        CallCount,
-        FirstTurnIndex,
-        OutputTokens,
-        CostUsd,
-        SnapshotDay,
-        SnapshotGeneration,
-        CopyAttempt,
-        SourceContributor
-
 ENGINE "ReplacingMergeTree"
 ENGINE_SORTING_KEY "OrgId, SnapshotDay, SnapshotGeneration, SourceContributor, BucketStart, source, model, repo_fingerprint, session_pk, context_tokens"
 ENGINE_VER "CopyAttempt"
 ENGINE_PARTITION_KEY "toYYYYMM(SnapshotDay)"
-ENGINE_TTL "toDateTime(SnapshotDay) + toIntervalYear(1) + toIntervalDay(1)"
+ENGINE_TTL "toDateTime(SnapshotDay) + toIntervalYear(50) + toIntervalDay(1)"
 ENGINE_SETTINGS "ttl_only_drop_parts=1"
 
 TOKEN "agent_snapshot_worker" APPEND

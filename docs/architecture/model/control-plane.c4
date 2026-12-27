@@ -351,12 +351,13 @@ model {
 
       snapshotCleanup = component 'Agent snapshot cleanup' {
         #scheduled #agent-analytics
-        summary 'Hourly cleanup of superseded agent snapshot generations'
+        summary 'Deletes superseded agent snapshot generations, and agent history older than one year outside the Unlimited tier'
         technology 'Convex cron'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentSnapshotCleanup.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentHistoryExpiry.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Hourly at :20: pages organizations 20 at a time, serializing sweeps across ticks and batching superseded snapshot deletes per datasource']
+          schedule ['Hourly at :20: pages organizations 20 at a time, serializing sweeps across ticks and batching superseded snapshot deletes per datasource', 'Sundays at 05:50 UTC: deletes expired facts, snapshots and manifest rows for every tier but Unlimited']
         }
       }
 

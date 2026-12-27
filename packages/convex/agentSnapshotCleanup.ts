@@ -101,7 +101,7 @@ const claimDeleteSlotValidator = v.union(
 
 export { schedulePageRef as scheduleAgentSnapshotCleanup };
 
-function resolveCleanupEnv(): CleanupEnv {
+export function resolveCleanupEnv(): CleanupEnv {
   const token = process.env.TINYBIRD_ADMIN_TOKEN;
   const host = process.env.TINYBIRD_API_URL;
   if (!token || !host) throw new Error('Tinybird snapshot cleanup configuration is missing');
@@ -524,7 +524,7 @@ export const releaseDeleteSlot = internalMutation({
   },
 });
 
-function createDeleteSlotController(ctx: ActionCtx): DeleteSlotController {
+export function createDeleteSlotController(ctx: ActionCtx): DeleteSlotController {
   return {
     inspect: () => ctx.runQuery(inspectDeleteSlotRef, {}),
     claim: (args) => ctx.runMutation(claimDeleteSlotRef, args),
