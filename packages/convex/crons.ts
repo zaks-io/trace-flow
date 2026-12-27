@@ -60,4 +60,10 @@ crons.hourly(
   {},
 );
 
+crons.daily(
+  'remove expired year recaps',
+  { hourUTC: 5, minuteUTC: 0 },
+  internal.recap.removeExpired,
+);
+
 export default crons;

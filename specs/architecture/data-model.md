@@ -323,6 +323,16 @@ Organization-scoped cost alerts live in `costAlerts`, `costAlertChannels`, `cost
 `alerts` table was emptied in production and removed from `packages/convex/schema.ts` in `TRA-518`
 (deleting the empty physical table in the Convex dashboard is a separate step).
 
+### Year Recap Table
+
+`yearRecaps` holds one row per organization, user and year: build status, the person's time zone and
+the finished aggregates (`packages/convex/recapSchema.ts`). Signing in calls `recap.ensure`, which
+schedules one build. The build reads the `agent_recap_*` and `llm_recap_usage` pipes with a
+two-minute token fixed to that organization, user, API keys, time zone and year, so the recap covers
+the full year on every Subscription Tier. A failed build retries twice. Builds stop on February 1 of
+the following year, when January's agent facts start to expire, and a daily job deletes rows a year
+after they were requested.
+
 ### MCP Tables
 
 Tables supporting Model Context Protocol (MCP) server functionality:

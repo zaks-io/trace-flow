@@ -10,6 +10,7 @@ import { AdminProvider } from '@/components/admin/AdminContext';
 import { AnalystProvider } from '@/components/analyst/AnalystContext';
 import { AnalystSidebar } from '@/components/analyst/AnalystSidebar';
 import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar';
+import { useEnsureRecap } from '@/components/recap/useEnsureRecap';
 import { useUserInitialization } from '@/hooks/useUserInitialization';
 import { Loader2 } from 'lucide-react';
 
@@ -91,6 +92,7 @@ function AppLayoutContent({
   children: React.ReactNode;
 }) {
   useUserInitialization();
+  useEnsureRecap(Boolean(data.user?.orgId));
   const analystEnabled = data.subscription?.tier === 'pro' && data.subscription.status === 'active';
   const cacheIdentity = JSON.stringify([cacheUserId, data.user?.orgId ?? null]);
 

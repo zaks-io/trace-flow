@@ -1,0 +1,49 @@
+DESCRIPTION >
+    Turns one person's agents took on each model provider in a calendar year, by local day.
+    Turns whose model the agent did not name are left out. Read once per person per year by the
+    year recap job.
+    org_id and user_id are enforced via JWT fixed_params.
+
+NODE turns_by_model
+SQL >
+    %
+    WITH
+        toDateTime64({{ String(year_start, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS start_at,
+        toDateTime64({{ String(year_end, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS end_at
+    SELECT
+        toString(toDate(EventAt, {{ String(time_zone, 'UTC') }})) AS day,
+        lower(replaceRegexpOne(model, '^.*/', '')) AS model_name,
+        count() AS turns
+    FROM agent_message_fact_versions FINAL
+    WHERE OrgId = {{ String(org_id, '__NO_ORG__') }}
+        AND UserId = {{ String(user_id, '__NO_USER__') }}
+        AND IsDeleted = 0
+        AND role = 'assistant'
+        AND EventAt >= start_at
+        AND EventAt < end_at
+    GROUP BY day, model_name
+
+NODE endpoint
+SQL >
+    SELECT
+        day,
+        multiIf(
+            startsWith(model_name, 'claude'), 'anthropic',
+            match(model_name, '^(gpt|chatgpt|codex|o[1-9])'), 'openai',
+            startsWith(model_name, 'gemini'), 'google',
+            match(model_name, '^(muse|llama)'), 'meta',
+            startsWith(model_name, 'grok'), 'xai',
+            match(model_name, '^(composer|cursor)'), 'cursor',
+            startsWith(model_name, 'deepseek'), 'deepseek',
+            startsWith(model_name, 'kimi'), 'moonshot',
+            startsWith(model_name, 'glm'), 'zai',
+            startsWith(model_name, 'qwen'), 'alibaba',
+            match(model_name, '^(mistral|devstral|codestral)'), 'mistral',
+            '') AS provider,
+        sum(turns) AS provider_turns
+    FROM turns_by_model
+    WHERE provider != ''
+    GROUP BY day, provider
+    ORDER BY day, provider
+
+TYPE ENDPOINT

@@ -450,6 +450,8 @@ Storage splits by sensitivity. Agent fact tables carry a one-year TTL by `EventA
 
 Visibility is tier-gated at read time and decoupled from storage: a hobby org sees the last 7 days, a pro org the full retained window. A tier upgrade reveals already-stored history without re-ingestion, an upsell lever rather than an accident. Both terms are defined in the glossary (Retention Window, Visibility Window).
 
+The Year Recap is the one exception to the Visibility Window. It stores one User's yearly aggregates in Convex and shows them to that User on every tier. It never exposes sessions, requests or another User's work, so the upsell for detailed history stands. Its pipes read a User's facts directly with a two-minute token that fixes the Organization, User, API keys, time zone and year. They are in neither the Web nor the MCP pipe allowlist. Builds stop on February 1 of the following year because January's facts begin to expire then, and each stored recap is deleted a year after it was requested.
+
 ### Launch queries
 
 All deterministic, zero tuning. The research note's "failing above baseline" detector is dropped; it would have needed fine-tuning to be useful.

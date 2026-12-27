@@ -322,7 +322,7 @@ model {
       }
 
       usageViews = component 'Usage and operations dashboards' {
-        summary 'Agent usage at /app, first-request onboarding and request analytics at /app?view=api, and operations at /app/operations'
+        summary 'Agent usage at /app, first-request onboarding and request analytics at /app?view=api, operations at /app/operations and the yearly recap at /app/recap'
         description '''See [[view:firstTrace]], [[view:exploreUsage]].'''
         technology 'React'
         link https://github.com/zaks-io/trace-flow/tree/main/apps/web/src/app/app/operations 'Source'
@@ -335,6 +335,15 @@ model {
           metadata {
             methods ['GET']
             path '/app'
+          }
+        }
+
+        recap = route 'GET /app/recap' {
+          summary 'The signed-in person\'s year, told as an animated story'
+          link https://github.com/zaks-io/trace-flow/blob/main/apps/web/src/app/app/recap/page.tsx 'Source'
+          metadata {
+            methods ['GET']
+            path '/app/recap'
           }
         }
 
@@ -648,6 +657,7 @@ model {
   traceflow.web.convexClient -> traceflow.convex.identity 'initializes the signed-in account' {
     navigateTo firstTrace
   }
+  traceflow.web.usageViews.recap -> traceflow.convex.yearRecap 'reads the recap and records that it was opened'
   traceflow.web.usageViews.overview -> traceflow.convex.apiKeys 'creates a default key when needed' {
     navigateTo firstTrace
   }

@@ -1,0 +1,23 @@
+DESCRIPTION >
+    One person's proxied model API use for a calendar year (UTC days), by provider and model.
+    api_keys holds only the keys that person owns and is enforced via JWT fixed_params.
+    Read once per person per year by the year recap job.
+
+NODE endpoint
+SQL >
+    %
+    SELECT
+        Provider AS provider,
+        Model AS model,
+        countMerge(RequestCount) AS requests,
+        sumMerge(InputTokens) + sumMerge(OutputTokens) + sumMerge(UnclassifiedTokens) AS total_tokens,
+        sumMerge(TotalCostMicrodollars) / 1000000 AS cost_usd
+    FROM llm_usage_daily
+    WHERE ApiKey IN splitByChar(',', {{ String(api_keys, '__NO_KEYS__') }})
+        AND BucketStart >= toDateTime({{ String(year_start, '1970-01-01 00:00:00') }}, 'UTC')
+        AND BucketStart < toDateTime({{ String(year_end, '1970-01-01 00:00:00') }}, 'UTC')
+    GROUP BY provider, model
+    ORDER BY requests DESC, provider, model
+    LIMIT 200
+
+TYPE ENDPOINT

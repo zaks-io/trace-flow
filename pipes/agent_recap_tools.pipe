@@ -1,0 +1,29 @@
+DESCRIPTION >
+    One person's tool calls for a calendar year, by tool and command family, with the year's
+    totals repeated on every row because the long tail is cut off. Read once per person per year
+    by the year recap job. org_id and user_id are enforced via JWT fixed_params.
+
+NODE endpoint
+SQL >
+    %
+    WITH
+        toDateTime64({{ String(year_start, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS start_at,
+        toDateTime64({{ String(year_end, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS end_at
+    SELECT
+        tool_name,
+        command_family,
+        count() AS calls,
+        countIf(status = 'failure') AS failures,
+        sum(calls) OVER () AS total_calls,
+        sum(failures) OVER () AS total_failures
+    FROM agent_tool_event_fact_versions FINAL
+    WHERE OrgId = {{ String(org_id, '__NO_ORG__') }}
+        AND UserId = {{ String(user_id, '__NO_USER__') }}
+        AND IsDeleted = 0
+        AND EventAt >= start_at
+        AND EventAt < end_at
+    GROUP BY tool_name, command_family
+    ORDER BY calls DESC, tool_name, command_family
+    LIMIT 1000
+
+TYPE ENDPOINT

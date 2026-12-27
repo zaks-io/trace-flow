@@ -1,0 +1,331 @@
+import { decodeJwt } from 'jose';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api, internal } from '../_generated/api';
+import type { Id } from '../_generated/dataModel';
+import { RECAP_BUILDS_UNTIL } from '../recap';
+import { initConvexTest, type ConvexTest } from './convexTest.setup';
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const NOW = Date.UTC(2026, 11, 27, 20);
+const TIME_ZONE = 'America/Los_Angeles';
+
+const ACTIVITY = {
+  day: '2026-06-01',
+  hour: 10,
+  turns: 4,
+  prompts: 1,
+  input_token_total: 1,
+  output_token_total: 1,
+  cache_read_token_total: 1,
+  cache_write_token_total: 1,
+  reasoning_token_total: 1,
+  estimated_cost_usd: 2,
+  priced_turns: 4,
+};
+const SESSIONS = {
+  conversations: 1,
+  subagent_total: 0,
+  most_subagents: 0,
+  longest_turns: 4,
+  longest_started_ms: 1,
+  longest_ended_ms: 2,
+  longest_tokens: 5,
+  longest_cost_usd: 2,
+  longest_source: 'claude',
+  longest_repo_fingerprint: 'repo',
+  longest_git_remote: 'github.com/acme/widgets',
+  longest_repo_path: '',
+  pull_requests: 0,
+};
+
+type Pipes = Record<string, unknown[]>;
+const YEAR: Pipes = {
+  agent_recap_activity: [ACTIVITY],
+  agent_recap_sessions: [SESSIONS],
+  agent_recap_time: [{ worked_ms: 0, most_at_once: 1, most_at_once_ms: 1 }],
+  agent_recap_files: [{ kind: 'total', label: '', repo_fingerprint: '', edits: 0, files: 0 }],
+};
+
+/** Answers Tinybird reads with the given rows and keeps each request. */
+function stubTinybird(pipes: Pipes | 'down') {
+  const requests: { url: URL; token: string }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input);
+      const pipe = /\/v0\/pipes\/(.+)\.json$/.exec(url.pathname)?.[1];
+      if (!pipe) return new Response('{}');
+      const authorization = new Headers(init?.headers).get('Authorization') ?? '';
+      requests.push({ url, token: authorization.replace('Bearer ', '') });
+      if (pipes === 'down') return new Response('unavailable', { status: 500 });
+      return Response.json({ data: pipes[pipe] ?? [] });
+    }),
+  );
+  return requests;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  vi.stubEnv('AXIOM_TOKEN', '');
+  vi.stubEnv('SENTRY_DSN', 'http://local@127.0.0.1:9/1');
+  vi.stubEnv('SENTRY_ENVIRONMENT', 'test');
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+async function seed() {
+  const t = initConvexTest();
+  const ids = await t.run(async (ctx) => {
+    const person = (name: string) =>
+      ctx.db.insert('users', {
+        tokenIdentifier: name,
+        email: `${name}@example.com`,
+        enabled: true,
+      });
+    const ada = await person('ada');
+    const bob = await person('bob');
+    const orgId = await ctx.db.insert('organizations', { name: 'Acme', ownerId: ada });
+    for (const userId of [ada, bob]) {
+      await ctx.db.patch(userId, { orgId });
+      await ctx.db.insert('organizationMembers', {
+        orgId,
+        userId,
+        role: 'owner',
+        status: 'active',
+        joinedAt: 1,
+      });
+      await ctx.db.insert('apiKeys', {
+        analyticsKeyId: `sha256:${(userId === ada ? 'a' : 'b').repeat(64)}`,
+        keyPrefix: 'tf',
+        expiresAt: 0,
+        userId,
+        orgId,
+      });
+    }
+    return { ada, bob, orgId };
+  });
+  const as = (name: string) => t.withIdentity({ tokenIdentifier: name });
+  return { t, ...ids, ada: as('ada'), bob: as('bob'), adaId: ids.ada };
+}
+
+/** Runs scheduled builds, including their retries. A failing build rejects by design. */
+async function runBuilds(t: ConvexTest) {
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+}
+
+const recaps = (t: ConvexTest) => t.run((ctx) => ctx.db.query('yearRecaps').collect());
+
+describe('building a recap at sign-in', () => {
+  it('builds once and keeps the result for that person alone', async () => {
+    const requests = stubTinybird(YEAR);
+    const { t, ada, bob } = await seed();
+
+    await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+    expect(await ada.query(api.recap.status)).toEqual({
+      year: 2026,
+      status: 'building',
+      seen: false,
+    });
+    await runBuilds(t);
+
+    expect(await ada.query(api.recap.get)).toMatchObject({
+      status: 'ready',
+      timeZone: TIME_ZONE,
+      coveredThrough: expect.any(Number),
+      stats: { turns: 4, estimatedCostUsd: 2 },
+    });
+    expect(await bob.query(api.recap.get)).toBeNull();
+    expect(await t.query(api.recap.get)).toBeNull();
+
+    const reads = requests.length;
+    vi.setSystemTime(NOW + 48 * HOUR_MS);
+    expect(await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE })).toBe('kept');
+    expect(await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE, retry: true })).toBe('kept');
+    await runBuilds(t);
+    expect(requests).toHaveLength(reads);
+  });
+
+  it('reads with a token fixed to the person, their organization and their own keys', async () => {
+    const requests = stubTinybird(YEAR);
+    const { t, ada, adaId, orgId } = await seed();
+    await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+    await runBuilds(t);
+
+    expect(requests).toHaveLength(9);
+    for (const { url, token } of requests) {
+      const { scopes } = decodeJwt<{
+        scopes: { type: string; resource: string; fixed_params: Record<string, string> }[];
+      }>(token);
+      const pipe = /pipes\/(.+)\.json/.exec(url.pathname)?.[1];
+      expect(scopes.map(({ resource }) => resource)).toContain(pipe);
+      for (const scope of scopes) {
+        expect(scope).toMatchObject({
+          type: 'PIPES:READ',
+          fixed_params: {
+            org_id: orgId,
+            user_id: adaId,
+            api_keys: `sha256:${'a'.repeat(64)}`,
+          },
+        });
+      }
+    }
+  });
+
+  it('starts one build when several tabs sign in together', async () => {
+    stubTinybird(YEAR);
+    const { t, ada } = await seed();
+    expect(await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE })).toBe('started');
+    expect(await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE })).toBe('kept');
+    const scheduled = await t.run((ctx) => ctx.db.system.query('_scheduled_functions').collect());
+    expect(scheduled).toHaveLength(1);
+    expect(await recaps(t)).toHaveLength(1);
+    await runBuilds(t);
+  });
+
+  it('marks a quiet year empty and looks again a day later', async () => {
+    stubTinybird({ ...YEAR, agent_recap_activity: [] });
+    const { t, ada } = await seed();
+    await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+    await runBuilds(t);
+    expect(await ada.query(api.recap.status)).toMatchObject({ status: 'empty' });
+
+    stubTinybird(YEAR);
+    await t.run(async (ctx) => {
+      const recap = (await ctx.db.query('yearRecaps').first())!;
+      await ctx.db.patch(recap._id, { requestedAt: Date.now() - 23 * HOUR_MS });
+    });
+    await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+    expect(await ada.query(api.recap.status)).toMatchObject({ status: 'empty' });
+    vi.setSystemTime(Date.now() + 2 * HOUR_MS);
+    await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+    await runBuilds(t);
+    expect(await ada.query(api.recap.status)).toMatchObject({ status: 'ready' });
+  });
+
+  it('stops building once January has started to expire', async () => {
+    stubTinybird(YEAR);
+    vi.setSystemTime(RECAP_BUILDS_UNTIL);
+    const { t, ada } = await seed();
+    expect(await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE })).toBe('unavailable');
+    expect(await recaps(t)).toEqual([]);
+  });
+
+  it('refuses a time zone it cannot use instead of guessing one', async () => {
+    const { t, ada } = await seed();
+    await expect(ada.mutation(api.recap.ensure, { timeZone: 'Mars/Olympus' })).rejects.toThrow(
+      'time zone',
+    );
+    expect(await recaps(t)).toEqual([]);
+  });
+});
+
+describe('a build that cannot finish', () => {
+  const build = async (t: ConvexTest, recapId: Id<'yearRecaps'>, attempt: number) => {
+    const recap = await t.run((ctx) => ctx.db.get(recapId));
+    const result = t.action(internal.recapBuild.build, {
+      recapId,
+      requestedAt: recap!.requestedAt,
+      attempt,
+    });
+    // Error reporting waits on timers, so keep the clock moving until the action settles.
+    let settled = false;
+    const settle = () => {
+      settled = true;
+    };
+    result.then(settle, settle);
+    while (!settled) await vi.advanceTimersByTimeAsync(50);
+    return result;
+  };
+
+  async function startBuilding() {
+    const seeded = await seed();
+    const recapId = await seeded.t.run((ctx) =>
+      ctx.db.insert('yearRecaps', {
+        orgId: seeded.orgId,
+        userId: seeded.adaId,
+        year: 2026,
+        timeZone: TIME_ZONE,
+        status: 'building',
+        requestedAt: NOW,
+      }),
+    );
+    return { ...seeded, recapId };
+  }
+
+  it('reports the error, tries three times, then lets the person ask again', async () => {
+    stubTinybird('down');
+    const { t, ada, recapId } = await startBuilding();
+    await expect(build(t, recapId, 2)).rejects.toThrow('500');
+    expect(await ada.query(api.recap.status)).toMatchObject({ status: 'building' });
+    await expect(build(t, recapId, 3)).rejects.toThrow('500');
+    expect(await ada.query(api.recap.status)).toMatchObject({ status: 'failed' });
+
+    stubTinybird(YEAR);
+    vi.setSystemTime(NOW + 2 * MINUTE_MS);
+    await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+    expect(await ada.query(api.recap.status)).toMatchObject({ status: 'failed' });
+    await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE, retry: true });
+    expect(await ada.query(api.recap.status)).toMatchObject({ status: 'building' });
+    await runBuilds(t);
+    expect(await ada.query(api.recap.status)).toMatchObject({ status: 'ready' });
+  });
+
+  it('does not save over a newer build', async () => {
+    stubTinybird({ ...YEAR, agent_recap_activity: [] });
+    const { t, ada, recapId } = await startBuilding();
+    await t.mutation(internal.recap.finish, {
+      recapId,
+      requestedAt: NOW - 1,
+      outcome: { status: 'empty' },
+    });
+    expect(await ada.query(api.recap.status)).toMatchObject({ status: 'building' });
+  });
+
+  it('reads and saves nothing for an organization being deleted', async () => {
+    const requests = stubTinybird(YEAR);
+    const { t, orgId, recapId } = await startBuilding();
+    await t.run((ctx) => ctx.db.patch(orgId, { deletionStartedAt: NOW }));
+    await build(t, recapId, 1);
+    expect(requests).toEqual([]);
+    expect(await recaps(t)).toMatchObject([{ status: 'building' }]);
+  });
+});
+
+it('remembers the first time a finished recap was opened', async () => {
+  stubTinybird(YEAR);
+  const { t, ada } = await seed();
+  await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+  await ada.mutation(api.recap.markSeen);
+  expect(await ada.query(api.recap.status)).toMatchObject({ seen: false });
+  await runBuilds(t);
+  await ada.mutation(api.recap.markSeen);
+  expect(await ada.query(api.recap.status)).toMatchObject({ status: 'ready', seen: true });
+});
+
+it('deletes recaps once they are a year old and keeps newer ones', async () => {
+  const { t, adaId, bob, orgId } = await seed();
+  const DAY_MS = 24 * HOUR_MS;
+  await t.run(async (ctx) => {
+    const members = await ctx.db.query('organizationMembers').collect();
+    const other = members.find(({ userId }) => userId !== adaId)!.userId;
+    const recap = { orgId, year: 2026, timeZone: TIME_ZONE, status: 'empty' as const };
+    for (let copy = 0; copy < 150; copy++) {
+      await ctx.db.insert('yearRecaps', {
+        ...recap,
+        userId: adaId,
+        requestedAt: NOW - 366 * DAY_MS,
+      });
+    }
+    await ctx.db.insert('yearRecaps', { ...recap, userId: other, requestedAt: NOW - 364 * DAY_MS });
+  });
+  await t.mutation(internal.recap.removeExpired, {});
+  await runBuilds(t);
+  expect(await recaps(t)).toHaveLength(1);
+  expect(await bob.query(api.recap.status)).toMatchObject({ status: 'empty' });
+});

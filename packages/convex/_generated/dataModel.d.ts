@@ -1480,6 +1480,226 @@ export type DataModel = {
     searchIndexes: {};
     vectorIndexes: {};
   };
+  yearRecaps: {
+    document: {
+      coveredThrough?: number;
+      orgId: Id<"organizations">;
+      requestedAt: number;
+      seenAt?: number;
+      stats?: {
+        activeHours: number;
+        agents: Array<{
+          costUsd: number;
+          source: string;
+          topModel: string | null;
+          turns: number;
+        }>;
+        api: {
+          costUsd: number;
+          requests: number;
+          tokens: number;
+          topModel: string;
+        } | null;
+        conversations: number;
+        days: Array<{
+          costUsd: number;
+          day: string;
+          provider: string | null;
+          tokens: number;
+          turns: number;
+        }>;
+        estimatedCostUsd: number;
+        files: {
+          count: number;
+          edits: number;
+          extensions: Array<{ edits: number; extension: string }>;
+          mostEdited: {
+            edits: number;
+            fingerprint: string;
+            path: string;
+          } | null;
+        };
+        hours: Array<number>;
+        longest: {
+          costUsd: number;
+          endedAt: number;
+          project: { fingerprint: string; path: string; remote: string };
+          source: string;
+          startedAt: number;
+          tokens: number;
+          turns: number;
+        } | null;
+        modelCount: number;
+        models: Array<{
+          costUsd: number;
+          model: string;
+          tokens: number;
+          turns: number;
+        }>;
+        months: Array<{
+          costUsd: number;
+          tokens: number;
+          topModel: { model: string; turns: number } | null;
+          turns: number;
+        }>;
+        mostAtOnce: { agents: number; at: number } | null;
+        pricedTurns: number;
+        projectCount: number;
+        projects: Array<{
+          activeDays: number;
+          costUsd: number;
+          fingerprint: string;
+          path: string;
+          remote: string;
+          turns: number;
+        }>;
+        prompts: number;
+        providers: {
+          dailyChanges: number;
+          longestLead: {
+            days: number;
+            from: string;
+            provider: string;
+            to: string;
+          } | null;
+          ranked: Array<{ daysLed: number; provider: string; turns: number }>;
+          weeklyChanges: number;
+        };
+        pullRequests: number;
+        subagents: {
+          count: number;
+          models: Array<{ model: string; turns: number }>;
+          mostInOneConversation: number;
+          turns: number;
+        };
+        tokens: {
+          cacheRead: number;
+          cacheWrite: number;
+          input: number;
+          output: number;
+          reasoning: number;
+        };
+        tools: {
+          activities: Array<{
+            activity:
+              | "command"
+              | "read"
+              | "search"
+              | "edit"
+              | "delegate"
+              | "web"
+              | "connected"
+              | "other";
+            calls: number;
+          }>;
+          calls: number;
+          failures: number;
+          topCommand: { calls: number; name: string } | null;
+        };
+        turns: number;
+        week: Array<number>;
+        workedMs: number;
+      };
+      status: "building" | "ready" | "empty" | "failed";
+      timeZone: string;
+      userId: Id<"users">;
+      year: number;
+      _id: Id<"yearRecaps">;
+      _creationTime: number;
+    };
+    fieldPaths:
+      | "_creationTime"
+      | "_id"
+      | "coveredThrough"
+      | "orgId"
+      | "requestedAt"
+      | "seenAt"
+      | "stats"
+      | "stats.activeHours"
+      | "stats.agents"
+      | "stats.api"
+      | "stats.api.costUsd"
+      | "stats.api.requests"
+      | "stats.api.tokens"
+      | "stats.api.topModel"
+      | "stats.conversations"
+      | "stats.days"
+      | "stats.estimatedCostUsd"
+      | "stats.files"
+      | "stats.files.count"
+      | "stats.files.edits"
+      | "stats.files.extensions"
+      | "stats.files.mostEdited"
+      | "stats.files.mostEdited.edits"
+      | "stats.files.mostEdited.fingerprint"
+      | "stats.files.mostEdited.path"
+      | "stats.hours"
+      | "stats.longest"
+      | "stats.longest.costUsd"
+      | "stats.longest.endedAt"
+      | "stats.longest.project"
+      | "stats.longest.project.fingerprint"
+      | "stats.longest.project.path"
+      | "stats.longest.project.remote"
+      | "stats.longest.source"
+      | "stats.longest.startedAt"
+      | "stats.longest.tokens"
+      | "stats.longest.turns"
+      | "stats.modelCount"
+      | "stats.models"
+      | "stats.months"
+      | "stats.mostAtOnce"
+      | "stats.mostAtOnce.agents"
+      | "stats.mostAtOnce.at"
+      | "stats.pricedTurns"
+      | "stats.projectCount"
+      | "stats.projects"
+      | "stats.prompts"
+      | "stats.providers"
+      | "stats.providers.dailyChanges"
+      | "stats.providers.longestLead"
+      | "stats.providers.longestLead.days"
+      | "stats.providers.longestLead.from"
+      | "stats.providers.longestLead.provider"
+      | "stats.providers.longestLead.to"
+      | "stats.providers.ranked"
+      | "stats.providers.weeklyChanges"
+      | "stats.pullRequests"
+      | "stats.subagents"
+      | "stats.subagents.count"
+      | "stats.subagents.models"
+      | "stats.subagents.mostInOneConversation"
+      | "stats.subagents.turns"
+      | "stats.tokens"
+      | "stats.tokens.cacheRead"
+      | "stats.tokens.cacheWrite"
+      | "stats.tokens.input"
+      | "stats.tokens.output"
+      | "stats.tokens.reasoning"
+      | "stats.tools"
+      | "stats.tools.activities"
+      | "stats.tools.calls"
+      | "stats.tools.failures"
+      | "stats.tools.topCommand"
+      | "stats.tools.topCommand.calls"
+      | "stats.tools.topCommand.name"
+      | "stats.turns"
+      | "stats.week"
+      | "stats.workedMs"
+      | "status"
+      | "timeZone"
+      | "userId"
+      | "year";
+    indexes: {
+      by_id: ["_id"];
+      by_creation_time: ["_creationTime"];
+      by_org_id: ["orgId", "_creationTime"];
+      by_org_user_year: ["orgId", "userId", "year", "_creationTime"];
+      by_requested_at: ["requestedAt", "_creationTime"];
+    };
+    searchIndexes: {};
+    vectorIndexes: {};
+  };
 };
 
 /**

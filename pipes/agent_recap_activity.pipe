@@ -1,0 +1,36 @@
+DESCRIPTION >
+    One person's agent activity for a calendar year, by local day and hour. Read once per
+    person per year by the year recap job, which stores the result in Convex.
+    org_id and user_id are enforced via JWT fixed_params. There is no retention_days: a recap
+    covers the whole year on every plan (ADR 0012).
+
+NODE endpoint
+SQL >
+    %
+    WITH
+        toDateTime64({{ String(year_start, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS start_at,
+        toDateTime64({{ String(year_end, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS end_at
+    SELECT
+        toString(toDate(EventAt, {{ String(time_zone, 'UTC') }})) AS day,
+        toHour(EventAt, {{ String(time_zone, 'UTC') }}) AS hour,
+        countIf(role = 'assistant') AS turns,
+        -- Prompts a person typed: delegated agents receive their briefs as user messages too.
+        countIf(role = 'user' AND agent_depth = 0 AND is_sidechain = 0 AND parent_session_pk = '') AS prompts,
+        sumIf(toUInt64(input_tokens), role = 'assistant') AS input_token_total,
+        sumIf(toUInt64(output_tokens), role = 'assistant') AS output_token_total,
+        sumIf(toUInt64(cache_read_tokens), role = 'assistant') AS cache_read_token_total,
+        sumIf(toUInt64(cache_creation_tokens), role = 'assistant') AS cache_write_token_total,
+        sumIf(toUInt64(reasoning_tokens), role = 'assistant') AS reasoning_token_total,
+        sumIf(ifNull(cost_usd, 0.), role = 'assistant') AS estimated_cost_usd,
+        countIf(role = 'assistant' AND cost_usd IS NOT NULL) AS priced_turns
+    FROM agent_message_fact_versions FINAL
+    WHERE OrgId = {{ String(org_id, '__NO_ORG__') }}
+        AND UserId = {{ String(user_id, '__NO_USER__') }}
+        AND IsDeleted = 0
+        AND role IN ('assistant', 'user')
+        AND EventAt >= start_at
+        AND EventAt < end_at
+    GROUP BY day, hour
+    ORDER BY day, hour
+
+TYPE ENDPOINT

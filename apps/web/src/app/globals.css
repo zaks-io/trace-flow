@@ -2,6 +2,12 @@
 @import 'tw-animate-css';
 
 @custom-variant dark (&:is(.dark *));
+/* Room for words and a drawing side by side: a wide window, or a phone on its side. */
+@custom-variant beside {
+  @media (min-width: 64rem) or ((orientation: landscape) and (min-width: 40rem)) {
+    @slot;
+  }
+}
 
 @theme {
   --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;

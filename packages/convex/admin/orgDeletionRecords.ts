@@ -45,6 +45,7 @@ async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
     'costAlertStates',
     'costAlertDeliveries',
     'apiKeyErasures',
+    'yearRecaps',
   ] as const;
   for (const table of uncountedTables) {
     const rows = await ctx.db

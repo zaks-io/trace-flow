@@ -1,0 +1,14 @@
+# Fixtures: the proxied requests of one API key, dated 2026-05-27.
+
+- name: recap_llm_usage_for_owned_keys
+  description: a person's proxied requests by provider and model
+  expected_http_status: 200
+  parameters: api_keys=sha256:676832a08de9db804b63024a071d06fac72d8fdd655e6249b9d985eddba8b953&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: |
+    {"provider":"anthropic","model":"claude-opus-4-8","requests":5,"total_tokens":76350,"cost_usd":4.09}
+
+- name: recap_llm_usage_without_keys
+  description: a person who owns no keys gets no rows
+  expected_http_status: 200
+  parameters: api_keys=__NO_KEYS__&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: ''

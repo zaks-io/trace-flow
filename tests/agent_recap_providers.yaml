@@ -1,0 +1,17 @@
+# Fixtures: org_recap, user_recap_switch.
+# Claude took three turns on June 10 and GPT two. The turn by an unnamed model belongs to nobody.
+
+- name: recap_providers_covers_one_person
+  description: one person's 2026 in their own time zone, without anyone else's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&user_id=user_recap_switch&time_zone=America/Los_Angeles&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: |
+    {"day":"2026-06-10","provider":"anthropic","provider_turns":3}
+    {"day":"2026-06-10","provider":"openai","provider_turns":2}
+    {"day":"2026-06-11","provider":"anthropic","provider_turns":1}
+
+- name: recap_providers_without_a_person
+  description: a call without a person returns nobody's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&time_zone=UTC&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: ''

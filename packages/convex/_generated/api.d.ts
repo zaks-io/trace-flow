@@ -1258,6 +1258,150 @@ export declare const api: {
       >;
     };
   };
+  recap: {
+    ensure: FunctionReference<
+      "mutation",
+      "public",
+      { retry?: boolean; timeZone: string },
+      "started" | "kept" | "unavailable"
+    >;
+    get: FunctionReference<
+      "query",
+      "public",
+      {},
+      null | {
+        coveredThrough?: number;
+        stats?: {
+          activeHours: number;
+          agents: Array<{
+            costUsd: number;
+            source: string;
+            topModel: string | null;
+            turns: number;
+          }>;
+          api: {
+            costUsd: number;
+            requests: number;
+            tokens: number;
+            topModel: string;
+          } | null;
+          conversations: number;
+          days: Array<{
+            costUsd: number;
+            day: string;
+            provider: string | null;
+            tokens: number;
+            turns: number;
+          }>;
+          estimatedCostUsd: number;
+          files: {
+            count: number;
+            edits: number;
+            extensions: Array<{ edits: number; extension: string }>;
+            mostEdited: {
+              edits: number;
+              fingerprint: string;
+              path: string;
+            } | null;
+          };
+          hours: Array<number>;
+          longest: {
+            costUsd: number;
+            endedAt: number;
+            project: { fingerprint: string; path: string; remote: string };
+            source: string;
+            startedAt: number;
+            tokens: number;
+            turns: number;
+          } | null;
+          modelCount: number;
+          models: Array<{
+            costUsd: number;
+            model: string;
+            tokens: number;
+            turns: number;
+          }>;
+          months: Array<{
+            costUsd: number;
+            tokens: number;
+            topModel: { model: string; turns: number } | null;
+            turns: number;
+          }>;
+          mostAtOnce: { agents: number; at: number } | null;
+          pricedTurns: number;
+          projectCount: number;
+          projects: Array<{
+            activeDays: number;
+            costUsd: number;
+            fingerprint: string;
+            path: string;
+            remote: string;
+            turns: number;
+          }>;
+          prompts: number;
+          providers: {
+            dailyChanges: number;
+            longestLead: {
+              days: number;
+              from: string;
+              provider: string;
+              to: string;
+            } | null;
+            ranked: Array<{ daysLed: number; provider: string; turns: number }>;
+            weeklyChanges: number;
+          };
+          pullRequests: number;
+          subagents: {
+            count: number;
+            models: Array<{ model: string; turns: number }>;
+            mostInOneConversation: number;
+            turns: number;
+          };
+          tokens: {
+            cacheRead: number;
+            cacheWrite: number;
+            input: number;
+            output: number;
+            reasoning: number;
+          };
+          tools: {
+            activities: Array<{
+              activity:
+                | "command"
+                | "read"
+                | "search"
+                | "edit"
+                | "delegate"
+                | "web"
+                | "connected"
+                | "other";
+              calls: number;
+            }>;
+            calls: number;
+            failures: number;
+            topCommand: { calls: number; name: string } | null;
+          };
+          turns: number;
+          week: Array<number>;
+          workedMs: number;
+        };
+        status: "building" | "ready" | "empty" | "failed";
+        timeZone: string;
+        year: number;
+      }
+    >;
+    markSeen: FunctionReference<"mutation", "public", {}, null>;
+    status: FunctionReference<
+      "query",
+      "public",
+      {},
+      null | {
+        seen: boolean;
+        status: "building" | "ready" | "empty" | "failed";
+        year: number;
+      }
+    >;
+  };
   waitlist: {
     bulkInviteFromWaitlist: FunctionReference<
       "mutation",
@@ -3234,6 +3378,167 @@ export declare const internal: {
           usedPercent: number;
         }>;
       }>
+    >;
+  };
+  recap: {
+    buildInput: FunctionReference<
+      "query",
+      "internal",
+      { recapId: Id<"yearRecaps">; requestedAt: number },
+      null | {
+        apiKeys: Array<{ analyticsKeyId: string }>;
+        orgId: Id<"organizations">;
+        timeZone: string;
+        userId: Id<"users">;
+        year: number;
+      }
+    >;
+    finish: FunctionReference<
+      "mutation",
+      "internal",
+      {
+        outcome:
+          | {
+              coveredThrough: number;
+              stats: {
+                activeHours: number;
+                agents: Array<{
+                  costUsd: number;
+                  source: string;
+                  topModel: string | null;
+                  turns: number;
+                }>;
+                api: {
+                  costUsd: number;
+                  requests: number;
+                  tokens: number;
+                  topModel: string;
+                } | null;
+                conversations: number;
+                days: Array<{
+                  costUsd: number;
+                  day: string;
+                  provider: string | null;
+                  tokens: number;
+                  turns: number;
+                }>;
+                estimatedCostUsd: number;
+                files: {
+                  count: number;
+                  edits: number;
+                  extensions: Array<{ edits: number; extension: string }>;
+                  mostEdited: {
+                    edits: number;
+                    fingerprint: string;
+                    path: string;
+                  } | null;
+                };
+                hours: Array<number>;
+                longest: {
+                  costUsd: number;
+                  endedAt: number;
+                  project: {
+                    fingerprint: string;
+                    path: string;
+                    remote: string;
+                  };
+                  source: string;
+                  startedAt: number;
+                  tokens: number;
+                  turns: number;
+                } | null;
+                modelCount: number;
+                models: Array<{
+                  costUsd: number;
+                  model: string;
+                  tokens: number;
+                  turns: number;
+                }>;
+                months: Array<{
+                  costUsd: number;
+                  tokens: number;
+                  topModel: { model: string; turns: number } | null;
+                  turns: number;
+                }>;
+                mostAtOnce: { agents: number; at: number } | null;
+                pricedTurns: number;
+                projectCount: number;
+                projects: Array<{
+                  activeDays: number;
+                  costUsd: number;
+                  fingerprint: string;
+                  path: string;
+                  remote: string;
+                  turns: number;
+                }>;
+                prompts: number;
+                providers: {
+                  dailyChanges: number;
+                  longestLead: {
+                    days: number;
+                    from: string;
+                    provider: string;
+                    to: string;
+                  } | null;
+                  ranked: Array<{
+                    daysLed: number;
+                    provider: string;
+                    turns: number;
+                  }>;
+                  weeklyChanges: number;
+                };
+                pullRequests: number;
+                subagents: {
+                  count: number;
+                  models: Array<{ model: string; turns: number }>;
+                  mostInOneConversation: number;
+                  turns: number;
+                };
+                tokens: {
+                  cacheRead: number;
+                  cacheWrite: number;
+                  input: number;
+                  output: number;
+                  reasoning: number;
+                };
+                tools: {
+                  activities: Array<{
+                    activity:
+                      | "command"
+                      | "read"
+                      | "search"
+                      | "edit"
+                      | "delegate"
+                      | "web"
+                      | "connected"
+                      | "other";
+                    calls: number;
+                  }>;
+                  calls: number;
+                  failures: number;
+                  topCommand: { calls: number; name: string } | null;
+                };
+                turns: number;
+                week: Array<number>;
+                workedMs: number;
+              };
+              status: "ready";
+            }
+          | { status: "empty" }
+          | { status: "failed" };
+        recapId: Id<"yearRecaps">;
+        requestedAt: number;
+      },
+      null
+    >;
+    removeExpired: FunctionReference<"mutation", "internal", {}, null>;
+  };
+  recapBuild: {
+    build: FunctionReference<
+      "action",
+      "internal",
+      { attempt: number; recapId: Id<"yearRecaps">; requestedAt: number },
+      null
     >;
   };
 };

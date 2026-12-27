@@ -217,6 +217,14 @@ describe('admin.deleteOrgData', () => {
           resetsAt: null,
           observedAt: 1,
         });
+        await ctx.db.insert('yearRecaps', {
+          orgId: org,
+          userId,
+          year: 2026,
+          timeZone: 'UTC',
+          status: 'building',
+          requestedAt: 1,
+        });
         return { agentThreadId, streamIds };
       };
       return {
@@ -266,6 +274,7 @@ describe('admin.deleteOrgData', () => {
       threads: await ctx.db.query('analystThreads').collect(),
       usage: await ctx.db.query('analystUsageLedger').collect(),
       owners: await ctx.db.query('agentSessionOwners').collect(),
+      recaps: await ctx.db.query('yearRecaps').collect(),
       quotas: await ctx.db.query('providerQuotas').collect(),
       quotaSamples: await ctx.db.query('providerQuotaSamples').collect(),
       lateUsage: await ctx.db.query('usage').collect(),
@@ -275,6 +284,8 @@ describe('admin.deleteOrgData', () => {
     expect(remaining.threads.map((thread) => thread.title)).toEqual(['retained-session']);
     expect(remaining.usage).toHaveLength(1);
     expect(remaining.owners.map((owner) => owner.sessionPk)).toEqual(['retained-session']);
+    expect(remaining.recaps).toHaveLength(1);
+    expect(remaining.recaps[0]?.orgId).not.toBe(seeded.orgId);
     for (const rows of [remaining.quotas, remaining.quotaSamples]) {
       expect(rows.map((row) => row.accountKey)).toEqual(['retained-session']);
     }

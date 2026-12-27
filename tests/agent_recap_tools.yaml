@@ -1,0 +1,17 @@
+# Fixtures: org_recap, user_recap and user_recap_other.
+# Totals repeat on every row. The other person's failed git call is absent.
+
+- name: recap_tools_covers_one_person
+  description: one person's 2026 in their own time zone, without anyone else's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&user_id=user_recap&time_zone=America/Los_Angeles&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: |
+    {"tool_name":"Bash","command_family":"git","calls":3,"failures":1,"total_calls":6,"total_failures":1}
+    {"tool_name":"Read","command_family":"","calls":2,"failures":0,"total_calls":6,"total_failures":1}
+    {"tool_name":"Edit","command_family":"","calls":1,"failures":0,"total_calls":6,"total_failures":1}
+
+- name: recap_tools_without_a_person
+  description: a call without a person returns nobody's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&time_zone=UTC&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: ''

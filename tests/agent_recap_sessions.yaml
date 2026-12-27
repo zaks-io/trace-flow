@@ -1,0 +1,17 @@
+# Fixtures: org_recap, user_recap and user_recap_other.
+# rc1 has two own turns and three subagents (two Claude, one Codex). rc2 is the second conversation.
+# Pull request 7 came up twice and counts once.
+
+- name: recap_sessions_covers_one_person
+  description: one person's 2026 in their own time zone, without anyone else's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&user_id=user_recap&time_zone=America/Los_Angeles&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: |
+    {"conversations":2,"subagent_total":3,"most_subagents":3,"longest_turns":2,"longest_started_ms":1780291860000,"longest_ended_ms":1780333200000,"longest_tokens":2330,"longest_cost_usd":2,"longest_source":"claude","longest_repo_fingerprint":"repo_recap_a","longest_git_remote":"github.com\/acme\/widgets","longest_repo_path":"","pull_requests":2}
+
+- name: recap_sessions_without_a_person
+  description: a call without a person returns nobody's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&time_zone=UTC&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: |
+    {"conversations":0,"subagent_total":0,"most_subagents":0,"longest_turns":0,"longest_started_ms":0,"longest_ended_ms":0,"longest_tokens":0,"longest_cost_usd":0,"longest_source":"","longest_repo_fingerprint":"","longest_git_remote":"","longest_repo_path":"","pull_requests":0}

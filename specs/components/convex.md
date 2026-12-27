@@ -35,6 +35,7 @@ bodies live in R2, and queue processing lives in Cloudflare Workers.
 | `modelPricing`                 | Pricing catalog synced to `MODEL_PRICING` KV                            |
 | `subscriptions` and `usage`    | Billing status, quota, and visibility-window inputs                     |
 | `costAlerts` tables            | Cost alert config, attempts, and delivery state                         |
+| `yearRecaps`                   | One person's yearly aggregates, deleted after a year                    |
 | MCP tables                     | OAuth clients, auth codes, sessions, and refresh tokens                 |
 
 ## API Key Control Plane
@@ -135,5 +136,6 @@ The MCP Worker verifies access tokens and routes tool calls, but Convex owns dur
 - `packages/convex/integrations/cloudflare.ts` - KV sync actions
 - `packages/convex/billing/` - subscriptions, usage, pricing, and Stripe integration
 - `packages/convex/costAlerts.ts` - alert config and delivery state
+- `packages/convex/recap.ts`, `recapBuild.ts`, `recapStats.ts`, `recapProviders.ts` - yearly recap built at sign-in
 - `packages/convex/http.ts` - HTTP routes, MCP routes, collector login, and agent-ingest actions
 - `packages/convex/mcp/` - MCP OAuth/control-plane implementation

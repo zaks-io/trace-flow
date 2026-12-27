@@ -1,0 +1,18 @@
+# Fixtures: org_recap, user_recap and user_recap_other.
+# 05:30Z on June 1 is 22:00 on May 31 in Los Angeles. The briefed subagent message is not a prompt, and
+# deleted, 2025-local and other-person rows are absent.
+
+- name: recap_activity_covers_one_person
+  description: one person's 2026 in their own time zone, without anyone else's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&user_id=user_recap&time_zone=America/Los_Angeles&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: |
+    {"day":"2026-05-31","hour":22,"turns":1,"prompts":1,"input_token_total":100,"output_token_total":10,"cache_read_token_total":1000,"cache_write_token_total":50,"reasoning_token_total":5,"estimated_cost_usd":1,"priced_turns":1}
+    {"day":"2026-06-01","hour":10,"turns":4,"prompts":0,"input_token_total":400,"output_token_total":40,"cache_read_token_total":4000,"cache_write_token_total":200,"reasoning_token_total":20,"estimated_cost_usd":1.7,"priced_turns":4}
+    {"day":"2026-06-01","hour":11,"turns":1,"prompts":0,"input_token_total":100,"output_token_total":10,"cache_read_token_total":1000,"cache_write_token_total":50,"reasoning_token_total":5,"estimated_cost_usd":0,"priced_turns":0}
+
+- name: recap_activity_without_a_person
+  description: a call without a person returns nobody's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&time_zone=UTC&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: ''

@@ -314,6 +314,19 @@ model {
         }
       }
 
+      yearRecap = component 'Year recap' {
+        #scheduled #agent-analytics
+        summary 'Builds one person\'s yearly aggregates once, after they sign in, and serves them to that person on every Subscription Tier'
+        technology 'Convex mutations, scheduled action'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/recap.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/recapBuild.ts 'Build and retries'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/recapStats.ts 'Aggregates'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
+        metadata {
+          schedule ['At sign-in, once per person: builds the recap and retries twice after a failure', 'Daily at 05:00 UTC: deletes recaps a year after they were requested, 100 at a time']
+        }
+      }
+
       waitlist = component 'Waitlist and feedback' {
         summary 'Waitlist signup and email confirmation, bulk invitations from the waitlist, and in-app feedback'
         technology 'Convex mutations, rate limiter'
@@ -391,6 +404,7 @@ model {
       analyst -> readGrants 'mints row-filtered tokens for Analyst Tools' {
         navigateTo analystQuestion
       }
+      yearRecap -> readGrants 'mints tokens fixed to one person, their API Keys and the year'
       mcpBackend.mint -> readGrants 'mints scoped Tinybird tokens' {
         navigateTo mcpToolCall
       }

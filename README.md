@@ -158,6 +158,7 @@ on the read path. See the [threat model](./specs/security/threat-model.md) and
 | Daily model usage totals   | 2 years                         | 7 days           | 30 days        |
 | Monthly model usage totals | 5 years                         | 7 days           | 30 days        |
 | Coding-agent analytics     | 1 year                          | 7 days           | 1 year         |
+| Personal year recap        | 1 year                          | Full year        | Full year      |
 
 ## Development
 
