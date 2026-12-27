@@ -120,8 +120,8 @@ organization. Each delete names the organizations to expire, so an organization 
 keeps its rows. Identity metadata keeps its one-year TTL, and ingestion and corrections still stop at
 one year, so older history is frozen. A downgrade from Unlimited deletes older history on the next run.
 The job saves its place after each delete, so a slow or failed run continues instead of starting over.
-Granting Unlimited is refused while it runs, because the organization could otherwise keep only part of
-its older history.
+No organization can join or leave Unlimited while it runs, or after it skipped a failing table until a
+later run completes, because the organization could otherwise keep only part of its older history.
 
 ## Migration and erasure
 

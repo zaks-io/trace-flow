@@ -13,8 +13,9 @@ import { getSubscriptionByOrgId } from './billing/currentPeriod';
 // conflicts across concurrent Collector batches while keeping active long-lived sessions alive.
 const LAST_SEEN_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
-// Retain session ownership past the one year (366 days in a leap year) in which ingestion accepts facts.
-export const SESSION_OWNER_RETENTION_MS = 370 * 24 * 60 * 60 * 1000;
+// Retain session ownership until its facts are gone: they expire after one year (366 days in a leap
+// year), and the weekly job that deletes them can run several days later or need another week.
+export const SESSION_OWNER_RETENTION_MS = 400 * 24 * 60 * 60 * 1000;
 const CLEANUP_BATCH_SIZE = 500;
 
 export const claimStatusValidator = v.union(

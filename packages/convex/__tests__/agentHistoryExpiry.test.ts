@@ -49,6 +49,25 @@ async function seedOrg(
   });
 }
 
+const TIER_LOCKED = 'Agent history is being deleted. Change the tier after it finishes.';
+
+async function changeTier(
+  t: ReturnType<typeof initConvexTest>,
+  orgId: Id<'organizations'>,
+  tier: SubscriptionTier,
+) {
+  return await t.mutation(internal.admin.admin.forceActivateSubscription, { orgId, tier });
+}
+
+// The mocked transport replaces `Date.now`, which would otherwise stand still.
+const clock = () => new Date().getTime();
+
+/** Waits for the scheduled retry to be due, then executes it. */
+async function retry(t: ReturnType<typeof initConvexTest>): Promise<void> {
+  vi.setSystemTime(clock() + 35 * 60 * 1000);
+  await t.action(internal.agentHistoryExpiry.run, {});
+}
+
 /** Starts a sweep and executes its first run. */
 async function sweep(t: ReturnType<typeof initConvexTest>): Promise<void> {
   await t.mutation(internal.agentHistoryExpiry.start, {});
@@ -80,26 +99,28 @@ it('deletes history older than a year for every live organization except Unlimit
   expect(deletes[deletes.length - 1]?.datasource).toBe('agent_snapshot_manifest');
 });
 
-it('refuses an Unlimited grant until the sweep has finished', async () => {
+it('refuses to move an organization onto or off Unlimited until the sweep has finished', async () => {
   const t = initConvexTest();
-  const orgId = await seedOrg(t, 'pro');
-  const grant = () =>
-    t.mutation(internal.admin.admin.forceActivateSubscription, { orgId, tier: 'unlimited' });
+  const pro = await seedOrg(t, 'pro');
+  const unlimited = await seedOrg(t, 'unlimited');
+  const changeTiers = async () => [
+    await changeTier(t, pro, 'unlimited').catch((error: Error) => error.message),
+    await changeTier(t, unlimited, 'pro').catch((error: Error) => error.message),
+  ];
   const refusals: unknown[] = [];
   mockCleanupTransport({
     onDeleteRequest: async () => {
-      refusals.push(await grant().catch((error: Error) => error.message));
+      refusals.push(...(await changeTiers()));
       return undefined;
     },
   });
 
   await sweep(t);
 
-  expect(refusals).toHaveLength(16);
-  expect(new Set(refusals)).toEqual(
-    new Set(['Agent history is being deleted. Grant Unlimited after it finishes.']),
-  );
-  await grant();
+  expect(refusals).toHaveLength(32);
+  expect(new Set(refusals)).toEqual(new Set([TIER_LOCKED]));
+  await changeTier(t, pro, 'unlimited');
+  await changeTier(t, unlimited, 'pro');
 });
 
 it('refuses an Unlimited grant while a delete is unconfirmed', async () => {
@@ -113,15 +134,16 @@ it('refuses an Unlimited grant while a delete is unconfirmed', async () => {
       updatedAt: 1,
     });
   });
-  await expect(
-    t.mutation(internal.admin.admin.forceActivateSubscription, { orgId, tier: 'unlimited' }),
-  ).rejects.toThrow('Agent history is being deleted');
+  await expect(changeTier(t, orgId, 'unlimited')).rejects.toThrow(TIER_LOCKED);
 });
 
 it('continues from the failed table on the next run', async () => {
   const t = initConvexTest();
   await seedOrg(t, 'pro');
-  const { deletes } = mockCleanupTransport({ failOnDeleteCall: (index) => index === 2 });
+  const { deletes } = mockCleanupTransport({
+    now: clock,
+    failOnDeleteCall: (index) => index === 2,
+  });
 
   await expect(sweep(t)).rejects.toThrow('Tinybird deletion job failed');
   expect(await readSweep(t)).toMatchObject({ tableIndex: 2, attempts: 1 });
@@ -130,33 +152,50 @@ it('continues from the failed table on the next run', async () => {
     state: { kind: 'pending' },
   });
 
-  await t.action(internal.agentHistoryExpiry.run, {});
+  // A manual run cannot overlap one that may still be working.
+  await expect(t.action(internal.agentHistoryExpiry.run, {})).rejects.toThrow('still active');
+  expect(deletes).toHaveLength(3);
+
+  await retry(t);
   expect(deletes).toHaveLength(17);
   expect(deletes[3]).toEqual(deletes[2]);
   expect(await readSweep(t)).toBeNull();
 });
 
-it('skips a table that keeps failing, finishes the others and then reports it', async () => {
+it('skips a table that keeps failing and keeps tiers locked until a sweep completes', async () => {
   const t = initConvexTest();
-  await seedOrg(t, 'pro');
-  const failing = 'agent_file_event_fact_versions';
+  const orgId = await seedOrg(t, 'pro');
+  const table = 'agent_file_event_fact_versions';
+  let failing = true;
   const { deletes } = mockCleanupTransport({
-    failOnDeleteCall: (_index, datasource) => datasource === failing,
+    now: clock,
+    failOnDeleteCall: (_index, datasource) => failing && datasource === table,
   });
 
   await expect(sweep(t)).rejects.toThrow('Tinybird deletion job failed');
   for (let attempt = 2; attempt <= MAX_ATTEMPTS; attempt++) {
-    await expect(t.action(internal.agentHistoryExpiry.run, {})).rejects.toThrow(
-      'Tinybird deletion job failed',
-    );
+    await expect(retry(t)).rejects.toThrow('Tinybird deletion job failed');
   }
-  await expect(t.action(internal.agentHistoryExpiry.run, {})).rejects.toThrow(
-    `Expired agent history was not deleted from ${failing}`,
-  );
+  await expect(retry(t)).rejects.toThrow(`Expired agent history was not deleted from ${table}`);
 
-  expect(deletes.filter(({ datasource }) => datasource === failing)).toHaveLength(MAX_ATTEMPTS);
+  expect(deletes.filter(({ datasource }) => datasource === table)).toHaveLength(MAX_ATTEMPTS);
   expect(new Set(deletes.map(({ datasource }) => datasource)).size).toBe(16);
+  await expect(changeTier(t, orgId, 'unlimited')).rejects.toThrow(TIER_LOCKED);
+
+  failing = false;
+  deletes.length = 0;
+  await sweep(t);
+  expect(deletes).toHaveLength(16);
   expect(await readSweep(t)).toBeNull();
+  await changeTier(t, orgId, 'unlimited');
+});
+
+it('schedules a retry together with the first run, in case that run is lost', async () => {
+  const t = initConvexTest();
+  await t.mutation(internal.agentHistoryExpiry.start, {});
+  const jobs = await t.run((ctx) => ctx.db.system.query('_scheduled_functions').collect());
+  expect(jobs.map(({ scheduledTime }) => scheduledTime - Date.now())).toEqual([0, 35 * 60 * 1000]);
+  expect((await readSweep(t))?.nextRunId).toBe(jobs[1]?._id);
 });
 
 it('hands over to a new run before its time runs out', async () => {

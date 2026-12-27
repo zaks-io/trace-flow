@@ -206,7 +206,9 @@ export const forceActivateSubscription = internalMutation({
     }
 
     const tier = args.tier ?? sub.tier ?? 'hobby';
-    if (tier === 'unlimited' && sub.tier !== 'unlimited') await assertNoHistoryExpirySweep(ctx);
+    if ((tier === 'unlimited') !== (sub.tier === 'unlimited')) {
+      await assertNoHistoryExpirySweep(ctx);
+    }
     const monthlyUnits = args.monthlyUnits ?? TIER_CONFIG[tier].monthlyUnits;
     const periodDays = Math.max(1, Math.min(365, Math.floor(args.periodDays ?? 30)));
     const now = Date.now();

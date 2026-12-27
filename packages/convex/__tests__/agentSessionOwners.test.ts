@@ -198,7 +198,7 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
     const stampedLegacy = remaining.find((r) => r.sessionPk === 'old-legacy');
     expect(stampedLegacy?.lastSeenAt).toBeGreaterThanOrEqual(now);
 
-    // Pre-rollout legacy session still rejects cross-user claims until 370d after stamping
+    // Pre-rollout legacy session still rejects cross-user claims until 400d after stamping
     const conflict = await t.mutation(internal.agentSessionOwners.claimSessionsBatch, {
       orgId,
       userId: otherUserId,
@@ -209,7 +209,7 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
       { sessionPk: 'old-legacy', status: 'conflict', ownerUserId: userId },
     ]);
 
-    // After 370+ days of inactivity past the stamp, cleanup deletes it and another user can claim
+    // After 400+ days of inactivity past the stamp, cleanup deletes it and another user can claim
     vi.setSystemTime(now + SESSION_OWNER_RETENTION_MS + DAY_MS);
     const later = await t.mutation(internal.agentSessionOwners.cleanupStaleOwners, {});
     expect(later).toEqual({ deleted: 4, backfilled: 0, kept: 0 });

@@ -60,7 +60,9 @@ A grant's billing period lasts at most 365 days. Recording continues after it en
 showing that period's usage and the admin page reports an expired period until the grant is run again.
 
 Ending the tier permanently deletes coding-agent history older than one year on the next weekly run
-(Sunday 05:50 UTC).
+(Sunday 05:50 UTC). While that run is deleting, `forceActivateSubscription` refuses to move an
+organization onto or off Unlimited. If a run ends by reporting tables it could not delete from, the
+refusal lasts until a later run completes. Run `agentHistoryExpiry:start` to try again sooner.
 
 Grant the tier only after a deploy that includes it has finished. An older Proxy or Proxy Consumer
 does not recognize it and stamps new rows with the 7-day Hobby expiry. To keep bodies captured before

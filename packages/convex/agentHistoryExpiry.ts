@@ -24,7 +24,8 @@ const ORGS_PER_DELETE = 500;
 const RUN_BUDGET_MS = 9 * 60 * 1000;
 // A run hands over to a new one after this long, so its last delete still has time to finish.
 const HANDOVER_AFTER_MS = 5 * 60 * 1000;
-// Longer than a run can last, so a retry never overlaps the run it replaces.
+// No other run may start during this time. It is longer than a run can last.
+const RUN_LEASE_MS = 15 * 60 * 1000;
 const RETRY_DELAY_MS = 35 * 60 * 1000;
 export const MAX_ATTEMPTS = 3;
 
@@ -71,41 +72,69 @@ async function loadSweep(ctx: { db: QueryCtx['db'] }): Promise<Sweep | null> {
 }
 
 /**
- * A sweep deletes from one table at a time, so an organization granted Unlimited partway through
- * would keep only some of its older history. A delete can also outlive the sweep that sent it, until
+ * A sweep deletes from one table at a time, so an organization that joins or leaves Unlimited partway
+ * through could keep only some of its older history. A delete can also outlive the sweep that sent it, until
  * Tinybird confirms how it ended. Convex transactions are serializable, so a sweep either sees the
- * grant or blocks it.
+ * new tier or blocks it.
  */
 export async function assertNoHistoryExpirySweep(ctx: MutationCtx): Promise<void> {
   if ((await loadSweep(ctx)) || (await hasPendingDelete(ctx))) {
-    throw new Error('Agent history is being deleted. Grant Unlimited after it finishes.');
+    throw new Error('Agent history is being deleted. Change the tier after it finishes.');
   }
 }
 
-/** Starts the weekly sweep, or restarts one whose next run was lost. */
+/**
+ * Starts the weekly sweep, unless one is still running. A sweep that skipped a table leaves its row
+ * behind, so tiers stay locked until a later sweep deletes from every table.
+ */
 export const start = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
     const sweep = await loadSweep(ctx);
     if (sweep && (await isScheduledJobActive(ctx, sweep.nextRunId))) return null;
-    const nextRunId = await ctx.scheduler.runAfter(0, internal.agentHistoryExpiry.run, {});
-    if (sweep) {
-      await ctx.db.patch(sweep._id, { nextRunId });
-    } else {
-      await ctx.db.insert('agentHistoryExpiryState', {
-        key: 'singleton',
-        oldestDay: agentAnalyticsDayBounds(Date.now()).oldestDay,
-        tableIndex: 0,
-        cursor: null,
-        attempts: 0,
-        failedTables: [],
-        nextRunId,
-      });
-    }
+    if (sweep) await ctx.db.delete(sweep._id);
+    await ctx.scheduler.runAfter(0, internal.agentHistoryExpiry.run, {});
+    await ctx.db.insert('agentHistoryExpiryState', {
+      key: 'singleton',
+      oldestDay: agentAnalyticsDayBounds(Date.now()).oldestDay,
+      tableIndex: 0,
+      cursor: null,
+      attempts: 0,
+      failedTables: [],
+      // Covers a first run that is lost before it can schedule its own retry.
+      nextRunId: await scheduleRetry(ctx),
+    });
     return null;
   },
 });
+
+async function scheduleRetry(ctx: MutationCtx): Promise<Id<'_scheduled_functions'>> {
+  return await ctx.scheduler.runAfter(RETRY_DELAY_MS, internal.agentHistoryExpiry.run, {});
+}
+
+/** A run that was started by this retry must not cancel itself. */
+async function cancelPendingRetry(ctx: MutationCtx, { nextRunId }: Sweep): Promise<void> {
+  if (!nextRunId) return;
+  const job = await ctx.db.system.get(nextRunId);
+  if (job?.state.kind === 'pending') await ctx.scheduler.cancel(nextRunId);
+}
+
+/** Closes the sweep, or leaves it open without a next run when a table was skipped. */
+async function finishSweep(ctx: MutationCtx, sweep: Sweep, failedTables: string[]) {
+  await cancelPendingRetry(ctx, sweep);
+  if (failedTables.length === 0) {
+    await ctx.db.delete(sweep._id);
+  } else {
+    await ctx.db.patch(sweep._id, {
+      tableIndex: HISTORY_TABLES.length,
+      failedTables,
+      nextRunId: undefined,
+      leaseExpiresAt: undefined,
+    });
+  }
+  return { position: null, failedTables };
+}
 
 const positionValidator = v.object({
   oldestDay: v.string(),
@@ -127,35 +156,38 @@ export const beginRun = internalMutation({
   returns: progressValidator,
   handler: async (ctx) => {
     const sweep = await loadSweep(ctx);
-    if (!sweep) return { position: null, failedTables: [] };
+    if (!sweep || sweep.tableIndex >= HISTORY_TABLES.length) {
+      return { position: null, failedTables: [] };
+    }
+    const now = Date.now();
+    if ((sweep.leaseExpiresAt ?? 0) > now) {
+      throw new Error('Another agent history expiry run is still active');
+    }
     let { tableIndex, cursor, attempts, failedTables } = sweep;
     if (attempts >= MAX_ATTEMPTS) {
       failedTables = [...failedTables, HISTORY_TABLES[tableIndex]![0]];
       tableIndex += 1;
       cursor = null;
       attempts = 0;
-      if (tableIndex >= HISTORY_TABLES.length) {
-        await ctx.db.delete(sweep._id);
-        return { position: null, failedTables };
-      }
+      if (tableIndex >= HISTORY_TABLES.length) return await finishSweep(ctx, sweep, failedTables);
     }
-    const nextRunId = await ctx.scheduler.runAfter(
-      RETRY_DELAY_MS,
-      internal.agentHistoryExpiry.run,
-      {},
-    );
+    await cancelPendingRetry(ctx, sweep);
     await ctx.db.patch(sweep._id, {
       tableIndex,
       cursor,
       attempts: attempts + 1,
       failedTables,
-      nextRunId,
+      nextRunId: await scheduleRetry(ctx),
+      leaseExpiresAt: now + RUN_LEASE_MS,
     });
     return { position: { oldestDay: sweep.oldestDay, tableIndex, cursor }, failedTables };
   },
 });
 
-/** Saves progress after a page. With `handover`, a new run replaces the scheduled retry. */
+/**
+ * Saves progress after a page. With `handover`, a new run takes over, and the retry stays scheduled
+ * until that run replaces it.
+ */
 export const advance = internalMutation({
   args: { nextCursor: v.union(v.string(), v.null()), handover: v.boolean() },
   returns: progressValidator,
@@ -163,22 +195,16 @@ export const advance = internalMutation({
     const sweep = await loadSweep(ctx);
     if (!sweep) throw new Error('The agent history expiry sweep is missing');
     const tableIndex = nextCursor === null ? sweep.tableIndex + 1 : sweep.tableIndex;
-    const finished = tableIndex >= HISTORY_TABLES.length;
-    if (sweep.nextRunId && (finished || handover)) await ctx.scheduler.cancel(sweep.nextRunId);
-    if (finished) {
-      await ctx.db.delete(sweep._id);
-      return { position: null, failedTables: sweep.failedTables };
+    if (tableIndex >= HISTORY_TABLES.length) {
+      return await finishSweep(ctx, sweep, sweep.failedTables);
     }
-    let { nextRunId } = sweep;
-    if (handover) {
-      nextRunId = await ctx.scheduler.runAfter(0, internal.agentHistoryExpiry.run, {});
-    }
+    if (handover) await ctx.scheduler.runAfter(0, internal.agentHistoryExpiry.run, {});
     // This run already counts as the first attempt at the next page, unless it hands over.
     await ctx.db.patch(sweep._id, {
       tableIndex,
       cursor: nextCursor,
       attempts: handover ? 0 : 1,
-      nextRunId,
+      leaseExpiresAt: handover ? undefined : sweep.leaseExpiresAt,
     });
     return {
       position: { oldestDay: sweep.oldestDay, tableIndex, cursor: nextCursor },

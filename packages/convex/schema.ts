@@ -473,7 +473,7 @@ export default defineSchema({
   // of `OrgId + session_pk` claims it for that `UserId`; while retained, a later
   // upload of the same transcript under a different user is a `session_owner_conflict`,
   // not an overwrite. Active owner uploads refresh `lastSeenAt` (at most daily),
-  // and weekly cleanup prunes claims inactive for over 370 days (past Tinybird's
+  // and weekly cleanup prunes claims inactive for over 400 days (past Tinybird's
   // 365-day fact TTL). `by_org_session` is the OCC first-writer guard.
   agentSessionOwners: defineTable({
     orgId: v.id('organizations'),
@@ -505,8 +505,8 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index('by_key', ['key']),
 
-  // Progress of the weekly sweep that deletes expired agent history. The row exists only while a
-  // sweep is unfinished, which is also when an organization cannot be granted Unlimited.
+  // Progress of the weekly sweep that deletes expired agent history. While the row
+  // exists, a sweep is running or skipped a table, and no organization can join or leave Unlimited.
   agentHistoryExpiryState: defineTable({
     key: v.literal('singleton'),
     oldestDay: v.string(),
@@ -515,6 +515,7 @@ export default defineSchema({
     attempts: v.number(),
     failedTables: v.array(v.string()),
     nextRunId: v.optional(v.id('_scheduled_functions')),
+    leaseExpiresAt: v.optional(v.number()),
   }).index('by_key', ['key']),
 
   // Worker-side compatibility policy, owned in Convex (not env vars) so minimum

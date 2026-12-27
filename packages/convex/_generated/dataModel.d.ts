@@ -66,6 +66,7 @@ export type DataModel = {
       cursor: string | null;
       failedTables: Array<string>;
       key: "singleton";
+      leaseExpiresAt?: number;
       nextRunId?: Id<"_scheduled_functions">;
       oldestDay: string;
       tableIndex: number;
@@ -79,6 +80,7 @@ export type DataModel = {
       | "cursor"
       | "failedTables"
       | "key"
+      | "leaseExpiresAt"
       | "nextRunId"
       | "oldestDay"
       | "tableIndex";
