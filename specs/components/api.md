@@ -66,14 +66,14 @@ Only `GET` and `OPTIONS` methods are allowed.
 
 Bodies are stored with predictable keys:
 
-| Purpose                         | R2 Key Pattern           |
-| ------------------------------- | ------------------------ |
-| Combined bodies (Unlimited)     | `bodies/{requestId}`     |
-| Combined bodies (Hobby and Pro) | `bodies-30d/{requestId}` |
+| Purpose                     | R2 Key Pattern                         |
+| --------------------------- | -------------------------------------- |
+| Combined bodies             | `bodies/{requestId}`                   |
+| Combined bodies (Unlimited) | `bodies-unlimited/{orgId}/{requestId}` |
 
 The `requestId` comes from the trace's `gen_ai.request_id` attribute.
 
-The API worker reads `bodies/` first and falls back to `bodies-30d/`.
+The API worker reads `bodies/` first and falls back to the caller's own `bodies-unlimited/{orgId}/` prefix.
 
 ## Access Windows
 

@@ -7,7 +7,6 @@ import {
   evictDurableObject,
   runInDurableObject,
 } from 'cloudflare:test';
-import { buildTierBodyKey } from '@trace-flow/types';
 import type {
   QueueMessage,
   QueueMessageUnion,
@@ -205,20 +204,22 @@ describe('Queue Handler Integration', () => {
     expect(stored.ledgers[0]?.trace_key).toBe(`imported_execution\x1f${'7'.repeat(64)}`);
   });
 
-  it('copies an encrypted body before durable staging, then deletes the outbox reference', async () => {
-    const requestId = 'delivery-request';
-    const key = buildTraceDeliveryKey('delivery-1');
-    const bodyKey = `bodies/${requestId}`;
+  it.each([
+    { tier: 'pro' as const, storedKey: 'bodies/delivery-pro' },
+    { tier: 'unlimited' as const, storedKey: 'bodies-unlimited/org-1/delivery-unlimited' },
+  ])('copies a $tier body, then deletes the outbox reference', async ({ tier, storedKey }) => {
+    const requestId = `delivery-${tier}`;
+    const key = buildTraceDeliveryKey(requestId);
     const payload = {
       ...createMockQueueMessage(requestId, 'api-key-delivery'),
       orgId: 'org-1',
-      tier: 'unlimited' as const,
+      tier,
     };
     const envelope: TraceDeliveryEnvelope = {
       version: 1,
       message: payload,
       body: {
-        key: bodyKey,
+        key: `bodies/${requestId}`,
         orgId: 'org-1',
         encryptedPayload: {
           v: 1,
@@ -254,7 +255,7 @@ describe('Queue Handler Integration', () => {
 
     expect(acks).toBe(2);
     expect(await env.STORAGE.get(key)).toBeNull();
-    const storedBody = await env.STORAGE.get(buildTierBodyKey(requestId, payload.tier));
+    const storedBody = await env.STORAGE.get(storedKey);
     expect(storedBody?.customMetadata).toEqual({ orgId: 'org-1' });
     expect(await storedBody?.json()).toEqual(envelope.body?.encryptedPayload);
   });
@@ -437,7 +438,7 @@ describe('Queue Handler Integration', () => {
       reason: 'Verify durable replay body copy',
     });
 
-    const storedBody = await env.STORAGE.get(buildTierBodyKey(requestId, payload.tier));
+    const storedBody = await env.STORAGE.get(bodyKey);
     expect(storedBody?.customMetadata).toEqual({ orgId: 'org-replay' });
     expect(await storedBody?.json()).toEqual(envelope.body?.encryptedPayload);
     expect(await env.STORAGE.get(key)).toBeNull();

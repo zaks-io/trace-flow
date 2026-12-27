@@ -1,7 +1,6 @@
-const EXPIRING_BODY_PREFIX = 'bodies-30d/';
 // Unlimited-tier Body Objects and pending deliveries have no age limit.
 const PERMANENT_PREFIXES = {
-  'bodies/': 'permanent bodies',
+  'bodies-unlimited/': 'permanent bodies',
   'trace-deliveries/': 'pending trace deliveries',
 };
 
@@ -10,14 +9,14 @@ export function bodyRetentionRules(rules, { ensureBodyExpiration = false } = {})
   const next = structuredClone(rules);
   let managed = next.find((rule) => rule.id === 'auto-expire-30d');
   if (ensureBodyExpiration && !managed) {
-    managed = { id: 'auto-expire-30d', conditions: { prefix: EXPIRING_BODY_PREFIX } };
+    managed = { id: 'auto-expire-30d', conditions: { prefix: 'bodies/' } };
     next.push(managed);
   }
   if (managed) {
-    if (!['', 'bodies/', EXPIRING_BODY_PREFIX].includes(managed.conditions?.prefix)) {
+    if (!['', 'bodies/'].includes(managed.conditions?.prefix)) {
       throw new Error('Unexpected scope for the managed body retention rule');
     }
-    managed.conditions = { ...managed.conditions, prefix: EXPIRING_BODY_PREFIX };
+    managed.conditions = { ...managed.conditions, prefix: 'bodies/' };
     if (ensureBodyExpiration) {
       managed.enabled = true;
       managed.deleteObjectsTransition = { condition: { type: 'Age', maxAge: 30 * 86_400 } };

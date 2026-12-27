@@ -30,10 +30,10 @@ views 'Security' {
       | [[traceflow.convex]] | Sole holder | Mints scoped JWTs | `CONVEX_FIELD_ENCRYPTION_KEY` (DB fields) | — | Writes via API | `STRIPE_*`, `MCP_JWT_PRIVATE_KEY` (RS256), `MCP_JWT_SECRET` (HS256 state and consent), Worker shared secrets |
       | [[traceflow.web]] | Forbidden | — | — | — | — | `AUTH0_SECRET`, `AUTH0_CLIENT_SECRET` (server-side) |
       | [[traceflow.pipesApi]] | Forbidden | 60s scoped JWT | Forbidden | Forbidden | — | `PIPES_API_SHARED_SECRET` |
-      | [[traceflow.rawApi]] | Forbidden | Forbidden | Proxy body root (decrypt) | `STORAGE` (`bodies/*`, `bodies-30d/*`) | — | `BODY_ACCESS_JWT_SECRET` |
+      | [[traceflow.rawApi]] | Forbidden | Forbidden | Proxy body root (decrypt) | `STORAGE` (`bodies/*`, `bodies-unlimited/*`) | — | `BODY_ACCESS_JWT_SECRET` |
       | [[traceflow.mcp]] | Forbidden | Scoped JWT | — | — | — | `MCP_BACKEND_SHARED_SECRET`, `MCP_SESSION_SECRET` |
       | [[traceflow.proxy]] | — | — | Proxy body root (encrypt) | `STORAGE` (`trace-deliveries/*`) | — | `USAGE_SYNC_SECRET` |
-      | [[traceflow.proxyConsumer]] | — | Span ingest | — | `STORAGE` (`trace-deliveries/*`, `bodies/*`, `bodies-30d/*`) | — | — |
+      | [[traceflow.proxyConsumer]] | — | Span ingest | — | `STORAGE` (`trace-deliveries/*`, `bodies/*`, `bodies-unlimited/*`) | — | — |
       | [[traceflow.agentIngest]] | — | — | — | `AGENT_DELIVERIES` (`agent-deliveries/{orgId}/requests/*` manifests) | Read hash | `AGENT_INGEST_SHARED_SECRET` |
       | [[traceflow.agentConsumer]] | — | Scoped agent tokens | `AGENT_DELIVERY_ENCRYPTION_ROOT_KEY` | `AGENT_DELIVERIES` (`agent-deliveries/{orgId}/*`, `agent-delivery-rows/*`) | — | — |
 

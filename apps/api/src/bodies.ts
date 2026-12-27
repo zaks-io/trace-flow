@@ -1,5 +1,5 @@
 import {
-  buildExpiringBodyKey,
+  buildKeptBodyKey,
   buildStoredBodyKey,
   isEncryptedStoredBodiesPayload,
   type BodyEncryptionConfig,
@@ -159,10 +159,12 @@ export async function getStoredBodies(
   requestId: string,
   logger: Logger,
   encryption?: BodyEncryptionConfig,
+  readerOrgId?: string,
 ): Promise<StoredBodiesResult | null> {
   const objectKey = buildStoredBodyKey(requestId);
   const combinedObject =
-    (await storage.get(objectKey)) ?? (await storage.get(buildExpiringBodyKey(requestId)));
+    (await storage.get(objectKey)) ??
+    (readerOrgId ? await storage.get(buildKeptBodyKey(readerOrgId, requestId)) : null);
 
   if (!combinedObject) {
     return null;

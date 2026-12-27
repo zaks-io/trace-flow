@@ -316,7 +316,7 @@ model {
 
     storage = bucket 'Trace storage bucket' {
       #llm-capture
-      summary 'trace-deliveries/ envelopes awaiting handoff, and encrypted Body Objects at bodies/{requestId} (Unlimited, no expiry) or bodies-30d/{requestId}'
+      summary 'trace-deliveries/ envelopes awaiting handoff, and canonical encrypted Body Objects at bodies/{requestId}, or bodies-unlimited/{orgId}/{requestId} for the Unlimited tier'
       link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Proxy config'
       link https://github.com/zaks-io/trace-flow/blob/main/docs/adr/0008-r2-body-storage.md 'ADR 0008 · R2 body storage'
       link https://github.com/zaks-io/trace-flow/blob/main/specs/security/encryption-at-rest.md 'Encryption at rest'
@@ -324,7 +324,7 @@ model {
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/storage.ts 'Body Object schema'
       link https://github.com/zaks-io/trace-flow/blob/main/packages/types/src/queue.ts 'Trace Delivery Envelope schema'
       metadata {
-        keyPrefixes ['trace-deliveries/{namespace}-{uuid}', 'trace-deliveries/provisional-{namespace}-{uuid}', 'bodies/{requestId}', 'bodies-30d/{requestId}']
+        keyPrefixes ['trace-deliveries/{namespace}-{uuid}', 'trace-deliveries/provisional-{namespace}-{uuid}', 'bodies/{requestId}', 'bodies-unlimited/{orgId}/{requestId}']
       }
     }
 
@@ -464,7 +464,7 @@ model {
   traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads and deletes delivery envelopes' {
     navigateTo spanHandoff
   }
-  traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies encrypted Body Objects to the tier key, bodies/ or bodies-30d/' {
+  traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies encrypted Body Objects to bodies/ or bodies-unlimited/' {
     navigateTo spanHandoff
   }
   traceflow.proxyConsumer.recoveryRpc -> traceflow.storage 'copies encrypted Body Objects on replay' {

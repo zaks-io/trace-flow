@@ -153,9 +153,9 @@ No credentials management or SDK configuration required.
 
 ### 30-Day Retention
 
-Hobby and Pro bodies are stored under `bodies-30d/` and deleted after 30 days by an R2 lifecycle rule
-scoped to that prefix. Unlimited bodies are stored under `bodies/`, which no expiration rule may
-cover. Objects written to `bodies/` before the Unlimited tier existed are kept too.
+Bodies are retained for 30 days, then deleted via R2 lifecycle rules scoped to `bodies/`. Unlimited
+bodies are stored under `bodies-unlimited/{orgId}/`, which no expiration rule may cover. The
+organization in the key lets an operator purge them, because nothing else removes them.
 Pending `trace-deliveries/` envelopes must not expire; see [delivery recovery](../guides/trace-delivery-recovery.md).
 
 Example body policy:
@@ -166,7 +166,7 @@ Example body policy:
     {
       "id": "delete-old-bodies",
       "enabled": true,
-      "conditions": { "prefix": "bodies-30d/" },
+      "conditions": { "prefix": "bodies/" },
       "deleteObjectsTransition": { "condition": { "type": "Age", "maxAge": 2592000 } }
     }
   ]

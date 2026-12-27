@@ -61,10 +61,9 @@ when reviewing Trace Flow diffs or PRs.
 
 ## R2 body keys
 
-- Single object per request holds both request and response. `buildTierBodyKey` picks the key:
-  `bodies/${requestId}` never expires (Unlimited), and `bodies-30d/${requestId}` expires after
-  30 days (Hobby and Pro). Encryption always binds to `bodies/${requestId}`. Flag divergence from
-  these key shapes.
+- Single object per request holds both request and response, at `bodies/${requestId}`, or at
+  `bodies-unlimited/${orgId}/${requestId}` for the Unlimited tier. Encryption always binds to
+  `bodies/${requestId}`. Flag divergence from these key shapes.
 
 ## Error handling
 

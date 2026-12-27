@@ -73,9 +73,9 @@ fail the stream instead of silently dropping traces.
 
 ## Read Path
 
-Encryption always binds to `bodies/{requestId}`, whichever prefix the tier stores the object under.
+Encryption always binds to `bodies/{requestId}`, including for objects under `bodies-unlimited/`.
 
-`apps/api/src/bodies.ts` reads `bodies/{requestId}`, then `bodies-30d/{requestId}`, and:
+`apps/api/src/bodies.ts` reads `bodies/{requestId}`, or the caller's own `bodies-unlimited/{orgId}/{requestId}`, and:
 
 1. parses the R2 object
 2. verifies the encrypted envelope org matches R2 metadata

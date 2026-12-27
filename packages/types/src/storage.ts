@@ -1,5 +1,3 @@
-import type { SubscriptionTier } from './billing';
-
 export interface StoredBodiesPayload {
   requestBody: string | null;
   responseBody: string | null;
@@ -41,18 +39,18 @@ export function isEncryptedStoredBodiesPayload(
 }
 
 /**
- * The canonical Body Object key. Encryption binds to it, so it identifies a body wherever the object
- * is stored. Objects at this key never expire; the R2 lifecycle rule covers only the expiring prefix.
+ * The canonical Body Object key, which expires under the bucket's 30-day lifecycle rule. Encryption
+ * always binds to this key, including for copies stored under `keptBodyPrefix`.
  */
 export function buildStoredBodyKey(requestId: string): string {
   return `bodies/${requestId}`;
 }
 
-/** Where a tier's Body Object is written: `bodies-30d/` expires under the bucket lifecycle rule. */
-export function buildTierBodyKey(requestId: string, tier: SubscriptionTier | undefined): string {
-  return tier === 'unlimited' ? buildStoredBodyKey(requestId) : buildExpiringBodyKey(requestId);
+/** Unlimited-tier Body Objects. No lifecycle rule covers them, so erasing an organization needs a purge. */
+export function keptBodyPrefix(orgId: string): string {
+  return `bodies-unlimited/${orgId}/`;
 }
 
-export function buildExpiringBodyKey(requestId: string): string {
-  return `bodies-30d/${requestId}`;
+export function buildKeptBodyKey(orgId: string, requestId: string): string {
+  return `${keptBodyPrefix(orgId)}${requestId}`;
 }

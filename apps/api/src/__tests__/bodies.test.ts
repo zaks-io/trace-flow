@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildStoredBodyKey } from '@trace-flow/types';
+import { buildKeptBodyKey, buildStoredBodyKey } from '@trace-flow/types';
 import { createLogger, type Logger } from '@trace-flow/logging';
 import { encryptStoredBodyPayload } from '@trace-flow/utils';
 import { captureException } from '@sentry/cloudflare';
@@ -47,6 +47,25 @@ describe('bodies helpers', () => {
   });
 
   const requestId = 'req_unreadable';
+
+  it("reads a kept body only from the reader's own organization", async () => {
+    const payload = { requestBody: 'kept', responseBody: null };
+    const stored = await createEncryptedStoredBody('req_kept', payload);
+    const get = vi.fn((key: string) =>
+      Promise.resolve(
+        key === buildKeptBodyKey('org_123', 'req_kept')
+          ? createObjectBody(stored, '2026-10-04')
+          : null,
+      ),
+    );
+    const storage = { get } as unknown as R2Bucket;
+
+    const own = await getStoredBodies(storage, 'req_kept', noopLogger, encryption, 'org_123');
+    expect(own).toMatchObject({ payload, orgId: 'org_123' });
+    expect(
+      await getStoredBodies(storage, 'req_kept', noopLogger, encryption, 'org_other'),
+    ).toBeNull();
+  });
 
   it.each([
     {
@@ -302,26 +321,6 @@ describe('bodies helpers', () => {
       uploaded: new Date('2026-03-01T00:00:00.000Z'),
     });
     expect(storage.get).toHaveBeenCalledTimes(1);
-  });
-
-  it('falls back to the expiring prefix used by Hobby and Pro', async () => {
-    const expiring = await createEncryptedStoredBody('req_expiring', {
-      requestBody: 'request body',
-      responseBody: 'response body',
-    });
-    const storage = {
-      get: vi.fn((key: string) =>
-        Promise.resolve(
-          key === 'bodies-30d/req_expiring'
-            ? createObjectBody(expiring, '2026-03-01T00:00:00.000Z')
-            : null,
-        ),
-      ),
-    } as unknown as R2Bucket;
-
-    const result = await getStoredBodies(storage, 'req_expiring', noopLogger, encryption);
-
-    expect(result?.payload.requestBody).toBe('request body');
   });
 
   it('returns decrypted stored bodies from encrypted payloads', async () => {

@@ -46,30 +46,21 @@ test('narrows the managed expiration without removing unrelated rules', () => {
     },
   ];
   const result = bodyRetentionRules(rules);
-  assert.equal(result[0].conditions.prefix, 'bodies-30d/');
+  assert.equal(result[0].conditions.prefix, 'bodies/');
   assert.deepEqual(result[1], rules[1]);
   assert.equal(rules[0].conditions.prefix, '');
   assert.deepEqual(bodyRetentionRules(result), result);
 });
 
-test('moves the managed expiration off permanent bodies', () => {
-  const managed = {
-    id: 'auto-expire-30d',
-    enabled: true,
-    conditions: { prefix: 'bodies/' },
-    deleteObjectsTransition: { condition: { type: 'Age', maxAge: 2592000 } },
-  };
-  assert.deepEqual(bodyRetentionRules([managed]), [
-    { ...managed, conditions: { prefix: 'bodies-30d/' } },
-  ]);
-  assert.throws(
-    () => bodyRetentionRules([{ ...managed, id: 'custom' }]),
-    /would delete permanent bodies/,
-  );
-});
-
-test('refuses unrelated expiration rules that overlap pending deliveries', () => {
-  for (const prefix of ['', 'trace-', 'trace-deliveries/', 'trace-deliveries/one']) {
+test('refuses unrelated expiration rules that overlap permanent bodies or pending deliveries', () => {
+  for (const prefix of [
+    '',
+    'bodies',
+    'bodies-unlimited/org/',
+    'trace-',
+    'trace-deliveries/',
+    'trace-deliveries/one',
+  ]) {
     assert.throws(
       () =>
         bodyRetentionRules([
@@ -80,7 +71,7 @@ test('refuses unrelated expiration rules that overlap pending deliveries', () =>
             deleteObjectsTransition: { condition: { type: 'Age', maxAge: 86400 } },
           },
         ]),
-      /would delete (pending|permanent)/,
+      /would delete (permanent|pending)/,
     );
   }
 });
@@ -96,7 +87,7 @@ test('an empty Preview bucket gets a verified 30-day rule exclusively for bodies
     {
       id: 'auto-expire-30d',
       enabled: true,
-      conditions: { prefix: 'bodies-30d/' },
+      conditions: { prefix: 'bodies/' },
       deleteObjectsTransition: { condition: { type: 'Age', maxAge: 2592000 } },
     },
   ];

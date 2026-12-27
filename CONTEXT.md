@@ -22,7 +22,7 @@ The combined captured artifact for one LLM Request + LLM Response. The unit the 
 _Avoid_: "recording", "log entry", "capture".
 
 **Body Object**:
-The R2 object at `bodies/{requestId}` (Unlimited) or `bodies-30d/{requestId}` (Hobby and Pro) holding request + response bodies (encrypted with `EncryptedStoredBodiesPayload`). The bodies themselves are "the request body" / "the response body"; the persisted artifact is the Body Object.
+The R2 object at `bodies/{requestId}`, or `bodies-unlimited/{orgId}/{requestId}` for the Unlimited tier, holding request + response bodies (encrypted with `EncryptedStoredBodiesPayload`). The bodies themselves are "the request body" / "the response body"; the persisted artifact is the Body Object.
 _Avoid_: "body blob", "stored payload".
 
 **Queue Message**:
@@ -487,7 +487,7 @@ _Avoid_: "hung" or "crashed" (the Supervisor observes silence, not process death
 > encrypted Body Object to its tier's key, durably stages the spans, then removes the envelope."
 >
 > **Dev:** "If a Hobby user's Retention Window is 7 days, does the Span disappear from Tinybird at 7 days?"
-> **Domain expert:** "No. `RetentionExpiresAt` is stamped at write-time, but the row stays. We filter on it at read-time using the caller's current Tier, so an upgrade widens visibility for already-stored Spans. The Body Object has its own lifecycle (30 days, R2-managed, except for Unlimited, which has none) independent of Span retention."
+> **Domain expert:** "No. `RetentionExpiresAt` is stamped at write-time, but the row stays. We filter on it at read-time using the caller's current Tier, so an upgrade widens visibility for already-stored Spans. The Body Object has its own lifecycle (30 days, R2-managed, with none under `bodies-unlimited/`) independent of Span retention."
 
 ## Flagged ambiguities
 
