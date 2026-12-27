@@ -42,7 +42,8 @@ views 'Scenarios' {
       then wait for an administrator in the admin console.
 
       **Not deleted:** Proxy R2 `bodies/` objects, which expire only under the bucket\'s 30-day
-      lifecycle rule (the setup script ensures it only for preview); `trace-deliveries/` envelopes,
+      lifecycle rule (the setup script ensures it only for preview); Unlimited `bodies-unlimited/` objects, which
+      never expire and need an operator purge; `trace-deliveries/` envelopes,
       which no lifecycle rule may delete and which stay until the Proxy Consumer completes their
       handoff; the `sub:{orgId}` record in API_KEYS; Workers Analytics Engine datapoints; and user
       accounts, which lose their organization but keep their feedback.

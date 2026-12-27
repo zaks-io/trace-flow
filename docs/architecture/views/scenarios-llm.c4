@@ -195,7 +195,7 @@ views 'Scenarios' {
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.envelopeResolver 'resolves the reference'
     traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads the envelope'
     opt 'when the envelope carries a body (proxied LLM requests)' {
-      traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies bodies/{requestId}'
+      traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies the Body Object'
     }
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.spanBuilder 'builds spans (proxy) or passes prebuilt spans through (OTLP)'
     opt 'proxied LLM request or imported v2 execution' {
@@ -251,7 +251,7 @@ views 'Scenarios' {
     traceflow.requestQueue -> traceflow.proxyConsumer.queueRouter 'redelivers the reference'
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.envelopeResolver 'resolves the envelope'
     traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'reads the envelope'
-    traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies bodies/{requestId}'
+    traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies the Body Object'
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.batcher 'stages spans; repeats are dropped by message and trace dedupe'
     traceflow.proxyConsumer.envelopeResolver -> traceflow.storage 'deletes the envelope'
   }

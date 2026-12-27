@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildStoredBodyKey } from '@trace-flow/types';
+import { buildKeptBodyKey, buildStoredBodyKey } from '@trace-flow/types';
 import { createLogger, type Logger } from '@trace-flow/logging';
 import { encryptStoredBodyPayload } from '@trace-flow/utils';
 import { captureException } from '@sentry/cloudflare';
@@ -19,11 +19,16 @@ const noopLogger: Logger = {
   flush: () => Promise.resolve(),
 };
 
-function createObjectBody(body: string, uploaded: string, orgId = 'org_123'): R2ObjectBody {
+function createObjectBody(
+  body: string,
+  uploaded: string,
+  orgId = 'org_123',
+  uploadedAt?: string,
+): R2ObjectBody {
   return {
     text: vi.fn().mockResolvedValue(body),
     uploaded: new Date(uploaded),
-    customMetadata: { orgId },
+    customMetadata: { orgId, ...(uploadedAt && { uploadedAt }) },
   } as unknown as R2ObjectBody;
 }
 
@@ -47,6 +52,29 @@ describe('bodies helpers', () => {
   });
 
   const requestId = 'req_unreadable';
+
+  it("reads a kept body from the reader's own organization with its original upload time", async () => {
+    const payload = { requestBody: 'kept', responseBody: null };
+    const stored = await createEncryptedStoredBody('req_kept', payload);
+    const get = vi.fn((key: string) =>
+      Promise.resolve(
+        key === buildKeptBodyKey('org_123', 'req_kept')
+          ? createObjectBody(stored, '2026-10-04', 'org_123', '2026-09-05T00:00:00.000Z')
+          : null,
+      ),
+    );
+    const storage = { get } as unknown as R2Bucket;
+
+    const own = await getStoredBodies(storage, 'req_kept', noopLogger, encryption, 'org_123');
+    expect(own).toEqual({
+      payload,
+      orgId: 'org_123',
+      uploaded: new Date('2026-09-05T00:00:00.000Z'),
+    });
+    expect(
+      await getStoredBodies(storage, 'req_kept', noopLogger, encryption, 'org_other'),
+    ).toBeNull();
+  });
 
   it.each([
     {

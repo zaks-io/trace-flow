@@ -3,6 +3,8 @@ import { v } from 'convex/values';
 import { components } from '../_generated/api';
 import { internalAction, internalQuery, query } from '../_generated/server';
 import type { QueryCtx } from '../_generated/server';
+import type { SubscriptionTier } from '@trace-flow/types';
+import { subscriptionTierValidator } from '../validators';
 import { getCurrentUser, getActiveOrganizationMembership } from '../auth/userHelpers';
 
 const flags = new Splitch(components.splitch);
@@ -13,7 +15,7 @@ interface ProSubscriptionIdentity {
   tokenIdentifier: string;
   email?: string;
   name?: string;
-  tier?: 'hobby' | 'pro';
+  tier?: SubscriptionTier;
 }
 
 function reportResolutionFailure(details: ResolutionDetails): void {
@@ -98,7 +100,7 @@ export const proSubscriptionEnabledInternal = internalQuery({
     tokenIdentifier: v.string(),
     email: v.optional(v.string()),
     name: v.optional(v.string()),
-    tier: v.optional(v.union(v.literal('hobby'), v.literal('pro'))),
+    tier: v.optional(subscriptionTierValidator),
   },
   returns: v.boolean(),
   handler: (ctx, args) => resolveProSubscriptionEnabled(ctx, args),

@@ -61,12 +61,15 @@ describe('buildSpans core trace generation', () => {
         baggage: { feature: 'beta' },
       });
       const pro = buildSpans({ ...baseQueueMessage, receivedAt, tier: 'pro' });
+      const unlimited = buildSpans({ ...baseQueueMessage, receivedAt, tier: 'unlimited' });
 
       expect(hobby[0]!.TierAtIngestion).toBe('hobby');
       expect(hobby[0]!.RetentionExpiresAt).toBe(receivedAt + 7 * 86_400_000_000_000);
       expect(hobby[0]!.SpanAttributes['baggage.feature']).toBe('beta');
       expect(pro[0]!.TierAtIngestion).toBe('pro');
       expect(pro[0]!.RetentionExpiresAt).toBe(receivedAt + 30 * 86_400_000_000_000);
+      expect(unlimited[0]!.TierAtIngestion).toBe('unlimited');
+      expect(unlimited[0]!.RetentionExpiresAt).toBe(receivedAt + 18_250 * 86_400_000_000_000);
     });
   });
 

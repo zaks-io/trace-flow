@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useAction, useMutation, useQuery } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
+import { hasProFeatures } from '@trace-flow/types';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -144,7 +145,8 @@ export default function Billing() {
             >
               {busy === 'portal' ? 'Opening...' : 'Manage Billing'}
             </Button>
-          ) : isOwner && !(subscription.tier === 'pro' && subscription.status === 'active') ? (
+          ) : isOwner &&
+            !(hasProFeatures(subscription.tier) && subscription.status === 'active') ? (
             proEnabled ? (
               <Button
                 onClick={() =>

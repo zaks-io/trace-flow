@@ -1,5 +1,6 @@
 import { sentryRequestPrivacy } from '@trace-flow/utils/sentry-tracing';
 import * as Sentry from '@sentry/cloudflare';
+import { buildKeptBodyKey } from '@trace-flow/types';
 import type {
   QueueMessageUnion,
   OTLPQueueMessage,
@@ -34,6 +35,12 @@ import {
 } from './batcher';
 import { buildSpans } from './spans';
 import { priceImportedTraces } from './importedExecutionCost';
+import {
+  keepOrganizationBodies,
+  purgeOrganizationKeptBodies,
+  type KeepBodiesPage,
+  type PurgeKeptBodiesPage,
+} from './keptBodies';
 import { calculateShardId } from './sharding';
 import {
   IMPORTED_EXECUTION,
@@ -244,8 +251,13 @@ async function resolveQueueItem(
 
 async function copyDeliveryBody(resolved: ResolvedQueueItem, env: Env): Promise<void> {
   if (!resolved.body) return;
-  await env.STORAGE.put(resolved.body.key, JSON.stringify(resolved.body.encryptedPayload), {
-    customMetadata: { orgId: resolved.body.orgId },
+  const { payload, body } = resolved;
+  const key =
+    payload.type !== 'otlp' && payload.tier === 'unlimited'
+      ? buildKeptBodyKey(body.orgId, payload.requestId)
+      : body.key;
+  await env.STORAGE.put(key, JSON.stringify(body.encryptedPayload), {
+    customMetadata: { orgId: body.orgId },
   });
 }
 
@@ -729,6 +741,17 @@ class TraceRecoveryEntrypoint extends WorkerEntrypoint<Env> {
     }
     await stageSingleQueueBody(payload.body, payload.messageId, this.env);
     return batcher.resolveDlq(input.recoveryId, input.reason);
+  }
+
+  keepOrganizationBodies(
+    orgId: string,
+    options: { cursor?: string } = {},
+  ): Promise<KeepBodiesPage> {
+    return keepOrganizationBodies(this.env.STORAGE, orgId, options.cursor);
+  }
+
+  purgeOrganizationKeptBodies(orgId: string): Promise<PurgeKeptBodiesPage> {
+    return purgeOrganizationKeptBodies(this.env.STORAGE, orgId);
   }
 }
 

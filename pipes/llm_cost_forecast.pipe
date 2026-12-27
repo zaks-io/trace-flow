@@ -9,7 +9,7 @@ SQL >
     %
     {% if defined(baggage_user_id) %}
     WITH
-        now('UTC') - toIntervalDay(least({{ Int32(retention_days, 7) }}, 30)) AS fact_retention_cutoff,
+        now('UTC') - toIntervalDay(if({{ Int32(retention_days, 7) }} > 365, {{ Int32(retention_days, 7) }}, least({{ Int32(retention_days, 7) }}, 30))) AS fact_retention_cutoff,
         if(
             fact_retention_cutoff = toStartOfDay(fact_retention_cutoff),
             fact_retention_cutoff,
@@ -91,7 +91,7 @@ SQL >
             FROM llm_request_facts
             WHERE ReceivedAt >= toUnixTimestamp64Nano(toDateTime64(month_start, 9))
                 AND ReceivedAt <= toUnixTimestamp64Nano(toDateTime64(now(), 9))
-                AND ReceivedAt >= toUnixTimestamp64Nano(toDateTime64(now() - toIntervalDay(least({{ Int32(retention_days, 7) }}, 30)), 9))
+                AND ReceivedAt >= toUnixTimestamp64Nano(toDateTime64(now() - toIntervalDay(if({{ Int32(retention_days, 7) }} > 365, {{ Int32(retention_days, 7) }}, least({{ Int32(retention_days, 7) }}, 30))), 9))
                 AND Source = 'proxy'
                 AND BaggageUserId = {{ String(baggage_user_id) }}
             {% else %}

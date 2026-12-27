@@ -14,6 +14,7 @@ import {
   type SubscriptionTier,
 } from '@trace-flow/types';
 import { rateLimiter } from '../rateLimits';
+import { subscriptionTierValidator } from '../validators';
 import { NORMALIZED_API_KEY_SQL, sanitizeAnalyticsKeyIds, sqlStringLiteral } from '../tinybirdSql';
 import { signPipesAccessGrant } from '../pipesAccessGrant';
 import { withConvexActionTracing } from '../convexTracing';
@@ -126,7 +127,8 @@ interface RowSecurityParams {
 
 /**
  * Use the tier's visibility window for the pipe's backing data. Rollup pipes that also
- * support user filtering enforce the shorter fact window in that query branch.
+ * support user filtering enforce the shorter fact window in that query branch. They read every fact
+ * only when this window exceeds Pro's 365 days, which only Unlimited does.
  */
 export function visibilityDaysForPipe(resource: string, tier: SubscriptionTier): number {
   if (resource.startsWith('agent_')) return AGENT_VISIBILITY_DAYS[tier];
@@ -382,7 +384,7 @@ export const generateTokenInternal = internalAction({
   args: {
     scopes: v.array(v.object({ type: v.string(), resource: v.string() })),
     analyticsKeyIds: v.array(v.string()),
-    tier: v.union(v.literal('hobby'), v.literal('pro')),
+    tier: subscriptionTierValidator,
     orgId: v.optional(v.string()),
     traceContext: v.optional(convexTraceContextValidator),
   },

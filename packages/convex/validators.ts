@@ -15,11 +15,17 @@ export const userValidator = v.object({
   isAdmin: v.optional(v.boolean()),
 });
 
+export const subscriptionTierValidator = v.union(
+  v.literal('hobby'),
+  v.literal('pro'),
+  v.literal('unlimited'),
+);
+
 export const subscriptionValidator = v.object({
   _id: v.id('subscriptions'),
   _creationTime: v.number(),
   orgId: v.id('organizations'),
-  tier: v.union(v.literal('hobby'), v.literal('pro')),
+  tier: subscriptionTierValidator,
   status: v.union(
     v.literal('active'),
     v.literal('grace'),

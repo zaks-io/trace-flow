@@ -153,7 +153,9 @@ No credentials management or SDK configuration required.
 
 ### 30-Day Retention
 
-Bodies are retained for 30 days, then deleted via R2 lifecycle rules scoped to `bodies/`.
+Bodies are retained for 30 days, then deleted via R2 lifecycle rules scoped to `bodies/`. Unlimited
+bodies are stored under `bodies-unlimited/{orgId}/`, which no expiration rule may cover. The
+organization in the key lets an operator purge them, because nothing else removes them.
 Pending `trace-deliveries/` envelopes must not expire; see [delivery recovery](../guides/trace-delivery-recovery.md).
 
 Example body policy:
@@ -183,6 +185,7 @@ Read-time visibility still depends on the caller's current tier:
 
 - **Hobby**: last 7 days
 - **Pro**: last 30 days
+- **Unlimited**: everything stored
 
 ### Cost Considerations
 

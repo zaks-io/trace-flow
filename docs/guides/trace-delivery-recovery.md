@@ -56,7 +56,7 @@ committed an authorized export — can leave both behind for sweep replay, in wh
 `STORAGE.head` confirms the envelope is gone from R2, so accepted exports retain recovery
 eligibility across prolonged outages. Each environment sweeps its own committed and provisional
 prefixes, including dev and preview when they share a bucket. The consumer copies the encrypted
-Body Object to its canonical `bodies/{requestId}` key, stages metadata in its Durable Object, and
+Body Object to `bodies/{requestId}` (or `bodies-unlimited/{orgId}/{requestId}` for the Unlimited tier), stages metadata in its Durable Object, and
 only then removes the envelope. Repeated references are safe after that handoff.
 Bodies stay encrypted while awaiting recovery; `omitBody` deliveries contain no Body
 Object. The consumer does not need the body decryption key.
@@ -68,12 +68,12 @@ successful capture. Client disconnection, process termination before durable int
 and capture size limits remain real boundaries. This is not an unconditional promise
 that every byte sent to the proxy survives every failure.
 
-R2 body expiration applies only to `bodies/`. Pending deliveries must not have an
-expiration rule. Deployment runs `scripts/setup-r2-lifecycle.ts` for the exact target
+R2 body expiration applies only to `bodies/`. Unlimited bodies in `bodies-unlimited/` and
+pending deliveries must not have an expiration rule. Deployment runs `scripts/setup-r2-lifecycle.ts` for the exact target
 bucket before enabling delivery references and deploys the consumer before the proxy.
 The script narrows the old managed whole-bucket expiration rule when present, preserves
 unrelated lifecycle rules, and refuses a conflicting expiration rule that would remove
-pending deliveries. It does not introduce a new expiration policy where none existed.
+permanent bodies or pending deliveries. It does not introduce a new expiration policy where none existed.
 
 Do not roll the consumer back to a version that cannot read delivery references while
 the queue or outbox still contains them. A proxy rollback can stop producing new
@@ -278,6 +278,34 @@ offers `listRecovery`, `reconcileRecovery`, `inspectDeliveryStatus`, `resumeSnap
 Inspect blocked recovery counts even when the normal queue is draining. A healthy
 queue depth does not mean all historical deliveries were committed. Never delete
 pending outbox or recovery records as cleanup.
+
+## Unlimited-tier bodies
+
+Granting the Unlimited tier affects only bodies captured afterward. To keep an organization's
+existing bodies, copy them before the 30-day rule removes them. Use the operator tool with the
+Organization ID as `shardId`:
+
+```json
+{
+  "pipeline": "proxy",
+  "shardId": "<organization ID>",
+  "confirm": "apply-recovery",
+  "options": {}
+}
+```
+
+POST it to `/keepOrganizationBodies`, then repeat with `options.cursor` set to the returned
+`nextCursor` until it is null. Originals are left to expire, and repeating a page is safe.
+
+Nothing removes `bodies-unlimited/{orgId}/` automatically. To remove it, POST the same request to
+`/purgeOrganizationKeptBodies` until it returns `"complete": true`. This permanently deletes every
+body under the prefix, however recent.
+
+- **When an organization is deleted:** purge at least a day after the deletion finishes, once the
+  consumer has no pending deliveries. A request that was still streaming, or a Proxy that cached the
+  old tier, can write a body after the deletion.
+- **When an organization moves to Hobby or Pro:** wait 30 days before purging. The new tier can still
+  read recent bodies, and they have no other copy. Raw API hides older ones in the meantime.
 
 ## Collector replay
 

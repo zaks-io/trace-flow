@@ -52,8 +52,15 @@ test('narrows the managed expiration without removing unrelated rules', () => {
   assert.deepEqual(bodyRetentionRules(result), result);
 });
 
-test('refuses unrelated expiration rules that overlap pending deliveries', () => {
-  for (const prefix of ['', 'trace-', 'trace-deliveries/', 'trace-deliveries/one']) {
+test('refuses unrelated expiration rules that overlap permanent bodies or pending deliveries', () => {
+  for (const prefix of [
+    '',
+    'bodies',
+    'bodies-unlimited/org/',
+    'trace-',
+    'trace-deliveries/',
+    'trace-deliveries/one',
+  ]) {
     assert.throws(
       () =>
         bodyRetentionRules([
@@ -64,7 +71,7 @@ test('refuses unrelated expiration rules that overlap pending deliveries', () =>
             deleteObjectsTransition: { condition: { type: 'Age', maxAge: 86400 } },
           },
         ]),
-      /would delete pending/,
+      /would delete (permanent|pending)/,
     );
   }
 });
