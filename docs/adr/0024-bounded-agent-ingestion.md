@@ -119,6 +119,9 @@ applies to a whole table, so facts, snapshots and the manifest now carry a 50-ye
 organization. Each delete names the organizations to expire, so an organization missing from the list
 keeps its rows. Identity metadata keeps its one-year TTL, and ingestion and corrections still stop at
 one year, so older history is frozen. A downgrade from Unlimited deletes older history on the next run.
+The job saves its place after each delete, so a slow or failed run continues instead of starting over.
+Granting Unlimited is refused while it runs, because the organization could otherwise keep only part of
+its older history.
 
 ## Migration and erasure
 

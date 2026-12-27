@@ -60,6 +60,36 @@ export type DataModel = {
     searchIndexes: {};
     vectorIndexes: {};
   };
+  agentHistoryExpiryState: {
+    document: {
+      attempts: number;
+      cursor: string | null;
+      failedTables: Array<string>;
+      key: "singleton";
+      nextRunId?: Id<"_scheduled_functions">;
+      oldestDay: string;
+      tableIndex: number;
+      _id: Id<"agentHistoryExpiryState">;
+      _creationTime: number;
+    };
+    fieldPaths:
+      | "_creationTime"
+      | "_id"
+      | "attempts"
+      | "cursor"
+      | "failedTables"
+      | "key"
+      | "nextRunId"
+      | "oldestDay"
+      | "tableIndex";
+    indexes: {
+      by_id: ["_id"];
+      by_creation_time: ["_creationTime"];
+      by_key: ["key", "_creationTime"];
+    };
+    searchIndexes: {};
+    vectorIndexes: {};
+  };
   agentSessionOwners: {
     document: {
       claimedAt: number;

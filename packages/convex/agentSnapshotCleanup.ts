@@ -112,7 +112,7 @@ export function resolveCleanupEnv(): CleanupEnv {
   };
 }
 
-async function isScheduledJobActive(
+export async function isScheduledJobActive(
   ctx: MutationCtx,
   schedulerId: Id<'_scheduled_functions'> | undefined,
 ): Promise<boolean> {
@@ -356,6 +356,11 @@ function clearDeleteSlotPatch(updatedAt: number) {
     pendingDeleteLeaseExpiresAt: undefined,
     updatedAt,
   };
+}
+
+/** Whether a submitted agent data delete has not been confirmed as finished. */
+export async function hasPendingDelete(ctx: MutationCtx): Promise<boolean> {
+  return evaluateDeleteSlot(await loadCleanupState(ctx), Date.now()).kind !== 'idle';
 }
 
 export const inspectDeleteSlot = internalQuery({

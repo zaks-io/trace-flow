@@ -505,6 +505,18 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index('by_key', ['key']),
 
+  // Progress of the weekly sweep that deletes expired agent history. The row exists only while a
+  // sweep is unfinished, which is also when an organization cannot be granted Unlimited.
+  agentHistoryExpiryState: defineTable({
+    key: v.literal('singleton'),
+    oldestDay: v.string(),
+    tableIndex: v.number(),
+    cursor: v.union(v.string(), v.null()),
+    attempts: v.number(),
+    failedTables: v.array(v.string()),
+    nextRunId: v.optional(v.id('_scheduled_functions')),
+  }).index('by_key', ['key']),
+
   // Worker-side compatibility policy, owned in Convex (not env vars) so minimum
   // versions and the emergency denylist change without a Worker deploy. The
   // ingest Worker edge-caches the active row; an empty table makes it fail closed

@@ -357,7 +357,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentHistoryExpiry.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Hourly at :20: pages organizations 20 at a time, serializing sweeps across ticks and batching superseded snapshot deletes per datasource', 'Sundays at 05:50 UTC: deletes expired facts, snapshots and manifest rows for every tier but Unlimited']
+          schedule ['Hourly at :20: pages organizations 20 at a time, serializing sweeps across ticks and batching superseded snapshot deletes per datasource', 'Sundays at 05:50 UTC: deletes expired facts, snapshots and manifest rows for every tier but Unlimited, saving its place after each delete. A failed run retries after 35 minutes, and a table that fails 3 times is skipped and reported']
         }
       }
 
