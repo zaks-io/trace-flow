@@ -1,6 +1,7 @@
 import { peak, totalTokens } from '../facts';
 import { apportion, DOT_COUNT } from '../layouts/dots';
-import { blockLayout, columnLayout } from '../layouts/amounts';
+import { fieldLayout } from '../layouts/amounts';
+import { heapLayout } from '../layouts/heap';
 import { MONTHS } from '../layouts/time';
 import { yearLayout } from '../layouts/year';
 import { modelName } from '../names';
@@ -24,6 +25,7 @@ export function opening({ year, stats }: FinishedRecap): Scene {
   return {
     id: 'opening',
     tone: 'ember',
+    frame: 'below',
     headline: `Your ${year} with ${first ? 'agents' : 'models'}`,
     body: lines(
       first &&
@@ -31,7 +33,7 @@ export function opening({ year, stats }: FinishedRecap): Scene {
         `From ${dayName(first.day)} to ${dayName(last.day)}, retold with ${DOT_COUNT} dots. Watch where they go.`,
       !first && `A year of building on model APIs, retold with ${DOT_COUNT} dots.`,
     ),
-    layout: (box) => yearLayout(box, year),
+    layout: ({ plot }) => yearLayout(plot, year),
   };
 }
 
@@ -45,6 +47,8 @@ export function tokens({ stats }: FinishedRecap): Scene | null {
   return {
     id: 'tokens',
     tone: 'night',
+    frame: 'over',
+    poster: true,
     headline: { value: total, format: spelled, unit: 'tokens' },
     body: lines(
       reread > 0 &&
@@ -52,8 +56,8 @@ export function tokens({ stats }: FinishedRecap): Scene | null {
       wrote > 0 &&
         `The ${wrote === 1 ? 'bright one is' : `${wrote} bright ones are`} everything they wrote${novels >= 2 ? `, enough to fill War and Peace ${whole(novels)} times` : ''}.`,
     ),
-    layout: (box) =>
-      blockLayout(box, [
+    layout: (space) =>
+      fieldLayout(space, [
         { label: 'Read again', value: cacheRead, role: 'faint' },
         { label: 'New to them', value: input + cacheWrite, role: 'soft' },
         { label: 'Written', value: written, role: 'strong' },
@@ -70,28 +74,22 @@ export function money({ stats }: FinishedRecap): Scene | null {
   if (stats.estimatedCostUsd <= 0) return apiMoney(stats);
   const months = stats.months.map((month, index) => ({ ...month, index }));
   const top = peak(months, (month) => month.costUsd)!;
-  const day = peak(stats.days, (item) => item.costUsd)!;
+  const [dark] = apportion([top.costUsd, stats.estimatedCostUsd - top.costUsd]);
   return {
     id: 'money',
     tone: 'sun',
+    frame: 'above',
+    poster: true,
+    arrival: 'drop',
     headline: { value: stats.estimatedCostUsd, format: dollars },
     body: lines(
       'What your agents would have cost at API list prices. On a subscription, you paid for the plan instead.',
-      `${monthName(top.index)} was the big month at ${shortDollars(top.costUsd)}, and ${dayName(day.day)} the big day at ${shortDollars(day.costUsd)}.`,
+      `Each coin is ${dollars(stats.estimatedCostUsd / DOT_COUNT)}. The dark ones are ${monthName(top.index)}, your biggest month at ${shortDollars(top.costUsd)}.`,
       stats.pricedTurns / stats.turns < 0.99 &&
         `${percent(stats.turns - stats.pricedTurns, stats.turns)} of turns ran on models without a known price and are not counted.`,
       apiLine(stats),
     ),
-    layout: (box) =>
-      columnLayout(
-        box,
-        months.map((month) => ({
-          label: box.width < 420 ? MONTHS[month.index].charAt(0) : MONTHS[month.index],
-          detail: month === top ? shortDollars(month.costUsd) : undefined,
-          value: month.costUsd,
-          role: month === top ? 'strong' : 'soft',
-        })),
-      ),
+    layout: (space) => heapLayout(space, dark),
   };
 }
 
@@ -100,11 +98,14 @@ function apiMoney({ api }: FinishedRecap['stats']): Scene | null {
   return {
     id: 'money',
     tone: 'sun',
+    frame: 'above',
+    poster: true,
+    arrival: 'drop',
     headline: { value: api.costUsd, format: dollars },
     body: [
       `Metered on your own API keys, over ${count(api.requests, 'request')} and ${spelled(api.tokens)} tokens.`,
       `${modelName(api.topModel)} answered most of them.`,
     ],
-    layout: (box) => blockLayout(box, [{ label: 'Requests', value: 1, role: 'strong' }]),
+    layout: (space) => heapLayout(space, 0),
   };
 }

@@ -1,6 +1,9 @@
 import { leaderColors, reigns } from '../facts';
-import { barLayout, discLayout, ringLayout } from '../layouts/amounts';
-import { monthsLayout } from '../layouts/time';
+import { discLayout } from '../layouts/amounts';
+import { apportion } from '../layouts/dots';
+import { lanesLayout } from '../layouts/lanes';
+import { orbitLayout } from '../layouts/orbit';
+import { tallyLayout } from '../layouts/ranking';
 import { agentName, modelName, shortModelName } from '../names';
 import { count, percent, whole } from '../phrases';
 import type { FinishedRecap } from '../types';
@@ -17,7 +20,8 @@ export function favorites({ stats }: FinishedRecap): Scene | null {
   const rest = stats.turns - shown.reduce((sum, { turns }) => sum + turns, 0);
   return {
     id: 'models',
-    tone: 'paper',
+    tone: 'plum',
+    frame: 'above',
     headline:
       stats.modelCount === 1
         ? `It was always ${modelName(top.model)}`
@@ -28,8 +32,8 @@ export function favorites({ stats }: FinishedRecap): Scene | null {
         : `It answered ${count(top.turns, 'time')}, ${percent(top.turns, stats.turns)} of every turn your agents took.`,
       stats.modelCount > 1 && `You worked with ${count(stats.modelCount, 'model')} in all.`,
     ),
-    layout: (box) =>
-      barLayout(box, [
+    layout: (space) =>
+      tallyLayout(space, [
         ...shown.map((model, index) => ({
           label: modelName(model.model),
           detail: percent(model.turns, stats.turns),
@@ -57,31 +61,32 @@ export function crown({ stats }: FinishedRecap): Scene | null {
     reign.months.length > best.months.length ? reign : best,
   );
   const latest = held[held.length - 1];
-  const changes = held.length - 1;
+  const leaders = new Set(held.map(({ model }) => model)).size;
   const colors = leaderColors(stats.months);
   const span = `${monthName(longest.months[0])} to ${monthName(longest.months[longest.months.length - 1])}`;
   return {
     id: 'crown',
     tone: 'night',
+    frame: 'corner',
     headline:
-      changes === 0
-        ? `${modelName(latest.model)} never lost its lead`
-        : `Your favorite model changed ${changes === 1 ? 'once' : `${changes} times`}`,
+      leaders === 1
+        ? `${modelName(latest.model)} was your favorite every month`
+        : `${leaders} models took turns as your favorite`,
     body: lines(
-      changes === 0 && `It was your most used model every month from ${span}.`,
-      changes > 0 &&
+      leaders === 1 && `Nothing else led a month from ${span}.`,
+      leaders > 1 &&
         longest.months.length > 1 &&
-        `${modelName(longest.model)} held on longest, from ${span}.`,
-      changes > 0 && latest !== longest && `${modelName(latest.model)} finished the year in front.`,
+        `Going month by month, ${modelName(longest.model)} stayed on top longest, from ${span}.`,
+      leaders > 1 && latest !== longest && `${modelName(latest.model)} finished the year in front.`,
     ),
-    layout: (box) =>
-      monthsLayout(
-        box,
-        stats.months.map(({ turns, topModel }) => ({
-          weight: turns,
-          role: topModel ? colors.get(topModel.model)! : 'faint',
-          caption: topModel ? shortModelName(topModel.model) : undefined,
-        })),
+    layout: (space) =>
+      lanesLayout(
+        space,
+        stats.months.map(({ topModel }) =>
+          topModel
+            ? { name: shortModelName(topModel.model), role: colors.get(topModel.model)! }
+            : null,
+        ),
       ),
   };
 }
@@ -93,6 +98,7 @@ export function agents({ stats }: FinishedRecap): Scene | null {
   return {
     id: 'agents',
     tone: 'ember',
+    frame: 'mirror',
     headline: only
       ? `${agentName(top.source)} did it all`
       : `${agentName(top.source)} did ${top.turns * 2 > stats.turns ? 'most of the work' : 'the most work'}`,
@@ -103,9 +109,9 @@ export function agents({ stats }: FinishedRecap): Scene | null {
         stats.turns / stats.prompts >= 2 &&
         `You sent ${count(stats.prompts, 'prompt')} this year. Each one set off about ${whole(stats.turns / stats.prompts)} turns.`,
     ),
-    layout: (box) =>
+    layout: ({ plot }) =>
       discLayout(
-        box,
+        plot,
         stats.agents.slice(0, MAX_DISCS).map(({ source, turns, topModel }, index) => ({
           label: agentName(source),
           detail: topModel ? shortModelName(topModel) : undefined,
@@ -120,26 +126,23 @@ export function delegation({ stats }: FinishedRecap): Scene | null {
   const { subagents } = stats;
   if (subagents.count === 0) return null;
   const [favorite, second] = subagents.models;
+  const [bright] = apportion([subagents.turns, stats.turns - subagents.turns]);
   return {
     id: 'delegation',
     tone: 'sky',
+    frame: 'center',
     headline: {
       value: subagents.count,
       format: whole,
       unit: subagents.count === 1 ? 'subagent called in' : 'subagents called in',
     },
     body: lines(
-      `Your agents handed ${percent(subagents.turns, stats.turns)} of the work to them, the outer ring here.`,
+      `Your agents handed ${percent(subagents.turns, stats.turns)} of the work to them, the bright dots here.`,
       favorite &&
         `${modelName(favorite.model)} got the job most often${second ? `, then ${modelName(second.model)}` : ''}.`,
       subagents.mostInOneConversation > 1 &&
         `One conversation alone used ${subagents.mostInOneConversation}.`,
     ),
-    layout: (box) =>
-      ringLayout(
-        box,
-        { label: 'Yours', value: stats.turns - subagents.turns, role: 'soft' },
-        { label: 'Theirs', value: subagents.turns, role: 'strong' },
-      ),
+    layout: (space) => orbitLayout(space, bright),
   };
 }

@@ -71,6 +71,18 @@ export function calendar(year: number, days: RecapStats['days']): YearDay[] {
   return result;
 }
 
+/** Turns before and after the middle of the time between the first active day and the last. */
+export function halves(days: RecapStats['days']): { first: number; second: number; span: number } {
+  const [from, to] = [utc(days[0].day), utc(days[days.length - 1].day)];
+  const middle = (from + to) / 2;
+  const turns = (half: RecapStats['days']) => half.reduce((sum, day) => sum + day.turns, 0);
+  return {
+    first: turns(days.filter(({ day }) => utc(day) < middle)),
+    second: turns(days.filter(({ day }) => utc(day) >= middle)),
+    span: (to - from) / DAY_MS + 1,
+  };
+}
+
 export interface Reign {
   model: string;
   /** Calendar months held, in the order they came. */

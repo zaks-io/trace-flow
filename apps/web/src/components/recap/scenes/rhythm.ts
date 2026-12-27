@@ -1,6 +1,8 @@
 import { calendar, hoursShare, longestStreak, peak, weekdays } from '../facts';
 import { clockLayout } from '../layouts/radial';
-import { calendarLayout, spiralLayout } from '../layouts/time';
+import { spiralLayout } from '../layouts/time';
+import { chainLayout } from '../layouts/chain';
+import { DOT_COUNT } from '../layouts/dots';
 import { pageLayout, weekLayout } from '../layouts/week';
 import { agentName, projectName } from '../names';
 import {
@@ -44,6 +46,7 @@ export function month({ year, stats }: FinishedRecap): Scene | null {
   return {
     id: 'month',
     tone: 'sun',
+    frame: 'beside',
     headline: second
       ? `${monthName(top.index)} was your busiest month`
       : `It all happened in ${monthName(top.index)}`,
@@ -56,9 +59,9 @@ export function month({ year, stats }: FinishedRecap): Scene | null {
       stats.days.length >= 30 &&
         `All year, ${WEEKDAY_NAMES[favorite.index]} were busiest and ${WEEKDAY_NAMES[quietest.index]} quietest.`,
     ),
-    layout: (box) =>
+    layout: ({ plot }) =>
       pageLayout(
-        box,
+        plot,
         (new Date(Date.UTC(year, top.index, 1)).getUTCDay() + 6) % 7,
         days.map((day) => ({
           date: day.date,
@@ -76,6 +79,8 @@ export function hours({ timeZone, stats }: FinishedRecap): Scene | null {
   return {
     id: 'hours',
     tone: 'paper',
+    frame: 'below',
+    poster: true,
     headline: { value: worked, format: whole, unit: 'hours of agent work' },
     body: lines(
       'Every agent and subagent added up, leaving out pauses of more than five minutes.',
@@ -84,9 +89,8 @@ export function hours({ timeZone, stats }: FinishedRecap): Scene | null {
       mostAtOnce &&
         mostAtOnce.agents > 1 &&
         `At the peak, ${whole(mostAtOnce.agents)} were running at once, on ${momentName(mostAtOnce.at, timeZone)}.`,
-      'Here is your week, hour by hour.',
     ),
-    layout: (box) => weekLayout(box, stats.week),
+    layout: ({ plot }) => weekLayout(plot, stats.week),
   };
 }
 
@@ -101,6 +105,7 @@ export function clock({ stats }: FinishedRecap): Scene | null {
   return {
     id: 'clock',
     tone: 'night',
+    frame: 'mirror',
     headline: `${name.charAt(0).toUpperCase()}${name.slice(1)} was your busiest hour`,
     body: lines(
       `${percent(top.turns, stats.turns)} of your turns landed between ${name} and ${hourName((top.hour + 1) % 24)}.`,
@@ -108,35 +113,27 @@ export function clock({ stats }: FinishedRecap): Scene | null {
         ? `${percent(night, 1)} came after midnight and before 5 am.`
         : stats.days.length >= 30 && 'You kept almost nothing for the small hours.',
     ),
-    layout: (box) => clockLayout(box, stats.hours, top.hour),
+    layout: ({ plot }) => clockLayout(plot, stats.hours, top.hour),
   };
 }
 
-export function streak({ year, stats }: FinishedRecap): Scene | null {
+export function streak({ stats }: FinishedRecap): Scene | null {
   const longest = longestStreak(stats.days);
-  if (!longest || stats.days.length < 2) return null;
+  if (!longest || longest.length < 3) return null;
   return {
     id: 'streak',
-    tone: 'paper',
-    headline:
-      longest.length === 1
-        ? { value: stats.days.length, format: whole, unit: 'days with agents' }
-        : { value: longest.length, format: whole, unit: 'days in a row' },
-    body:
-      longest.length === 1
-        ? [`From ${dayName(stats.days[0].day)} to ${dayName(stats.days.at(-1)!.day)}.`]
-        : [
-            `Your longest streak ran from ${dayName(longest.from)} to ${dayName(longest.to)}.`,
-            `In all, you had agents working on ${count(stats.days.length, 'day')}.`,
-          ],
-    layout: (box) =>
-      calendarLayout(
-        box,
-        calendar(year, stats.days).map((day) => ({
-          ...day,
-          role: day.inStreak ? 'strong' : 'soft',
-        })),
-      ),
+    tone: 'leaf',
+    frame: 'above',
+    headline: { value: longest.length, format: whole, unit: 'days in a row' },
+    body: [
+      'An agent worked for you on every one of them, a link for each day.',
+      `Counting the rest, you had agents working on ${count(stats.days.length, 'day')}.`,
+    ],
+    layout: (space) =>
+      chainLayout(space, Math.min(longest.length, DOT_COUNT), {
+        from: dayName(longest.from),
+        to: dayName(longest.to),
+      }),
   };
 }
 
@@ -151,12 +148,13 @@ export function marathon({ timeZone, stats }: FinishedRecap): Scene | null {
   const where = longest.project.fingerprint ? ` on ${projectName(longest.project)}` : '';
   return {
     id: 'marathon',
-    tone: 'sun',
+    tone: 'plum',
+    frame: 'beside',
     headline: { value: longest.turns, format: whole, unit: 'turns in one conversation' },
     body: [
       `Your longest thread began on ${started} with ${agentName(longest.source)}${where}.`,
       `It ran for ${duration(longest.endedAt - longest.startedAt)} and got through ${spelled(longest.tokens)} tokens.`,
     ],
-    layout: spiralLayout,
+    layout: ({ plot }) => spiralLayout(plot),
   };
 }

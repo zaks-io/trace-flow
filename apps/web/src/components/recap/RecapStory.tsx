@@ -5,6 +5,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { DotField } from './DotField';
+import { frameOf } from './frames';
 import { SceneLabels } from './SceneLabels';
 import { SceneText } from './SceneText';
 import { StoryControls } from './StoryControls';
@@ -27,13 +28,14 @@ export function RecapStory({ recap, onClose }: { recap: FinishedRecap; onClose: 
 function Stage({ recap, onClose }: { recap: FinishedRecap; onClose: () => void }) {
   const scenes = useMemo(() => buildScenes(recap), [recap]);
   const [index, setIndex] = useState(0);
-  const { stageRef, plotRef, stage } = useStage();
   const nextRef = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const animate = !useReducedMotion();
   const scene = scenes[index];
+  const { stageRef, textRef, plotRef, space } = useStage(scene.id);
+  const frame = frameOf(scene.frame);
   const tone = TONES[scene.tone];
-  const layout = useMemo(() => stage && scene.layout(stage.plot), [scene, stage]);
+  const layout = useMemo(() => space && scene.layout(space), [scene, space]);
   const last = scenes.length - 1;
 
   const go = (to: number) => {
@@ -76,28 +78,27 @@ function Stage({ recap, onClose }: { recap: FinishedRecap; onClose: () => void }
       >
         <div
           ref={stageRef}
-          className="relative flex min-h-full flex-col px-6 pb-2 pt-16 sm:px-12 beside:flex-row beside:items-stretch beside:gap-12 lg:px-16 lg:pt-20"
+          className={`relative flex min-h-full flex-col px-6 pb-2 pt-16 sm:px-12 lg:px-16 lg:pt-20 ${frame.stage}`}
         >
-          {stage && layout && (
+          {space && layout && (
             <DotField
               layout={layout}
               tone={tone}
-              width={stage.width}
-              height={stage.height}
+              arrival={scene.arrival ?? 'glide'}
+              width={space.stage.width}
+              height={space.stage.height}
               animate={animate}
             />
           )}
-          <div
-            aria-live="polite"
-            className="relative beside:flex beside:w-[43%] beside:shrink-0 beside:flex-col beside:justify-center lg:pb-12"
-          >
-            <SceneText key={scene.id} scene={scene} animate={animate} />
+          <div ref={textRef} aria-live="polite" className={`relative ${frame.text}`}>
+            <SceneText
+              key={scene.id}
+              scene={scene}
+              className={frame.words ?? ''}
+              animate={animate}
+            />
           </div>
-          <div
-            ref={plotRef}
-            onClick={index === last ? undefined : next}
-            className="mt-6 min-h-72 flex-1 beside:mt-0 beside:max-h-[calc(100cqh-4.5rem)] beside:min-h-60 lg:max-h-none lg:min-h-96"
-          />
+          <div ref={plotRef} onClick={index === last ? undefined : next} className={frame.plot} />
           {layout && (
             <SceneLabels key={`${scene.id}-labels`} labels={layout.labels} animate={animate} />
           )}

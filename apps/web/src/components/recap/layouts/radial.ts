@@ -1,5 +1,4 @@
 import { DOT_COUNT, center, type Box, type Dot, type DotRole, type Layout } from './dots';
-import type { CalendarDay } from './time';
 
 /** Rows in the longest spoke. More would only make every dot smaller. */
 const MAX_ROWS = 16;
@@ -85,7 +84,7 @@ export function clockLayout(box: Box, hours: readonly number[], peak: number): L
  */
 export function signatureLayout(
   box: Box,
-  days: readonly Pick<CalendarDay, 'month' | 'weight'>[],
+  days: readonly { month: number; weight: number }[],
   roles: readonly DotRole[],
 ): Layout {
   const outer = Math.min(box.width, box.height) * 0.48;

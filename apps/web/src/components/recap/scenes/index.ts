@@ -1,5 +1,6 @@
 import type { FinishedRecap } from '../types';
 import { finale } from './finale';
+import { growth } from './growth';
 import { agents, crown, delegation, favorites } from './models';
 import { clock, hours, marathon, month, streak } from './rhythm';
 import type { Scene } from './scene';
@@ -11,6 +12,7 @@ import { projects, tools } from './work';
 export function buildScenes(recap: FinishedRecap): Scene[] {
   return [
     opening,
+    growth,
     tokens,
     money,
     favorites,

@@ -1,29 +1,58 @@
 import { describe, expect, it } from 'vitest';
-import { DOT_COUNT, type Box } from '../layouts/dots';
+import { DOT_COUNT, type Space } from '../layouts/dots';
+import type { FrameName } from '../frames';
 import { buildScenes } from '../scenes';
 import type { RecapStats } from '../types';
 import { apiOnly, fullYear, recapOf, twoDays } from './recapFixture';
 
 const ids = (stats: RecapStats) => buildScenes(recapOf(stats)).map(({ id }) => id);
 
-const STAGES: Record<string, Box> = {
-  desktop: { x: 680, y: 80, width: 700, height: 720 },
-  phone: { x: 24, y: 420, width: 342, height: 300 },
-  'phone on its side': { x: 420, y: 64, width: 376, height: 240 },
+const SCREENS = {
+  desktop: { width: 1440, height: 820 },
+  phone: { width: 390, height: 780 },
+  'phone on its side': { width: 844, height: 420 },
 };
+
+/** Roughly what the browser measures for each arrangement of words and drawing. */
+function spaceFor(frame: FrameName, { width, height }: { width: number; height: number }): Space {
+  const stage = { x: 0, y: 0, width, height };
+  const [left, top, inner] = [24, 64, width - 48];
+  const across = { x: left, width: inner };
+  const sideways = width > height && height < 500;
+  if (sideways || (width > height && (frame === 'beside' || frame === 'mirror'))) {
+    const words = { y: top, width: inner * 0.43, height: height - top };
+    const drawing = { y: top, width: inner * 0.5, height: height - top };
+    const [first, second] = [left, left + inner * 0.5];
+    return frame !== 'mirror' && frame !== 'below'
+      ? { stage, text: { ...words, x: first }, plot: { ...drawing, x: second } }
+      : { stage, text: { ...words, x: left + inner * 0.57 }, plot: { ...drawing, x: first } };
+  }
+  const words = { ...across, height: height * 0.4 };
+  const drawing = { ...across, height: height * 0.4 };
+  if (frame === 'below') {
+    return { stage, text: { ...words, y: height * 0.6 }, plot: { ...drawing, y: top } };
+  }
+  const text = { ...words, y: top, width: frame === 'corner' ? inner * 0.46 : inner };
+  return { stage, text, plot: { ...drawing, y: height * 0.6 } };
+}
+
+/** Words sit in the middle of these on purpose. */
+const AROUND_WORDS = ['tokens', 'delegation'];
 
 const YEARS = { 'a full year': fullYear, 'two days': twoDays, 'API use alone': apiOnly };
 
 describe('choosing scenes', () => {
   it('tells every chapter of a full year', () => {
-    expect(ids(fullYear)).toHaveLength(16);
+    expect(ids(fullYear)).toHaveLength(17);
   });
 
   it('leaves out chapters a short year has nothing to say about', () => {
     const scenes = ids(twoDays);
     expect(scenes).toEqual(expect.arrayContaining(['opening', 'tokens', 'agents', 'finale']));
     for (const missing of [
+      'growth',
       'money',
+      'streak',
       'crown',
       'switching',
       'delegation',
@@ -70,28 +99,41 @@ describe('time and switching', () => {
     );
   });
 
+  it('compares the two halves of the time between the first and last active day', () => {
+    const { headline, body } = scene(fullYear, 'growth');
+    expect(headline).toBe('Your busiest stretch came early');
+    expect(body).toContain('in March to');
+  });
+
   it('says how often the leading provider changed', () => {
     const { headline, body } = scene(fullYear, 'switching');
-    expect(headline).toBe('Your top provider changed once');
+    expect(headline).toBe('Day to day, your top provider changed once');
     expect(body).toContain('Week by week, the lead changed once.');
     expect(body).toContain('Anthropic held it longest, from March 1 to April 30.');
   });
 });
 
 describe.each(Object.entries(YEARS))('drawing %s', (_, stats) => {
-  it.each(Object.entries(STAGES))('places every dot on the stage: %s', (_name, box) => {
-    for (const scene of buildScenes(recapOf(stats))) {
-      const { dots, labels } = scene.layout(box);
-      expect(dots, scene.id).toHaveLength(DOT_COUNT);
-      for (const { x, y, radius } of dots) {
-        expect(radius, scene.id).toBeGreaterThan(0);
-        expect(x, scene.id).toBeGreaterThanOrEqual(box.x - 1);
-        expect(x, scene.id).toBeLessThanOrEqual(box.x + box.width + 1);
-        expect(y, scene.id).toBeGreaterThanOrEqual(box.y - 1);
-        expect(y, scene.id).toBeLessThanOrEqual(box.y + box.height + 1);
+  it.each(Object.entries(SCREENS))('keeps to the stage and off the words: %s', (_, screen) => {
+    for (const { id, frame, layout } of buildScenes(recapOf(stats))) {
+      const space = spaceFor(frame, screen);
+      const { stage, text } = space;
+      const { dots, labels } = layout(space);
+      expect(dots, id).toHaveLength(DOT_COUNT);
+      for (const { x, y, radius, width = radius * 2, height = radius * 2 } of dots) {
+        expect(Math.min(width, height), id).toBeGreaterThan(0);
+        if (AROUND_WORDS.includes(id)) continue;
+        expect(x, id).toBeGreaterThanOrEqual(stage.x - 1);
+        expect(x, id).toBeLessThanOrEqual(stage.x + stage.width + 1);
+        expect(y, id).toBeGreaterThanOrEqual(stage.y - 1);
+        expect(y, id).toBeLessThanOrEqual(stage.y + stage.height + 1);
+        const overWords =
+          Math.abs(x - (text.x + text.width / 2)) < (text.width + width) / 2 - 1 &&
+          Math.abs(y - (text.y + text.height / 2)) < (text.height + height) / 2 - 1;
+        expect(overWords, id).toBe(false);
       }
       for (const { x, y } of labels) {
-        expect(Number.isFinite(x) && Number.isFinite(y), scene.id).toBe(true);
+        expect(Number.isFinite(x) && Number.isFinite(y), id).toBe(true);
       }
     }
   });

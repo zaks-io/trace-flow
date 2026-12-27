@@ -1,6 +1,7 @@
 import { character } from '../character';
 import { calendar, leaderColors, longestStreak, peak, totalTokens } from '../facts';
 import { signatureLayout } from '../layouts/radial';
+import { yearLayout } from '../layouts/year';
 import { agentName, modelName, providerName } from '../names';
 import { count, dollars, spelled, whole } from '../phrases';
 import type { FinishedRecap, RecapStats } from '../types';
@@ -52,6 +53,7 @@ export function finale({ year, stats }: FinishedRecap): Scene {
   return {
     id: 'finale',
     tone: 'night',
+    frame: 'beside',
     headline: title,
     body: [
       reason,
@@ -60,6 +62,10 @@ export function finale({ year, stats }: FinishedRecap): Scene {
         : []),
     ],
     figures: figures(stats),
-    layout: (box) => signatureLayout(box, calendar(year, stats.days), roles),
+    // Without agents there are no days to draw, so the story closes on the year it opened with.
+    layout: ({ plot }) =>
+      stats.turns > 0
+        ? signatureLayout(plot, calendar(year, stats.days), roles)
+        : yearLayout(plot, year),
   };
 }

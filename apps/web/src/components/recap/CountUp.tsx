@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 
-const DURATION_MS = 1100;
+const DURATION_MS = 2000;
 
 /** Counts to a number once. Screen readers and reduced motion get the final value straight away. */
 export function CountUp({

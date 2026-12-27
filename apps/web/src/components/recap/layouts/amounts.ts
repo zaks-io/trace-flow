@@ -7,6 +7,7 @@ import {
   type Dot,
   type DotRole,
   type Layout,
+  type Space,
 } from './dots';
 
 export interface Amount {
@@ -16,113 +17,30 @@ export interface Amount {
   role: DotRole;
 }
 
-/** One block of dots, in the order given: what a whole is made of. */
-export function blockLayout(box: Box, amounts: readonly Amount[]): Layout {
-  const stepFor = (across: number) =>
-    Math.min(box.width / across, box.height / (DOT_COUNT / across));
-  const columns = [15, 20, 24, 25, 30, 40].reduce((best, across) =>
-    stepFor(across) > stepFor(best) ? across : best,
+const COLUMN_CHOICES = [15, 20, 24, 25, 30, 40];
+
+/** The whole screen as one field of dots, in the order given: what a total is made of. */
+export function fieldLayout({ stage, text }: Space, amounts: readonly Amount[]): Layout {
+  const shape = stage.width / stage.height;
+  const off = (columns: number) => Math.abs(Math.log((columns * columns) / DOT_COUNT / shape));
+  const columns = COLUMN_CHOICES.reduce((best, choice) =>
+    off(choice) < off(best) ? choice : best,
   );
   const rows = DOT_COUNT / columns;
-  const step = stepFor(columns);
-  const middle = center(box);
-  const left = middle.x - (columns * step) / 2;
-  const top = middle.y - (rows * step) / 2;
+  const step = { x: stage.width / columns, y: stage.height / rows };
+  const size = Math.min(step.x, step.y);
   const roles = apportion(amounts.map(({ value }) => value)).flatMap((count, index) =>
     Array.from({ length: count }, () => amounts[index].role),
   );
-  const dots = roles.map((role, index) => ({
-    x: left + ((index % columns) + 0.5) * step,
-    y: top + (Math.floor(index / columns) + 0.5) * step,
-    radius: step * (role === 'strong' ? 0.46 : 0.32),
-    role,
-  }));
+  const dots = roles.map((role, index): Dot => {
+    const x = ((index % columns) + 0.5) * step.x;
+    const y = (Math.floor(index / columns) + 0.5) * step.y;
+    // Bright dots behind the words would make them hard to read.
+    const behind = role !== 'faint' && y > text.y - size && y < text.y + text.height;
+    const share = behind ? 0.08 : role === 'strong' ? 0.42 : role === 'soft' ? 0.3 : 0.2;
+    return { x, y, radius: size * share, role };
+  });
   return { dots, labels: [] };
-}
-
-const BAR_LABEL = 26;
-/** Past this a row is only emptier, so a short list sits together in the middle instead. */
-const BAR_MAX_ROW = 150;
-
-/** Horizontal bars, longest first, each named above itself. */
-export function barLayout(box: Box, amounts: readonly Amount[]): Layout {
-  const counts = apportion(amounts.map(({ value }) => value));
-  const row = Math.min(box.height / amounts.length, BAR_MAX_ROW);
-  const start = center(box).y - (row * amounts.length) / 2;
-  const longest = Math.max(...counts);
-  // The thickest bar whose longest row still fits the width.
-  let thickness = 1;
-  let step = 0;
-  for (let deep = 1; deep <= 12; deep++) {
-    const fit = Math.min(box.width / Math.ceil(longest / deep), (row - BAR_LABEL - 8) / deep);
-    if (fit > step) [step, thickness] = [fit, deep];
-  }
-  step = Math.max(step, 1);
-
-  const dots: Dot[] = [];
-  const labels: Layout['labels'] = [];
-  amounts.forEach((amount, index) => {
-    const top = start + index * row;
-    labels.push({
-      x: box.x,
-      y: top + BAR_LABEL / 2,
-      text: amount.label,
-      detail: amount.detail,
-      align: 'start',
-    });
-    for (let dot = 0; dot < counts[index]; dot++) {
-      dots.push({
-        x: box.x + (Math.floor(dot / thickness) + 0.5) * step,
-        y: top + BAR_LABEL + ((dot % thickness) + 0.5) * step,
-        radius: step * 0.4,
-        role: amount.role,
-      });
-    }
-  });
-  return { dots, labels };
-}
-
-const COLUMN_LABEL = 28;
-
-/** Columns standing on a shared floor, for amounts that have an order of their own. */
-export function columnLayout(box: Box, amounts: readonly Amount[]): Layout {
-  const counts = apportion(amounts.map(({ value }) => value));
-  const slot = box.width / amounts.length;
-  const floor = box.y + box.height - COLUMN_LABEL;
-  const height = box.height - COLUMN_LABEL * 2;
-  const tallest = Math.max(...counts);
-  let across = 1;
-  let step = 0;
-  for (let wide = 1; wide <= 12; wide++) {
-    const fit = Math.min((slot * 0.82) / wide, height / Math.ceil(tallest / wide));
-    if (fit > step) [step, across] = [fit, wide];
-  }
-
-  const dots: Dot[] = [];
-  const labels: Layout['labels'] = [];
-  amounts.forEach((amount, index) => {
-    const middle = box.x + (index + 0.5) * slot;
-    labels.push({
-      x: middle,
-      y: floor + COLUMN_LABEL / 2,
-      text: amount.label,
-      align: 'center',
-      width: slot,
-    });
-    const top = floor - Math.ceil(counts[index] / across) * step;
-    if (amount.detail) {
-      labels.push({ x: middle, y: top - COLUMN_LABEL / 2, text: amount.detail, align: 'center' });
-    }
-    for (let dot = 0; dot < counts[index]; dot++) {
-      dots.push({
-        x: middle + ((dot % across) - (across - 1) / 2) * step,
-        y: floor - (Math.floor(dot / across) + 0.5) * step,
-        radius: step * 0.4,
-        role: amount.role,
-      });
-    }
-  });
-  return { dots, labels };
 }
 
 const DISC_LABEL = 52;
@@ -196,23 +114,4 @@ export function discLayout(box: Box, amounts: readonly Amount[]): Layout {
     top += height + gap;
   });
   return { dots, labels };
-}
-
-/** A core with a ring around it: a person's own turns, and the ones they handed on. */
-export function ringLayout(box: Box, core: Amount, ring: Amount): Layout {
-  const [inside] = apportion([core.value, ring.value]);
-  const middle = center(box);
-  const gapSeeds = 60;
-  const spacing = (Math.min(box.width, box.height) * 0.46) / Math.sqrt(DOT_COUNT + gapSeeds);
-  const dots = Array.from({ length: DOT_COUNT }, (_, index): Dot => {
-    const outside = index >= inside;
-    const point = seed(outside ? index + gapSeeds : index, spacing);
-    return {
-      x: middle.x + point.x,
-      y: middle.y + point.y,
-      radius: spacing * 0.7,
-      role: outside ? ring.role : core.role,
-    };
-  });
-  return { dots, labels: [] };
 }

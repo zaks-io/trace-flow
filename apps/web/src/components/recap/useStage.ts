@@ -1,40 +1,35 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { Box } from './layouts/dots';
+import type { Box, Space } from './layouts/dots';
 
-interface Stage {
-  width: number;
-  height: number;
-  /** The part of the stage left for the dots once the words have taken theirs. */
-  plot: Box;
-}
+const boxOf = ({ offsetLeft, offsetTop, offsetWidth, offsetHeight }: HTMLElement): Box => ({
+  x: offsetLeft,
+  y: offsetTop,
+  width: offsetWidth,
+  height: offsetHeight,
+});
 
-/** Measures the stage and the space the text leaves free on it. */
-export function useStage() {
+/** Measures the stage, the words on it and the space they leave free, again for every scene. */
+export function useStage(sceneId: string) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<HTMLDivElement>(null);
-  const [stage, setStage] = useState<Stage | null>(null);
+  const [space, setSpace] = useState<Space | null>(null);
 
   useLayoutEffect(() => {
-    const [outer, inner] = [stageRef.current!, plotRef.current!];
+    const [stage, text, plot] = [stageRef.current!, textRef.current!, plotRef.current!];
     const measure = () => {
       const next = {
-        width: outer.offsetWidth,
-        height: outer.offsetHeight,
-        plot: {
-          x: inner.offsetLeft,
-          y: inner.offsetTop,
-          width: inner.offsetWidth,
-          height: inner.offsetHeight,
-        },
+        stage: { ...boxOf(stage), x: 0, y: 0 },
+        text: boxOf(text),
+        plot: boxOf(plot),
       };
-      setStage((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next));
+      setSpace((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next));
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(outer);
-    observer.observe(inner);
+    for (const element of [stage, text, plot]) observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [sceneId]);
 
-  return { stageRef, plotRef, stage };
+  return { stageRef, textRef, plotRef, space };
 }

@@ -1,5 +1,5 @@
 import { calendar } from '../facts';
-import { calendarLayout, type Key } from '../layouts/time';
+import { stripesLayout, type Key } from '../layouts/stripes';
 import { providerName } from '../names';
 import { count, dayName, whole } from '../phrases';
 import type { FinishedRecap } from '../types';
@@ -9,7 +9,7 @@ const MAX_KEYS = 4;
 
 const times = (amount: number) => (amount === 1 ? 'once' : `${whole(amount)} times`);
 
-/** How often the leading provider changed, on a calendar colored by who led each day. */
+/** How often the leading provider changed, in stripes colored by who led each day. */
 export function switching({ year, stats }: FinishedRecap): Scene | null {
   const { dailyChanges, weeklyChanges, longestLead, ranked } = stats.providers;
   if (dailyChanges === 0 || !longestLead) return null;
@@ -28,19 +28,20 @@ export function switching({ year, stats }: FinishedRecap): Scene | null {
   return {
     id: 'switching',
     tone: 'paper',
-    headline: `Your top provider changed ${times(dailyChanges)}`,
+    frame: 'below',
+    headline: `Day to day, your top provider changed ${times(dailyChanges)}`,
     body: lines(
-      'Each day goes to the provider whose models took the most turns. This counts every time the next day went to someone else.',
+      'Each stripe is a day, in the color of the provider whose models took the most turns.',
       weeklyChanges > 0 && `Week by week, the lead changed ${times(weeklyChanges)}.`,
       longestLead.days > 1 &&
         `${providerName(longestLead.provider)} held it longest, from ${dayName(longestLead.from)} to ${dayName(longestLead.to)}.`,
     ),
-    layout: (box) =>
-      calendarLayout(
-        box,
-        calendar(year, stats.days).map((day) => ({
-          ...day,
-          role: slots.get(day.provider ?? '') ?? 'soft',
+    layout: (space) =>
+      stripesLayout(
+        space,
+        calendar(year, stats.days).map(({ month, weight, provider }) => ({
+          month,
+          role: weight === 0 ? 'faint' : (slots.get(provider ?? '') ?? 'soft'),
         })),
         keys,
       ),

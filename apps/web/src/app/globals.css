@@ -9,6 +9,13 @@
   }
 }
 
+/* A phone on its side: wide, but too short to put words and a drawing on top of each other. */
+@custom-variant sideways {
+  @media (orientation: landscape) and (min-width: 40rem) and (max-width: 63.99rem) {
+    @slot;
+  }
+}
+
 @theme {
   --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-fira-code), ui-monospace, monospace;

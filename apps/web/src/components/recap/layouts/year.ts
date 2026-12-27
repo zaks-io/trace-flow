@@ -16,6 +16,8 @@ const DIGITS: Record<string, readonly string[]> = {
 const DIGIT_COLUMNS = 5;
 const DIGIT_ROWS = 7;
 const PER_SIDE = 3;
+/** Empty rows kept above and below the digits for the loose dots. */
+const DRIFT_ROWS = 1.2;
 
 function litPixels(year: number) {
   return [...String(year)].flatMap((digit, position) =>
@@ -30,7 +32,7 @@ function litPixels(year: number) {
 /** The year in lights, each lit pixel three dots square, with the leftover dots drifting around it. */
 export function yearLayout(box: Box, year: number): Layout {
   const columns = String(year).length * (DIGIT_COLUMNS + 1) - 1;
-  const pixel = Math.min(box.width / columns, box.height / DIGIT_ROWS);
+  const pixel = Math.min(box.width / columns, box.height / (DIGIT_ROWS + DRIFT_ROWS * 2));
   const middle = center(box);
   const left = middle.x - (pixel * columns) / 2;
   const top = middle.y - (pixel * DIGIT_ROWS) / 2;
@@ -45,17 +47,30 @@ export function yearLayout(box: Box, year: number): Layout {
     })),
   );
   const spare = DOT_COUNT - dots.length;
+  const gap = pixel * 0.5;
+  // What is left of a band once the drift has its space at both ends.
+  const room = (box.height - pixel * DIGIT_ROWS) / 2 - gap - step * 1.5;
   for (let index = 0; index < spare; index++) {
     // Two loose bands above and below, so the drift frames the digits without crossing the words.
     const above = index % 2 === 0;
     const wander = Math.sin(index * 78.233) * 0.5 + 0.5;
-    const room = Math.max((box.height - pixel * DIGIT_ROWS) / 2 - pixel, 0);
     dots.push({
       x: box.x + ((index * 0.618) % 1) * box.width,
-      y: above ? top - pixel - wander * room : top + pixel * (DIGIT_ROWS + 1) + wander * room,
+      y: above ? top - gap - wander * room : top + pixel * DIGIT_ROWS + gap + wander * room,
       radius: step * (0.18 + (index % 4) * 0.08),
       role: 'soft',
     });
   }
-  return { dots, labels: [] };
+  const lit = DOT_COUNT - spare;
+  return {
+    dots,
+    labels: [],
+    motion: (index, seconds) =>
+      index < lit
+        ? { x: 0, y: 0 }
+        : {
+            x: Math.sin(seconds * 0.5 + index) * step,
+            y: Math.cos(seconds * 0.37 + index * 1.7) * step * 1.4,
+          },
+  };
 }
