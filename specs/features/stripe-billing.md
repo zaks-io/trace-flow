@@ -47,6 +47,11 @@ Organizations are the billing boundary. Users are members of an org and can acce
 
 Config is defined in `@trace-flow/types` as `TIER_CONFIG` and `RETENTION_DAYS`.
 
+A third tier, `unlimited`, is private. It has 999,999,999 monthly units, Pro features and indefinite
+request trace and body retention. Only an administrator grants or removes it, with
+`forceActivateSubscription`. Checkout refuses an Unlimited organization, and Stripe webhooks cannot
+change its tier, suspend it or schedule its data for deletion.
+
 ### Proxy Request Allowance
 
 Every tier includes a proxy request allowance that limits total requests routed through the gateway, regardless of whether traces are recorded. This is a cost protection mechanism, not a revenue stream.
@@ -274,7 +279,7 @@ Index: `by_stripe_customer_id`
 ### `subscriptions` (org-owned)
 
 - `orgId` (ref: organizations)
-- `tier` (`'hobby'` | `'pro'`)
+- `tier` (`'hobby'` | `'pro'` | `'unlimited'`)
 - `status` (`'active'` | `'grace'` | `'suspended'` | `'canceled'`)
 - `monthlyUnits` (number)
 - `addonUnits` (number)

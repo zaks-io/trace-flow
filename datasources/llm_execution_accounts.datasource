@@ -17,4 +17,6 @@ SCHEMA >
 ENGINE "MergeTree"
 ENGINE_SORTING_KEY "ApiKey, ReceivedAt, AccountKey, TraceId, SpanId"
 ENGINE_PARTITION_KEY "toYYYYMMDD(toDateTime(ReceivedAt / 1000000000))"
-ENGINE_TTL "toDateTime(RetentionExpiresAt / 1000000000) + toIntervalDay(0)"
+# Rows stamped with the 30-day Pro window before 2027-02-01 predate the Unlimited tier and are kept
+# until 2100. Every other row expires at its own stamp. See specs/architecture/data-model.md.
+ENGINE_TTL "toDateTime(if(ReceivedAt < 1801440000000000000 AND RetentionExpiresAt - ReceivedAt > 2505600000000000, 4102444800, intDiv(RetentionExpiresAt, 1000000000))) + toIntervalDay(0)"

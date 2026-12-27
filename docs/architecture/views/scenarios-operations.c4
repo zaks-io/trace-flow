@@ -41,8 +41,9 @@ views 'Scenarios' {
       retry resumes at the first unconfirmed one. Failed steps retry after 1, 2, 4 and 8 minutes,
       then wait for an administrator in the admin console.
 
-      **Not deleted:** Proxy R2 `bodies/` objects, which expire only under the bucket\'s 30-day
-      lifecycle rule (the setup script ensures it only for preview); `trace-deliveries/` envelopes,
+      **Not deleted:** Proxy R2 `bodies-30d/` objects, which expire only under the bucket\'s 30-day
+      lifecycle rule (the setup script ensures it only for preview); Unlimited `bodies/` objects,
+      which never expire and need a manual purge; `trace-deliveries/` envelopes,
       which no lifecycle rule may delete and which stay until the Proxy Consumer completes their
       handoff; the `sub:{orgId}` record in API_KEYS; Workers Analytics Engine datapoints; and user
       accounts, which lose their organization but keep their feedback.

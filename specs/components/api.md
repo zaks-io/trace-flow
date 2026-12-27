@@ -66,13 +66,14 @@ Only `GET` and `OPTIONS` methods are allowed.
 
 Bodies are stored with predictable keys:
 
-| Purpose         | R2 Key Pattern       |
-| --------------- | -------------------- |
-| Combined bodies | `bodies/{requestId}` |
+| Purpose                         | R2 Key Pattern           |
+| ------------------------------- | ------------------------ |
+| Combined bodies (Unlimited)     | `bodies/{requestId}`     |
+| Combined bodies (Hobby and Pro) | `bodies-30d/{requestId}` |
 
 The `requestId` comes from the trace's `gen_ai.request_id` attribute.
 
-The API worker performs a single R2 lookup against the combined object format.
+The API worker reads `bodies/` first and falls back to `bodies-30d/`.
 
 ## Access Windows
 

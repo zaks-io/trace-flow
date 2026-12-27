@@ -18,4 +18,5 @@ FORWARD_QUERY >
 ENGINE "AggregatingMergeTree"
 ENGINE_SORTING_KEY "ApiKey, Provider, Model, StatusCode, BaggageOperation"
 ENGINE_PARTITION_KEY "toYYYYMM(LastSeen)"
-ENGINE_TTL "LastSeen + toIntervalDay(35)"
+# Matches llm_usage_monthly, which already keeps these dimensions for five years.
+ENGINE_TTL "LastSeen + INTERVAL 5 YEAR"

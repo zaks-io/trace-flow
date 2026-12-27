@@ -5,6 +5,7 @@ import {
   waitOnExecutionContext,
 } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildTierBodyKey } from '@trace-flow/types';
 import type { QueueMessage, TinybirdTrace, TraceDeliveryEnvelope } from '@trace-flow/types';
 import { GEN_AI, GEN_AI_COST, GEN_AI_USAGE } from '@trace-flow/otel-conventions';
 import {
@@ -98,9 +99,11 @@ async function deliver(payload: QueueMessage) {
     | Promise<{ body: R2ObjectBody | null; envelope: R2ObjectBody | null; rows: TinybirdTrace[] }>
     | undefined;
   const ack = vi.fn(() => {
-    atAck = Promise.all([env.STORAGE.get(bodyKey), env.STORAGE.get(key), stagedRows()]).then(
-      ([body, envelope, rows]) => ({ body, envelope, rows }),
-    );
+    atAck = Promise.all([
+      env.STORAGE.get(buildTierBodyKey(payload.requestId, payload.tier)),
+      env.STORAGE.get(key),
+      stagedRows(),
+    ]).then(([body, envelope, rows]) => ({ body, envelope, rows }));
   });
   const retry = vi.fn();
   const ctx = createExecutionContext();

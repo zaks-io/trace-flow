@@ -9,7 +9,7 @@ import { v } from 'convex/values';
 import { requireAdmin } from '../auth/users';
 import { requireAuthenticated } from '../auth/auth';
 import { internal } from '../_generated/api';
-import { organizationValidator } from '../validators';
+import { organizationValidator, subscriptionTierValidator } from '../validators';
 import { scheduleKVSync } from '../billing/subscriptions';
 import { ensureOrgHasSubscription } from '../auth/organizations';
 import { TIER_CONFIG } from '@trace-flow/types';
@@ -38,6 +38,7 @@ export const stats = query({
     tierBreakdown: v.object({
       hobby: v.number(),
       pro: v.number(),
+      unlimited: v.number(),
     }),
   }),
   handler: async (ctx) => {
@@ -51,12 +52,8 @@ export const stats = query({
       ctx.db.query('subscriptions').collect(),
     ]);
 
-    const tierBreakdown = { hobby: 0, pro: 0 };
-    for (const sub of subscriptions) {
-      if (sub.tier === 'hobby' || sub.tier === 'pro') {
-        tierBreakdown[sub.tier]++;
-      }
-    }
+    const tierBreakdown = { hobby: 0, pro: 0, unlimited: 0 };
+    for (const sub of subscriptions) tierBreakdown[sub.tier]++;
 
     return {
       userCount: users.length,
@@ -96,7 +93,7 @@ const orgHealthRowValidator = v.object({
     v.null(),
     v.object({
       _id: v.id('subscriptions'),
-      tier: v.union(v.literal('hobby'), v.literal('pro')),
+      tier: subscriptionTierValidator,
       status: v.union(
         v.literal('active'),
         v.literal('grace'),
@@ -172,7 +169,7 @@ export const listOrgSubscriptionHealth = query({
 export const forceActivateSubscription = internalMutation({
   args: {
     orgId: v.id('organizations'),
-    tier: v.optional(v.union(v.literal('hobby'), v.literal('pro'))),
+    tier: v.optional(subscriptionTierValidator),
     monthlyUnits: v.optional(v.number()),
     periodDays: v.optional(v.number()),
   },
@@ -227,7 +224,7 @@ export const forceActivateSubscription = internalMutation({
 export const forceActivateAndVerify = action({
   args: {
     orgId: v.id('organizations'),
-    tier: v.optional(v.union(v.literal('hobby'), v.literal('pro'))),
+    tier: v.optional(subscriptionTierValidator),
     monthlyUnits: v.optional(v.number()),
     periodDays: v.optional(v.number()),
   },

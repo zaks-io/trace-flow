@@ -1,5 +1,6 @@
 import { sentryRequestPrivacy } from '@trace-flow/utils/sentry-tracing';
 import * as Sentry from '@sentry/cloudflare';
+import { buildTierBodyKey } from '@trace-flow/types';
 import type {
   QueueMessageUnion,
   OTLPQueueMessage,
@@ -244,9 +245,15 @@ async function resolveQueueItem(
 
 async function copyDeliveryBody(resolved: ResolvedQueueItem, env: Env): Promise<void> {
   if (!resolved.body) return;
-  await env.STORAGE.put(resolved.body.key, JSON.stringify(resolved.body.encryptedPayload), {
-    customMetadata: { orgId: resolved.body.orgId },
-  });
+  const { payload, body } = resolved;
+  if (payload.type === 'otlp') throw new Error('An OTLP delivery cannot carry a Body Object');
+  await env.STORAGE.put(
+    buildTierBodyKey(payload.requestId, payload.tier),
+    JSON.stringify(body.encryptedPayload),
+    {
+      customMetadata: { orgId: body.orgId },
+    },
+  );
 }
 
 function isTracePayload(value: unknown): value is TraceDeliveryPayload {

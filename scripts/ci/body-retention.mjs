@@ -1,16 +1,23 @@
+const EXPIRING_BODY_PREFIX = 'bodies-30d/';
+// Unlimited-tier Body Objects and pending deliveries have no age limit.
+const PERMANENT_PREFIXES = {
+  'bodies/': 'permanent bodies',
+  'trace-deliveries/': 'pending trace deliveries',
+};
+
 export function bodyRetentionRules(rules, { ensureBodyExpiration = false } = {}) {
   if (!Array.isArray(rules)) throw new Error('R2 lifecycle response is missing rules');
   const next = structuredClone(rules);
   let managed = next.find((rule) => rule.id === 'auto-expire-30d');
   if (ensureBodyExpiration && !managed) {
-    managed = { id: 'auto-expire-30d', conditions: { prefix: 'bodies/' } };
+    managed = { id: 'auto-expire-30d', conditions: { prefix: EXPIRING_BODY_PREFIX } };
     next.push(managed);
   }
   if (managed) {
-    if (!['', 'bodies/'].includes(managed.conditions?.prefix)) {
+    if (!['', 'bodies/', EXPIRING_BODY_PREFIX].includes(managed.conditions?.prefix)) {
       throw new Error('Unexpected scope for the managed body retention rule');
     }
-    managed.conditions = { ...managed.conditions, prefix: 'bodies/' };
+    managed.conditions = { ...managed.conditions, prefix: EXPIRING_BODY_PREFIX };
     if (ensureBodyExpiration) {
       managed.enabled = true;
       managed.deleteObjectsTransition = { condition: { type: 'Age', maxAge: 30 * 86_400 } };
@@ -21,8 +28,10 @@ export function bodyRetentionRules(rules, { ensureBodyExpiration = false } = {})
     if (!rule.enabled || !rule.deleteObjectsTransition) continue;
     const prefix = rule.conditions?.prefix;
     if (typeof prefix !== 'string') throw new Error(`Missing lifecycle prefix: ${rule.id}`);
-    if ('trace-deliveries/'.startsWith(prefix) || prefix.startsWith('trace-deliveries/')) {
-      throw new Error(`Lifecycle rule ${rule.id} would delete pending trace deliveries`);
+    for (const [permanent, contents] of Object.entries(PERMANENT_PREFIXES)) {
+      if (permanent.startsWith(prefix) || prefix.startsWith(permanent)) {
+        throw new Error(`Lifecycle rule ${rule.id} would delete ${contents}`);
+      }
     }
   }
   return next;

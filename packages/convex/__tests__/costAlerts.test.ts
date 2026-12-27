@@ -441,6 +441,7 @@ describe('cost alert helpers', () => {
     ).toEqual({
       api_keys: 'key-1',
       retention_days: 30,
+      fact_retention_days: 30,
       provider: 'anthropic',
       model: 'claude-sonnet-4',
       baggage_operation: 'review',
@@ -472,6 +473,7 @@ describe('cost alert helpers', () => {
       ).toEqual({
         api_keys: 'key-1',
         retention_days: 30,
+        fact_retention_days: 30,
         provider: undefined,
         model: undefined,
         baggage_operation: 'checkout',
@@ -509,6 +511,7 @@ describe('cost alert helpers', () => {
       ).toEqual({
         api_keys: 'key-1',
         retention_days: 30,
+        fact_retention_days: 30,
         provider: 'anthropic',
         model: undefined,
         baggage_operation: undefined,

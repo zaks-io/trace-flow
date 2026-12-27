@@ -56,7 +56,7 @@ committed an authorized export — can leave both behind for sweep replay, in wh
 `STORAGE.head` confirms the envelope is gone from R2, so accepted exports retain recovery
 eligibility across prolonged outages. Each environment sweeps its own committed and provisional
 prefixes, including dev and preview when they share a bucket. The consumer copies the encrypted
-Body Object to its canonical `bodies/{requestId}` key, stages metadata in its Durable Object, and
+Body Object to its tier's key (`bodies/` or `bodies-30d/`), stages metadata in its Durable Object, and
 only then removes the envelope. Repeated references are safe after that handoff.
 Bodies stay encrypted while awaiting recovery; `omitBody` deliveries contain no Body
 Object. The consumer does not need the body decryption key.
@@ -68,12 +68,12 @@ successful capture. Client disconnection, process termination before durable int
 and capture size limits remain real boundaries. This is not an unconditional promise
 that every byte sent to the proxy survives every failure.
 
-R2 body expiration applies only to `bodies/`. Pending deliveries must not have an
-expiration rule. Deployment runs `scripts/setup-r2-lifecycle.ts` for the exact target
+R2 body expiration applies only to `bodies-30d/`. Unlimited bodies in `bodies/` and pending
+deliveries must not have an expiration rule. Deployment runs `scripts/setup-r2-lifecycle.ts` for the exact target
 bucket before enabling delivery references and deploys the consumer before the proxy.
-The script narrows the old managed whole-bucket expiration rule when present, preserves
+The script moves the managed expiration rule to `bodies-30d/` when present, preserves
 unrelated lifecycle rules, and refuses a conflicting expiration rule that would remove
-pending deliveries. It does not introduce a new expiration policy where none existed.
+permanent bodies or pending deliveries. It does not introduce a new expiration policy where none existed.
 
 Do not roll the consumer back to a version that cannot read delivery references while
 the queue or outbox still contains them. A proxy rollback can stop producing new

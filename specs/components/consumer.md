@@ -13,7 +13,7 @@ inline queue messages remain readable during cutover.
 Cloudflare Queues deliver messages in batches of up to 100 messages. The consumer processes each message:
 
 1. Resolves a delivery reference or legacy inline message
-2. Copies an envelope's encrypted body to `bodies/{requestId}` when present
+2. Copies an envelope's encrypted body to `bodies/{requestId}` (Unlimited) or `bodies-30d/{requestId}` when present
 3. Looks up pricing data and builds OpenTelemetry spans
 4. Routes spans to the appropriate Durable Object shard
 5. Removes the delivery envelope and acknowledges only after durable shard handoff

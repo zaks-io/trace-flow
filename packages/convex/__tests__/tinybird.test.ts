@@ -77,7 +77,7 @@ describe('Tinybird web read token scopes', () => {
     expect(() => buildWebReadScopes('not_allowlisted')).toThrow(/not allowed/);
   });
 
-  it.each(['hobby', 'pro'] as const)(
+  it.each(['hobby', 'pro', 'unlimited'] as const)(
     'stamps the %s visibility window that matches the data each web pipe reads',
     (tier) => {
       const proxyDays = RETENTION_DAYS[tier];
@@ -101,6 +101,7 @@ describe('Tinybird web read token scopes', () => {
             : readsLlmRollup(pipe)
               ? rollupDays
               : proxyDays,
+          fact_retention_days: proxyDays,
         });
       }
     },
@@ -130,6 +131,12 @@ describe('visibilityDaysForPipe', () => {
       const expectedDays = /\borg_id\b/.test(pipe) ? 366 : readsLlmRollup(pipe) ? 365 : 30;
       expect(visibilityDaysForPipe(resource, 'pro'), resource).toBe(expectedDays);
       expect(visibilityDaysForPipe(resource, 'hobby'), resource).toBe(7);
+    }
+  });
+
+  it('caps every user-filtered rollup branch at the fact window instead of a constant', () => {
+    for (const resource of WEB_TINYBIRD_PIPES) {
+      expect(readPipe(resource), resource).not.toMatch(/retention_days, \d+\) \}\}, \d+\)/);
     }
   });
 });

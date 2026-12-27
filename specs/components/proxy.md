@@ -80,7 +80,7 @@ Request and response bodies are encrypted together inside the pending delivery e
 Consumer later copies that encrypted payload to the canonical Body Object key:
 
 - Pending delivery: `trace-deliveries/{environment-namespace}-{uuid}` (or `trace-deliveries/provisional-{environment-namespace}-{uuid}` with `customMetadata` for OTLP exports written alongside `UsageTracker` evaluation, which is invisible to the committed sweep prefix and only republished by the provisional sweep pass when `UsageTracker` recorded the key as accepted)
-- Combined body payload: `bodies/{requestId}`
+- Combined body payload: `bodies/{requestId}` (Unlimited) or `bodies-30d/{requestId}`
 
 When body storage is omitted, the envelope contains metadata only. A failed envelope write is a
 retryable intake failure, not a body-less queue success.

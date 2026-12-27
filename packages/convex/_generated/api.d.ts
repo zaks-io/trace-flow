@@ -90,7 +90,7 @@ export declare const api: {
           monthlyUnits?: number;
           orgId: Id<"organizations">;
           periodDays?: number;
-          tier?: "hobby" | "pro";
+          tier?: "hobby" | "pro" | "unlimited";
         },
         { kvVerified: boolean; success: boolean }
       >;
@@ -131,7 +131,7 @@ export declare const api: {
             monthlyUnits: number;
             status: "active" | "grace" | "suspended" | "canceled";
             stripeSubscriptionId?: string;
-            tier: "hobby" | "pro";
+            tier: "hobby" | "pro" | "unlimited";
           };
         }>
       >;
@@ -180,7 +180,7 @@ export declare const api: {
           modelPricingCount: number;
           orgCount: number;
           subscriptionCount: number;
-          tierBreakdown: { hobby: number; pro: number };
+          tierBreakdown: { hobby: number; pro: number; unlimited: number };
           userCount: number;
         }
       >;
@@ -512,7 +512,7 @@ export declare const api: {
           status: "active" | "grace" | "suspended" | "canceled";
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
-          tier: "hobby" | "pro";
+          tier: "hobby" | "pro" | "unlimited";
         } | null;
         user: {
           _creationTime: number;
@@ -877,7 +877,7 @@ export declare const api: {
             status: "active" | "grace" | "suspended" | "canceled";
             stripePlanItemId?: string;
             stripeSubscriptionId?: string;
-            tier: "hobby" | "pro";
+            tier: "hobby" | "pro" | "unlimited";
           };
           totalAvailable: number;
           totalUsed: number;
@@ -1349,7 +1349,7 @@ export declare const internal: {
           monthlyUnits?: number;
           orgId: Id<"organizations">;
           periodDays?: number;
-          tier?: "hobby" | "pro";
+          tier?: "hobby" | "pro" | "unlimited";
         },
         Id<"subscriptions">
       >;
@@ -2425,7 +2425,7 @@ export declare const internal: {
           status: "active" | "grace" | "suspended" | "canceled";
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
-          tier: "hobby" | "pro";
+          tier: "hobby" | "pro" | "unlimited";
         }
       >;
       getByStripeSubscriptionId: FunctionReference<
@@ -2451,7 +2451,7 @@ export declare const internal: {
           status: "active" | "grace" | "suspended" | "canceled";
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
-          tier: "hobby" | "pro";
+          tier: "hobby" | "pro" | "unlimited";
         }
       >;
       releaseAutoTopupReservation: FunctionReference<
@@ -2864,7 +2864,7 @@ export declare const internal: {
           status: "active" | "grace" | "suspended" | "canceled";
           stripePlanItemId?: string;
           stripeSubscriptionId?: string;
-          tier: "hobby" | "pro";
+          tier: "hobby" | "pro" | "unlimited";
         } | null
       >;
       getSyncPage: FunctionReference<
@@ -3002,7 +3002,7 @@ export declare const internal: {
         {
           email?: string;
           name?: string;
-          tier?: "hobby" | "pro";
+          tier?: "hobby" | "pro" | "unlimited";
           tokenIdentifier: string;
         },
         boolean
@@ -3049,7 +3049,7 @@ export declare const internal: {
           analyticsKeyIds: Array<string>;
           orgId?: string;
           scopes: Array<{ resource: string; type: string }>;
-          tier: "hobby" | "pro";
+          tier: "hobby" | "pro" | "unlimited";
           traceContext?: { sampled: boolean; spanId: string; traceId: string };
         },
         string

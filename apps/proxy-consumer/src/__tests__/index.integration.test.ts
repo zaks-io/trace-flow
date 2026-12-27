@@ -7,6 +7,7 @@ import {
   evictDurableObject,
   runInDurableObject,
 } from 'cloudflare:test';
+import { buildTierBodyKey } from '@trace-flow/types';
 import type {
   QueueMessage,
   QueueMessageUnion,
@@ -208,7 +209,11 @@ describe('Queue Handler Integration', () => {
     const requestId = 'delivery-request';
     const key = buildTraceDeliveryKey('delivery-1');
     const bodyKey = `bodies/${requestId}`;
-    const payload = { ...createMockQueueMessage(requestId, 'api-key-delivery'), orgId: 'org-1' };
+    const payload = {
+      ...createMockQueueMessage(requestId, 'api-key-delivery'),
+      orgId: 'org-1',
+      tier: 'unlimited' as const,
+    };
     const envelope: TraceDeliveryEnvelope = {
       version: 1,
       message: payload,
@@ -249,7 +254,7 @@ describe('Queue Handler Integration', () => {
 
     expect(acks).toBe(2);
     expect(await env.STORAGE.get(key)).toBeNull();
-    const storedBody = await env.STORAGE.get(bodyKey);
+    const storedBody = await env.STORAGE.get(buildTierBodyKey(requestId, payload.tier));
     expect(storedBody?.customMetadata).toEqual({ orgId: 'org-1' });
     expect(await storedBody?.json()).toEqual(envelope.body?.encryptedPayload);
   });
@@ -432,7 +437,7 @@ describe('Queue Handler Integration', () => {
       reason: 'Verify durable replay body copy',
     });
 
-    const storedBody = await env.STORAGE.get(bodyKey);
+    const storedBody = await env.STORAGE.get(buildTierBodyKey(requestId, payload.tier));
     expect(storedBody?.customMetadata).toEqual({ orgId: 'org-replay' });
     expect(await storedBody?.json()).toEqual(envelope.body?.encryptedPayload);
     expect(await env.STORAGE.get(key)).toBeNull();

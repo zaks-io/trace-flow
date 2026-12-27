@@ -82,7 +82,7 @@ views 'Scenarios' {
 
   dynamic view exploreUsage {
     title 'Reading data / Inspect LLM spend and operations'
-    description 'Pro rollup reads reach back 365 days. Per-user operation breakdowns and baggage user filters read request facts with the 30-day Pro window. Both paths use 7-day visibility on Hobby.'
+    description 'Pro rollup reads reach back 365 days. Per-user operation breakdowns and baggage user filters read request facts with the 30-day Pro window. Both paths use 7-day visibility on Hobby and read everything stored on Unlimited.'
     link https://github.com/zaks-io/trace-flow/blob/main/specs/features/llm-usage-reporting.md 'Separate usage page (proposal)'
     order 3
     variant sequence

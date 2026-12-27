@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useQuery, useAction } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
 import type { Id } from '@trace-flow/convex/_generated/dataModel';
+import type { SubscriptionTier } from '@trace-flow/types';
 import { Button } from '@/components/ui/button';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { useIsAdmin } from '@/components/admin/AdminContext';
@@ -182,7 +183,7 @@ function SubscriptionHealthSection() {
   const [showOnlyIssues, setShowOnlyIssues] = useState(true);
   const [activatingOrgId, setActivatingOrgId] = useState<Id<'organizations'> | null>(null);
   const [expandedOrgId, setExpandedOrgId] = useState<Id<'organizations'> | null>(null);
-  const [tier, setTier] = useState<'hobby' | 'pro'>('pro');
+  const [tier, setTier] = useState<SubscriptionTier>('pro');
   const [monthlyUnits, setMonthlyUnits] = useState<number>(999_999_999);
   const [periodDays, setPeriodDays] = useState<number>(365);
   const [result, setResult] = useState<{
@@ -352,10 +353,11 @@ function SubscriptionHealthSection() {
                         <select
                           className="rounded border border-border bg-background px-2 py-1 text-xs"
                           value={tier}
-                          onChange={(e) => setTier(e.target.value as 'hobby' | 'pro')}
+                          onChange={(e) => setTier(e.target.value as SubscriptionTier)}
                         >
                           <option value="hobby">Hobby</option>
                           <option value="pro">Pro</option>
+                          <option value="unlimited">Unlimited</option>
                         </select>
                       </div>
                       <div>

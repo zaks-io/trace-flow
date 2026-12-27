@@ -16,7 +16,12 @@ import {
   requireOrganizationOwner,
 } from '../auth/userHelpers';
 import { internal } from '../_generated/api';
-import { TIER_CONFIG, UNITS_PER_ADDON } from '@trace-flow/types';
+import {
+  TIER_CONFIG,
+  UNITS_PER_ADDON,
+  hasProFeatures,
+  type SubscriptionTier,
+} from '@trace-flow/types';
 import type { Id } from '../_generated/dataModel';
 import { getStripeClient, getProPriceId, getAddonPriceId, appUrl } from './stripe';
 import { subscriptionValidator } from '../validators';
@@ -29,9 +34,9 @@ import {
 } from './currentPeriod';
 
 export function isActiveProSubscription(
-  subscription: { tier: string; status: string } | null,
+  subscription: { tier: SubscriptionTier; status: string } | null,
 ): boolean {
-  return subscription?.tier === 'pro' && subscription.status === 'active';
+  return hasProFeatures(subscription?.tier) && subscription?.status === 'active';
 }
 
 export function mapStripeStatusToInternal(
@@ -137,6 +142,8 @@ export const setTier = internalMutation({
     const subscription = await getSubscriptionByOrgId(mutationReadCtx(ctx), args.orgId);
 
     if (!subscription) throw new Error('Subscription not found');
+    // Every caller derives the tier from Stripe, which cannot see or replace a private grant.
+    if (subscription.tier === 'unlimited') return;
 
     const config = TIER_CONFIG[args.tier];
     await ctx.db.patch(subscription._id, {
@@ -177,6 +184,9 @@ export const createOrgCheckoutSession = action({
   returns: v.object({ url: v.union(v.string(), v.null()) }),
   handler: async (ctx, args) => {
     const { user, org, subscription } = await requireOrgOwnerAction(ctx);
+    if (subscription?.tier === 'unlimited') {
+      throw new Error('This organization already has unlimited access.');
+    }
     const proEnabled = await ctx.runQuery(
       internal.integrations.splitch.proSubscriptionEnabledInternal,
       {
@@ -575,8 +585,11 @@ export const upsertStripeSubscriptionState = internalMutation({
     const subscription = await getSubscriptionByOrgId(mutationReadCtx(ctx), args.orgId);
     if (!subscription) throw new Error('Subscription not found');
 
+    // A private grant does not depend on payment, so a lapsed Stripe subscription cannot suspend it.
+    const status = subscription.tier === 'unlimited' ? 'active' : args.status;
+
     // Cancel grace period scheduler when transitioning to active (try/catch: job may have already fired)
-    if (args.status === 'active' && subscription.gracePeriodSchedulerId) {
+    if (status === 'active' && subscription.gracePeriodSchedulerId) {
       try {
         await ctx.scheduler.cancel(subscription.gracePeriodSchedulerId);
       } catch {
@@ -585,7 +598,7 @@ export const upsertStripeSubscriptionState = internalMutation({
     }
 
     // Cancel pending deletion if reactivating (try/catch: job may have already fired)
-    if (args.status === 'active' && subscription.deletionSchedulerId) {
+    if (status === 'active' && subscription.deletionSchedulerId) {
       try {
         await ctx.scheduler.cancel(subscription.deletionSchedulerId);
       } catch {
@@ -594,7 +607,7 @@ export const upsertStripeSubscriptionState = internalMutation({
     }
 
     await ctx.db.patch(subscription._id, {
-      status: args.status,
+      status,
       stripeSubscriptionId: args.stripeSubscriptionId ?? subscription.stripeSubscriptionId,
       stripePlanItemId: args.stripePlanItemId ?? subscription.stripePlanItemId,
       currentPeriodStart: args.currentPeriodStart ?? subscription.currentPeriodStart,
@@ -604,7 +617,7 @@ export const upsertStripeSubscriptionState = internalMutation({
           ? 0
           : subscription.currentPeriodOverageSpentCents,
       ...(args.cancelAtPeriodEnd !== undefined && { cancelAtPeriodEnd: args.cancelAtPeriodEnd }),
-      ...(args.status === 'active'
+      ...(status === 'active'
         ? { gracePeriodSchedulerId: undefined, deletionSchedulerId: undefined }
         : {}),
     });
@@ -704,6 +717,18 @@ export const revertToHobby = internalMutation({
   handler: async (ctx, args) => {
     const subscription = await getSubscriptionByOrgId(mutationReadCtx(ctx), args.orgId);
     if (!subscription) return;
+
+    // Ending a leftover Stripe subscription must not downgrade a private grant or, below, schedule
+    // the organization's data for deletion.
+    if (subscription.tier === 'unlimited') {
+      await ctx.db.patch(subscription._id, {
+        stripeSubscriptionId: undefined,
+        stripePlanItemId: undefined,
+        cancelAtPeriodEnd: undefined,
+      });
+      await scheduleKVSync(ctx, subscription._id);
+      return;
+    }
 
     // Cancel any pending grace->suspended scheduler before clearing the ID
     if (subscription.gracePeriodSchedulerId) {

@@ -1,4 +1,4 @@
-import { RETENTION_DAYS } from '@trace-flow/types';
+import { RETENTION_DAYS, type SubscriptionTier } from '@trace-flow/types';
 import type { TinybirdTrace } from '@trace-flow/types';
 import { SPAN_KIND, STATUS_CODE } from '@trace-flow/otel-conventions';
 import type {
@@ -79,9 +79,8 @@ function extractServiceName(resource?: OTLPResource): string {
  */
 const NANOSECONDS_PER_DAY = 24 * 60 * 60 * 1_000_000_000;
 
-function retentionExpiresAt(receivedAt: number, tier: string | undefined): number {
-  const retentionDays = tier === 'pro' ? RETENTION_DAYS.pro : RETENTION_DAYS.hobby;
-  return receivedAt + retentionDays * NANOSECONDS_PER_DAY;
+function retentionExpiresAt(receivedAt: number, tier: SubscriptionTier): number {
+  return receivedAt + RETENTION_DAYS[tier] * NANOSECONDS_PER_DAY;
 }
 
 export function transformSpan(
@@ -89,7 +88,7 @@ export function transformSpan(
   resource: OTLPResource | undefined,
   apiKey: string,
   receivedAt: number,
-  tier: string | undefined,
+  tier: SubscriptionTier = 'hobby',
 ): TinybirdTrace {
   const startNano = BigInt(span.startTimeUnixNano);
   const endNano = BigInt(span.endTimeUnixNano);
@@ -122,7 +121,7 @@ export function transformSpan(
     'Links.SpanId': [],
     'Links.TraceState': [],
     'Links.Attributes': [],
-    TierAtIngestion: tier === 'pro' ? 'pro' : 'hobby',
+    TierAtIngestion: tier,
     RetentionExpiresAt: retentionExpiresAt(receivedAt, tier),
   };
 
@@ -160,7 +159,7 @@ export function transformOTLPToTraces(
   request: OTLPExportTraceServiceRequest,
   apiKey: string,
   receivedAt: number,
-  tier?: string,
+  tier?: SubscriptionTier,
 ): TinybirdTrace[] {
   const traces: TinybirdTrace[] = [];
 
@@ -186,12 +185,11 @@ export function transformOTLPToTraces(
 export function applyTierToTraces(
   traces: TinybirdTrace[],
   receivedAt: number,
-  tier: string | undefined,
+  tier: SubscriptionTier = 'hobby',
 ): void {
-  const resolvedTier = tier === 'pro' ? 'pro' : 'hobby';
   const expiresAt = retentionExpiresAt(receivedAt, tier);
   for (const trace of traces) {
-    trace.TierAtIngestion = resolvedTier;
+    trace.TierAtIngestion = tier;
     trace.RetentionExpiresAt = expiresAt;
   }
 }

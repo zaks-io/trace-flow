@@ -136,6 +136,7 @@ export function buildCostAlertPipeParams(
     ...extra,
     api_keys: buildApiKeyParam(base.selectedKeys),
     retention_days: base.retentionDays,
+    fact_retention_days: base.retentionDays,
     provider: base.scope?.provider,
     model: base.scope?.model,
     baggage_operation: base.scope?.baggageOperation,

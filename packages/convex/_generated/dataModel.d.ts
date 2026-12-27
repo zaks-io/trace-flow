@@ -1360,7 +1360,7 @@ export type DataModel = {
       status: "active" | "grace" | "suspended" | "canceled";
       stripePlanItemId?: string;
       stripeSubscriptionId?: string;
-      tier: "hobby" | "pro";
+      tier: "hobby" | "pro" | "unlimited";
       _id: Id<"subscriptions">;
       _creationTime: number;
     };

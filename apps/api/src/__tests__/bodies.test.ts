@@ -304,6 +304,26 @@ describe('bodies helpers', () => {
     expect(storage.get).toHaveBeenCalledTimes(1);
   });
 
+  it('falls back to the expiring prefix used by Hobby and Pro', async () => {
+    const expiring = await createEncryptedStoredBody('req_expiring', {
+      requestBody: 'request body',
+      responseBody: 'response body',
+    });
+    const storage = {
+      get: vi.fn((key: string) =>
+        Promise.resolve(
+          key === 'bodies-30d/req_expiring'
+            ? createObjectBody(expiring, '2026-03-01T00:00:00.000Z')
+            : null,
+        ),
+      ),
+    } as unknown as R2Bucket;
+
+    const result = await getStoredBodies(storage, 'req_expiring', noopLogger, encryption);
+
+    expect(result?.payload.requestBody).toBe('request body');
+  });
+
   it('returns decrypted stored bodies from encrypted payloads', async () => {
     const encryptedBody = await createEncryptedStoredBody('req_encrypted', {
       requestBody: 'encrypted request body',

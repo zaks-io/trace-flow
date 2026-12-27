@@ -75,7 +75,7 @@ SQL >
         WHERE Source = 'proxy'
             AND ReceivedAt >= start_ns
             AND ReceivedAt <= end_ns
-            AND ReceivedAt >= toUnixTimestamp64Nano(toDateTime64(now() - toIntervalDay(least({{ Int32(retention_days, 7) }}, 30)), 9))
+            AND ReceivedAt >= toUnixTimestamp64Nano(toDateTime64(now() - toIntervalDay(least({{ Int32(retention_days, 7) }}, {{ Int32(fact_retention_days, 30) }})), 9))
             AND ApiKey IN splitByChar(',', {{ String(api_keys, '') }})
             AND BaggageUserId = {{ String(baggage_user_id) }}
             AND Model != ''

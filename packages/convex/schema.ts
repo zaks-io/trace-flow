@@ -4,7 +4,7 @@ import { apiKeyPermissionValidator } from './apiKeyPermissions';
 import { orgDeletionFields } from './admin/orgDeletionState';
 import { modelPricingFields } from './billing/pricingSchema';
 import { providerQuotaReadingFields, providerQuotaSampleFields } from './providerQuotaSchema';
-import { collectorScopesValidator } from './validators';
+import { collectorScopesValidator, subscriptionTierValidator } from './validators';
 import {
   sandboxBackupHandle,
   sandboxRunEventFields,
@@ -45,7 +45,7 @@ export default defineSchema({
 
   subscriptions: defineTable({
     orgId: v.id('organizations'),
-    tier: v.union(v.literal('hobby'), v.literal('pro')),
+    tier: subscriptionTierValidator,
     status: v.union(
       v.literal('active'),
       v.literal('grace'),

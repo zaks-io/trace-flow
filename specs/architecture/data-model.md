@@ -54,7 +54,7 @@ SCHEMA >
 ENGINE "MergeTree"
 ENGINE_SORTING_KEY "ApiKey, ReceivedAt, TraceId, SpanId"
 ENGINE_PARTITION_KEY "toYYYYMMDD(toDateTime(ReceivedAt / 1000000000))"
-ENGINE_TTL "toDateTime(RetentionExpiresAt / 1000000000) + toIntervalDay(0)"
+ENGINE_TTL "toDateTime(if(ReceivedAt < 1801440000000000000 AND RetentionExpiresAt - ReceivedAt > 2505600000000000, 4102444800, intDiv(RetentionExpiresAt, 1000000000))) + toIntervalDay(0)"
 
 TOKEN trace_flow_proxy_spans_append APPEND
 ```
@@ -78,7 +78,7 @@ ENGINE_PARTITION_KEY "toYYYYMMDD(toDateTime(ReceivedAt / 1000000000))"
 Daily partitions provide:
 
 - **Query isolation**: Date range queries only scan relevant partitions
-- **Manageable count**: about 30 live partitions under the longest (Pro) retention
+- **Manageable count**: about 30 live partitions under Pro retention, plus one per day of Unlimited history
 
 Retention does not drop whole partitions. Hobby and Pro rows share a day's partition and expire at
 different times, so ClickHouse removes them row by row under the TTL below.
@@ -86,12 +86,18 @@ different times, so ClickHouse removes them row by row under the TTL below.
 #### TTL: Per-Row Retention
 
 ```
-ENGINE_TTL "toDateTime(RetentionExpiresAt / 1000000000) + toIntervalDay(0)"
+ENGINE_TTL "toDateTime(if(ReceivedAt < 1801440000000000000 AND RetentionExpiresAt - ReceivedAt > 2505600000000000, 4102444800, intDiv(RetentionExpiresAt, 1000000000))) + toIntervalDay(0)"
 ```
 
 The Proxy Consumer stamps each span with `RetentionExpiresAt` from the organization's Subscription
-Tier at capture time: 7 days for Hobby and 30 days for Pro (`RETENTION_DAYS` in
-`packages/types/src/billing.ts`). ClickHouse removes rows once that moment passes.
+Tier at capture time: 7 days for Hobby, 30 days for Pro and 50 years for Unlimited
+(`RETENTION_DAYS` in `packages/types/src/billing.ts`). ClickHouse removes rows once that moment
+passes. The stamp cannot be larger because `DateTime` ends in 2106 and wraps past it, which would
+expire the row at once.
+
+Rows received before 2027-02-01 with the 30-day Pro stamp are kept until 2100 instead. They predate
+the Unlimited tier, and a TTL-only change preserves them in place without rewriting the table. Keep
+that condition for as long as those rows should exist: removing it deletes them.
 
 #### LowCardinality Columns
 
@@ -128,7 +134,7 @@ events and links, comes from `otel_trace_spans`.
 
 `llm_request_facts` provides typed request metrics to the MCP list and summary pipes. It also feeds
 `trace_filter_options`, which groups API key, provider, model, status and operation dimensions by
-ingestion month and expires them 35 days after they were last seen.
+ingestion month and expires them five years after they were last seen, like `llm_usage_monthly`.
 
 ### LLM Usage Rollups
 
@@ -403,7 +409,8 @@ has no API keys or organization. `retention_days` caps reads at the Subscription
 Window for the data the pipe reads. Hobby gets 7 days across all three data classes. Pro gets 30 days
 on raw span and request fact pipes, 365 days on rollup-backed LLM usage pipes, and 366 days on
 `agent_*` pipes to cover the one-calendar-year agent fact TTL. User-filtered branches of rollup
-pipes cap their fact scans at 30 days. Convex derives the window from the organization's tier.
+pipes cap their fact scans at the `fact_retention_days` fixed parameter: 7 days on Hobby and 30 on Pro.
+Unlimited reads everything still stored. Convex derives the window from the organization's tier.
 
 Agent pipes also receive `org_id` as a fixed parameter. Agent rows are scoped by organization rather than by user-facing API key because Collector Credentials are not API keys and never appear in API-key filters.
 
@@ -510,7 +517,7 @@ Agent dashboard and MCP surfaces should prefer serving tables and bounded pipes 
 ### Trace Data
 
 1. **Creation**: Consumer worker inserts via Tinybird Events API
-2. **Retention**: 7 days on Hobby, 30 days on Pro, stamped per row as `RetentionExpiresAt`
+2. **Retention**: 7 days on Hobby, 30 days on Pro, indefinite on Unlimited, stamped per row as `RetentionExpiresAt`
 3. **Deletion**: ClickHouse TTL at `RetentionExpiresAt`, API key removal, or organization
    deletion. Both deletions remove rows through the Datasources API by analytics key ID
 
