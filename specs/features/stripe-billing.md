@@ -56,6 +56,9 @@ The admin page offers the tier only for an organization with a subscription issu
 organization, run `forceActivateSubscription` with the Convex CLI. Granting it turns off automatic
 top-ups, which stay off after a downgrade.
 
+A grant's billing period lasts at most 365 days. Recording continues after it ends, but Billing keeps
+showing that period's usage and the admin page reports an expired period until the grant is run again.
+
 Grant the tier only after a deploy that includes it has finished. An older Proxy or Proxy Consumer
 does not recognize it and stamps new rows with the 7-day Hobby expiry. To keep bodies captured before
 the grant, or to remove them when the tier ends, follow

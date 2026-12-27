@@ -301,8 +301,9 @@ Nothing removes `bodies-unlimited/{orgId}/` automatically. To remove it, POST th
 `/purgeOrganizationKeptBodies` until it returns `"complete": true`. This permanently deletes every
 body under the prefix, however recent.
 
-- **When an organization is deleted:** purge at least an hour after the deletion finishes, once the
-  consumer has no pending deliveries. A Proxy that cached the old tier can write a body until then.
+- **When an organization is deleted:** purge at least a day after the deletion finishes, once the
+  consumer has no pending deliveries. A request that was still streaming, or a Proxy that cached the
+  old tier, can write a body after the deletion.
 - **When an organization moves to Hobby or Pro:** wait 30 days before purging. The new tier can still
   read recent bodies, and they have no other copy. Raw API hides older ones in the meantime.
 

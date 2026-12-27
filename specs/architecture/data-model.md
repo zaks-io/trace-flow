@@ -95,8 +95,8 @@ Tier at capture time: 7 days for Hobby, 30 days for Pro and 50 years for Unlimit
 passes. The stamp cannot be larger because `DateTime` ends in 2106 and wraps past it, which would
 expire the row at once.
 
-Rows received before 2027-02-01 with the 30-day Pro stamp are kept until 2100 instead. They predate
-the Unlimited tier, and a TTL-only change preserves them in place without rewriting the table. Keep
+Rows received before 2027-02-01 with the 30-day Pro stamp are kept until 2100 instead, for every Pro
+organization. Pro reads still stop at 30 days. The rows predate the Unlimited tier, and a TTL-only change preserves them in place without rewriting the table. Keep
 that condition for as long as those rows should exist: removing it deletes them.
 
 #### LowCardinality Columns
@@ -517,7 +517,8 @@ Agent dashboard and MCP surfaces should prefer serving tables and bounded pipes 
 ### Trace Data
 
 1. **Creation**: Consumer worker inserts via Tinybird Events API
-2. **Retention**: 7 days on Hobby, 30 days on Pro, indefinite on Unlimited, stamped per row as `RetentionExpiresAt`
+2. **Retention**: 7 days on Hobby, 30 days on Pro (with the exception under
+   [TTL](#ttl-per-row-retention)), indefinite on Unlimited, stamped per row as `RetentionExpiresAt`
 3. **Deletion**: ClickHouse TTL at `RetentionExpiresAt`, API key removal, or organization
    deletion. Both deletions remove rows through the Datasources API by analytics key ID
 
