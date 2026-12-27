@@ -3,6 +3,7 @@ import { internalMutation } from './_generated/server';
 import { v } from 'convex/values';
 import type { Id } from './_generated/dataModel';
 import { isLiveOrganization } from './auth/userHelpers';
+import { getSubscriptionByOrgId } from './billing/currentPeriod';
 
 // First-writer ownership for an Agent Session within an Organization. The claim
 // exists only to protect ingestion ownership and dedupe — it is not a sharing or
@@ -12,8 +13,9 @@ import { isLiveOrganization } from './auth/userHelpers';
 // conflicts across concurrent Collector batches while keeping active long-lived sessions alive.
 const LAST_SEEN_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
-// Retain session ownership past the 1-year (366-day leap year) Tinybird agent fact TTL.
-export const SESSION_OWNER_RETENTION_MS = 370 * 24 * 60 * 60 * 1000;
+// Retain session ownership until its facts are gone: they expire after one year (366 days in a leap
+// year), and the weekly job that deletes them can run several days later or need another week.
+export const SESSION_OWNER_RETENTION_MS = 400 * 24 * 60 * 60 * 1000;
 const CLEANUP_BATCH_SIZE = 500;
 
 export const claimStatusValidator = v.union(
@@ -115,12 +117,13 @@ export const claimSessionsBatch = internalMutation({
 
 export const cleanupStaleOwners = internalMutation({
   args: {},
-  returns: v.object({ deleted: v.number(), backfilled: v.number() }),
+  returns: v.object({ deleted: v.number(), backfilled: v.number(), kept: v.number() }),
   handler: async (ctx) => {
     const now = Date.now();
     const cutoff = now - SESSION_OWNER_RETENTION_MS;
     let backfilled = 0;
     let deleted = 0;
+    let kept = 0;
 
     // 1. Stamp pre-rollout rows (lastSeenAt === undefined) with `now` rather than deleting by
     // claimedAt: a session claimed earlier may have uploaded facts right up to rollout, so
@@ -134,23 +137,36 @@ export const cleanupStaleOwners = internalMutation({
       backfilled++;
     }
 
-    // 2. Delete stamped rows inactive past retention (numbers sort after undefined).
+    // 2. Delete stamped rows inactive past retention (numbers sort after undefined). Unlimited
+    // organizations keep their facts, so their owners are stamped again instead: a session without
+    // an owner could be claimed by another user and merged into the first user's history.
     const remaining = CLEANUP_BATCH_SIZE - backfilled;
     if (remaining > 0) {
       const staleStamped = await ctx.db
         .query('agentSessionOwners')
         .withIndex('by_last_seen_at', (q) => q.gte('lastSeenAt', 0).lt('lastSeenAt', cutoff))
         .take(remaining);
+      const keepsHistory = new Map<Id<'organizations'>, boolean>();
       for (const row of staleStamped) {
-        await ctx.db.delete(row._id);
-        deleted++;
+        let keep = keepsHistory.get(row.orgId);
+        if (keep === undefined) {
+          keep = (await getSubscriptionByOrgId(ctx, row.orgId))?.tier === 'unlimited';
+          keepsHistory.set(row.orgId, keep);
+        }
+        if (keep) {
+          await ctx.db.patch(row._id, { lastSeenAt: now });
+          kept++;
+        } else {
+          await ctx.db.delete(row._id);
+          deleted++;
+        }
       }
     }
 
-    if (backfilled + deleted === CLEANUP_BATCH_SIZE) {
+    if (backfilled + deleted + kept === CLEANUP_BATCH_SIZE) {
       await ctx.scheduler.runAfter(0, internal.agentSessionOwners.cleanupStaleOwners, {});
     }
 
-    return { deleted, backfilled };
+    return { deleted, backfilled, kept };
   },
 });

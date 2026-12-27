@@ -13,6 +13,7 @@ import { internal } from '../_generated/api';
 import { organizationValidator, subscriptionTierValidator } from '../validators';
 import { scheduleKVSync } from '../billing/subscriptions';
 import { ensureOrgHasSubscription } from '../auth/organizations';
+import { assertNoHistoryExpirySweep } from '../agentHistoryExpiry';
 import { TIER_CONFIG } from '@trace-flow/types';
 import { runOrgDeletion } from './orgDeletion';
 import {
@@ -205,6 +206,9 @@ export const forceActivateSubscription = internalMutation({
     }
 
     const tier = args.tier ?? sub.tier ?? 'hobby';
+    if ((tier === 'unlimited') !== (sub.tier === 'unlimited')) {
+      await assertNoHistoryExpirySweep(ctx);
+    }
     const monthlyUnits = args.monthlyUnits ?? TIER_CONFIG[tier].monthlyUnits;
     const periodDays = Math.max(1, Math.min(365, Math.floor(args.periodDays ?? 30)));
     const now = Date.now();

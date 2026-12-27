@@ -24,9 +24,13 @@ SQL >
       -- Link decisions can precede or follow session activity. Apply the fact retention
       -- window here, and use the signed tier and requested end for sessions below.
       AND toDate(rua.DecidedAt) >= if(
-          toMonth(today()) = 2 AND toDayOfMonth(today()) = 29,
-          toDate(concat(toString(toYear(today()) - 1), '-03-01')),
-          addYears(today(), -1)
+          {{ Int32(retention_days, 7) }} > 366,
+          toDate(now() - toIntervalDay({{ Int32(retention_days, 7) }})),
+          if(
+              toMonth(today()) = 2 AND toDayOfMonth(today()) = 29,
+              toDate(concat(toString(toYear(today()) - 1), '-03-01')),
+              addYears(today(), -1)
+          )
       )
       AND toDate(rua.DecidedAt) <= today()
     WHERE rua.IsDeleted = 0

@@ -60,4 +60,11 @@ crons.hourly(
   {},
 );
 
+crons.weekly(
+  'delete expired agent history',
+  { dayOfWeek: 'sunday', hourUTC: 5, minuteUTC: 50 },
+  internal.agentHistoryExpiry.start,
+  {},
+);
+
 export default crons;

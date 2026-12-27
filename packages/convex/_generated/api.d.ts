@@ -1492,6 +1492,42 @@ export declare const internal: {
       >;
     };
   };
+  agentHistoryExpiry: {
+    advance: FunctionReference<
+      "mutation",
+      "internal",
+      { handover: boolean; nextCursor: string | null },
+      {
+        failedTables: Array<string>;
+        position: {
+          cursor: string | null;
+          oldestDay: string;
+          tableIndex: number;
+        } | null;
+      }
+    >;
+    beginRun: FunctionReference<
+      "mutation",
+      "internal",
+      {},
+      {
+        failedTables: Array<string>;
+        position: {
+          cursor: string | null;
+          oldestDay: string;
+          tableIndex: number;
+        } | null;
+      }
+    >;
+    expiringOrganizations: FunctionReference<
+      "query",
+      "internal",
+      { cursor: string | null },
+      { nextCursor: string | null; orgIds: Array<Id<"organizations">> }
+    >;
+    run: FunctionReference<"action", "internal", {}, null>;
+    start: FunctionReference<"mutation", "internal", {}, null>;
+  };
   agentIngestionErasure: {
     eraseOrganization: FunctionReference<
       "action",
@@ -1520,7 +1556,7 @@ export declare const internal: {
       "mutation",
       "internal",
       {},
-      { backfilled: number; deleted: number }
+      { backfilled: number; deleted: number; kept: number }
     >;
   };
   agentSnapshotCleanup: {

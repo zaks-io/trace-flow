@@ -185,7 +185,7 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
     });
 
     const result = await t.mutation(internal.agentSessionOwners.cleanupStaleOwners, {});
-    expect(result).toEqual({ deleted: 1, backfilled: 2 });
+    expect(result).toEqual({ deleted: 1, backfilled: 2, kept: 0 });
 
     const remaining = await t.run((ctx) => ctx.db.query('agentSessionOwners').collect());
     expect(remaining.map((r) => r.sessionPk).sort()).toEqual([
@@ -198,7 +198,7 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
     const stampedLegacy = remaining.find((r) => r.sessionPk === 'old-legacy');
     expect(stampedLegacy?.lastSeenAt).toBeGreaterThanOrEqual(now);
 
-    // Pre-rollout legacy session still rejects cross-user claims until 370d after stamping
+    // Pre-rollout legacy session still rejects cross-user claims until 400d after stamping
     const conflict = await t.mutation(internal.agentSessionOwners.claimSessionsBatch, {
       orgId,
       userId: otherUserId,
@@ -209,10 +209,10 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
       { sessionPk: 'old-legacy', status: 'conflict', ownerUserId: userId },
     ]);
 
-    // After 370+ days of inactivity past the stamp, cleanup deletes it and another user can claim
+    // After 400+ days of inactivity past the stamp, cleanup deletes it and another user can claim
     vi.setSystemTime(now + SESSION_OWNER_RETENTION_MS + DAY_MS);
     const later = await t.mutation(internal.agentSessionOwners.cleanupStaleOwners, {});
-    expect(later).toEqual({ deleted: 4, backfilled: 0 });
+    expect(later).toEqual({ deleted: 4, backfilled: 0, kept: 0 });
     expect(await t.run((ctx) => ctx.db.query('agentSessionOwners').collect())).toEqual([]);
 
     const reclaimed = await t.mutation(internal.agentSessionOwners.claimSessionsBatch, {
@@ -224,6 +224,62 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
     expect(reclaimed).toEqual([
       { sessionPk: 'old-legacy', status: 'claimed', ownerUserId: otherUserId },
     ]);
+  });
+
+  it('keeps the owners of an Unlimited organization without blocking other deletions', async () => {
+    vi.useFakeTimers();
+    const now = Date.UTC(2026, 11, 10, 4, 30, 0);
+    vi.setSystemTime(now);
+    const { t, userId, otherUserId, orgId } = await seedOrganization();
+    const staleAt = now - SESSION_OWNER_RETENTION_MS - DAY_MS;
+    await t.run(async (ctx) => {
+      await ctx.db.insert('subscriptions', {
+        orgId,
+        tier: 'unlimited',
+        status: 'active',
+        monthlyUnits: 1,
+        addonUnits: 0,
+        addonPurchaseCount: 0,
+        currentPeriodOverageSpentCents: 0,
+        currentPeriodStart: 1,
+        currentPeriodEnd: 2,
+      });
+      const hobbyOrg = await ctx.db.insert('organizations', { name: 'Hobby', ownerId: userId });
+      const owner = { userId, collectorId: 'c1', claimedAt: staleAt };
+      // The Unlimited rows are the oldest, so they fill the first batch.
+      for (let i = 0; i < 500; i++) {
+        await ctx.db.insert('agentSessionOwners', {
+          ...owner,
+          orgId,
+          sessionPk: `kept-${i}`,
+          lastSeenAt: staleAt - DAY_MS,
+        });
+      }
+      await ctx.db.insert('agentSessionOwners', {
+        ...owner,
+        orgId: hobbyOrg,
+        sessionPk: 'expired',
+        lastSeenAt: staleAt,
+      });
+    });
+
+    expect(await t.mutation(internal.agentSessionOwners.cleanupStaleOwners, {})).toEqual({
+      deleted: 0,
+      backfilled: 0,
+      kept: 500,
+    });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    const remaining = await t.run((ctx) => ctx.db.query('agentSessionOwners').collect());
+    expect(remaining).toHaveLength(500);
+    expect(remaining.every((row) => row.orgId === orgId)).toBe(true);
+    const claim = await t.mutation(internal.agentSessionOwners.claimSessionsBatch, {
+      orgId,
+      userId: otherUserId,
+      sessionPks: ['kept-0'],
+      collectorId: 'c2',
+    });
+    expect(claim).toEqual([{ sessionPk: 'kept-0', status: 'conflict', ownerUserId: userId }]);
   });
 
   it('drains >500 backfills and deletions via scheduled continuation batches', async () => {
@@ -257,7 +313,7 @@ describe('agentSessionOwners.cleanupStaleOwners', () => {
     });
 
     const first = await t.mutation(internal.agentSessionOwners.cleanupStaleOwners, {});
-    expect(first).toEqual({ backfilled: 300, deleted: 200 });
+    expect(first).toEqual({ backfilled: 300, deleted: 200, kept: 0 });
 
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 

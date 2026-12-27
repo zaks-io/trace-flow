@@ -161,9 +161,9 @@ export default function PrivacyPage() {
           <p>
             Model trace access is limited to 7 days on Hobby and 30 days on Pro. Aggregate model
             usage tables have longer operational retention: hourly rows for 90 days, daily rows for
-            2 years, and monthly rows for 5 years. Coding-agent facts and aggregates expire after 1
-            year. An access limit does not guarantee that an underlying encrypted body object has
-            already been physically removed.
+            2 years, and monthly rows for 5 years. Coding-agent facts and aggregates are deleted
+            after 1 year on Hobby and Pro, in a weekly cleanup. An access limit does not guarantee
+            that an underlying encrypted body object has already been physically removed.
           </p>
           <p>
             Account and control-plane data is retained while an account is active and as needed to
