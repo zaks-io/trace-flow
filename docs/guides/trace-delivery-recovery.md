@@ -68,8 +68,9 @@ successful capture. Client disconnection, process termination before durable int
 and capture size limits remain real boundaries. This is not an unconditional promise
 that every byte sent to the proxy survives every failure.
 
-R2 body expiration applies only to `bodies/`. Unlimited bodies in `bodies-unlimited/` and
-pending deliveries must not have an expiration rule. Deployment runs `scripts/setup-r2-lifecycle.ts` for the exact target
+R2 body expiration may apply only to `bodies/`. Production has no such rule and keeps those bodies
+too. Unlimited bodies in `bodies-unlimited/` and pending deliveries must not have an expiration rule.
+Deployment runs `scripts/setup-r2-lifecycle.ts` for the exact target
 bucket before enabling delivery references and deploys the consumer before the proxy.
 The script narrows the old managed whole-bucket expiration rule when present, preserves
 unrelated lifecycle rules, and refuses a conflicting expiration rule that would remove
@@ -281,9 +282,9 @@ pending outbox or recovery records as cleanup.
 
 ## Unlimited-tier bodies
 
-Granting the Unlimited tier affects only bodies captured afterward. To keep an organization's
-existing bodies, copy them before the 30-day rule removes them. Use the operator tool with the
-Organization ID as `shardId`:
+Granting the Unlimited tier affects only bodies captured afterward. To protect an
+organization's existing bodies from any later expiration rule, copy them to the permanent prefix. Use
+the operator tool with the Organization ID as `shardId`:
 
 ```json
 {
@@ -295,7 +296,7 @@ Organization ID as `shardId`:
 ```
 
 POST it to `/keepOrganizationBodies`, then repeat with `options.cursor` set to the returned
-`nextCursor` until it is null. Originals are left to expire, and repeating a page is safe.
+`nextCursor` until it is null. Originals are left in place, and repeating a page is safe.
 
 Nothing removes `bodies-unlimited/{orgId}/` automatically. To remove it, POST the same request to
 `/purgeOrganizationKeptBodies` until it returns `"complete": true`. This permanently deletes every
