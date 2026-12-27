@@ -57,7 +57,6 @@ export function registerUsageRoutes(app: HonoWithConvex<ActionCtx>): void {
 
     await ctx.runMutation(internal.billing.usage.checkAutoTopup, {
       orgId,
-      periodStart: body.periodStart,
       subscriptionUnitsUsed: body.subscriptionUnitsUsed,
       addonUnitsUsed: body.addonUnitsUsed,
     });

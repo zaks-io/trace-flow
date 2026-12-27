@@ -297,10 +297,14 @@ Organization ID as `shardId`:
 POST it to `/keepOrganizationBodies`, then repeat with `options.cursor` set to the returned
 `nextCursor` until it is null. Originals are left to expire, and repeating a page is safe.
 
-Nothing removes `bodies-unlimited/{orgId}/` automatically. When an organization leaves the tier or
-is deleted, POST the same request to `/purgeOrganizationKeptBodies` until it returns
-`"complete": true`. This permanently deletes the bodies. Wait until the consumer has finished the
-organization's pending deliveries first, or a late delivery can write another body.
+Nothing removes `bodies-unlimited/{orgId}/` automatically. To remove it, POST the same request to
+`/purgeOrganizationKeptBodies` until it returns `"complete": true`. This permanently deletes every
+body under the prefix, however recent.
+
+- **When an organization is deleted:** purge at least an hour after the deletion finishes, once the
+  consumer has no pending deliveries. A Proxy that cached the old tier can write a body until then.
+- **When an organization moves to Hobby or Pro:** wait 30 days before purging. The new tier can still
+  read recent bodies, and they have no other copy. Raw API hides older ones in the meantime.
 
 ## Collector replay
 

@@ -85,22 +85,19 @@ it('ignores a cancellation deletion that was already running when the tier was g
   ).rejects.toThrow('being deleted');
 });
 
-it('does not buy units for a new Pro period from an earlier usage snapshot', async () => {
+it('turns off automatic top-ups, so late Unlimited usage cannot charge after a downgrade', async () => {
   const { t, orgId, subscriptionId, subscription } = await seedUnlimited();
-  const unlimitedStart = (await subscription())!.currentPeriodStart;
-  vi.advanceTimersByTime(60_000);
+  await t.run((ctx) => ctx.db.patch(subscriptionId, { tier: 'pro', autoOverage: true }));
+  await t.mutation(internal.admin.admin.forceActivateSubscription, { orgId, tier: 'unlimited' });
   await t.mutation(internal.admin.admin.forceActivateSubscription, { orgId, tier: 'pro' });
-  await t.run((ctx) => ctx.db.patch(subscriptionId, { autoOverage: true }));
-  const report = (periodStart: number) =>
-    t.mutation(internal.billing.usage.checkAutoTopup, {
-      orgId,
-      periodStart,
-      subscriptionUnitsUsed: 5_000_000,
-      addonUnitsUsed: 0,
-    });
 
-  await report(unlimitedStart);
-  expect((await subscription())?.autoTopupPendingSince).toBeUndefined();
-  await report((await subscription())!.currentPeriodStart);
-  expect((await subscription())?.autoTopupPendingSince).toBeDefined();
+  await t.mutation(internal.billing.usage.checkAutoTopup, {
+    orgId,
+    subscriptionUnitsUsed: 5_000_000,
+    addonUnitsUsed: 0,
+  });
+
+  const current = await subscription();
+  expect(current?.autoOverage).toBe(false);
+  expect(current?.autoTopupPendingSince).toBeUndefined();
 });

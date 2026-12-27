@@ -66,11 +66,7 @@ describe('billing while an organization is deleted', () => {
       periodEnd: 2,
       ...fullUsage,
     });
-    await t.mutation(internal.billing.usage.checkAutoTopup, {
-      orgId,
-      periodStart: Date.now(),
-      ...fullUsage,
-    });
+    await t.mutation(internal.billing.usage.checkAutoTopup, { orgId, ...fullUsage });
     const reservation = await t.mutation(internal.billing.subscriptions.reserveAutoTopup, {
       orgId,
       amountCents: 1_000,
@@ -94,11 +90,7 @@ describe('billing while an organization is deleted', () => {
         periodEnd: 2,
         ...fullUsage,
       });
-      await t.mutation(internal.billing.usage.checkAutoTopup, {
-        orgId,
-        periodStart: Date.now(),
-        ...fullUsage,
-      });
+      await t.mutation(internal.billing.usage.checkAutoTopup, { orgId, ...fullUsage });
       // A top-up queued before deletion began reaches the reservation, the last step before Stripe.
       const reservation = await t.mutation(internal.billing.subscriptions.reserveAutoTopup, {
         orgId,

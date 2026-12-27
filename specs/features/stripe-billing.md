@@ -52,6 +52,10 @@ request trace and body retention. Only an administrator grants or removes it, wi
 `forceActivateSubscription`. Checkout refuses an Unlimited organization, and Stripe webhooks cannot
 change its tier, billing period or status, or schedule its data for deletion.
 
+The admin page offers the tier only for an organization with a subscription issue. For any other
+organization, run `forceActivateSubscription` with the Convex CLI. Granting it turns off automatic
+top-ups, which stay off after a downgrade.
+
 Grant the tier only after a deploy that includes it has finished. An older Proxy or Proxy Consumer
 does not recognize it and stamps new rows with the 7-day Hobby expiry. To keep bodies captured before
 the grant, or to remove them when the tier ends, follow

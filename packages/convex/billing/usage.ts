@@ -58,7 +58,6 @@ const AUTO_TOPUP_DEDUP_MS = 15 * 60 * 1000; // 15 minutes
 export const checkAutoTopup = internalMutation({
   args: {
     orgId: v.id('organizations'),
-    periodStart: v.number(),
     subscriptionUnitsUsed: v.number(),
     addonUnitsUsed: v.number(),
   },
@@ -69,8 +68,6 @@ export const checkAutoTopup = internalMutation({
     if (!subscription) return;
     if (subscription.tier !== 'pro') return;
     if (!subscription.autoOverage) return;
-    // A late snapshot from before a tier change must not buy units for the new period.
-    if (args.periodStart < subscription.currentPeriodStart) return;
 
     // Dedup: skip if a topup was recently triggered
     if (

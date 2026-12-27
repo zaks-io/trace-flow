@@ -22,9 +22,12 @@ it("copies every page of one organization's bodies and leaves the originals", as
 
   expect(copied).toBe(mine.length);
   const kept = await env.STORAGE.get(buildKeptBodyKey('org-keep', 'keep-204'));
-  expect(kept?.customMetadata).toEqual({ orgId: 'org-keep' });
+  const original = await env.STORAGE.head(buildStoredBodyKey('keep-204'));
+  expect(kept?.customMetadata).toEqual({
+    orgId: 'org-keep',
+    uploadedAt: original?.uploaded.toISOString(),
+  });
   expect(await kept?.text()).toBe('body keep-204');
-  expect(await env.STORAGE.head(buildStoredBodyKey('keep-204'))).not.toBeNull();
   expect((await env.STORAGE.list({ prefix: 'bodies-unlimited/' })).objects).toHaveLength(205);
 });
 

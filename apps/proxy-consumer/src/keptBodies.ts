@@ -22,8 +22,8 @@ function requireOrgId(orgId: string): void {
 
 /**
  * Copies one page of an organization's expiring Body Objects to its permanent prefix. Encryption
- * binds to the canonical `bodies/{requestId}` key, so the copy decrypts unchanged. Originals still
- * expire, and repeating a page is safe.
+ * binds to the canonical `bodies/{requestId}` key, so the copy decrypts unchanged. The copy records
+ * the original upload time, which Raw API uses for visibility. Repeating a page is safe.
  */
 export async function keepOrganizationBodies(
   storage: R2Bucket,
@@ -47,7 +47,7 @@ export async function keepOrganizationBodies(
     if (!body) return;
     const requestId = key.slice(STORED_BODY_PREFIX.length);
     await storage.put(buildKeptBodyKey(orgId, requestId), body.body, {
-      customMetadata: { orgId },
+      customMetadata: { orgId, uploadedAt: body.uploaded.toISOString() },
     });
     copied++;
   });

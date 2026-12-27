@@ -181,7 +181,8 @@ export async function getStoredBodies(
         logger,
       ),
       orgId,
-      uploaded: combinedObject.uploaded,
+      // A copy to the permanent prefix records when the body was first stored.
+      uploaded: new Date(combinedObject.customMetadata?.uploadedAt ?? combinedObject.uploaded),
     };
   } catch (error) {
     const { errorName, reason } = classifyStoredBodyError(error);

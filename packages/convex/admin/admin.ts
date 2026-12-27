@@ -218,8 +218,8 @@ export const forceActivateSubscription = internalMutation({
       currentPeriodOverageSpentCents: 0,
       gracePeriodSchedulerId: undefined,
       deletionSchedulerId: undefined,
-      // Canceling an earlier Stripe plan does not end a private grant.
-      ...(tier === 'unlimited' && { cancelAtPeriodEnd: undefined }),
+      // Drop paid-plan settings, so Unlimited usage reported late cannot buy units after a downgrade.
+      ...(tier === 'unlimited' && { autoOverage: false, cancelAtPeriodEnd: undefined }),
     });
 
     await scheduleKVSync(ctx, sub._id);
