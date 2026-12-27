@@ -10,7 +10,7 @@ Trace Flow stores optional sensitive objects in R2: proxy Body Objects for reque
 
 R2 is cheap at normal Trace Flow volumes, but "cheap" is not a control plane. A single org can still create outsized cost by sending huge proxied bodies, repeatedly uploading raw agent transcripts, or running a bug that retries the same large object stream forever. The existing safeguards are partial:
 
-- Proxy Body Objects are truncated per request and expire after 30 days.
+- Proxy Body Objects are truncated per request. They were meant to expire after 30 days, but production has no expiration rule for them ([retention](0008-r2-body-storage.md#retention)).
 - Conversation Archives require Pro Archive Activation and per-Collector Enrollment, use immutable compressed chunks, and have a 100 GB hard cap.
 - Agent facts and Tinybird rows are not raw object storage; their retention is governed separately.
 
@@ -27,7 +27,7 @@ Usage in one pool cannot consume capacity in the other. Pro includes 100 GB of a
 
 | Object class               | Bucket        | Prefix                                                                                                  | Default retention      | Counts toward cap |
 | -------------------------- | ------------- | ------------------------------------------------------------------------------------------------------- | ---------------------- | ----------------- |
-| Proxy Body Object          | Proxy storage | `bodies/{orgId}/{requestId}`                                                                            | 30 days                | yes               |
+| Proxy Body Object          | Proxy storage | `bodies/{orgId}/{requestId}`                                                                            | None in production     | yes               |
 | Conversation Archive Chunk | Agent Archive | `archive/{orgPk}/contributions/{contributionPk}/sessions/{source}/{sessionPk}/chunks/{chunkHash}`       | Paid archive retention | yes               |
 | Archive Session Manifest   | Agent Archive | `archive/{orgPk}/contributions/{contributionPk}/sessions/{source}/{sessionPk}/manifests/{manifestHash}` | Paid archive retention | yes               |
 
@@ -141,7 +141,7 @@ When Pro entitlement ends, archive collection stops and its contents freeze for 
 
 This ADR extends, but does not replace:
 
-- [R2 Body Storage](./0008-r2-body-storage.md): Body Objects still live outside Tinybird, still truncate per object, and still expire after 30 days.
+- [R2 Body Storage](./0008-r2-body-storage.md): Body Objects still live outside Tinybird and still truncate per object.
 - [Agent Conversation Analytics](./0012-agent-conversation-analytics.md): parsed facts do not use R2 transcript storage. Only explicitly enrolled Pro Conversation Archives store Raw Transcripts, under Paid Archive Retention in the isolated Agent Archive bucket.
 - [Proxy Transaction Module](./0011-proxy-transaction-module.md): `persistTransaction` remains the owner of side effects. Storage-cap enforcement is policy input to that persistence step, like tier and omit-body decisions.
 
@@ -149,7 +149,7 @@ This ADR extends, but does not replace:
 
 - The hot path adds one strongly consistent budget check before optional R2 writes. We accept that because writes are already off the user-visible critical path where possible, and the check is what prevents unbounded cost.
 - The ledger can temporarily block an org even after lifecycle deletion if reconciliation lags. This is safer than temporarily allowing writes that exceed the cap.
-- Existing legacy objects under `bodies/{requestId}` are not attributable by prefix. They age out under the existing 30-day lifecycle; new Body Objects use `bodies/{orgId}/{requestId}` so reconciliation and support tooling can reason per org.
+- Existing legacy objects under `bodies/{requestId}` are not attributable by prefix. Production keeps them until an operator deletes them; new Body Objects use `bodies/{orgId}/{requestId}` so reconciliation and support tooling can reason per org.
 - We do not auto-delete old archive objects to make room. The cap blocks new archive writes until the Archive Steward deletes one complete Archive Contribution or the entire Conversation Archive. Proxy Body Objects continue to clear through lifecycle expiration.
 
 ## Done

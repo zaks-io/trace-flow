@@ -39,8 +39,9 @@ export function isEncryptedStoredBodiesPayload(
 }
 
 /**
- * The canonical Body Object key, which expires under the bucket's 30-day lifecycle rule. Encryption
- * always binds to this key, including for copies stored under `keptBodyPrefix`.
+ * The canonical Body Object key. Development and preview buckets expire it after 30 days; production
+ * has no expiration rule. Encryption always binds to this key, including for copies stored under
+ * `keptBodyPrefix`.
  */
 export function buildStoredBodyKey(requestId: string): string {
   return `bodies/${requestId}`;

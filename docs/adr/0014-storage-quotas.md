@@ -14,7 +14,7 @@ Implement per-org storage quotas for R2 data (proxy bodies and agent transcripts
 
 Two features store unbounded data in R2:
 
-1. **Proxy bodies** (`bodies/{requestId}`): Optional capture of LLM request/response bodies, 30-day lifecycle. Average ~20KB per request.
+1. **Proxy bodies** (`bodies/{requestId}`): Optional capture of LLM request/response bodies. Production has no expiration rule ([retention](0008-r2-body-storage.md#retention)). Average ~20KB per request.
 2. **Agent transcripts** (`agent-transcripts/{orgId}/{session_pk}`): Opt-in raw conversation dumps, 90-day lifecycle, gzip-compressed at ~10x ratio on raw size.
 
 Both are triggered by org-scoped features (proxy body capture toggle, agent transcript upload opt-in), so an org controls its own storage. But storage can grow unbounded:

@@ -487,7 +487,7 @@ _Avoid_: "hung" or "crashed" (the Supervisor observes silence, not process death
 > encrypted Body Object to its tier's key, durably stages the spans, then removes the envelope."
 >
 > **Dev:** "If a Hobby user's Retention Window is 7 days, does the Span disappear from Tinybird at 7 days?"
-> **Domain expert:** "No. `RetentionExpiresAt` is stamped at write-time, but the row stays. We filter on it at read-time using the caller's current Tier, so an upgrade widens visibility for already-stored Spans. The Body Object has its own lifecycle (30 days, R2-managed, with none under `bodies-unlimited/`) independent of Span retention."
+> **Domain expert:** "No. `RetentionExpiresAt` is stamped at write-time, but the row stays. We filter on it at read-time using the caller's current Tier, so an upgrade widens visibility for already-stored Spans. The Body Object has its own lifecycle (production keeps it until an operator deletes it; development and preview delete `bodies/` objects after 30 days) independent of Span retention."
 
 ## Flagged ambiguities
 

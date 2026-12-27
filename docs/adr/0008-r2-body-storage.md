@@ -151,14 +151,19 @@ No credentials management or SDK configuration required.
 
 ## Retention and Lifecycle
 
-### 30-Day Retention
+### Retention
 
-Bodies are retained for 30 days, then deleted via R2 lifecycle rules scoped to `bodies/`. Unlimited
-bodies are stored under `bodies-unlimited/{orgId}/`, which no expiration rule may cover. The
+Production keeps bodies until an operator deletes them. This decision originally specified 30-day
+deletion, but on 2026-12-27 the production bucket had no such rule and still held bodies stored in
+March 2026. Isaac chose to keep them. The tier still limits which bodies a caller can read.
+Development and preview buckets delete `bodies/` objects after 30 days. Adding the rule to production
+would permanently delete every older body under `bodies/`, so it needs the owner's approval.
+
+Unlimited bodies are stored under `bodies-unlimited/{orgId}/`, which no expiration rule may cover. The
 organization in the key lets an operator purge them, because nothing else removes them.
 Pending `trace-deliveries/` envelopes must not expire; see [delivery recovery](../guides/trace-delivery-recovery.md).
 
-Example body policy:
+Body policy in development and preview:
 
 ```json
 {
@@ -173,13 +178,13 @@ Example body policy:
 }
 ```
 
-30 days balances:
+Reasons for the 30-day limit there, and for reconsidering one in production:
 
 - **Debugging needs**: Covers the full Pro access window
-- **Cost management**: Storage accumulates at ~10KB per request
+- **Cost management**: Storage accumulates at ~10KB per request, without limit in production
 - **Compliance**: Avoid indefinite storage of potentially sensitive data
 
-Lifecycle is an age-bound, not the full cost control. Body Objects also count against the org's shared R2 Storage Budget; see [R2 Storage Caps](./0013-r2-storage-caps.md).
+A lifecycle rule bounds age, not total cost. Body Objects also count against the org's shared R2 Storage Budget; see [R2 Storage Caps](./0013-r2-storage-caps.md).
 
 Read-time visibility still depends on the caller's current tier:
 
@@ -299,7 +304,7 @@ We accepted this limitation. Search by trace metadata (model, error code, latenc
 
 ### Bodies Outlive Traces
 
-R2 lifecycle is separate from Tinybird retention. If Tinybird data is deleted before R2 lifecycle runs, orphaned bodies exist briefly. This is benign (no cost impact) and self-corrects via lifecycle rules.
+R2 lifecycle is separate from Tinybird retention. In production, bodies stay after their trace data expires, until an operator deletes them. In development and preview, lifecycle rules remove them within 30 days.
 
 ### Budget Ledger Lag
 
@@ -311,7 +316,7 @@ R2 storage solves the body size problem while maintaining:
 
 - **Queue efficiency**: Sub-1KB messages regardless of body size
 - **Analytics performance**: Tinybird contains only trace metadata
-- **Cost control**: Predictable storage costs with lifecycle management and org-level storage caps
+- **Cost control**: Org-level storage caps, plus lifecycle rules in development and preview
 - **Graceful degradation**: Storage failures don't block observability
 
 The separation of concerns (trace metadata in Tinybird, bodies in R2) matches how users interact with the data: aggregate analytics on metadata, detailed inspection on demand.
