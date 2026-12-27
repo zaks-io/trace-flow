@@ -50,7 +50,12 @@ Config is defined in `@trace-flow/types` as `TIER_CONFIG` and `RETENTION_DAYS`.
 A third tier, `unlimited`, is private. It has 999,999,999 monthly units, Pro features and indefinite
 request trace and body retention. Only an administrator grants or removes it, with
 `forceActivateSubscription`. Checkout refuses an Unlimited organization, and Stripe webhooks cannot
-change its tier, suspend it or schedule its data for deletion.
+change its tier, billing period or status, or schedule its data for deletion.
+
+Grant the tier only after a deploy that includes it has finished. An older Proxy or Proxy Consumer
+does not recognize it and stamps new rows with the 7-day Hobby expiry. To keep bodies captured before
+the grant, or to remove them when the tier ends, follow
+[Unlimited-tier bodies](../../docs/guides/trace-delivery-recovery.md#unlimited-tier-bodies).
 
 ### Proxy Request Allowance
 

@@ -10,11 +10,6 @@ SCHEMA >
     `LastSeenAt` AggregateFunction(max, Int64),
     `LastSeen` SimpleAggregateFunction(max, DateTime)
 
-FORWARD_QUERY >
-    SELECT ApiKey, Provider, Model, StatusCode, BaggageOperation, LastSeenAt,
-        CAST(toDateTime(intDiv(finalizeAggregation(LastSeenAt), 1000000000)),
-            'SimpleAggregateFunction(max, DateTime)') AS LastSeen
-
 ENGINE "AggregatingMergeTree"
 ENGINE_SORTING_KEY "ApiKey, Provider, Model, StatusCode, BaggageOperation"
 ENGINE_PARTITION_KEY "toYYYYMM(LastSeen)"

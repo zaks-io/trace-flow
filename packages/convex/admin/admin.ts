@@ -8,6 +8,7 @@ import {
 import { v } from 'convex/values';
 import { requireAdmin } from '../auth/users';
 import { requireAuthenticated } from '../auth/auth';
+import { isLiveOrganization } from '../auth/userHelpers';
 import { internal } from '../_generated/api';
 import { organizationValidator, subscriptionTierValidator } from '../validators';
 import { scheduleKVSync } from '../billing/subscriptions';
@@ -175,6 +176,9 @@ export const forceActivateSubscription = internalMutation({
   },
   returns: v.id('subscriptions'),
   handler: async (ctx, args) => {
+    if (!isLiveOrganization(await ctx.db.get(args.orgId))) {
+      throw new Error('This organization is deleted or being deleted.');
+    }
     let sub = await ctx.db
       .query('subscriptions')
       .withIndex('by_org_id', (q) => q.eq('orgId', args.orgId))
@@ -214,6 +218,8 @@ export const forceActivateSubscription = internalMutation({
       currentPeriodOverageSpentCents: 0,
       gracePeriodSchedulerId: undefined,
       deletionSchedulerId: undefined,
+      // Canceling an earlier Stripe plan does not end a private grant.
+      ...(tier === 'unlimited' && { cancelAtPeriodEnd: undefined }),
     });
 
     await scheduleKVSync(ctx, sub._id);

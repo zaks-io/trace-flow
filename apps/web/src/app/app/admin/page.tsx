@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useQuery, useAction } from 'convex/react';
 import { api } from '@trace-flow/convex/_generated/api';
 import type { Id } from '@trace-flow/convex/_generated/dataModel';
-import type { SubscriptionTier } from '@trace-flow/types';
+import { TIER_CONFIG, type SubscriptionTier } from '@trace-flow/types';
 import { Button } from '@/components/ui/button';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { useIsAdmin } from '@/components/admin/AdminContext';
@@ -353,7 +353,11 @@ function SubscriptionHealthSection() {
                         <select
                           className="rounded border border-border bg-background px-2 py-1 text-xs"
                           value={tier}
-                          onChange={(e) => setTier(e.target.value as SubscriptionTier)}
+                          onChange={(e) => {
+                            const next = e.target.value as SubscriptionTier;
+                            setTier(next);
+                            setMonthlyUnits(TIER_CONFIG[next].monthlyUnits);
+                          }}
                         >
                           <option value="hobby">Hobby</option>
                           <option value="pro">Pro</option>

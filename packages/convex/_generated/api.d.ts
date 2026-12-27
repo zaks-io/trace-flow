@@ -2529,6 +2529,7 @@ export declare const internal: {
         {
           addonUnitsUsed: number;
           orgId: Id<"organizations">;
+          periodStart: number;
           subscriptionUnitsUsed: number;
         },
         null

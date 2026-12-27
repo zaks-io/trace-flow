@@ -585,11 +585,18 @@ export const upsertStripeSubscriptionState = internalMutation({
     const subscription = await getSubscriptionByOrgId(mutationReadCtx(ctx), args.orgId);
     if (!subscription) throw new Error('Subscription not found');
 
-    // A private grant does not depend on payment, so a lapsed Stripe subscription cannot suspend it.
-    const status = subscription.tier === 'unlimited' ? 'active' : args.status;
+    // A private grant keeps its own status and period. Record only the Stripe IDs, so that deleting the
+    // organization can still cancel the subscription.
+    if (subscription.tier === 'unlimited') {
+      await ctx.db.patch(subscription._id, {
+        stripeSubscriptionId: args.stripeSubscriptionId ?? subscription.stripeSubscriptionId,
+        stripePlanItemId: args.stripePlanItemId ?? subscription.stripePlanItemId,
+      });
+      return;
+    }
 
     // Cancel grace period scheduler when transitioning to active (try/catch: job may have already fired)
-    if (status === 'active' && subscription.gracePeriodSchedulerId) {
+    if (args.status === 'active' && subscription.gracePeriodSchedulerId) {
       try {
         await ctx.scheduler.cancel(subscription.gracePeriodSchedulerId);
       } catch {
@@ -598,7 +605,7 @@ export const upsertStripeSubscriptionState = internalMutation({
     }
 
     // Cancel pending deletion if reactivating (try/catch: job may have already fired)
-    if (status === 'active' && subscription.deletionSchedulerId) {
+    if (args.status === 'active' && subscription.deletionSchedulerId) {
       try {
         await ctx.scheduler.cancel(subscription.deletionSchedulerId);
       } catch {
@@ -607,7 +614,7 @@ export const upsertStripeSubscriptionState = internalMutation({
     }
 
     await ctx.db.patch(subscription._id, {
-      status,
+      status: args.status,
       stripeSubscriptionId: args.stripeSubscriptionId ?? subscription.stripeSubscriptionId,
       stripePlanItemId: args.stripePlanItemId ?? subscription.stripePlanItemId,
       currentPeriodStart: args.currentPeriodStart ?? subscription.currentPeriodStart,
@@ -617,7 +624,7 @@ export const upsertStripeSubscriptionState = internalMutation({
           ? 0
           : subscription.currentPeriodOverageSpentCents,
       ...(args.cancelAtPeriodEnd !== undefined && { cancelAtPeriodEnd: args.cancelAtPeriodEnd }),
-      ...(status === 'active'
+      ...(args.status === 'active'
         ? { gracePeriodSchedulerId: undefined, deletionSchedulerId: undefined }
         : {}),
     });

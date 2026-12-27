@@ -409,8 +409,8 @@ has no API keys or organization. `retention_days` caps reads at the Subscription
 Window for the data the pipe reads. Hobby gets 7 days across all three data classes. Pro gets 30 days
 on raw span and request fact pipes, 365 days on rollup-backed LLM usage pipes, and 366 days on
 `agent_*` pipes to cover the one-calendar-year agent fact TTL. User-filtered branches of rollup
-pipes cap their fact scans at the `fact_retention_days` fixed parameter: 7 days on Hobby and 30 on Pro.
-Unlimited reads everything still stored. Convex derives the window from the organization's tier.
+pipes cap their fact scans at 7 days on Hobby and 30 on Pro. A `retention_days` above 365, which only
+Unlimited has, reads everything still stored. Convex derives the window from the organization's tier.
 
 Agent pipes also receive `org_id` as a fixed parameter. Agent rows are scoped by organization rather than by user-facing API key because Collector Credentials are not API keys and never appear in API-key filters.
 

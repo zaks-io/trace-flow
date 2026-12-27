@@ -127,7 +127,8 @@ interface RowSecurityParams {
 
 /**
  * Use the tier's visibility window for the pipe's backing data. Rollup pipes that also
- * support user filtering cap that query branch at the `fact_retention_days` fixed param.
+ * support user filtering enforce the shorter fact window in that query branch. They read every fact
+ * only when this window exceeds Pro's 365 days, which only Unlimited does.
  */
 export function visibilityDaysForPipe(resource: string, tier: SubscriptionTier): number {
   if (resource.startsWith('agent_')) return AGENT_VISIBILITY_DAYS[tier];
@@ -153,7 +154,6 @@ export function withRowSecurityParams(
       ...scope.fixed_params,
       api_keys: params.apiKeyString || NO_KEYS_SENTINEL,
       retention_days: visibilityDaysForPipe(scope.resource, params.tier),
-      fact_retention_days: RETENTION_DAYS[params.tier],
       org_id: params.orgId || NO_ORG_SENTINEL,
     },
   }));

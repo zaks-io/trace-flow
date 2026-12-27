@@ -285,7 +285,6 @@ describe('Analyst Pro entitlement', () => {
               ',',
             ),
             retention_days: 365,
-            fact_retention_days: 30,
             org_id: world.orgId,
           },
         },
@@ -317,12 +316,7 @@ describe('Analyst Pro entitlement', () => {
       {
         type: 'PIPES:READ',
         resource: 'agent_usage_summary',
-        fixed_params: {
-          api_keys: '__NO_KEYS__',
-          retention_days: 366,
-          fact_retention_days: 30,
-          org_id: world.orgId,
-        },
+        fixed_params: { api_keys: '__NO_KEYS__', retention_days: 366, org_id: world.orgId },
       },
     ]);
     const { searchParams } = queries[0]!.url;
