@@ -95,6 +95,9 @@ describe('GettingStarted onboarding snippets', () => {
     expect(text).toContain('http://localhost:3000/agents.md');
     expect(text).toContain("requireEnv('TRACE_FLOW_GATEWAY_URL')");
     expect(text).toContain('NEXT_PUBLIC_GATEWAY_URL');
+    expect(text).not.toContain('your-deployment-gateway-url');
+    expect(text).not.toContain('export TRACE_FLOW_GATEWAY_URL=');
+    expect(text).not.toContain('TRACE_FLOW_GATEWAY_URL=');
     expect(text).not.toContain('gateway.trace-flow.dev');
     expect(text).not.toContain('https://trace-flow.dev');
   });

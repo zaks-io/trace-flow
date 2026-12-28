@@ -115,14 +115,21 @@ export function resolveOnboardingEndpoints(env: OnboardingEnv): OnboardingEndpoi
     rawOrigin === PREVIEW_RAW_URL;
   const isExplicitDev = sentryEnv === 'development' || sentryEnv === 'dev';
   const hasNonProdAppBase = isNonProductionOrigin(appBaseOrigin);
-  const rejectHostedProdPublicOverrides = isExplicitPreview || isExplicitDev || hasNonProdAppBase;
+  const hasNonProdPublicSite = isNonProductionOrigin(publicSiteOrigin);
+  const hasNonProdServiceOrigin =
+    isNonProductionOrigin(apiOrigin) ||
+    isNonProductionOrigin(rawOrigin) ||
+    isNonProductionOrigin(pipesOrigin);
+  const rejectHostedProdPublicOverrides =
+    isExplicitPreview || isExplicitDev || hasNonProdAppBase || hasNonProdServiceOrigin;
+  const rejectHostedProdGatewayOverride = rejectHostedProdPublicOverrides || hasNonProdPublicSite;
 
   const effectivePublicSiteOrigin =
     rejectHostedProdPublicOverrides && publicSiteOrigin === HOSTED_PRODUCTION_SITE_URL
       ? null
       : publicSiteOrigin;
   const effectiveExplicitGatewayOrigin =
-    rejectHostedProdPublicOverrides && explicitGatewayOrigin === HOSTED_PRODUCTION_GATEWAY_URL
+    rejectHostedProdGatewayOverride && explicitGatewayOrigin === HOSTED_PRODUCTION_GATEWAY_URL
       ? null
       : explicitGatewayOrigin;
 
@@ -182,7 +189,7 @@ export function resolveOnboardingEndpoints(env: OnboardingEnv): OnboardingEndpoi
     isHostedProduction:
       !isExplicitPreview &&
       !isExplicitDev &&
-      !hasNonProdAppBase &&
+      !hasNonProdOrigin &&
       siteUrl === HOSTED_PRODUCTION_SITE_URL &&
       gatewayUrl === HOSTED_PRODUCTION_GATEWAY_URL,
   };
@@ -256,6 +263,15 @@ const GATEWAY_FALLBACK_BLOCK = [
 const UNCONFIGURED_GATEWAY_PLACEHOLDER = 'https://your-gateway-origin';
 const UNCONFIGURED_SITE_PLACEHOLDER = 'https://your-trace-flow-origin';
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const GATEWAY_REWRITE_PATTERN = new RegExp(
+  `${escapeRegExp(GATEWAY_FALLBACK_BLOCK)}|${escapeRegExp(HOSTED_PRODUCTION_GATEWAY_URL)}|${escapeRegExp(HOSTED_PRODUCTION_SITE_URL)}`,
+  'g',
+);
+
 /**
  * Rewrites hosted-production gateway/site URLs inside gateway onboarding docs
  * for non-production deployments. Hosted production returns `content` verbatim.
@@ -270,28 +286,17 @@ export function rewriteGatewayDocForDeployment(
     ? `> Non-production Trace Flow deployment: examples below target \`${endpoints.gatewayUrl}\` so keys and test traffic do not go to hosted production.`
     : '> Non-production Trace Flow deployment without a configured gateway origin: export `TRACE_FLOW_GATEWAY_URL` (and replace `https://your-gateway-origin` in static URL examples) with your deployment gateway origin, or configure `NEXT_PUBLIC_GATEWAY_URL`, so keys and test traffic do not go to hosted production.';
 
-  let rewritten = content;
-  if (endpoints.gatewayUrl) {
-    rewritten = rewritten.replaceAll(
-      GATEWAY_FALLBACK_BLOCK,
-      `const gatewayUrl = '${endpoints.gatewayUrl}';`,
-    );
-    rewritten = rewritten.replaceAll(HOSTED_PRODUCTION_GATEWAY_URL, endpoints.gatewayUrl);
-  } else {
-    rewritten = rewritten.replaceAll(
-      GATEWAY_FALLBACK_BLOCK,
-      "const gatewayUrl = requireEnv('TRACE_FLOW_GATEWAY_URL').replace(/\\/+$/, '');",
-    );
-    rewritten = rewritten.replaceAll(
-      HOSTED_PRODUCTION_GATEWAY_URL,
-      UNCONFIGURED_GATEWAY_PLACEHOLDER,
-    );
-  }
+  const gatewayBlockReplacement = endpoints.gatewayUrl
+    ? `const gatewayUrl = '${endpoints.gatewayUrl}';`
+    : "const gatewayUrl = requireEnv('TRACE_FLOW_GATEWAY_URL').replace(/\\/+$/, '');";
+  const targetGatewayUrl = endpoints.gatewayUrl ?? UNCONFIGURED_GATEWAY_PLACEHOLDER;
+  const targetSiteUrl = endpoints.siteUrl ?? UNCONFIGURED_SITE_PLACEHOLDER;
 
-  rewritten = rewritten.replaceAll(
-    HOSTED_PRODUCTION_SITE_URL,
-    endpoints.siteUrl ?? UNCONFIGURED_SITE_PLACEHOLDER,
-  );
+  const rewritten = content.replace(GATEWAY_REWRITE_PATTERN, (match) => {
+    if (match === GATEWAY_FALLBACK_BLOCK) return gatewayBlockReplacement;
+    if (match === HOSTED_PRODUCTION_GATEWAY_URL) return targetGatewayUrl;
+    return targetSiteUrl;
+  });
 
   const headingMatch = /^# [^\n]+\n/.exec(rewritten);
   if (headingMatch) {

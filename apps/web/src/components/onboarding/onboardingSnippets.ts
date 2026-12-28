@@ -14,9 +14,8 @@ export function buildShellExportSnippet(
     `export OPENAI_MODEL="\${OPENAI_MODEL:-${DEFAULT_OPENAI_MODEL}}"`,
   ];
 
-  if (!endpoints.isHostedProduction) {
-    const gatewayValue = endpoints.gatewayUrl ?? 'your-deployment-gateway-url';
-    lines.push(`export TRACE_FLOW_GATEWAY_URL="${gatewayValue}"`);
+  if (!endpoints.isHostedProduction && endpoints.gatewayUrl) {
+    lines.push(`export TRACE_FLOW_GATEWAY_URL="${endpoints.gatewayUrl}"`);
   }
 
   return lines.join('\n');
@@ -31,9 +30,8 @@ export function buildEnvFileSnippet(apiKey: string | null, endpoints: Onboarding
     `OPENAI_MODEL=${DEFAULT_OPENAI_MODEL}`,
   ];
 
-  if (!endpoints.isHostedProduction) {
-    const gatewayValue = endpoints.gatewayUrl ?? 'your-deployment-gateway-url';
-    lines.push(`TRACE_FLOW_GATEWAY_URL=${gatewayValue}`);
+  if (!endpoints.isHostedProduction && endpoints.gatewayUrl) {
+    lines.push(`TRACE_FLOW_GATEWAY_URL=${endpoints.gatewayUrl}`);
   }
 
   return lines.join('\n');

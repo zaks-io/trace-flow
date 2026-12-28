@@ -183,6 +183,18 @@ describe('resolveOnboardingEndpoints', () => {
       gatewayUrl: null,
       isHostedProduction: false,
     });
+
+    expect(
+      resolveOnboardingEndpoints({
+        NEXT_PUBLIC_SITE_URL: 'https://observe.example.com',
+        NEXT_PUBLIC_GATEWAY_URL: HOSTED_PRODUCTION_GATEWAY_URL,
+        NODE_ENV: 'production',
+      }),
+    ).toEqual({
+      siteUrl: 'https://observe.example.com',
+      gatewayUrl: null,
+      isHostedProduction: false,
+    });
   });
 
   it('rejects non-http protocols and embedded credentials in configured URLs', () => {
@@ -260,5 +272,18 @@ describe('rewriteGatewayDocForDeployment', () => {
     expect(unconfiguredBoth).toContain('https://your-trace-flow-origin/app/api-keys');
     expect(unconfiguredBoth).not.toContain('https://trace-flow.dev');
     expect(unconfiguredBoth).not.toContain('gateway.trace-flow.dev');
+  });
+
+  it('does not rewrite a configured gateway URL whose prefix matches the hosted site URL', () => {
+    const rewritten = rewriteGatewayDocForDeployment(sampleDoc, {
+      siteUrl: 'https://observe.example.com',
+      gatewayUrl: 'https://trace-flow.dev.example.org',
+      isHostedProduction: false,
+    });
+
+    expect(rewritten).toContain("const gatewayUrl = 'https://trace-flow.dev.example.org';");
+    expect(rewritten).toContain("url: 'https://trace-flow.dev.example.org/v1/traces'");
+    expect(rewritten).toContain('Docs: https://observe.example.com/app/api-keys');
+    expect(rewritten).not.toContain('https://observe.example.com.example.org');
   });
 });

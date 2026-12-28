@@ -7,7 +7,7 @@
     "dev": "next dev",
     "build": "next build && bun run scripts/generate-public-csp.ts",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy:dev": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env development",
+    "deploy:dev": "SENTRY_ENVIRONMENT=development NEXT_PUBLIC_SITE_URL=https://trace-flow-web-dev.isaac-a46.workers.dev NEXT_PUBLIC_GATEWAY_URL=https://trace-flow-proxy-dev.isaac-a46.workers.dev opennextjs-cloudflare build && opennextjs-cloudflare deploy --env development",
     "deploy:prod": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env production",
     "docs:generate": "bun run scripts/generate-docs-content.ts",
     "skills:generate": "bun run scripts/generate-agent-skills.ts",
