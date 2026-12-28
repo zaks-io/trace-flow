@@ -78,6 +78,20 @@ export function SetupSection() {
               Keep your SDK. Change the base URL and add one header.
             </p>
             <CodeExample />
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link
+                href="/docs/quick-start"
+                className="inline-flex h-10 items-center rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:border-primary/30 active:translate-y-px"
+              >
+                Read the quick start
+              </Link>
+              <Link
+                href="/app?view=api"
+                className="inline-flex h-10 items-center rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:border-primary/30 active:translate-y-px"
+              >
+                Get an API key
+              </Link>
+            </div>
           </TabsContent>
         </Tabs>
       </div>

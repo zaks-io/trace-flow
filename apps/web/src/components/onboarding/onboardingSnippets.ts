@@ -10,8 +10,8 @@ export function buildShellExportSnippet(
 
   const lines = [
     `export TRACE_FLOW_API_KEY="${apiKey}"`,
-    'export OPENAI_API_KEY="your-openai-key"',
-    `export OPENAI_MODEL="${DEFAULT_OPENAI_MODEL}"`,
+    '# export OPENAI_API_KEY="your-openai-key" # set if not already in your shell',
+    `export OPENAI_MODEL="\${OPENAI_MODEL:-${DEFAULT_OPENAI_MODEL}}"`,
   ];
 
   if (!endpoints.isHostedProduction) {
@@ -76,13 +76,15 @@ export function buildAgentPrompt(endpoints: OnboardingEndpoints): string {
 }
 
 export function buildSampleRequestSnippet(endpoints: OnboardingEndpoints): string {
-  const gatewayLine = endpoints.gatewayUrl
+  const gatewayLine = endpoints.isHostedProduction
     ? [
         'const gatewayUrl = (',
         `  process.env.TRACE_FLOW_GATEWAY_URL?.trim() || '${endpoints.gatewayUrl}'`,
         ").replace(/\\/+$/, '');",
       ]
-    : ["const gatewayUrl = requireEnv('TRACE_FLOW_GATEWAY_URL').replace(/\\/+$/, '');"];
+    : endpoints.gatewayUrl
+      ? [`const gatewayUrl = '${endpoints.gatewayUrl}';`]
+      : ["const gatewayUrl = requireEnv('TRACE_FLOW_GATEWAY_URL').replace(/\\/+$/, '');"];
 
   return [
     '// Save as first-trace.mjs and run: node first-trace.mjs',

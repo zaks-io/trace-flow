@@ -54,13 +54,15 @@ describe('GettingStarted onboarding snippets', () => {
     expect(text).toContain('Read https://trace-flow.dev/agents.md');
     expect(text).toContain('https://gateway.trace-flow.dev');
     expect(text).toContain('OPENAI_MODEL=gpt-4o-mini');
+    expect(text).toContain('# export OPENAI_API_KEY="your-openai-key"');
+    expect(text).toContain('export OPENAI_MODEL="${OPENAI_MODEL:-gpt-4o-mini}"');
     expect(text).toContain("requireEnv('OPENAI_MODEL')");
     expect(text).toContain('console.log(result.text);');
     expect(text).not.toContain('your-openai-model');
     expect(text).not.toContain('Non-production environment');
   });
 
-  it('uses local or dev deployment URLs and never embeds hosted production URLs in non-production', async () => {
+  it('uses local or dev deployment URLs directly and never embeds hosted production URLs in non-production', async () => {
     await renderGettingStarted(
       {
         siteUrl: 'http://sandbox.ts.net:3000',
@@ -72,7 +74,7 @@ describe('GettingStarted onboarding snippets', () => {
 
     const text = container.textContent ?? '';
     expect(text).toContain('http://sandbox.ts.net:3000/agents.md');
-    expect(text).toContain('http://sandbox.ts.net:8787');
+    expect(text).toContain("const gatewayUrl = 'http://sandbox.ts.net:8787';");
     expect(text).toContain('TRACE_FLOW_GATEWAY_URL=http://sandbox.ts.net:8787');
     expect(text).toContain('Non-production environment');
     expect(text).not.toContain('gateway.trace-flow.dev');

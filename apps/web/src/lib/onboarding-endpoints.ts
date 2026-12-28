@@ -177,3 +177,68 @@ export function readClientOnboardingEnv(): OnboardingEnv {
     NODE_ENV: process.env.NODE_ENV,
   };
 }
+
+/**
+ * Reads runtime server variables alongside explicit `NEXT_PUBLIC_*` property
+ * accesses so Next.js statically inlines build-time public variables even in
+ * dynamic Server Components and middleware.
+ */
+export function readServerOnboardingEnv(): OnboardingEnv {
+  return {
+    APP_BASE_URL: process.env.APP_BASE_URL,
+    SENTRY_ENVIRONMENT: process.env.SENTRY_ENVIRONMENT,
+    ...readClientOnboardingEnv(),
+  };
+}
+
+const GATEWAY_FALLBACK_BLOCK = [
+  'const gatewayUrl = (',
+  "  process.env.TRACE_FLOW_GATEWAY_URL?.trim() || 'https://gateway.trace-flow.dev'",
+  ").replace(/\\/+$/, '');",
+].join('\n');
+
+const UNCONFIGURED_GATEWAY_PLACEHOLDER = 'https://your-gateway-origin';
+
+/**
+ * Rewrites hosted-production gateway/site URLs inside gateway onboarding docs
+ * for non-production deployments. Hosted production returns `content` verbatim.
+ */
+export function rewriteGatewayDocForDeployment(
+  content: string,
+  endpoints: OnboardingEndpoints,
+): string {
+  if (endpoints.isHostedProduction) return content;
+
+  const notice = endpoints.gatewayUrl
+    ? `> Non-production Trace Flow deployment: examples below target \`${endpoints.gatewayUrl}\` so keys and test traffic do not go to hosted production.`
+    : '> Non-production Trace Flow deployment without a configured gateway origin: set `TRACE_FLOW_GATEWAY_URL` (or configure `NEXT_PUBLIC_GATEWAY_URL`) before running examples so keys and test traffic do not go to hosted production.';
+
+  let rewritten = content;
+  if (endpoints.gatewayUrl) {
+    rewritten = rewritten.replaceAll(
+      GATEWAY_FALLBACK_BLOCK,
+      `const gatewayUrl = '${endpoints.gatewayUrl}';`,
+    );
+    rewritten = rewritten.replaceAll(HOSTED_PRODUCTION_GATEWAY_URL, endpoints.gatewayUrl);
+  } else {
+    rewritten = rewritten.replaceAll(
+      GATEWAY_FALLBACK_BLOCK,
+      "const gatewayUrl = requireEnv('TRACE_FLOW_GATEWAY_URL').replace(/\\/+$/, '');",
+    );
+    rewritten = rewritten.replaceAll(
+      HOSTED_PRODUCTION_GATEWAY_URL,
+      UNCONFIGURED_GATEWAY_PLACEHOLDER,
+    );
+  }
+
+  if (endpoints.siteUrl) {
+    rewritten = rewritten.replaceAll(HOSTED_PRODUCTION_SITE_URL, endpoints.siteUrl);
+  }
+
+  const headingMatch = /^# [^\n]+\n/.exec(rewritten);
+  if (headingMatch) {
+    const end = headingMatch[0].length;
+    return `${rewritten.slice(0, end)}\n${notice}\n${rewritten.slice(end)}`;
+  }
+  return `${notice}\n\n${rewritten}`;
+}

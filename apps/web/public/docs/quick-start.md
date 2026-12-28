@@ -113,7 +113,7 @@ You should see the model's reply printed to your terminal.
 
 ## 5) Confirm your first trace in Trace Flow
 
-Wait a few seconds for ingestion to finish, then open:
+A sparse first request can take up to about a minute to flush into analytics, then open:
 
 - [API Usage](/app?view=api): switches automatically from Getting Started to your usage dashboard
   once your first trace lands
@@ -145,9 +145,14 @@ setup check rather than private user data.
 - **Upstream provider error (such as OpenAI `401 Incorrect API key provided`, `404` unknown model,
   or `429` quota/rate limit)**: Trace Flow accepted your gateway key and forwarded the request, and
   OpenAI rejected it. Check `OPENAI_API_KEY`, `OPENAI_MODEL`, and your provider account quota.
-- **Model printed output, but no trace appears yet**: wait a few seconds and refresh
-  [Requests](/app/requests) or [Traces](/app/traces). Confirm your organization's billing status is
-  active and that `TRACE_FLOW_GATEWAY_URL` points to the same deployment you are viewing.
+- **Model printed output, but no trace appears yet**: a single sparse request can take up to about
+  a minute to flush into [Requests](/app/requests) and [Traces](/app/traces). To distinguish
+  skipped recording from normal ingestion delay, inspect
+  `result.response.headers?.['x-trace-flow-recording']` (and
+  `result.response.headers?.['x-trace-flow-recording-reason']`): `true` means the proxy accepted
+  the trace for recording, while `false` indicates recording was skipped (for example due to
+  billing status or monthly quota). Also confirm `TRACE_FLOW_GATEWAY_URL` points to the same
+  deployment you are viewing.
 
 ## Optional: Link requests to your app traces
 
@@ -197,7 +202,8 @@ const result = await generateText({
 console.log({ traceId, text: result.text });
 ```
 
-Run it with `node linked-trace.mjs`.
+Run it with `node linked-trace.mjs`, then filter by the baggage operation at
+[`/app/traces?operation=chat`](/app/traces?operation=chat).
 
 Already instrumenting your service with OpenTelemetry? Follow the
 [OpenTelemetry guide](/docs/opentelemetry) to install `@opentelemetry/api` and

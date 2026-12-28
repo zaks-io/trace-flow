@@ -3,6 +3,7 @@ import {
   HOSTED_PRODUCTION_GATEWAY_URL,
   HOSTED_PRODUCTION_SITE_URL,
   resolveOnboardingEndpoints,
+  rewriteGatewayDocForDeployment,
 } from '../onboarding-endpoints';
 
 describe('resolveOnboardingEndpoints', () => {
@@ -124,5 +125,59 @@ describe('resolveOnboardingEndpoints', () => {
       gatewayUrl: null,
       isHostedProduction: false,
     });
+  });
+});
+
+describe('rewriteGatewayDocForDeployment', () => {
+  const sampleDoc = [
+    '# Quick Start',
+    '',
+    'Docs: https://trace-flow.dev/app/api-keys',
+    '',
+    '```javascript',
+    'const gatewayUrl = (',
+    "  process.env.TRACE_FLOW_GATEWAY_URL?.trim() || 'https://gateway.trace-flow.dev'",
+    ").replace(/\\/+$/, '');",
+    '```',
+    '',
+    "url: 'https://gateway.trace-flow.dev/v1/traces'",
+  ].join('\n');
+
+  it('returns hosted production docs byte-identical', () => {
+    expect(
+      rewriteGatewayDocForDeployment(sampleDoc, {
+        siteUrl: HOSTED_PRODUCTION_SITE_URL,
+        gatewayUrl: HOSTED_PRODUCTION_GATEWAY_URL,
+        isHostedProduction: true,
+      }),
+    ).toBe(sampleDoc);
+  });
+
+  it('rewrites gateway and site URLs directly for known non-production deployments', () => {
+    const rewritten = rewriteGatewayDocForDeployment(sampleDoc, {
+      siteUrl: 'https://preview.trace-flow.dev',
+      gatewayUrl: 'https://gateway.preview.trace-flow.dev',
+      isHostedProduction: false,
+    });
+
+    expect(rewritten).toContain("const gatewayUrl = 'https://gateway.preview.trace-flow.dev';");
+    expect(rewritten).toContain("url: 'https://gateway.preview.trace-flow.dev/v1/traces'");
+    expect(rewritten).toContain('https://preview.trace-flow.dev/app/api-keys');
+    expect(rewritten).not.toContain('gateway.trace-flow.dev');
+    expect(rewritten).not.toContain('https://trace-flow.dev');
+  });
+
+  it('requires TRACE_FLOW_GATEWAY_URL when non-production gateway is unconfigured', () => {
+    const rewritten = rewriteGatewayDocForDeployment(sampleDoc, {
+      siteUrl: 'http://localhost:3000',
+      gatewayUrl: null,
+      isHostedProduction: false,
+    });
+
+    expect(rewritten).toContain(
+      "const gatewayUrl = requireEnv('TRACE_FLOW_GATEWAY_URL').replace(/\\/+$/, '');",
+    );
+    expect(rewritten).toContain("url: 'https://your-gateway-origin/v1/traces'");
+    expect(rewritten).not.toContain('gateway.trace-flow.dev');
   });
 });

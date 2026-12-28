@@ -123,14 +123,14 @@ const client = new Groq({
   {
     name: 'cURL',
     before: `curl https://api.openai.com/v1/chat/completions \\
-  -H "Authorization: Bearer $OPENAI_API_KEY" \\
+  -H "Authorization: Bearer \${OPENAI_API_KEY}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model": "'$OPENAI_MODEL'", "messages": [...]}'`,
+  -d '{"model": "'"\${OPENAI_MODEL:-gpt-4o-mini}"'", "messages": [{"role": "user", "content": "Say hello from Trace Flow."}]}'`,
     after: `curl https://gateway.trace-flow.dev/openai/v1/chat/completions \\
-  -H "Authorization: Bearer $OPENAI_API_KEY" \\
-  -H "X-Trace-Flow-Api-Key: $TRACE_FLOW_API_KEY" \\
+  -H "Authorization: Bearer \${OPENAI_API_KEY}" \\
+  -H "X-Trace-Flow-Api-Key: \${TRACE_FLOW_API_KEY}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model": "'$OPENAI_MODEL'", "messages": [...]}'`,
+  -d '{"model": "'"\${OPENAI_MODEL:-gpt-4o-mini}"'", "messages": [{"role": "user", "content": "Say hello from Trace Flow."}]}'`,
     highlightLines: [0, 2],
   },
 ];
