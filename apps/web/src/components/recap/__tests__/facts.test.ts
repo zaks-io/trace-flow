@@ -77,6 +77,14 @@ describe('the closing title', () => {
     expect(character(nights).title).toBe('The night shift');
     // Those hours could be anyone's afternoon.
     expect(character({ ...nights, timeZone: 'UTC' }).title).not.toBe('The night shift');
+
+    const saturdays = Array.from({ length: 12 }, (_, week) => ({
+      ...fullYear.days[0],
+      day: new Date(Date.UTC(2026, 2, 7 + week * 7)).toISOString().slice(0, 10),
+    }));
+    const weekends = recapOf({ ...fullYear, days: saturdays, subagents });
+    expect(character(weekends).title).toBe('The weekender');
+    expect(character({ ...weekends, timeZone: 'UTC' }).title).not.toBe('The weekender');
   });
 
   it('does not read habits into a few days or no agent work', () => {

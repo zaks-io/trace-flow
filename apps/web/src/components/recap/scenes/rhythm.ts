@@ -31,7 +31,7 @@ const WEEKDAY_NAMES = [
 ];
 const HOUR_MS = 60 * 60 * 1000;
 
-export function month({ year, stats }: FinishedRecap): Scene | null {
+export function month({ year, timeZone, stats }: FinishedRecap): Scene | null {
   if (stats.turns === 0) return null;
   const ranked = stats.months
     .map(({ turns }, index) => ({ turns, index }))
@@ -57,7 +57,8 @@ export function month({ year, stats }: FinishedRecap): Scene | null {
       best.day === overall.day
         ? `${dayName(best.day)} was your biggest day of the year, with ${count(best.turns, 'turn')}.`
         : `${dayName(best.day)} was its biggest day. The year's biggest was ${dayName(overall.day)}, with ${count(overall.turns, 'turn')}.`,
-      stats.days.length >= 30 &&
+      !inUtc(timeZone) &&
+        stats.days.length >= 30 &&
         `All year, ${WEEKDAY_NAMES[favorite.index]} were busiest and ${WEEKDAY_NAMES[quietest.index]} quietest.`,
     ),
     layout: ({ plot }) =>
@@ -113,7 +114,7 @@ export function clock({ timeZone, stats }: FinishedRecap): Scene | null {
     body: lines(
       `${percent(top.turns, stats.turns)} of your turns landed between ${name} and ${hourName((top.hour + 1) % 24)}.`,
       utc
-        ? 'We did not know your time zone when we made this, so the clock is in UTC.'
+        ? 'This clock is in UTC, so your own hours may be different.'
         : night >= 0.01
           ? `${percent(night, 1)} came after midnight and before 5 am.`
           : stats.days.length >= 30 && 'You kept almost nothing for the small hours.',

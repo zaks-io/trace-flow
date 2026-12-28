@@ -323,7 +323,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/recapStats.ts 'Aggregates'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['At sign-in, once per person: builds the recap and retries twice after a failure. At most ten builds a day each', 'January 2 at 12:00, 15:00, 18:00 and 21:00 UTC: builds recaps for everyone still without one, ten people a minute', 'Daily at 05:00 UTC: deletes recaps a year after they were requested, 100 at a time']
+          schedule ['At sign-in, once per person: builds the recap and retries twice after a failure. At most ten builds a day each', 'January 2 at 12:00, 15:00, 18:00 and 21:00 UTC: builds recaps for everyone still without one, at most ten a minute', 'Daily at 05:00 UTC: deletes recaps a year after they were requested, 100 at a time']
         }
       }
 

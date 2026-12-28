@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { RecapNotice } from './RecapNotice';
 import { RecapStory } from './RecapStory';
 import type { FinishedRecap } from './types';
-import { useEnsureRecap } from './useEnsureRecap';
+import { useEnsureRecap, type Outcome } from './useEnsureRecap';
 
 export function RecapPage() {
   const router = useRouter();
@@ -100,17 +100,17 @@ function DashboardLink() {
   );
 }
 
-function RetryButton({ label, retry }: { label: string; retry: () => Promise<void> }) {
+function RetryButton({ label, retry }: { label: string; retry: () => Promise<Outcome> }) {
   const [answer, setAnswer] = useState<string>();
-  const ask = () =>
-    retry().then(
-      // A new build replaces this notice, so still being here means it was too soon.
-      () => setAnswer('That was checked recently. Try again later.'),
-      (error: unknown) => {
-        setAnswer('That did not go through. Try again.');
-        throw error;
-      },
+  const ask = async () => {
+    const outcome = await retry();
+    // A new build replaces this notice, so still being here means it was too soon.
+    setAnswer(
+      outcome === 'error'
+        ? 'That did not go through. Try again.'
+        : 'That was checked recently. Try again later.',
     );
+  };
   return (
     <div className="flex items-center gap-4">
       <Button onClick={() => void ask()}>{label}</Button>

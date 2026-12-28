@@ -331,6 +331,41 @@ describe('building for everyone who has no recap when the year is over', () => {
     expect(requests).toHaveLength(25 * 9);
   });
 
+  it('looks again at a recap that was empty a moment ago, in case data synced since', async () => {
+    stubTinybird({ ...YEAR, agent_recap_activity: [] });
+    const { t, ada } = await seed();
+    vi.setSystemTime(LAST_RUN - HOUR_MS);
+    await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+    await runBuilds(t);
+    expect(await ada.query(api.recap.status)).toMatchObject({ status: 'empty' });
+
+    stubTinybird(YEAR);
+    vi.setSystemTime(LAST_RUN);
+    await run(t);
+    expect(await ada.query(api.recap.get)).toMatchObject({ status: 'ready', timeZone: TIME_ZONE });
+  });
+
+  it('spends no time on people who already have one', async () => {
+    stubTinybird(YEAR);
+    const { t, adaId, orgId } = await seed();
+    await t.run(async (ctx) => {
+      const bob = (await ctx.db.query('users').collect()).find(({ _id }) => _id !== adaId)!;
+      const recap = { orgId, year: RECAP_YEAR, timeZone: TIME_ZONE, requestedAt: NOW };
+      for (const userId of [adaId, bob._id]) {
+        await ctx.db.insert('yearRecaps', { ...recap, userId, status: 'ready' });
+      }
+      for (let index = 0; index < 9; index++) {
+        const email = `idle-${index}@example.com`;
+        await ctx.db.insert('users', { tokenIdentifier: email, email, enabled: false });
+      }
+    });
+    vi.setSystemTime(FIRST_RUN);
+    await t.mutation(internal.recap.buildMissing, {});
+    const [next] = await t.run((ctx) => ctx.db.system.query('_scheduled_functions').collect());
+    expect(next?.scheduledTime).toBe(FIRST_RUN);
+    await runBuilds(t);
+  });
+
   it('does nothing once builds are over', async () => {
     const { t } = await seed();
     vi.setSystemTime(RECAP_BUILDS_UNTIL);

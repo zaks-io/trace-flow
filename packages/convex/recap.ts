@@ -31,8 +31,9 @@ const RESTART_AFTER_MS = { building: 15 * MINUTE_MS, empty: 24 * HOUR_MS, failed
 const RETRY_AFTER_MS = MINUTE_MS;
 /** Only a browser knows someone's time zone. The story names this one wherever it gives an hour. */
 const UNKNOWN_TIME_ZONE = 'UTC';
-/** `buildMissing` starts this many people a minute, because each build is nine Tinybird reads. */
-const PEOPLE_PER_MINUTE = 10;
+/** `buildMissing` spreads its builds out, because each is nine Tinybird reads. */
+const PEOPLE_PER_PAGE = 10;
+const BUILD_SPACING_MS = 6 * 1000;
 
 function assertTimeZone(timeZone: string) {
   try {
@@ -111,8 +112,8 @@ export const ensure = mutation({
 
 /**
  * Builds a recap for everyone still without one, in their current organization. Runs several times
- * between the end of the year and the end of builds, so a later run picks up what an earlier one
- * could not finish.
+ * between the end of the year and the end of builds. A later run tries empty and failed recaps again
+ * however recent they are, because data can sync late and there is no other chance.
  */
 export const buildMissing = internalMutation({
   args: { cursor: v.optional(v.string()) },
@@ -122,19 +123,23 @@ export const buildMissing = internalMutation({
     if (now >= RECAP_BUILDS_UNTIL) return null;
     const people = await ctx.db
       .query('users')
-      .paginate({ cursor: cursor ?? null, numItems: PEOPLE_PER_MINUTE });
+      .paginate({ cursor: cursor ?? null, numItems: PEOPLE_PER_PAGE });
+    let started = 0;
     for (const user of people.page) {
       const active = await getActiveOrganizationMembership(ctx, user);
       if (!active) continue;
       const existing = await findRecap(ctx, active.orgId, user._id);
       if (existing?.status === 'ready') continue;
-      if (existing && now - existing.requestedAt < RESTART_AFTER_MS[existing.status]) continue;
+      const age = existing ? now - existing.requestedAt : Infinity;
+      if (existing?.status === 'building' && age < RESTART_AFTER_MS.building) continue;
       const timeZone = existing?.timeZone ?? UNKNOWN_TIME_ZONE;
       const recapId = existing?._id ?? (await insertRecap(ctx, active, timeZone));
       await startBuild(ctx, recapId, timeZone);
+      started++;
     }
     if (!people.isDone) {
-      await ctx.scheduler.runAfter(MINUTE_MS, internal.recap.buildMissing, {
+      // People who need nothing take no time, so they cannot hold up the ones after them.
+      await ctx.scheduler.runAfter(started * BUILD_SPACING_MS, internal.recap.buildMissing, {
         cursor: people.continueCursor,
       });
     }

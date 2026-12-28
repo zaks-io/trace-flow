@@ -70,10 +70,10 @@ export function crown({ stats }: FinishedRecap): Scene | null {
     frame: 'corner',
     headline:
       leaders === 1
-        ? `${modelName(latest.model)} was your favorite every month you worked`
+        ? `${modelName(latest.model)} led month after month`
         : `${leaders} models took turns as your favorite`,
     body: lines(
-      leaders === 1 && `Nothing else led a month from ${span}.`,
+      leaders === 1 && `No other model we could name led one from ${span}.`,
       leaders > 1 &&
         longest.months.length > 1 &&
         `Going month by month, ${modelName(longest.model)} stayed on top longest, from ${span}.`,

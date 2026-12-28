@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import * as Sentry from '@sentry/nextjs';
 import { useConvexAuth, useMutation } from 'convex/react';
 import type { FunctionReturnType } from 'convex/server';
 import { api } from '@trace-flow/convex/_generated/api';
 
-type Outcome = FunctionReturnType<typeof api.recap.ensure> | 'error';
+export type Outcome = FunctionReturnType<typeof api.recap.ensure> | 'error';
 
 /**
  * Asks for the signed-in person's recap once per mount. The server decides whether there is
@@ -15,14 +16,15 @@ export function useEnsureRecap() {
   const asked = useRef(false);
   const [outcome, setOutcome] = useState<Outcome>();
 
-  const ask = (retry?: boolean) =>
-    ensure({ timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, retry }).then(
-      setOutcome,
-      (error: unknown) => {
-        setOutcome('error');
-        throw error;
-      },
-    );
+  const ask = async (retry?: boolean): Promise<Outcome> => {
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    const result = await ensure({ timeZone, retry }).catch((error: unknown) => {
+      Sentry.captureException(error);
+      return 'error' as const;
+    });
+    setOutcome(result);
+    return result;
+  };
 
   useEffect(() => {
     if (!isAuthenticated || asked.current) return;

@@ -19,11 +19,11 @@ const isNight = (hour: number) => hour >= 22 || hour < 5;
 const isMorning = (hour: number) => hour >= 5 && hour < 9;
 
 function traits({ timeZone, stats }: FinishedRecap): Trait[] {
-  // Hours in UTC say nothing about whether it was late or early for the person.
+  // In UTC an evening can be the next morning, or a Friday a Saturday.
   const hours = inUtc(timeZone) ? [] : stats.hours;
   const night = hoursShare(hours, isNight);
   const morning = hoursShare(hours, isMorning);
-  const weekend = weekendShare(stats.days);
+  const weekend = inUtc(timeZone) ? 0 : weekendShare(stats.days);
   const delegated = stats.turns === 0 ? 0 : stats.subagents.turns / stats.turns;
   const streak = longestStreak(stats.days)?.length ?? 0;
   return [
@@ -89,7 +89,7 @@ export function character(recap: FinishedRecap): Character {
   if (strongest.strength < 1) {
     return {
       title: 'The steady hand',
-      reason: 'Regular hours, a few trusted models and no single habit running the show.',
+      reason: 'A few trusted models and no single habit running the show.',
     };
   }
   return { title: strongest.title, reason: strongest.reason };

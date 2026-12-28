@@ -107,10 +107,22 @@ describe('time and switching', () => {
       buildScenes(utc).map(({ id, headline, body }) => [id, { headline, body: body.join(' ') }]),
     );
     expect(words.clock.headline).toBe('3 pm UTC was your busiest hour');
-    expect(words.clock.body).toContain('the clock is in UTC');
+    expect(words.clock.body).toContain('This clock is in UTC');
     expect(words.clock.body).not.toContain('after midnight');
     expect(words.hours.body).toContain('on March 4 at 11 pm UTC.');
     expect(words.hours.body).toContain('The hours of the week are in UTC.');
+
+    const longer = Array.from({ length: 40 }, (_, index) => ({
+      ...fullYear.days[0],
+      day: new Date(Date.UTC(2026, 2, 1 + index)).toISOString().slice(0, 10),
+    }));
+    const weekdays = (timeZone: string) =>
+      buildScenes({ ...recapOf({ ...fullYear, days: longer }), timeZone })
+        .find(({ id }) => id === 'month')!
+        .body.join(' ')
+        .includes('quietest');
+    expect(weekdays('America/Los_Angeles')).toBe(true);
+    expect(weekdays('UTC')).toBe(false);
   });
 
   it('compares the two halves of the time between the first and last active day', () => {
