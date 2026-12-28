@@ -19,9 +19,12 @@ export function CopyCodeButton({ code }: CopyCodeButtonProps) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      attemptRef.current += 1;
       if (resetTimerRef.current !== null) {
         clearTimeout(resetTimerRef.current);
+        resetTimerRef.current = null;
       }
+      setStatus('idle');
     };
   }, []);
 

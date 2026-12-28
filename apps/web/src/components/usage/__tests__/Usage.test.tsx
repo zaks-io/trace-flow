@@ -37,7 +37,7 @@ vi.mock('@/hooks/useTinybirdQuery', () => ({
 vi.mock('@/components/onboarding/GettingStarted', () => ({
   GettingStarted: (props: {
     apiKey: string | null;
-    firstTraceError?: string | null;
+    hasFirstTraceError?: boolean;
     onCheckFirstTrace?: () => void;
   }) => {
     mocks.shown(Boolean(props.apiKey));
@@ -94,7 +94,7 @@ it('uses live traces_list polling, refetches on focus, and surfaces check errors
       staleTime: 0,
       refetchOnWindowFocus: true,
     });
-    expect(mocks.gettingStartedProps?.firstTraceError).toBe('Pipes API unavailable');
+    expect(mocks.gettingStartedProps?.hasFirstTraceError).toBe(true);
 
     const retry = mocks.gettingStartedProps?.onCheckFirstTrace as (() => void) | undefined;
     expect(retry).toBeTypeOf('function');

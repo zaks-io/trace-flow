@@ -69,7 +69,7 @@ export default function Usage({ active = true }: { active?: boolean }) {
         isPreparingApiKey={isCreatingDefaultKey}
         apiKeyError={defaultKeyError}
         isWaitingForFirstTrace={firstTraceQuery.isFetching || firstTraceQuery.isLoading}
-        firstTraceError={firstTraceQuery.error ? firstTraceQuery.error.message : null}
+        hasFirstTraceError={Boolean(firstTraceQuery.error)}
         onCheckFirstTrace={() => void firstTraceQuery.refetch()}
       />
     </Activity>

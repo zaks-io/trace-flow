@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { act } from 'react';
+import { Activity, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CopyCodeButton } from '../CopyCodeButton';
@@ -112,5 +112,41 @@ describe('CopyCodeButton', () => {
     expect(container.textContent).not.toContain('Copied');
     expect(container.textContent).not.toContain('tf_secret_fixture');
     expect(consoleErrorSpy).not.toHaveBeenCalled();
+  });
+
+  it('resets Copied feedback when hidden and shown inside React Activity', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    setClipboard({ writeText });
+
+    await act(async () => {
+      root.render(
+        <Activity mode="visible">
+          <CopyCodeButton code="tf_secret_fixture" />
+        </Activity>,
+      );
+    });
+
+    await act(async () => {
+      container.querySelector('button')!.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('button')?.textContent).toBe('Copied');
+
+    await act(async () => {
+      root.render(
+        <Activity mode="hidden">
+          <CopyCodeButton code="tf_secret_fixture" />
+        </Activity>,
+      );
+    });
+
+    await act(async () => {
+      root.render(
+        <Activity mode="visible">
+          <CopyCodeButton code="tf_secret_fixture" />
+        </Activity>,
+      );
+    });
+    expect(container.querySelector('button')?.textContent).toBe('Copy');
   });
 });

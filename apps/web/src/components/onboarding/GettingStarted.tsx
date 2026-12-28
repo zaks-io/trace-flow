@@ -24,7 +24,7 @@ type GettingStartedProps = {
   isPreparingApiKey: boolean;
   apiKeyError: string | null;
   isWaitingForFirstTrace: boolean;
-  firstTraceError?: string | null;
+  hasFirstTraceError?: boolean;
   onCheckFirstTrace?: () => void;
 };
 
@@ -113,7 +113,7 @@ export function GettingStarted({
   isPreparingApiKey,
   apiKeyError,
   isWaitingForFirstTrace,
-  firstTraceError = null,
+  hasFirstTraceError = false,
   onCheckFirstTrace,
 }: GettingStartedProps) {
   const siteUrl = 'https://trace-flow.dev';
@@ -216,12 +216,11 @@ export function GettingStarted({
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center justify-between gap-4">
-          {firstTraceError ? (
+          {hasFirstTraceError ? (
             <div role="alert" className="flex items-start gap-3 text-sm text-destructive">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
-                Could not check for your first trace ({firstTraceError}). Try checking again, or
-                inspect{' '}
+                Could not check for your first trace right now. Try checking again, or inspect{' '}
                 <Link href="/app/requests" className="underline underline-offset-4">
                   Requests
                 </Link>{' '}

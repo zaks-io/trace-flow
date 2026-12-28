@@ -61,14 +61,14 @@ describe('GettingStarted first-trace status and error recovery', () => {
           isPreparingApiKey={false}
           apiKeyError={null}
           isWaitingForFirstTrace={false}
-          firstTraceError="HTTP 503: Service Unavailable"
+          hasFirstTraceError={true}
           onCheckFirstTrace={onCheckFirstTrace}
         />,
       );
     });
 
     const alert = container.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain('HTTP 503: Service Unavailable');
+    expect(alert?.textContent).toContain('Could not check for your first trace right now');
     expect(container.textContent).not.toContain('No trace received yet');
 
     const hrefs = [...(alert?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'));
