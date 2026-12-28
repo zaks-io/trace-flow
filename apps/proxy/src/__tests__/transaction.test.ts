@@ -95,16 +95,28 @@ describe('buildTransaction', () => {
     expect(txn.sseStreamData).toBeUndefined();
   });
 
-  it('skips token and metadata parsing on error responses', () => {
+  it('skips token and metadata parsing on error responses while retaining a valid requested model', () => {
+    const requestBody = JSON.stringify({ model: 'gpt-4.1-mini', input: 'hello' });
     const body = JSON.stringify({ error: { message: 'oops', type: 'invalid_request_error' } });
     const txn = buildTransaction(
-      makeDrained({ providerId: 'openai', responseBody: body, responseStatus: 400 }),
+      makeDrained({ providerId: 'openai', requestBody, responseBody: body, responseStatus: 400 }),
       noopLogger,
     );
     expect(txn.tokens).toBeUndefined();
     expect(txn.responseMetadata).toBeUndefined();
+    expect(txn.requestedModel).toBe('gpt-4.1-mini');
     expect(txn.error).toBeDefined();
     expect(txn.error?.message).toBe('oops');
+  });
+
+  it('does not retain requestedModel on successful non-decision responses', () => {
+    const requestBody = JSON.stringify({ model: 'gpt-4.1-mini', input: 'hello' });
+    const txn = buildTransaction(
+      makeDrained({ providerId: 'openai', requestBody, responseBody: '{}', responseStatus: 200 }),
+      noopLogger,
+    );
+    expect(txn.requestedModel).toBeUndefined();
+    expect(txn.responseMetadata).toBeUndefined();
   });
 
   it('aggregates tokens from SSE messages instead of the response body', () => {

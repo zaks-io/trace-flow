@@ -12,8 +12,11 @@ import type {
   SentryTraceContext,
 } from '@trace-flow/types';
 import { extractProviderFromUrl, scrubUrl } from '@trace-flow/utils';
-import { boundedSSEMetadataValue } from '@trace-flow/llm-providers';
-import { sanitizeResponseMetadata, sanitizeSSEStreamData } from './queue-boundary';
+import {
+  sanitizeRequestedModel,
+  sanitizeResponseMetadata,
+  sanitizeSSEStreamData,
+} from './queue-boundary';
 
 /**
  * Constructs a queue message for async processing by the consumer worker.
@@ -103,9 +106,12 @@ export function createQueueMessage(params: {
     responseComplete,
   };
 
+  const isFailedCall = responseStatus >= 400 || error !== undefined;
+  const safeRequestedModel = sanitizeRequestedModel(requestedModel);
   const model =
-    (operationName === 'decision' ? boundedSSEMetadataValue(requestedModel) : undefined) ??
+    (operationName === 'decision' ? safeRequestedModel : undefined) ??
     safeResponseMetadata?.model ??
+    (isFailedCall ? safeRequestedModel : undefined) ??
     'unknown';
 
   const queueMessage: QueueMessage = {

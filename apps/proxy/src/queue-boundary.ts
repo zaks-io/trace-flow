@@ -4,6 +4,7 @@ import {
   MAX_SSE_MESSAGES,
   boundedSSEMetadataValue,
 } from '@trace-flow/llm-providers';
+import { redactText } from '@trace-flow/utils';
 import type {
   AnthropicContentBlock,
   LLMResponseMetadata,
@@ -12,8 +13,44 @@ import type {
   SSEStreamData,
 } from '@trace-flow/types';
 
+const MAX_REQUESTED_MODEL_LENGTH = 128;
+const REQUESTED_MODEL_PATTERN = /^~?[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
+const URL_USERINFO_PATTERN = /:[^/@]*@/;
+const SECRET_LIKE_MODEL_PATTERNS = [
+  /(?:^|[^A-Za-z0-9])sk[-_][A-Za-z0-9_-]{8,}/i,
+  /(?:^|[^A-Za-z0-9])[pr]k[-_](?:live|test)[-_][A-Za-z0-9_-]{12,}/i,
+  /(?:^|[^A-Za-z0-9])tfc?_[A-Za-z0-9_-]{12,}/i,
+  /(?:^|[^A-Za-z0-9])gsk_[A-Za-z0-9_-]{16,}/i,
+  /(?:^|[^A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/,
+  /(?:^|[^A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}/,
+  /(?:^|[^A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?:$|[^A-Za-z0-9])/,
+  /(?:^|[^A-Za-z0-9])AIza[0-9A-Za-z_-]{30,}/,
+  /(?:^|[^A-Za-z0-9])hf_[A-Za-z0-9]{20,}/,
+  /(?:^|[^A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+  /(?:^|[^A-Za-z0-9])eyJ[A-Za-z0-9_-]{20,}/,
+  /(?:^|[^A-Za-z0-9])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|private[-_]?key|client[-_]?secret|password|secret|token|authorization):/i,
+];
+
 function boundedString(value: string | undefined): string | undefined {
   return boundedSSEMetadataValue(value);
+}
+
+/**
+ * Retain only bounded, identifier-shaped, non-sensitive requested model names.
+ * Rejects whitespace, URLs, path traversal, oversized values, credential-like tokens,
+ * and anything altered by PII redaction so untrusted request fields never leak into
+ * queue metadata or analytics.
+ */
+export function sanitizeRequestedModel(value: string | undefined): string | undefined {
+  const bounded = boundedString(value);
+  if (!bounded || bounded.length > MAX_REQUESTED_MODEL_LENGTH) return undefined;
+  if (!REQUESTED_MODEL_PATTERN.test(bounded)) return undefined;
+  if (bounded.includes('://') || bounded.includes('..') || URL_USERINFO_PATTERN.test(bounded)) {
+    return undefined;
+  }
+  if (SECRET_LIKE_MODEL_PATTERNS.some((pattern) => pattern.test(bounded))) return undefined;
+  if (redactText(bounded) !== bounded) return undefined;
+  return bounded;
 }
 
 /** Keep only bounded response metadata; body text remains encrypted. */
