@@ -68,4 +68,30 @@ describe('Landing API setup examples', () => {
     expect(hrefs).toContain('/docs/quick-start');
     expect(hrefs).toContain('/app?view=api');
   });
+
+  it('uses the configured non-production gateway in landing cURL and SDK examples', async () => {
+    await act(async () => {
+      root.render(
+        <CodeExample
+          gatewayUrl="https://gateway.preview.trace-flow.dev"
+          isHostedProduction={false}
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain('https://gateway.preview.trace-flow.dev/openai/v1');
+    expect(container.textContent).not.toContain('gateway.trace-flow.dev');
+
+    const curlButton = [...container.querySelectorAll('button')].find(
+      (btn) => btn.textContent?.trim() === 'cURL',
+    );
+    await act(async () => {
+      curlButton!.click();
+    });
+
+    expect(container.textContent).toContain(
+      'https://gateway.preview.trace-flow.dev/openai/v1/chat/completions',
+    );
+    expect(container.textContent).not.toContain('gateway.trace-flow.dev');
+  });
 });

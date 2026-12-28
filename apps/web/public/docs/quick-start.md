@@ -113,12 +113,16 @@ You should see the model's reply printed to your terminal.
 
 ## 5) Confirm your first trace in Trace Flow
 
-A sparse first request can take up to about a minute to flush into analytics, then open:
+A sparse first request can take up to about a minute to flush from the ingestion batcher into
+[Requests](/app/requests) and [Traces](/app/traces). If [API Usage](/app?view=api) was already
+open before you sent the request, a cached empty poll can add roughly another minute before the
+page switches automatically from Getting Started to your usage dashboard (refreshing or checking
+Requests/Traces shows it once flushed):
 
-- [API Usage](/app?view=api): switches automatically from Getting Started to your usage dashboard
-  once your first trace lands
-- [Traces](/app/traces): trace list and timeline view
 - [Requests](/app/requests): individual LLM requests, token usage, cost, and stored bodies
+- [Traces](/app/traces): trace list and timeline view
+- [API Usage](/app?view=api): usage dashboard (switches automatically from Getting Started once a
+  trace is visible)
 
 ## Sensitive data and body storage
 
@@ -145,10 +149,11 @@ setup check rather than private user data.
 - **Upstream provider error (such as OpenAI `401 Incorrect API key provided`, `404` unknown model,
   or `429` quota/rate limit)**: Trace Flow accepted your gateway key and forwarded the request, and
   OpenAI rejected it. Check `OPENAI_API_KEY`, `OPENAI_MODEL`, and your provider account quota.
-- **Model printed output, but no trace appears yet**: a single sparse request can take up to about
-  a minute to flush into [Requests](/app/requests) and [Traces](/app/traces). To distinguish
-  skipped recording from normal ingestion delay, inspect
-  `result.response.headers?.['x-trace-flow-recording']` (and
+- **Model printed output, but no trace appears yet**: the ingestion batcher flushes sparse traffic
+  on roughly a 60-second interval, and an already-open [API Usage](/app?view=api) tab can lag by
+  another minute if it cached an empty poll just before the flush. Check [Requests](/app/requests)
+  or [Traces](/app/traces), and to distinguish skipped recording from normal ingestion delay,
+  inspect `result.response.headers?.['x-trace-flow-recording']` (and
   `result.response.headers?.['x-trace-flow-recording-reason']`): `true` means the proxy accepted
   the trace for recording, while `false` indicates recording was skipped (for example due to
   billing status or monthly quota). Also confirm `TRACE_FLOW_GATEWAY_URL` points to the same

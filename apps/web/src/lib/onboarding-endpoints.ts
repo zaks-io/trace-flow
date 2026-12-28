@@ -211,7 +211,7 @@ export function rewriteGatewayDocForDeployment(
 
   const notice = endpoints.gatewayUrl
     ? `> Non-production Trace Flow deployment: examples below target \`${endpoints.gatewayUrl}\` so keys and test traffic do not go to hosted production.`
-    : '> Non-production Trace Flow deployment without a configured gateway origin: set `TRACE_FLOW_GATEWAY_URL` (or configure `NEXT_PUBLIC_GATEWAY_URL`) before running examples so keys and test traffic do not go to hosted production.';
+    : '> Non-production Trace Flow deployment without a configured gateway origin: export `TRACE_FLOW_GATEWAY_URL` (and replace `https://your-gateway-origin` in static URL examples) with your deployment gateway origin, or configure `NEXT_PUBLIC_GATEWAY_URL`, so keys and test traffic do not go to hosted production.';
 
   let rewritten = content;
   if (endpoints.gatewayUrl) {
