@@ -4,6 +4,7 @@ import {
   MAX_SSE_MESSAGES,
   boundedSSEMetadataValue,
 } from '@trace-flow/llm-providers';
+import { redactText } from '@trace-flow/utils';
 import type {
   AnthropicContentBlock,
   LLMResponseMetadata,
@@ -12,8 +13,89 @@ import type {
   SSEStreamData,
 } from '@trace-flow/types';
 
+const MAX_REQUESTED_MODEL_LENGTH = 128;
+const REQUESTED_MODEL_PATTERN = /^~?[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
+const URL_USERINFO_PATTERN = /:[^/@]*@/;
+const IPV6_SEGMENT_PATTERN =
+  /(?:^|[^A-Za-z0-9])[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){3,}(?:$|[^A-Za-z0-9])/i;
+const UUID_PATTERN =
+  /(?:^|[^A-Za-z0-9])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:$|[^A-Za-z0-9])/i;
+const AWS_SECRET_ACCESS_KEY_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z0-9/+]{40}$/;
+const IBAN_PATTERN = /(?:^|[^A-Za-z0-9])[A-Z]{2}\d{2}[A-Z0-9]{11,30}(?:$|[^A-Za-z0-9])/;
+const SECRET_LIKE_MODEL_PATTERNS = [
+  UUID_PATTERN,
+  IPV6_SEGMENT_PATTERN,
+  IBAN_PATTERN,
+  /(?:^|[^A-Za-z0-9])sk[-_][A-Za-z0-9_-]{8,}/i,
+  /(?:^|[^A-Za-z0-9])[pr]k[-_](?:live|test)[-_][A-Za-z0-9_-]{12,}/i,
+  /(?:^|[^A-Za-z0-9])whsec_[A-Za-z0-9_-]{16,}/i,
+  /(?:^|[^A-Za-z0-9])tfc?_[A-Za-z0-9_-]{12,}/i,
+  /(?:^|[^A-Za-z0-9])gsk_[A-Za-z0-9_-]{16,}/i,
+  /(?:^|[^A-Za-z0-9])xai-[A-Za-z0-9_-]{16,}/i,
+  /(?:^|[^A-Za-z0-9])r8_[A-Za-z0-9_-]{16,}/i,
+  /(?:^|[^A-Za-z0-9])glpat-[A-Za-z0-9_-]{16,}/i,
+  /(?:^|[^A-Za-z0-9])SG\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+  /(?:^|[^A-Za-z0-9])npm_[A-Za-z0-9]{20,}/,
+  /(?:^|[^A-Za-z0-9])pypi-[A-Za-z0-9_-]{20,}/i,
+  /(?:^|[^A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/,
+  /(?:^|[^A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}/,
+  /(?:^|[^A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?:$|[^A-Za-z0-9])/,
+  /(?:^|[^A-Za-z0-9])AIza[0-9A-Za-z_-]{30,}/,
+  /(?:^|[^A-Za-z0-9])hf_[A-Za-z0-9]{20,}/,
+  /(?:^|[^A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+  /(?:^|[^A-Za-z0-9])eyJ[A-Za-z0-9_-]{20,}/,
+  /(?:^|[^A-Za-z0-9])(?:basic|bearer)[:_][A-Za-z0-9._:/@+-]{6,}/i,
+  /(?:^|[^A-Za-z0-9])(?:api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|private[-_]?key|client[-_]?secret|password|secret|token|authorization):/i,
+];
+
 function boundedString(value: string | undefined): string | undefined {
   return boundedSSEMetadataValue(value);
+}
+
+function hasAwsSecretAccessKeyShape(value: string): boolean {
+  let start = 0;
+  for (;;) {
+    const candidate = value.slice(start);
+    const colonIndex = candidate.indexOf(':');
+    const withoutVariant = colonIndex === -1 ? candidate : candidate.slice(0, colonIndex);
+    if (
+      AWS_SECRET_ACCESS_KEY_PATTERN.test(candidate) ||
+      AWS_SECRET_ACCESS_KEY_PATTERN.test(withoutVariant)
+    ) {
+      return true;
+    }
+    const nextSlash = value.indexOf('/', start);
+    if (nextSlash === -1) return false;
+    start = nextSlash + 1;
+  }
+}
+
+/**
+ * Retain only bounded, identifier-shaped, non-sensitive requested model names.
+ * Rejects whitespace, URLs, path traversal, oversized values, credential-like tokens,
+ * and anything altered by PII redaction so untrusted request fields never leak into
+ * queue metadata or analytics.
+ */
+export function sanitizeRequestedModel(value: string | undefined): string | undefined {
+  const bounded = boundedString(value);
+  if (!bounded || bounded.length > MAX_REQUESTED_MODEL_LENGTH) return undefined;
+  if (!REQUESTED_MODEL_PATTERN.test(bounded)) return undefined;
+  if (
+    bounded.includes('://') ||
+    bounded.includes('..') ||
+    bounded.includes('::') ||
+    URL_USERINFO_PATTERN.test(bounded)
+  ) {
+    return undefined;
+  }
+  if (
+    hasAwsSecretAccessKeyShape(bounded) ||
+    SECRET_LIKE_MODEL_PATTERNS.some((pattern) => pattern.test(bounded))
+  ) {
+    return undefined;
+  }
+  if (redactText(bounded) !== bounded) return undefined;
+  return bounded;
 }
 
 /** Keep only bounded response metadata; body text remains encrypted. */

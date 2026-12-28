@@ -202,6 +202,11 @@ async function getPricingForMessage(
   kv: KVNamespace,
   fallback: ReturnType<typeof openRouterPricingReader>,
 ): Promise<ModelPricing | null> {
+  // Never price a failed call from a fallback requested model when provider metadata omitted one.
+  if ((data.error !== undefined || data.response.status >= 400) && !data.responseMetadata?.model) {
+    return null;
+  }
+
   const provider = data.request.provider;
   const model = data.responseMetadata?.model ?? data.request.model;
 

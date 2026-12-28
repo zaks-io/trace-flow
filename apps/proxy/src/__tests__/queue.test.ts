@@ -181,4 +181,65 @@ describe('createQueueMessage', () => {
     });
     expect(result.request.model).toBe('gpt-4o-2024-08-06');
   });
+
+  it('does not use requestedModel on a 2xx non-decision call when responseMetadata is absent', () => {
+    const result = createQueueMessage({
+      ...baseParams,
+      operationName: 'chat',
+      responseStatus: 200,
+      requestedModel: 'gpt-4.1-mini',
+      responseMetadata: undefined,
+    });
+    expect(result.request.model).toBe('unknown');
+    expect(result.responseMetadata).toBeUndefined();
+  });
+
+  it('falls back to a sanitized requestedModel on failed calls when responseMetadata omits one', () => {
+    const result = createQueueMessage({
+      ...baseParams,
+      operationName: 'chat',
+      responseStatus: 401,
+      tokens: undefined,
+      requestedModel: 'gpt-4.1-mini',
+      error: { type: 'invalid_request_error', message: 'Invalid API key' },
+      responseMetadata: undefined,
+    });
+    expect(result.request.model).toBe('gpt-4.1-mini');
+    expect(result.responseMetadata).toBeUndefined();
+  });
+
+  it('prefers provider responseMetadata.model over requestedModel on mid-stream errors', () => {
+    const result = createQueueMessage({
+      ...baseParams,
+      operationName: 'chat',
+      responseStatus: 200,
+      requestedModel: 'claude-sonnet-4-5',
+      responseMetadata: { model: 'claude-sonnet-4-5-20250929' },
+      error: { type: 'overloaded_error', message: 'Overloaded' },
+    });
+    expect(result.request.model).toBe('claude-sonnet-4-5-20250929');
+    expect(result.responseMetadata).toEqual({ model: 'claude-sonnet-4-5-20250929' });
+  });
+
+  it.each([
+    'm'.repeat(129),
+    'sk-proj-1234567890abcdefghij',
+    'tf_1234567890abcdef',
+    'user@example.com',
+    'https://user:pass@api.openai.com/v1',
+    'gpt-4.1-mini with spaces',
+    '   ',
+  ])('rejects invalid or sensitive requestedModel %j on failed calls', (unsafeModel) => {
+    const result = createQueueMessage({
+      ...baseParams,
+      operationName: 'chat',
+      responseStatus: 401,
+      tokens: undefined,
+      requestedModel: unsafeModel,
+      error: { type: 'invalid_request_error', message: 'Unauthorized' },
+      responseMetadata: undefined,
+    });
+    expect(result.request.model).toBe('unknown');
+    expect(JSON.stringify(result)).not.toContain(unsafeModel);
+  });
 });

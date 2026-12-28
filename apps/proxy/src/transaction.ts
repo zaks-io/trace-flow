@@ -7,7 +7,7 @@ import type {
   SubscriptionTier,
 } from '@trace-flow/types';
 import type { ResolvedRoute } from '@trace-flow/llm-providers';
-import { parseRequestModel } from '@trace-flow/llm-providers';
+import { parseGoogleModelFromPath, parseRequestModel } from '@trace-flow/llm-providers';
 import type { Logger } from '@trace-flow/logging';
 import * as Sentry from '@sentry/cloudflare';
 import {
@@ -21,6 +21,7 @@ import { parseError } from './parsers/errors';
 import { writeRequestAnalytics, writeSkippedAnalytics } from './analytics';
 import { captureStream, chunksToString } from './streaming/capture';
 import { createQueueMessage } from './queue';
+import { sanitizeRequestedModel } from './queue-boundary';
 import { buildTraceDeliveryEnvelope, enqueueTraceDelivery, persistTraceDelivery } from './delivery';
 import { MAX_REQUEST_SIZE } from './pipeline/validateRequest';
 import type { ProxyEnv, TracingDecision } from './context';
@@ -139,6 +140,29 @@ interface SkipOpts {
   reportFailure?: ProxyFailureReporter;
 }
 
+function extractRequestedModel(
+  requestBody: string,
+  providerId: string,
+  targetUrl: string,
+): string | undefined {
+  if (requestBody) {
+    try {
+      const bodyModel = sanitizeRequestedModel(parseRequestModel(requestBody));
+      if (bodyModel) return bodyModel;
+    } catch {
+      // Deeply nested or adversarial JSON must never abort durable capture.
+    }
+  }
+  if (providerId === 'google') {
+    try {
+      return sanitizeRequestedModel(parseGoogleModelFromPath(new URL(targetUrl).pathname));
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 export async function buildUpstreamFailureTransaction(
   failure: UpstreamFetchError,
 ): Promise<Transaction> {
@@ -171,8 +195,11 @@ export async function buildUpstreamFailureTransaction(
     firstTokenReceived: undefined,
     responseComplete,
     tokens: undefined,
-    requestedModel:
-      validated.operationName === 'decision' ? parseRequestModel(requestBody) : undefined,
+    requestedModel: extractRequestedModel(
+      captureError ? '' : requestBody,
+      validated.route.provider.id,
+      targetUrl,
+    ),
     error: { type: 'upstream_fetch_error', message: 'Upstream request failed' },
     responseMetadata: undefined,
     inputMessages: undefined,
@@ -316,6 +343,11 @@ export function buildTransaction(
     }
   }
 
+  const responseStatus = drained.streamError ? 502 : response.status;
+  const isFailedCall = responseStatus >= 400 || error !== undefined;
+  const needsRequestedModel =
+    validated.operationName === 'decision' || (isFailedCall && !responseMetadata?.model);
+
   return {
     requestId: validated.requestId,
     traceId: validated.traceId,
@@ -330,7 +362,7 @@ export function buildTransaction(
 
     requestBody,
     responseBody,
-    responseStatus: drained.streamError ? 502 : response.status,
+    responseStatus,
 
     requestStart: forwarded.requestStart,
     requestSent: forwarded.requestSent,
@@ -339,8 +371,13 @@ export function buildTransaction(
     responseComplete,
 
     tokens,
-    requestedModel:
-      validated.operationName === 'decision' ? parseRequestModel(requestBody) : undefined,
+    requestedModel: needsRequestedModel
+      ? extractRequestedModel(
+          drained.requestCaptureError ? '' : requestBody,
+          provider.id,
+          targetUrl,
+        )
+      : undefined,
     error,
     responseMetadata,
     inputMessages,
@@ -402,7 +439,7 @@ export async function persistTransaction(
       latency,
       tokens: transaction.tokens,
       requestedModel: transaction.requestedModel
-        ? redactValue(transaction.requestedModel)
+        ? sanitizeRequestedModel(redactValue(transaction.requestedModel))
         : undefined,
       error: redactedError,
       truncated: transaction.isTruncated,

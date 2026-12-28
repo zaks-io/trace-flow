@@ -198,7 +198,7 @@ views 'Scenarios' {
       traceflow.proxyConsumer.queueRouter -> traceflow.storage 'copies the Body Object'
     }
     traceflow.proxyConsumer.queueRouter -> traceflow.proxyConsumer.spanBuilder 'builds spans (proxy) or passes prebuilt spans through (OTLP)'
-    opt 'proxied LLM request or imported v2 execution' {
+    opt 'proxied LLM request (with confirmed model on errors) or imported v2 execution' {
       traceflow.proxyConsumer.spanBuilder -> traceflow.proxyConsumer.pricing 'prices the Root Span'
       traceflow.proxyConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
     }
