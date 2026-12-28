@@ -5,6 +5,12 @@ import { pathToFileURL } from 'node:url';
 export const PREVIEW_CONFIG = '.wrangler/preview.json';
 export const TINYBIRD_HOST = 'https://api.us-west-2.aws.tinybird.co';
 export const COLLECTOR_CREDS_NAMESPACE_ID = '422b54e456c7446ea5ba4f9ef9a8c84e';
+export const webRunWorkerFirst = [
+  '/agents.md',
+  '/docs/quick-start.md',
+  '/docs/sdk-reference.md',
+  '/docs/opentelemetry.md',
+];
 
 export const previewBuckets = ['trace-flow-storage-preview', 'trace-flow-agent-deliveries-preview'];
 export const previewQueues = [
@@ -176,6 +182,11 @@ export function checkWorker(app, config) {
   check(preview.version_metadata, { binding: 'CF_VERSION_METADATA' }, 'version metadata');
   check(preview.services ?? [], expected.services ?? [], 'services');
   check(preview.ai, app === 'web' ? { binding: 'AI' } : undefined, 'AI binding');
+  if (app === 'web') {
+    check(config.assets?.html_handling, 'none', 'assets html_handling');
+    check(config.assets?.not_found_handling, 'none', 'assets not_found_handling');
+    check(config.assets?.run_worker_first ?? [], webRunWorkerFirst, 'assets run_worker_first');
+  }
   check(
     preview.vars,
     {
@@ -298,7 +309,17 @@ export function resolveWorker(app, config, env = process.env) {
   return {
     ...inherited,
     main: `../${config.main ?? ''}`,
-    ...(app === 'web' ? { assets: { binding: 'ASSETS', directory: '../.open-next/assets' } } : {}),
+    ...(app === 'web'
+      ? {
+          assets: {
+            binding: 'ASSETS',
+            directory: '../.open-next/assets',
+            html_handling: 'none',
+            not_found_handling: 'none',
+            run_worker_first: structuredClone(webRunWorkerFirst),
+          },
+        }
+      : {}),
     name: preview.name,
     env: { preview },
   };

@@ -65,12 +65,46 @@ for (const pathname of [
   '/.well-known/ai-catalog.json',
   '/.well-known/mcp/server-card.json',
   '/.well-known/agent-skills/index.json',
-  '/docs/quick-start.md',
+  '/docs/collector.md',
+  '/docs/mcp.md',
 ]) {
   const response = await fetchWorker(pathname);
   assert.equal(response.status, 200, pathname);
   await response.body?.cancel();
 }
+
+const gatewayMarkdownPaths = [
+  '/agents.md',
+  '/docs/quick-start.md',
+  '/docs/sdk-reference.md',
+  '/docs/opentelemetry.md',
+];
+for (const pathname of gatewayMarkdownPaths) {
+  for (const method of ['GET', 'HEAD'] as const) {
+    const response = await fetchWorker(pathname, { method });
+    assert.equal(response.status, 200, `${method} ${pathname}`);
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert(
+      response.headers.get('content-type')?.includes('text/markdown'),
+      `${method} ${pathname}: expected text/markdown`,
+    );
+    assert.equal(response.headers.get('cache-control'), 'no-store', `${method} ${pathname}`);
+    const body = await response.text();
+    if (method === 'HEAD') {
+      assert.equal(body, '', `HEAD ${pathname}: expected empty body`);
+    } else {
+      assert(!body.includes('gateway.trace-flow.dev'), `${pathname}: leaked prod gateway`);
+      assert(!body.includes('https://trace-flow.dev'), `${pathname}: leaked prod site`);
+    }
+  }
+}
+
+const llmsRes = await fetchWorker('/llms.txt', { headers: { host: 'evil.example' } });
+assert.equal(llmsRes.status, 200, '/llms.txt');
+assert.equal(llmsRes.headers.get('cache-control'), 'no-store');
+const llmsBody = await llmsRes.text();
+assert(llmsBody.includes(`${baseUrl}/agents.md`), '/llms.txt should use configured APP_BASE_URL');
+assert(!llmsBody.includes('evil.example'), '/llms.txt must ignore untrusted inbound Host');
 
 const resourceMetadata = await fetchWorker('/.well-known/oauth-protected-resource');
 assert.equal(resourceMetadata.status, 307);

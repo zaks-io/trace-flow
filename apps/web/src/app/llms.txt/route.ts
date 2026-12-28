@@ -5,12 +5,13 @@ import {
   type OnboardingEndpoints,
 } from '@/lib/onboarding-endpoints';
 
-function buildLlmsTxt(siteUrl: string, endpoints: OnboardingEndpoints) {
+function buildLlmsTxt(siteUrl: string | null, endpoints: OnboardingEndpoints) {
   const docs = getDocs();
+  const prefix = siteUrl ?? '';
 
   const docLinks = docs
     .map((doc) => {
-      const markdownUrl = `${siteUrl}${getDocMarkdownPath(doc.slug)}`;
+      const markdownUrl = `${prefix}${getDocMarkdownPath(doc.slug)}`;
       return `- [${doc.title}](${markdownUrl}): ${doc.description}`;
     })
     .join('\n');
@@ -38,19 +39,18 @@ ${docLinks}
 
 ## Agent Bootstrap
 
-- [Agent Bootstrap Markdown](${siteUrl}/agents.md): Canonical instructions for AI assistants
+- [Agent Bootstrap Markdown](${prefix}/agents.md): Canonical instructions for AI assistants
 
 ## Optional
 
-- [Documentation Index](${siteUrl}/docs): Human-friendly docs landing page
+- [Documentation Index](${prefix}/docs): Human-friendly docs landing page
 `;
 }
 
-export async function GET(request: Request) {
+export async function GET() {
   const endpoints = resolveOnboardingEndpoints(readServerOnboardingEnv());
-  const siteUrl = endpoints.siteUrl ?? new URL(request.url).origin;
 
-  return new Response(buildLlmsTxt(siteUrl, endpoints), {
+  return new Response(buildLlmsTxt(endpoints.siteUrl, endpoints), {
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
       'Cache-Control': endpoints.isHostedProduction

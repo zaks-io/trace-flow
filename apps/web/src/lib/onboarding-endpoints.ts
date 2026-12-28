@@ -76,12 +76,15 @@ function isNonProductionOrigin(origin: string | null): boolean {
   }
 }
 
-function deriveDevWorkerGateway(origins: Array<string | null>): string | null {
+function deriveDevWorkerOrigin(
+  origins: Array<string | null>,
+  workerRole: 'proxy' | 'web',
+): string | null {
   for (const origin of origins) {
     if (!origin) continue;
     const match = DEV_WORKER_ORIGIN_RE.exec(origin);
     if (match?.[1]) {
-      return `https://trace-flow-proxy-dev.${match[1].toLowerCase()}.workers.dev`;
+      return `https://trace-flow-${workerRole}-dev.${match[1].toLowerCase()}.workers.dev`;
     }
   }
   return null;
@@ -125,10 +128,15 @@ export function resolveOnboardingEndpoints(env: OnboardingEnv): OnboardingEndpoi
   const allowProductionDefault =
     env.NODE_ENV === 'production' && !isExplicitPreview && !isExplicitDev && !hasNonProdOrigin;
 
-  let siteUrl = appBaseOrigin ?? publicSiteOrigin;
+  let siteUrl = publicSiteOrigin ?? appBaseOrigin;
   if (!siteUrl) {
     if (isExplicitPreview) {
       siteUrl = PREVIEW_SITE_URL;
+    } else if (isExplicitDev) {
+      siteUrl = deriveDevWorkerOrigin(
+        [explicitGatewayOrigin, pipesOrigin, rawOrigin, apiOrigin],
+        'web',
+      );
     } else if (allowProductionDefault) {
       siteUrl = HOSTED_PRODUCTION_SITE_URL;
     }
@@ -141,7 +149,10 @@ export function resolveOnboardingEndpoints(env: OnboardingEnv): OnboardingEndpoi
     } else if (isExplicitPreview) {
       gatewayUrl = PREVIEW_GATEWAY_URL;
     } else {
-      const devWorkerGateway = deriveDevWorkerGateway([siteUrl, pipesOrigin, rawOrigin, apiOrigin]);
+      const devWorkerGateway = deriveDevWorkerOrigin(
+        [siteUrl, pipesOrigin, rawOrigin, apiOrigin],
+        'proxy',
+      );
       if (devWorkerGateway) {
         gatewayUrl = devWorkerGateway;
       } else if (apiOrigin && rawOrigin && apiOrigin !== rawOrigin && apiOrigin !== pipesOrigin) {
@@ -178,16 +189,46 @@ export function readClientOnboardingEnv(): OnboardingEnv {
   };
 }
 
+function readRuntimeOrInlined(
+  key: keyof OnboardingEnv,
+  inlinedValue: string | undefined,
+): string | undefined {
+  const runtimeValue = process.env[key];
+  return runtimeValue?.trim() ? runtimeValue : inlinedValue;
+}
+
 /**
  * Reads runtime server variables alongside explicit `NEXT_PUBLIC_*` property
- * accesses so Next.js statically inlines build-time public variables even in
- * dynamic Server Components and middleware.
+ * accesses so Worker runtime vars take precedence while build-time inlined
+ * public variables remain available in dynamic Server Components and middleware.
  */
 export function readServerOnboardingEnv(): OnboardingEnv {
+  const inlined = readClientOnboardingEnv();
   return {
     APP_BASE_URL: process.env.APP_BASE_URL,
     SENTRY_ENVIRONMENT: process.env.SENTRY_ENVIRONMENT,
-    ...readClientOnboardingEnv(),
+    NEXT_PUBLIC_SITE_URL: readRuntimeOrInlined(
+      'NEXT_PUBLIC_SITE_URL',
+      inlined.NEXT_PUBLIC_SITE_URL,
+    ),
+    NEXT_PUBLIC_GATEWAY_URL: readRuntimeOrInlined(
+      'NEXT_PUBLIC_GATEWAY_URL',
+      inlined.NEXT_PUBLIC_GATEWAY_URL,
+    ),
+    NEXT_PUBLIC_API_URL: readRuntimeOrInlined('NEXT_PUBLIC_API_URL', inlined.NEXT_PUBLIC_API_URL),
+    NEXT_PUBLIC_RAW_API_URL: readRuntimeOrInlined(
+      'NEXT_PUBLIC_RAW_API_URL',
+      inlined.NEXT_PUBLIC_RAW_API_URL,
+    ),
+    NEXT_PUBLIC_PIPES_API_URL: readRuntimeOrInlined(
+      'NEXT_PUBLIC_PIPES_API_URL',
+      inlined.NEXT_PUBLIC_PIPES_API_URL,
+    ),
+    NEXT_PUBLIC_SENTRY_ENVIRONMENT: readRuntimeOrInlined(
+      'NEXT_PUBLIC_SENTRY_ENVIRONMENT',
+      inlined.NEXT_PUBLIC_SENTRY_ENVIRONMENT,
+    ),
+    NODE_ENV: process.env.NODE_ENV,
   };
 }
 
@@ -198,6 +239,7 @@ const GATEWAY_FALLBACK_BLOCK = [
 ].join('\n');
 
 const UNCONFIGURED_GATEWAY_PLACEHOLDER = 'https://your-gateway-origin';
+const UNCONFIGURED_SITE_PLACEHOLDER = 'https://your-trace-flow-origin';
 
 /**
  * Rewrites hosted-production gateway/site URLs inside gateway onboarding docs
@@ -231,9 +273,10 @@ export function rewriteGatewayDocForDeployment(
     );
   }
 
-  if (endpoints.siteUrl) {
-    rewritten = rewritten.replaceAll(HOSTED_PRODUCTION_SITE_URL, endpoints.siteUrl);
-  }
+  rewritten = rewritten.replaceAll(
+    HOSTED_PRODUCTION_SITE_URL,
+    endpoints.siteUrl ?? UNCONFIGURED_SITE_PLACEHOLDER,
+  );
 
   const headingMatch = /^# [^\n]+\n/.exec(rewritten);
   if (headingMatch) {

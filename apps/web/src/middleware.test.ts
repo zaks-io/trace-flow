@@ -211,6 +211,17 @@ describe('public discovery middleware', () => {
       const quickStartText = await quickStartRes.text();
       expect(quickStartText).toContain("const gatewayUrl = 'http://127.0.0.1:8787';");
       expect(quickStartText).not.toContain('gateway.trace-flow.dev');
+
+      const encodedRes = await middleware(request('/docs/%71uick-start.md'));
+      expect(encodedRes.status).toBe(200);
+      expect(await encodedRes.text()).toContain("const gatewayUrl = 'http://127.0.0.1:8787';");
+
+      const headRes = await middleware(
+        new NextRequest('https://trace-flow.dev/agents.md', { method: 'HEAD' }),
+      );
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get('content-type')).toContain('text/markdown');
+      expect(await headRes.text()).toBe('');
     } finally {
       vi.unstubAllEnvs();
     }

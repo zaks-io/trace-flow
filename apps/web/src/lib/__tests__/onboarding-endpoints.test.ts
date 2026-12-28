@@ -88,6 +88,36 @@ describe('resolveOnboardingEndpoints', () => {
     });
   });
 
+  it('lets explicit NEXT_PUBLIC_SITE_URL override an embedded local APP_BASE_URL on Cloudflare dev Workers', () => {
+    expect(
+      resolveOnboardingEndpoints({
+        APP_BASE_URL: 'http://localhost:3000',
+        SENTRY_ENVIRONMENT: 'development',
+        NEXT_PUBLIC_SITE_URL: 'https://trace-flow-web-dev.isaac-a46.workers.dev',
+        NEXT_PUBLIC_GATEWAY_URL: 'https://trace-flow-proxy-dev.isaac-a46.workers.dev',
+        NODE_ENV: 'production',
+      }),
+    ).toEqual({
+      siteUrl: 'https://trace-flow-web-dev.isaac-a46.workers.dev',
+      gatewayUrl: 'https://trace-flow-proxy-dev.isaac-a46.workers.dev',
+      isHostedProduction: false,
+    });
+  });
+
+  it('derives the dev web site origin on deployed Cloudflare dev Workers when APP_BASE_URL is unset', () => {
+    expect(
+      resolveOnboardingEndpoints({
+        SENTRY_ENVIRONMENT: 'development',
+        NEXT_PUBLIC_GATEWAY_URL: 'https://trace-flow-proxy-dev.isaac-a46.workers.dev',
+        NODE_ENV: 'production',
+      }),
+    ).toEqual({
+      siteUrl: 'https://trace-flow-web-dev.isaac-a46.workers.dev',
+      gatewayUrl: 'https://trace-flow-proxy-dev.isaac-a46.workers.dev',
+      isHostedProduction: false,
+    });
+  });
+
   it('never falls back to hosted production URLs in unconfigured dev or self-hosted environments', () => {
     expect(
       resolveOnboardingEndpoints({
@@ -179,5 +209,14 @@ describe('rewriteGatewayDocForDeployment', () => {
     );
     expect(rewritten).toContain("url: 'https://your-gateway-origin/v1/traces'");
     expect(rewritten).not.toContain('gateway.trace-flow.dev');
+
+    const unconfiguredBoth = rewriteGatewayDocForDeployment(sampleDoc, {
+      siteUrl: null,
+      gatewayUrl: null,
+      isHostedProduction: false,
+    });
+    expect(unconfiguredBoth).toContain('https://your-trace-flow-origin/app/api-keys');
+    expect(unconfiguredBoth).not.toContain('https://trace-flow.dev');
+    expect(unconfiguredBoth).not.toContain('gateway.trace-flow.dev');
   });
 });

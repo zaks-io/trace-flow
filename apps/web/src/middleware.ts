@@ -41,8 +41,16 @@ function redirectToLogin(request: NextRequest, csp: string): NextResponse {
   return response;
 }
 
+function decodePathname(pathname: string): string {
+  try {
+    return decodeURI(pathname);
+  } catch {
+    return pathname;
+  }
+}
+
 export async function middleware(request: NextRequest) {
-  const pathname = request.nextUrl.pathname;
+  const pathname = decodePathname(request.nextUrl.pathname);
 
   const nonce = btoa(crypto.randomUUID());
   const reportUri = buildSentryReportUri(process.env.NEXT_PUBLIC_SENTRY_DSN);

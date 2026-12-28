@@ -29,6 +29,14 @@
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "run_worker_first": [
+      "/agents.md",
+      "/docs/quick-start.md",
+      "/docs/sdk-reference.md",
+      "/docs/opentelemetry.md",
+    ],
   },
   "ratelimits": [
     {
@@ -53,6 +61,8 @@
       "vars": {
         "AXIOM_DATASET": "cloudflare",
         "SENTRY_ENVIRONMENT": "development",
+        "NEXT_PUBLIC_SITE_URL": "https://trace-flow-web-dev.isaac-a46.workers.dev",
+        "NEXT_PUBLIC_GATEWAY_URL": "https://trace-flow-proxy-dev.isaac-a46.workers.dev",
       },
       "ratelimits": [
         {
