@@ -278,17 +278,97 @@ describe('failed-call requested model attribution in workerd', () => {
     expect(result.message.responseMetadata).toBeUndefined();
   });
 
+  it('retains a Google URL-path model on provider 401 and upstream 502 without inferring responseMetadata', async () => {
+    const body = JSON.stringify({ contents: [{ parts: [{ text: 'hi' }] }] });
+    const google401 = await runGatewayProbe({
+      path: '/google/v1beta/models/gemini-2.5-flash:generateContent',
+      upstream:
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      requestBody: body,
+      responseStatus: 401,
+    });
+
+    expect(google401.response.status).toBe(401);
+    expect(google401.message.request).toMatchObject({
+      provider: 'google',
+      model: 'gemini-2.5-flash',
+    });
+    expect(google401.message.responseMetadata).toBeUndefined();
+
+    const google502 = await runGatewayProbe({
+      path: '/google/v1beta/models/gemini-2.5-flash:generateContent',
+      upstream:
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      requestBody: body,
+      upstreamError: new TypeError('google upstream reset'),
+    });
+
+    expect(google502.response.status).toBe(502);
+    expect(google502.message.request).toMatchObject({
+      provider: 'google',
+      model: 'gemini-2.5-flash',
+    });
+    expect(google502.message.responseMetadata).toBeUndefined();
+
+    const uuidModel = crypto.randomUUID();
+    const googleUnsafe = await runGatewayProbe({
+      path: `/google/v1beta/models/${uuidModel}:generateContent`,
+      upstream: `https://generativelanguage.googleapis.com/v1beta/models/${uuidModel}:generateContent`,
+      requestBody: body,
+      responseStatus: 401,
+      omitBody: true,
+    });
+
+    expect(googleUnsafe.message.request).toMatchObject({
+      provider: 'google',
+      model: 'unknown',
+    });
+    expect(googleUnsafe.message.responseMetadata).toBeUndefined();
+  });
+
+  it('completes durable capture with unknown model when a failed request has deeply nested JSON', async () => {
+    const depth = 8_000;
+    const nestedBody = `${'{"a":'.repeat(depth)}1${'}'.repeat(depth)}`;
+    const result = await runGatewayProbe({
+      requestBody: nestedBody,
+      responseStatus: 401,
+      omitBody: true,
+    });
+
+    expect(result.response.status).toBe(401);
+    expect(result.envelope.body).toBeUndefined();
+    expect(result.message.request).toMatchObject({
+      provider: 'openai',
+      model: 'unknown',
+    });
+    expect(result.message.responseMetadata).toBeUndefined();
+  });
+
   it.each([
     ['oversized model', 'm'.repeat(129)],
     ['multibyte oversized model', '😀'.repeat(65)],
+    ['uuid trace-flow api key', crypto.randomUUID()],
     ['openai secret key', `sk-proj-${'a'.repeat(24)}`],
     ['anthropic secret key', `sk-ant-api03-${'b'.repeat(24)}`],
-    ['trace-flow api key', `tf_${'c'.repeat(24)}`],
+    ['trace-flow prefixed api key', `tf_${'c'.repeat(24)}`],
+    ['stripe webhook secret', `whsec_${'w'.repeat(24)}`],
+    ['xai api key', `xai-${'x'.repeat(24)}`],
+    ['replicate token', `r8_${'r'.repeat(24)}`],
+    ['gitlab token', `glpat-${'g'.repeat(24)}`],
+    ['sendgrid key', `SG.${'s'.repeat(16)}.${'t'.repeat(24)}`],
+    ['npm token', `npm_${'n'.repeat(24)}`],
+    ['pypi token', `pypi-${'p'.repeat(24)}`],
+    ['aws secret access key', 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'],
     ['github token', `ghp_${'d'.repeat(36)}`],
     ['jwt token', `eyJ${'e'.repeat(20)}.eyJ${'f'.repeat(20)}.sig123456`],
     ['url with credentials', 'https://user:supersecret@api.openai.com/v1'],
+    ['basic auth token', 'Basic:dXNlcjpwYXNzd29yZA'],
+    ['bearer colon token', 'Bearer:supersecrettoken123'],
     ['email address', 'alice.canary@example.com'],
     ['credit card number', '4242424242424242'],
+    ['iban', 'DE89370400440532013000'],
+    ['compressed ipv6', '2001:db8::1'],
+    ['uncompressed ipv6', '2001:0db8:85a3:0000:0000:8a2e:0370:7334'],
     ['bearer string', 'Bearer sk-secret-token-value-12345'],
     ['labeled secret', 'api_key:supersecretvalue'],
     ['newline injection', 'gpt-4.1-mini\nAuthorization: secret'],

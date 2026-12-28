@@ -7,7 +7,7 @@ import type {
   SubscriptionTier,
 } from '@trace-flow/types';
 import type { ResolvedRoute } from '@trace-flow/llm-providers';
-import { parseRequestModel } from '@trace-flow/llm-providers';
+import { parseGoogleModelFromPath, parseRequestModel } from '@trace-flow/llm-providers';
 import type { Logger } from '@trace-flow/logging';
 import * as Sentry from '@sentry/cloudflare';
 import {
@@ -140,6 +140,29 @@ interface SkipOpts {
   reportFailure?: ProxyFailureReporter;
 }
 
+function extractRequestedModel(
+  requestBody: string,
+  providerId: string,
+  targetUrl: string,
+): string | undefined {
+  if (requestBody) {
+    try {
+      const bodyModel = sanitizeRequestedModel(parseRequestModel(requestBody));
+      if (bodyModel) return bodyModel;
+    } catch {
+      // Deeply nested or adversarial JSON must never abort durable capture.
+    }
+  }
+  if (providerId === 'google') {
+    try {
+      return sanitizeRequestedModel(parseGoogleModelFromPath(new URL(targetUrl).pathname));
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 export async function buildUpstreamFailureTransaction(
   failure: UpstreamFetchError,
 ): Promise<Transaction> {
@@ -172,10 +195,11 @@ export async function buildUpstreamFailureTransaction(
     firstTokenReceived: undefined,
     responseComplete,
     tokens: undefined,
-    requestedModel:
-      !captureError && requestBody
-        ? sanitizeRequestedModel(parseRequestModel(requestBody))
-        : undefined,
+    requestedModel: extractRequestedModel(
+      captureError ? '' : requestBody,
+      validated.route.provider.id,
+      targetUrl,
+    ),
     error: { type: 'upstream_fetch_error', message: 'Upstream request failed' },
     responseMetadata: undefined,
     inputMessages: undefined,
@@ -347,10 +371,13 @@ export function buildTransaction(
     responseComplete,
 
     tokens,
-    requestedModel:
-      needsRequestedModel && !drained.requestCaptureError && requestBody
-        ? sanitizeRequestedModel(parseRequestModel(requestBody))
-        : undefined,
+    requestedModel: needsRequestedModel
+      ? extractRequestedModel(
+          drained.requestCaptureError ? '' : requestBody,
+          provider.id,
+          targetUrl,
+        )
+      : undefined,
     error,
     responseMetadata,
     inputMessages,
