@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
 const baseUrl = process.argv[2];
-if (!baseUrl) throw new Error('Usage: bun run scripts/verify-worker.ts <local-worker-url>');
+const expectedGatewayUrl = process.argv[3];
+if (!baseUrl) {
+  throw new Error(
+    'Usage: bun run scripts/verify-worker.ts <local-worker-url> [expected-gateway-url]',
+  );
+}
 
 const publicPaths = ['/', '/terms', '/privacy', '/security', '/docs', '/docs/quick-start'];
 const fetchWorker = (pathname: string, init: RequestInit = {}) =>
@@ -73,6 +78,46 @@ for (const pathname of [
   await response.body?.cancel();
 }
 
+async function assertRewrittenGatewayMarkdown(
+  pathname: string,
+  method: 'GET' | 'HEAD',
+  expectedCanonical?: string,
+) {
+  let response = await fetchWorker(pathname, { method, headers: { host: 'evil.example' } });
+  if (expectedCanonical && response.status === 307) {
+    const location = response.headers.get('location');
+    assert(location, `${method} ${pathname}: missing 307 Location`);
+    assert.equal(
+      new URL(location, baseUrl).pathname,
+      expectedCanonical,
+      `${method} ${pathname}: unexpected redirect target ${location}`,
+    );
+    await response.body?.cancel();
+    response = await fetchWorker(expectedCanonical, { method, headers: { host: 'evil.example' } });
+  }
+  assert.equal(response.status, 200, `${method} ${pathname}`);
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert(
+    response.headers.get('content-type')?.includes('text/markdown'),
+    `${method} ${pathname}: expected text/markdown`,
+  );
+  assert.equal(response.headers.get('cache-control'), 'no-store', `${method} ${pathname}`);
+  const body = await response.text();
+  if (method === 'HEAD') {
+    assert.equal(body, '', `HEAD ${pathname}: expected empty body`);
+    return;
+  }
+  assert(!body.includes('gateway.trace-flow.dev'), `${pathname}: leaked prod gateway`);
+  assert(!body.includes('https://trace-flow.dev'), `${pathname}: leaked prod site`);
+  assert(!body.includes('evil.example'), `${pathname}: reflected untrusted Host`);
+  if (expectedGatewayUrl) {
+    assert(body.includes(expectedGatewayUrl), `${pathname}: missing configured gateway`);
+  }
+  if ((expectedCanonical ?? pathname) === '/agents.md') {
+    assert(body.includes(`${baseUrl}/app?view=api`), `${pathname}: missing configured site`);
+  }
+}
+
 const gatewayMarkdownPaths = [
   '/agents.md',
   '/docs/quick-start.md',
@@ -81,21 +126,16 @@ const gatewayMarkdownPaths = [
 ];
 for (const pathname of gatewayMarkdownPaths) {
   for (const method of ['GET', 'HEAD'] as const) {
-    const response = await fetchWorker(pathname, { method });
-    assert.equal(response.status, 200, `${method} ${pathname}`);
-    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
-    assert(
-      response.headers.get('content-type')?.includes('text/markdown'),
-      `${method} ${pathname}: expected text/markdown`,
-    );
-    assert.equal(response.headers.get('cache-control'), 'no-store', `${method} ${pathname}`);
-    const body = await response.text();
-    if (method === 'HEAD') {
-      assert.equal(body, '', `HEAD ${pathname}: expected empty body`);
-    } else {
-      assert(!body.includes('gateway.trace-flow.dev'), `${pathname}: leaked prod gateway`);
-      assert(!body.includes('https://trace-flow.dev'), `${pathname}: leaked prod site`);
-    }
+    await assertRewrittenGatewayMarkdown(pathname, method);
+  }
+}
+
+for (const [encoded, canonical] of [
+  ['/%61gents.md', '/agents.md'],
+  ['/docs/%71uick-start.md', '/docs/quick-start.md'],
+]) {
+  for (const method of ['GET', 'HEAD'] as const) {
+    await assertRewrittenGatewayMarkdown(encoded, method, canonical);
   }
 }
 
@@ -104,6 +144,9 @@ assert.equal(llmsRes.status, 200, '/llms.txt');
 assert.equal(llmsRes.headers.get('cache-control'), 'no-store');
 const llmsBody = await llmsRes.text();
 assert(llmsBody.includes(`${baseUrl}/agents.md`), '/llms.txt should use configured APP_BASE_URL');
+if (expectedGatewayUrl) {
+  assert(llmsBody.includes(expectedGatewayUrl), '/llms.txt should use configured gateway');
+}
 assert(!llmsBody.includes('evil.example'), '/llms.txt must ignore untrusted inbound Host');
 
 const resourceMetadata = await fetchWorker('/.well-known/oauth-protected-resource');

@@ -143,6 +143,48 @@ describe('resolveOnboardingEndpoints', () => {
     });
   });
 
+  it('ignores conflicting build-time hosted production URLs when runtime is Preview, Dev, or local', () => {
+    expect(
+      resolveOnboardingEndpoints({
+        APP_BASE_URL: 'https://preview.trace-flow.dev',
+        SENTRY_ENVIRONMENT: 'preview',
+        NEXT_PUBLIC_SITE_URL: HOSTED_PRODUCTION_SITE_URL,
+        NEXT_PUBLIC_GATEWAY_URL: HOSTED_PRODUCTION_GATEWAY_URL,
+        NODE_ENV: 'production',
+      }),
+    ).toEqual({
+      siteUrl: 'https://preview.trace-flow.dev',
+      gatewayUrl: 'https://gateway.preview.trace-flow.dev',
+      isHostedProduction: false,
+    });
+
+    expect(
+      resolveOnboardingEndpoints({
+        APP_BASE_URL: 'http://127.0.0.1:8791',
+        NEXT_PUBLIC_SITE_URL: HOSTED_PRODUCTION_SITE_URL,
+        NEXT_PUBLIC_GATEWAY_URL: HOSTED_PRODUCTION_GATEWAY_URL,
+        NODE_ENV: 'production',
+      }),
+    ).toEqual({
+      siteUrl: 'http://127.0.0.1:8791',
+      gatewayUrl: null,
+      isHostedProduction: false,
+    });
+
+    expect(
+      resolveOnboardingEndpoints({
+        SENTRY_ENVIRONMENT: 'development',
+        NEXT_PUBLIC_SITE_URL: HOSTED_PRODUCTION_SITE_URL,
+        NEXT_PUBLIC_GATEWAY_URL: HOSTED_PRODUCTION_GATEWAY_URL,
+        NODE_ENV: 'production',
+      }),
+    ).toEqual({
+      siteUrl: null,
+      gatewayUrl: null,
+      isHostedProduction: false,
+    });
+  });
+
   it('rejects non-http protocols and embedded credentials in configured URLs', () => {
     expect(
       resolveOnboardingEndpoints({

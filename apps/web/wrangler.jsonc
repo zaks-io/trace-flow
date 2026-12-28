@@ -87,6 +87,8 @@
         "AXIOM_DATASET": "cloudflare",
         "SENTRY_ENVIRONMENT": "preview",
         "APP_BASE_URL": "https://preview.trace-flow.dev",
+        "NEXT_PUBLIC_SITE_URL": "https://preview.trace-flow.dev",
+        "NEXT_PUBLIC_GATEWAY_URL": "https://gateway.preview.trace-flow.dev",
       },
       "ratelimits": [
         {

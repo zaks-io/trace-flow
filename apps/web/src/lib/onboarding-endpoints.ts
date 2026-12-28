@@ -114,11 +114,22 @@ export function resolveOnboardingEndpoints(env: OnboardingEnv): OnboardingEndpoi
     pipesOrigin === PREVIEW_PIPES_URL ||
     rawOrigin === PREVIEW_RAW_URL;
   const isExplicitDev = sentryEnv === 'development' || sentryEnv === 'dev';
+  const hasNonProdAppBase = isNonProductionOrigin(appBaseOrigin);
+  const rejectHostedProdPublicOverrides = isExplicitPreview || isExplicitDev || hasNonProdAppBase;
+
+  const effectivePublicSiteOrigin =
+    rejectHostedProdPublicOverrides && publicSiteOrigin === HOSTED_PRODUCTION_SITE_URL
+      ? null
+      : publicSiteOrigin;
+  const effectiveExplicitGatewayOrigin =
+    rejectHostedProdPublicOverrides && explicitGatewayOrigin === HOSTED_PRODUCTION_GATEWAY_URL
+      ? null
+      : explicitGatewayOrigin;
 
   const configuredOrigins = [
     appBaseOrigin,
-    publicSiteOrigin,
-    explicitGatewayOrigin,
+    effectivePublicSiteOrigin,
+    effectiveExplicitGatewayOrigin,
     apiOrigin,
     rawOrigin,
     pipesOrigin,
@@ -128,13 +139,13 @@ export function resolveOnboardingEndpoints(env: OnboardingEnv): OnboardingEndpoi
   const allowProductionDefault =
     env.NODE_ENV === 'production' && !isExplicitPreview && !isExplicitDev && !hasNonProdOrigin;
 
-  let siteUrl = publicSiteOrigin ?? appBaseOrigin;
+  let siteUrl = effectivePublicSiteOrigin ?? appBaseOrigin;
   if (!siteUrl) {
     if (isExplicitPreview) {
       siteUrl = PREVIEW_SITE_URL;
     } else if (isExplicitDev) {
       siteUrl = deriveDevWorkerOrigin(
-        [explicitGatewayOrigin, pipesOrigin, rawOrigin, apiOrigin],
+        [effectiveExplicitGatewayOrigin, pipesOrigin, rawOrigin, apiOrigin],
         'web',
       );
     } else if (allowProductionDefault) {
@@ -142,7 +153,7 @@ export function resolveOnboardingEndpoints(env: OnboardingEnv): OnboardingEndpoi
     }
   }
 
-  let gatewayUrl = explicitGatewayOrigin;
+  let gatewayUrl = effectiveExplicitGatewayOrigin;
   if (!gatewayUrl) {
     if (siteUrl === HOSTED_PRODUCTION_SITE_URL && !isExplicitPreview && !isExplicitDev) {
       gatewayUrl = HOSTED_PRODUCTION_GATEWAY_URL;
@@ -169,7 +180,11 @@ export function resolveOnboardingEndpoints(env: OnboardingEnv): OnboardingEndpoi
     siteUrl,
     gatewayUrl,
     isHostedProduction:
-      siteUrl === HOSTED_PRODUCTION_SITE_URL && gatewayUrl === HOSTED_PRODUCTION_GATEWAY_URL,
+      !isExplicitPreview &&
+      !isExplicitDev &&
+      !hasNonProdAppBase &&
+      siteUrl === HOSTED_PRODUCTION_SITE_URL &&
+      gatewayUrl === HOSTED_PRODUCTION_GATEWAY_URL,
   };
 }
 

@@ -120,7 +120,11 @@ export const previewWorkers = {
   },
   web: {
     domain: 'preview.trace-flow.dev',
-    vars: { APP_BASE_URL: 'https://preview.trace-flow.dev' },
+    vars: {
+      APP_BASE_URL: 'https://preview.trace-flow.dev',
+      NEXT_PUBLIC_SITE_URL: 'https://preview.trace-flow.dev',
+      NEXT_PUBLIC_GATEWAY_URL: 'https://gateway.preview.trace-flow.dev',
+    },
   },
 };
 
