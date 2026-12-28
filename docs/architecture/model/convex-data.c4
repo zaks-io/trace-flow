@@ -107,6 +107,16 @@ model {
         }
       }
 
+      recapTables = tables 'Year recaps' {
+        summary 'One person\'s yearly aggregates and build status, readable only by that person and deleted a year after the build was requested'
+        technology 'Convex tables'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/recapSchema.ts 'Stored aggregates'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
+        metadata {
+          tables ['yearRecaps']
+        }
+      }
+
       engagementTables = tables 'Waitlist and feedback' {
         summary 'Waitlist entries with confirmation tokens, and in-app feedback'
         technology 'Convex tables'
@@ -141,6 +151,7 @@ model {
       apiKeyTables -[references]-> identityTables 'apiKeys.userId and orgId on both tables'
       collectorTables -[references]-> identityTables 'credentials and session owners reference the user and organization'
       quotaTables -[references]-> identityTables 'readings reference the user and organization'
+      recapTables -[references]-> identityTables 'recaps reference the user and organization'
       mcpTables -[references]-> identityTables 'codes and refresh tokens reference the user'
       analystTables -[references]-> identityTables 'threads and usage reference the creator and organization'
       alertTables -[references]-> identityTables 'cost monitor organizations and users who create or update alert settings'
@@ -196,6 +207,10 @@ model {
     navigateTo configureAlerts
   }
   traceflow.convex.costAlerts -> traceflow.convexDb.apiKeyTables 'resolves the API Keys an alert covers'
+
+  traceflow.convex.yearRecap -> traceflow.convexDb.recapTables 'records each build, saves the aggregates and deletes expired recaps'
+  traceflow.convex.yearRecap -> traceflow.convexDb.identityTables 'checks active membership'
+  traceflow.convex.yearRecap -> traceflow.convexDb.apiKeyTables 'finds the person\'s own API Keys'
 
   traceflow.convex.waitlist -> traceflow.convexDb.engagementTables 'records signups, confirmations and feedback' {
     navigateTo inviteJourney

@@ -1,0 +1,31 @@
+DESCRIPTION >
+    One row about one person's proxied model API use for a calendar year (UTC days): the totals and
+    the model that answered most requests. No row without any use.
+    api_keys holds only the keys that person owns and is enforced via JWT fixed_params.
+    Read once per person per year by the year recap job.
+
+NODE models
+SQL >
+    %
+    SELECT
+        Model AS model,
+        countMerge(RequestCount) AS model_requests,
+        sumMerge(InputTokens) + sumMerge(OutputTokens) + sumMerge(UnclassifiedTokens) AS model_tokens,
+        sumMerge(TotalCostMicrodollars) AS model_cost_microdollars
+    FROM llm_usage_daily
+    WHERE ApiKey IN splitByChar(',', {{ String(api_keys, '__NO_KEYS__') }})
+        AND BucketStart >= toDateTime({{ String(year_start, '1970-01-01 00:00:00') }}, 'UTC')
+        AND BucketStart < toDateTime({{ String(year_end, '1970-01-01 00:00:00') }}, 'UTC')
+    GROUP BY model
+
+NODE endpoint
+SQL >
+    SELECT
+        argMax(model, (model_requests, model)) AS top_model,
+        sum(model_requests) AS requests,
+        sum(model_tokens) AS total_tokens,
+        sum(model_cost_microdollars) / 1000000 AS cost_usd
+    FROM models
+    HAVING requests > 0
+
+TYPE ENDPOINT

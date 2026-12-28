@@ -24,7 +24,8 @@ export { sanitizeAnalyticsKeyIds } from '../tinybirdSql';
 
 const adminToken = process.env.TINYBIRD_ADMIN_TOKEN;
 const workspaceId = process.env.TINYBIRD_WORKSPACE_ID;
-const tinybirdApiUrl = process.env.TINYBIRD_API_URL ?? 'https://api.us-west-2.aws.tinybird.co';
+export const tinybirdApiUrl =
+  process.env.TINYBIRD_API_URL ?? 'https://api.us-west-2.aws.tinybird.co';
 
 if (!adminToken) {
   throw new Error('TINYBIRD_ADMIN_TOKEN environment variable is not set');
@@ -43,6 +44,7 @@ interface TinybirdScope {
 
 export const WEB_READ_TOKEN_TTL_SECONDS = 5 * 60;
 const PIPES_UPSTREAM_TOKEN_TTL_SECONDS = 60;
+const RECAP_TOKEN_TTL_SECONDS = 2 * 60;
 
 export const WEB_TINYBIRD_PIPES = [
   'filter_options',
@@ -102,6 +104,22 @@ export const MCP_TINYBIRD_PIPES = [
 ] as const;
 
 const MCP_TINYBIRD_PIPE_SET = new Set<string>(MCP_TINYBIRD_PIPES);
+
+// Read only by the year recap job. They filter by person and cover a whole year on every plan, so
+// they must never join the web or MCP lists, whose tokens name no person.
+const RECAP_PIPES = [
+  'agent_recap_activity',
+  'agent_recap_models',
+  'agent_recap_providers',
+  'agent_recap_sessions',
+  'agent_recap_time',
+  'agent_recap_projects',
+  'agent_recap_tools',
+  'agent_recap_files',
+  'llm_recap_usage',
+] as const;
+
+export type RecapPipe = (typeof RECAP_PIPES)[number];
 
 const LLM_ROLLUP_PIPES = new Set([
   'llm_usage_summary',
@@ -208,6 +226,29 @@ async function signTinybirdToken(
     expiresAt,
     name: opts.name,
   };
+}
+
+/** A short-lived token that can read only this person's year, and only through the recap pipes. */
+export async function generateRecapToken(person: {
+  orgId: Id<'organizations'>;
+  userId: Id<'users'>;
+  apiKeys: { analyticsKeyId: string }[];
+  timeZone: string;
+  year: number;
+}): Promise<string> {
+  const fixed_params = {
+    org_id: person.orgId,
+    user_id: person.userId,
+    api_keys: joinAnalyticsKeyIds(person.apiKeys) || NO_KEYS_SENTINEL,
+    time_zone: person.timeZone,
+    year_start: `${person.year}-01-01 00:00:00`,
+    year_end: `${person.year + 1}-01-01 00:00:00`,
+  };
+  const { token } = await signTinybirdToken(
+    RECAP_PIPES.map((resource) => ({ type: 'PIPES:READ', resource, fixed_params })),
+    { name: 'year_recap', ttlSeconds: RECAP_TOKEN_TTL_SECONDS },
+  );
+  return token;
 }
 
 async function getUserRowSecurityParams(

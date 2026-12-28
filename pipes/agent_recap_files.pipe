@@ -1,0 +1,52 @@
+DESCRIPTION >
+    One person's file edits for a calendar year: a total row, the ten most edited file types and
+    the five most edited files. Reads are left out. Read once per person per year by the year
+    recap job. org_id and user_id are enforced via JWT fixed_params.
+
+NODE edits
+SQL >
+    %
+    WITH
+        toDateTime64({{ String(year_start, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS start_at,
+        toDateTime64({{ String(year_end, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS end_at
+    SELECT
+        repo_fingerprint,
+        normalized_repo_path AS path,
+        lower(extract(normalized_repo_path, '[^/]\\.([A-Za-z0-9]{1,12})$')) AS extension,
+        count() AS edits
+    FROM agent_file_event_fact_versions FINAL
+    WHERE OrgId = {{ String(org_id, '__NO_ORG__') }}
+        AND UserId = {{ String(user_id, '__NO_USER__') }}
+        AND IsDeleted = 0
+        AND operation IN ('edit', 'write', 'create')
+        AND normalized_repo_path NOT IN ('', 'outside_repo')
+        AND EventAt >= start_at
+        AND EventAt < end_at
+    GROUP BY repo_fingerprint, path, extension
+
+NODE endpoint
+SQL >
+    SELECT kind, label, repo_fingerprint, edits, files
+    FROM (
+        SELECT 'total' AS kind, '' AS label, '' AS repo_fingerprint, sum(edits) AS edits, count() AS files
+        FROM edits
+        UNION ALL
+        SELECT * FROM (
+            SELECT 'extension' AS kind, extension AS label, '' AS repo_fingerprint, sum(edits) AS edits, count() AS files
+            FROM edits
+            WHERE extension != ''
+            GROUP BY extension
+            ORDER BY edits DESC, label
+            LIMIT 10
+        )
+        UNION ALL
+        SELECT * FROM (
+            SELECT 'file' AS kind, path AS label, repo_fingerprint, edits, toUInt64(1) AS files
+            FROM edits
+            ORDER BY edits DESC, label, repo_fingerprint
+            LIMIT 5
+        )
+    )
+    ORDER BY kind, edits DESC, label
+
+TYPE ENDPOINT

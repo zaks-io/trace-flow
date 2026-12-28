@@ -3,6 +3,7 @@ import { v } from 'convex/values';
 import { apiKeyPermissionValidator } from './apiKeyPermissions';
 import { orgDeletionFields } from './admin/orgDeletionState';
 import { modelPricingFields } from './billing/pricingSchema';
+import { yearRecapFields } from './recapSchema';
 import { providerQuotaReadingFields, providerQuotaSampleFields } from './providerQuotaSchema';
 import { collectorScopesValidator, subscriptionTierValidator } from './validators';
 import {
@@ -468,6 +469,12 @@ export default defineSchema({
       'observedAt',
     ])
     .index('by_observed_at', ['observedAt']),
+
+  // One person's year in review, built once and deleted a year later.
+  yearRecaps: defineTable(yearRecapFields)
+    .index('by_org_id', ['orgId'])
+    .index('by_org_user_year', ['orgId', 'userId', 'year'])
+    .index('by_requested_at', ['requestedAt']),
 
   // First-writer ownership claim for an Agent Session. The first accepted upload
   // of `OrgId + session_pk` claims it for that `UserId`; while retained, a later

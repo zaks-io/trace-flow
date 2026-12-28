@@ -102,7 +102,7 @@ views 'Components' {
     }
     group 'Publishing and maintenance' {
       include traceflow.convex.kvSync, traceflow.convex.pricingCatalog, traceflow.convex.costAlerts
-      include traceflow.convex.snapshotCleanup
+      include traceflow.convex.snapshotCleanup, traceflow.convex.yearRecap
       include traceflow.convex.migrations
     }
     global predicate runtimeOnly

@@ -1,0 +1,20 @@
+# Fixtures: org_recap, user_recap and user_recap_other.
+# Delegated turns stay apart from the person's own, across Claude (shared session) and Codex (own session).
+# The Antigravity effort suffix folds into gemini-4-neon.
+
+- name: recap_models_covers_one_person
+  description: one person's 2026 in their own time zone, without anyone else's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&user_id=user_recap&time_zone=America/Los_Angeles&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: |
+    {"month":5,"source":"claude","model_name":"claude-opus-5-5","delegated":0,"turns":1,"total_tokens":1160,"estimated_cost_usd":1}
+    {"month":6,"source":"claude","model_name":"claude-haiku-5-5","delegated":1,"turns":2,"total_tokens":2320,"estimated_cost_usd":0.2}
+    {"month":6,"source":"antigravity","model_name":"gemini-4-neon","delegated":0,"turns":1,"total_tokens":1160,"estimated_cost_usd":0}
+    {"month":6,"source":"claude","model_name":"claude-opus-5-5","delegated":0,"turns":1,"total_tokens":1160,"estimated_cost_usd":1}
+    {"month":6,"source":"codex","model_name":"gpt-6.3-astra","delegated":1,"turns":1,"total_tokens":1160,"estimated_cost_usd":0.5}
+
+- name: recap_models_without_a_person
+  description: a call without a person returns nobody's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&time_zone=UTC&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: ''

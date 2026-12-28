@@ -17,6 +17,7 @@ import {
 } from './auth/userHelpers';
 import { apiKeyPublicValidator, apiKeyValidator } from './validators';
 import { apiKeyPermissionValidator, type ApiKeyPermission } from './apiKeyPermissions';
+import { forgetApiUsage } from './recap';
 import { rateLimiter } from './rateLimits';
 import { analyticsKeyId } from '@trace-flow/utils';
 import { deriveApiKeyPrefix } from './lib/apiKeyHelpers';
@@ -29,8 +30,9 @@ export const API_KEY_ERASURE_SECOND_PASS_MS = 60 * 60_000;
 
 export async function scheduleApiKeyErasure(
   ctx: MutationCtx,
-  { orgId, analyticsKeyId }: Pick<Doc<'apiKeys'>, 'orgId' | 'analyticsKeyId'>,
+  { orgId, userId, analyticsKeyId }: Pick<Doc<'apiKeys'>, 'orgId' | 'userId' | 'analyticsKeyId'>,
 ) {
+  await forgetApiUsage(ctx, { orgId, userId });
   const createdAt = Date.now();
   const erasureId = await ctx.db.insert('apiKeyErasures', {
     orgId,

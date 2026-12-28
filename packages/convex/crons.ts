@@ -60,6 +60,15 @@ crons.hourly(
   {},
 );
 
+crons.daily(
+  'remove expired year recaps',
+  { hourUTC: 5, minuteUTC: 0 },
+  internal.recap.removeExpired,
+);
+
+// January 2: the year is over everywhere, and builds stop at the end of the day (RECAP_BUILDS_UNTIL).
+crons.cron('build missing year recaps', '0 12,15,18,21 2 1 *', internal.recap.buildMissing, {});
+
 crons.weekly(
   'delete expired agent history',
   { dayOfWeek: 'sunday', hourUTC: 5, minuteUTC: 50 },

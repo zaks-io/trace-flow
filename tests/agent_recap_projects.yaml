@@ -1,0 +1,16 @@
+# Fixtures: org_recap, user_recap and user_recap_other.
+# Subagent turns count toward the project they worked in.
+
+- name: recap_projects_covers_one_person
+  description: one person's 2026 in their own time zone, without anyone else's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&user_id=user_recap&time_zone=America/Los_Angeles&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: |
+    {"repo_fingerprint":"repo_recap_a","git_remote":"github.com\/acme\/widgets","repo_path":"","turns":5,"active_days":2,"estimated_cost_usd":2.7,"project_count":2}
+    {"repo_fingerprint":"repo_recap_b","git_remote":"","repo_path":"scratch","turns":1,"active_days":1,"estimated_cost_usd":0,"project_count":2}
+
+- name: recap_projects_without_a_person
+  description: a call without a person returns nobody's rows
+  expected_http_status: 200
+  parameters: org_id=org_recap&time_zone=UTC&year_start=2026-01-01%2000:00:00&year_end=2027-01-01%2000:00:00
+  expected_result: ''

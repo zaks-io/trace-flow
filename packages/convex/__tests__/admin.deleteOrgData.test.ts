@@ -217,6 +217,14 @@ describe('admin.deleteOrgData', () => {
           resetsAt: null,
           observedAt: 1,
         });
+        await ctx.db.insert('yearRecaps', {
+          orgId: org,
+          userId,
+          year: 2026,
+          timeZone: 'UTC',
+          status: 'building',
+          requestedAt: 1,
+        });
         return { agentThreadId, streamIds };
       };
       return {
@@ -266,6 +274,7 @@ describe('admin.deleteOrgData', () => {
       threads: await ctx.db.query('analystThreads').collect(),
       usage: await ctx.db.query('analystUsageLedger').collect(),
       owners: await ctx.db.query('agentSessionOwners').collect(),
+      recaps: await ctx.db.query('yearRecaps').collect(),
       quotas: await ctx.db.query('providerQuotas').collect(),
       quotaSamples: await ctx.db.query('providerQuotaSamples').collect(),
       lateUsage: await ctx.db.query('usage').collect(),
@@ -275,6 +284,8 @@ describe('admin.deleteOrgData', () => {
     expect(remaining.threads.map((thread) => thread.title)).toEqual(['retained-session']);
     expect(remaining.usage).toHaveLength(1);
     expect(remaining.owners.map((owner) => owner.sessionPk)).toEqual(['retained-session']);
+    expect(remaining.recaps).toHaveLength(1);
+    expect(remaining.recaps[0]?.orgId).not.toBe(seeded.orgId);
     for (const rows of [remaining.quotas, remaining.quotaSamples]) {
       expect(rows.map((row) => row.accountKey)).toEqual(['retained-session']);
     }
@@ -888,6 +899,32 @@ describe('admin.deleteOrgData', () => {
     expect(state.membership).toMatchObject({ status: 'removed' });
     const status = await t.query(internal.admin.orgDeletion.getOrgDeletionStatus, { orgId });
     expect(status?.convexDeleted.alerts).toBe(0);
+  });
+
+  it('deletes the recaps of a large organization a page at a time', async () => {
+    const t = initConvexTest();
+    const orgId = await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', {
+        email: 'recaps@example.com',
+        enabled: true,
+        tokenIdentifier: 'recaps',
+      });
+      const org = await ctx.db.insert('organizations', { name: 'Recaps', ownerId: userId });
+      const recap = { orgId: org, userId, timeZone: 'UTC', status: 'empty' as const };
+      for (let year = 0; year < 150; year++) {
+        await ctx.db.insert('yearRecaps', { ...recap, year, requestedAt: 1 });
+      }
+      return org;
+    });
+    const remaining = () =>
+      t.run(async (ctx) => (await ctx.db.query('yearRecaps').collect()).length);
+
+    const run = await beginDeletionSweep(t, orgId);
+    const sweep = () => t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
+    expect(await sweep()).toMatchObject({ hasMore: true });
+    expect(await remaining()).toBe(50);
+    expect(await sweep()).toMatchObject({ hasMore: false });
+    expect(await remaining()).toBe(0);
   });
 
   it('preserves historical convexDeleted.alerts counts on pre-existing orgDeletions records', async () => {

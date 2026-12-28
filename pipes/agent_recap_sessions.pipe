@@ -1,0 +1,81 @@
+DESCRIPTION >
+    One row of conversation totals for one person's calendar year: how many conversations and
+    subagents, the longest conversation, the conversation that used the most subagents, and how
+    many distinct pull requests came up. Read once per person per year by the year recap job.
+    org_id and user_id are enforced via JWT fixed_params.
+
+NODE turns
+SQL >
+    %
+    WITH
+        toDateTime64({{ String(year_start, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS start_at,
+        toDateTime64({{ String(year_end, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS end_at
+    -- Claude subagents share the parent's session_pk and differ by agent_id; Codex subagents have a
+    -- session of their own that names its parent. Either way the root is the conversation they served.
+    SELECT
+        if(parent_session_pk != '', parent_session_pk, session_pk) AS conversation,
+        agent_depth > 0 OR is_sidechain = 1 OR parent_session_pk != '' AS delegated,
+        (session_pk, agent_id) AS worker,
+        source,
+        repo_fingerprint,
+        normalized_git_remote,
+        repo_path_fallback,
+        EventAt,
+        toUInt64(input_tokens) + output_tokens + cache_read_tokens + cache_creation_tokens AS total_tokens,
+        ifNull(cost_usd, 0.) AS turn_cost_usd
+    FROM agent_message_fact_versions FINAL
+    WHERE OrgId = {{ String(org_id, '__NO_ORG__') }}
+        AND UserId = {{ String(user_id, '__NO_USER__') }}
+        AND IsDeleted = 0
+        AND role = 'assistant'
+        AND EventAt >= start_at
+        AND EventAt < end_at
+
+NODE conversations
+SQL >
+    SELECT
+        conversation,
+        countIf(NOT delegated) AS own_turns,
+        uniqExactIf(worker, delegated) AS subagents,
+        minIf(EventAt, NOT delegated) AS started_at,
+        maxIf(EventAt, NOT delegated) AS ended_at,
+        sumIf(total_tokens, NOT delegated) AS own_tokens,
+        sumIf(turn_cost_usd, NOT delegated) AS own_cost_usd,
+        anyIf(source, NOT delegated) AS own_source,
+        argMaxIf((repo_fingerprint, normalized_git_remote, repo_path_fallback), EventAt, NOT delegated) AS repo
+    FROM turns
+    GROUP BY conversation
+
+NODE pull_requests
+SQL >
+    %
+    WITH
+        toDateTime64({{ String(year_start, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS start_at,
+        toDateTime64({{ String(year_end, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS end_at
+    SELECT uniqExact(host, owner, repo, number) AS pull_requests
+    FROM agent_pull_request_fact_versions FINAL
+    WHERE OrgId = {{ String(org_id, '__NO_ORG__') }}
+        AND UserId = {{ String(user_id, '__NO_USER__') }}
+        AND IsDeleted = 0
+        AND EventAt >= start_at
+        AND EventAt < end_at
+
+NODE endpoint
+SQL >
+    SELECT
+        countIf(own_turns > 0) AS conversations,
+        sum(subagents) AS subagent_total,
+        max(subagents) AS most_subagents,
+        max(own_turns) AS longest_turns,
+        argMax(toUnixTimestamp64Milli(started_at), (own_turns, conversation)) AS longest_started_ms,
+        argMax(toUnixTimestamp64Milli(ended_at), (own_turns, conversation)) AS longest_ended_ms,
+        argMax(own_tokens, (own_turns, conversation)) AS longest_tokens,
+        argMax(own_cost_usd, (own_turns, conversation)) AS longest_cost_usd,
+        argMax(own_source, (own_turns, conversation)) AS longest_source,
+        argMax(repo, (own_turns, conversation)).1 AS longest_repo_fingerprint,
+        argMax(repo, (own_turns, conversation)).2 AS longest_git_remote,
+        argMax(repo, (own_turns, conversation)).3 AS longest_repo_path,
+        (SELECT pull_requests FROM pull_requests) AS pull_requests
+    FROM conversations
+
+TYPE ENDPOINT

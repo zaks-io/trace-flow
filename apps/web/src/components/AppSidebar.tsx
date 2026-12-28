@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useQuery } from 'convex/react';
+import { api } from '@trace-flow/convex/_generated/api';
 import { LogoutLink } from '@/components/LogoutLink';
 import {
   LayoutDashboard,
@@ -20,6 +22,7 @@ import {
   ChartColumn,
   Layers,
   Bot,
+  CalendarRange,
   MessageSquare,
 } from 'lucide-react';
 import {
@@ -91,6 +94,7 @@ function NavMenuItem({ item, active, delay }: { item: NavItem; active: boolean; 
 
 export function AppSidebar({ isAdmin }: { isAdmin: boolean }) {
   const pathname = usePathname();
+  const recap = useQuery(api.recap.status);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   const isActive = (href: string) => {
@@ -130,6 +134,12 @@ export function AppSidebar({ isAdmin }: { isAdmin: boolean }) {
                   delay={index * 50}
                 />
               ))}
+              {recap?.status === 'ready' && (
+                <NavMenuItem
+                  item={{ title: `${recap.year} recap`, href: '/app/recap', icon: CalendarRange }}
+                  active={isActive('/app/recap')}
+                />
+              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

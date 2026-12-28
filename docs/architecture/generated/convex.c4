@@ -23,4 +23,5 @@ model {
   traceflow.convex.providerQuota -> traceflow.convexDb.identityTables 'reads'
   traceflow.convex.readGrants -> traceflow.convexDb.componentTables 'reads and writes'
   traceflow.convex.usage -> traceflow.convexDb.identityTables 'reads'
+  traceflow.convex.yearRecap -> traceflow.convexDb.componentTables 'reads and writes'
 }

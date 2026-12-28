@@ -78,6 +78,7 @@ function makeCtx() {
         withIndex: vi.fn().mockReturnThis(),
         filter: vi.fn().mockReturnThis(),
         first: vi.fn().mockResolvedValue(null),
+        unique: vi.fn().mockResolvedValue(null),
         collect: vi.fn().mockResolvedValue([]),
       }),
     },

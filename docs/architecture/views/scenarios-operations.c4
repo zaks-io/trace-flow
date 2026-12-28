@@ -93,6 +93,7 @@ views 'Scenarios' {
       traceflow.convex.erasure -> traceflow.convexDb.apiKeyTables 'deletes API keys and pending key erasure records'
       traceflow.convex.erasure -> traceflow.convexDb.collectorTables 'deletes Collector Credentials'
       traceflow.convex.erasure -> traceflow.convexDb.quotaTables 'deletes subscription limits and their history'
+      traceflow.convex.erasure -> traceflow.convexDb.recapTables 'deletes year recaps'
       traceflow.convex.erasure -> traceflow.convex.kvSync 'schedules each credential record\'s removal'
       traceflow.convex.kvSync -> traceflow.collectorCreds 'deletes collector:{sha256}'
       traceflow.convex.erasure -> traceflow.convexDb.billingTables 'deletes usage, add-on purchases and the Analyst usage ledger'
@@ -214,6 +215,7 @@ views 'Scenarios' {
       | [[traceflow.convex.collectorControl]] | Convex cron | Sundays at 04:30 UTC, prunes Agent Session ownership claims inactive for over 400 days, except in Unlimited organizations |
       | [[traceflow.convex.providerQuota]] | Convex cron | Sundays at 04:45 UTC, prunes subscription limits older than 370 days |
       | [[traceflow.convex.snapshotCleanup]] | Convex cron | Hourly at :20; Sundays at 05:50 UTC for expired agent history |
+      | [[traceflow.convex.yearRecap]] | Convex scheduler and cron | Once per person and organization after sign-in, again if they delete an API key while it runs; January 2 at 12:00, 15:00, 18:00 and 21:00 UTC, builds for everyone still without one; daily at 05:00 UTC, deletes recaps a year after they were requested |
       | [[traceflow.convex.pricingCatalog]] | Convex cron | Hourly at :30 from models.dev and daily at 06:45 UTC from OpenRouter |
       | [[traceflow.convex.billing]] | Convex cron | Sundays at 04:00 UTC, prunes processed Stripe events older than 90 days |
       | [[traceflow.convex.erasure]] | Convex scheduler | 30 days after Stripe deletes a subscription. See [[view:organizationDeletion]] |
@@ -235,6 +237,7 @@ views 'Scenarios' {
       traceflow.convex.collectorControl,
       traceflow.convex.providerQuota,
       traceflow.convex.snapshotCleanup,
+      traceflow.convex.yearRecap,
       traceflow.convex.pricingCatalog,
       traceflow.convex.billing,
       traceflow.convex.erasure,
@@ -248,6 +251,7 @@ views 'Scenarios' {
       traceflow.convex.kvSync -> *,
       traceflow.convex.costAlerts -> *,
       traceflow.convex.snapshotCleanup -> *,
+      traceflow.convex.yearRecap -> *,
       traceflow.convex.pricingCatalog -> *,
       traceflow.convex.erasure -> *,
       traceflow.proxy.usageTracker -> *,

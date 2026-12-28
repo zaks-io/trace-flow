@@ -4,6 +4,7 @@ import { Activity, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { AgentAnalytics } from '@/components/agents/AgentAnalytics';
 import { agentsHref, readAgentFilters } from '@/components/agents/useAgentFilters';
+import { RecapInvitation } from '@/components/recap/RecapInvitation';
 import { UsageNavigation } from '@/components/usage/UsageNavigation';
 import Usage from '@/components/usage/Usage';
 
@@ -12,6 +13,7 @@ export default function DashboardPage() {
   const api = params.get('view') === 'api';
   return (
     <>
+      <RecapInvitation />
       <UsageNavigation agentsLink={api ? undefined : agentsHref(readAgentFilters(params, true))} />
       <VisitedView active={!api}>
         <Activity mode={api ? 'hidden' : 'visible'}>

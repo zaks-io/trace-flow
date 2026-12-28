@@ -1,0 +1,51 @@
+DESCRIPTION >
+    One row about how long one person's agents worked in a calendar year, and the most that worked at
+    once. Every subagent counts as an agent of its own. Read once per person per year by the year
+    recap job.
+    org_id and user_id are enforced via JWT fixed_params.
+
+NODE turns
+SQL >
+    %
+    WITH
+        toDateTime64({{ String(year_start, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS start_at,
+        toDateTime64({{ String(year_end, '1970-01-01 00:00:00') }}, 3, {{ String(time_zone, 'UTC') }}) AS end_at
+    SELECT
+        (session_pk, agent_id) AS worker,
+        toUnixTimestamp64Milli(EventAt) AS at_ms,
+        lagInFrame(toUnixTimestamp64Milli(EventAt)) OVER (
+            PARTITION BY session_pk, agent_id
+            ORDER BY EventAt
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ) AS previous_ms
+    FROM agent_message_fact_versions FINAL
+    WHERE OrgId = {{ String(org_id, '__NO_ORG__') }}
+        AND UserId = {{ String(user_id, '__NO_USER__') }}
+        AND IsDeleted = 0
+        AND role = 'assistant'
+        AND EventAt >= start_at
+        AND EventAt < end_at
+
+NODE worked
+SQL >
+    -- A longer pause is an agent waiting for its person, not working. previous_ms is 0 on a first turn.
+    SELECT sumIf(at_ms - previous_ms, at_ms - previous_ms <= 300000) AS worked_ms
+    FROM turns
+
+NODE together
+SQL >
+    SELECT
+        intDiv(at_ms, 300000) * 300000 AS slot_ms,
+        uniqExact(worker) AS workers
+    FROM turns
+    GROUP BY slot_ms
+
+NODE endpoint
+SQL >
+    SELECT
+        (SELECT worked_ms FROM worked) AS worked_ms,
+        max(workers) AS most_at_once,
+        argMax(slot_ms, (workers, -slot_ms)) AS most_at_once_ms
+    FROM together
+
+TYPE ENDPOINT
