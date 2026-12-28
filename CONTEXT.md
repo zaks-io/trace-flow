@@ -22,7 +22,7 @@ The combined captured artifact for one LLM Request + LLM Response. The unit the 
 _Avoid_: "recording", "log entry", "capture".
 
 **Body Object**:
-The R2 object at `bodies/{requestId}` holding request + response bodies (encrypted with `EncryptedStoredBodiesPayload`). The bodies themselves are "the request body" / "the response body"; the persisted artifact is the Body Object.
+The R2 object at `bodies/{requestId}`, or `bodies-unlimited/{orgId}/{requestId}` for the Unlimited tier, holding request + response bodies (encrypted with `EncryptedStoredBodiesPayload`). The bodies themselves are "the request body" / "the response body"; the persisted artifact is the Body Object.
 _Avoid_: "body blob", "stored payload".
 
 **Queue Message**:
@@ -34,7 +34,7 @@ _Avoid_: "queue payload", "trace event".
 **Trace Delivery Envelope**:
 The versioned R2 object under `trace-deliveries/` that holds one accepted transaction's metadata and,
 unless body storage was omitted, its already encrypted Body Object. It remains until Proxy Consumer
-durably stages the spans and copies the Body Object to `bodies/{requestId}`. A scheduled Proxy sweep
+durably stages the spans and copies the Body Object to its tier's key. A scheduled Proxy sweep
 republishes stale references.
 _Avoid_: "temporary body", "queue payload", assuming queue publication is the durability boundary.
 
@@ -159,7 +159,7 @@ A user-declared grouping that unifies all activity for one app or initiative —
 _Avoid_: confusing with `~/.claude/projects` (Claude Code's local per-workspace directory, which is closer to a single repository); treating Project membership as auto-derived from repo identity rather than from a **Project Claim**.
 
 **Subscription Tier**:
-`hobby` or `pro`. Drives `monthlyUnits`, overage pricing, **Retention Window**, and **Visibility Window**.
+`hobby`, `pro` or `unlimited`. `unlimited` is a private grant that only an administrator assigns; Stripe never sets or removes it. Drives `monthlyUnits`, overage pricing, **Retention Window**, and **Visibility Window**.
 _Avoid_: "plan" (that names an **Upstream Account Plan**).
 
 **Upstream Account Plan**:
@@ -177,11 +177,11 @@ Purchased block of `UNITS_PER_ADDON` (100k) units beyond the Monthly Units allot
 _Avoid_: "topup" (means the auto-recharge feature, a different thing).
 
 **Retention Window**:
-How long data is physically stored before deletion. Proxy Spans: Tier-based (hobby 7d, pro 30d), stamped as `RetentionExpiresAt` at write-time. Agent facts: a flat one-year, Tier-independent horizon keyed by **EventAt**; **Agent Session** summaries are keyed by **LastEventAt**. May exceed the **Visibility Window**.
+How long data is physically stored before deletion. Proxy Spans: Tier-based (hobby 7d, pro 30d, unlimited 50 years, meaning indefinitely; Pro Spans received before 2027-02-01 are stored until 2100), stamped as `RetentionExpiresAt` at write-time. Agent facts: one year on Hobby and Pro, 50 years on Unlimited, by **EventAt** day; a weekly job deletes expired facts and snapshots. May exceed the **Visibility Window**.
 _Avoid_: "TTL" as the user-facing name; conflating with **Visibility Window**.
 
 **Visibility Window**:
-How far back a Subscription Tier may query, enforced at read-time. Can be shorter than what is retained, so upgrading a Tier reveals already-stored history without re-ingesting. For proxy Spans and user-filtered LLM usage it equals the 7-day Hobby or 30-day Pro Retention Window. For LLM usage rollups it is 7 days on Hobby and 365 days on Pro. For agent facts a Hobby organization sees only the last week of a longer-retained store. The **Year Recap** is the one exception.
+How far back a Subscription Tier may query, enforced at read-time. Can be shorter than what is retained, so upgrading a Tier reveals already-stored history without re-ingesting. For proxy Spans and user-filtered LLM usage it equals the 7-day Hobby or 30-day Pro Retention Window. For LLM usage rollups it is 7 days on Hobby and 365 days on Pro. Unlimited sees everything still stored. For agent facts a Hobby organization sees only the last week of a longer-retained store, and Pro sees 366 days. The **Year Recap** is the one exception.
 _Avoid_: "retention" when you mean what a Tier can see.
 
 **Year Recap**:
@@ -488,10 +488,10 @@ _Avoid_: "hung" or "crashed" (the Supervisor observes silence, not process death
 > **Dev:** "When the Proxy captures a streaming response, what is durable before the Queue Message is sent?"
 > **Domain expert:** "The Proxy stores a Trace Delivery Envelope in R2 before the response reaches
 > terminal EOF. The queue carries only its reference. Proxy Consumer reads that envelope, copies the
-> encrypted Body Object to `bodies/{requestId}`, durably stages the spans, then removes the envelope."
+> encrypted Body Object to its tier's key, durably stages the spans, then removes the envelope."
 >
 > **Dev:** "If a Hobby user's Retention Window is 7 days, does the Span disappear from Tinybird at 7 days?"
-> **Domain expert:** "No. `RetentionExpiresAt` is stamped at write-time, but the row stays. We filter on it at read-time using the caller's current Tier, so an upgrade widens visibility for already-stored Spans. The Body Object has its own lifecycle (30 days, R2-managed) independent of Span retention."
+> **Domain expert:** "No. `RetentionExpiresAt` is stamped at write-time, but the row stays. We filter on it at read-time using the caller's current Tier, so an upgrade widens visibility for already-stored Spans. The Body Object has its own lifecycle (production keeps it until an operator deletes it; development and preview delete `bodies/` objects after 30 days) independent of Span retention."
 
 ## Flagged ambiguities
 

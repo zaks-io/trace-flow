@@ -144,7 +144,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/httpRoutes/agentIngest.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Sundays 04:30 UTC: stamps legacy Agent Session ownership claims without lastSeenAt and prunes claims inactive for over 370 days in 500-row batches']
+          schedule ['Sundays 04:30 UTC: stamps legacy Agent Session ownership claims without lastSeenAt and prunes claims inactive for over 400 days in 500-row batches']
         }
 
         authorize = route 'GET /collector/authorize' {
@@ -364,12 +364,13 @@ model {
 
       snapshotCleanup = component 'Agent snapshot cleanup' {
         #scheduled #agent-analytics
-        summary 'Hourly cleanup of superseded agent snapshot generations'
+        summary 'Deletes superseded agent snapshot generations, and agent history older than one year outside the Unlimited tier'
         technology 'Convex cron'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentSnapshotCleanup.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/agentHistoryExpiry.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['Hourly at :20: pages organizations 20 at a time, serializing sweeps across ticks and batching superseded snapshot deletes per datasource']
+          schedule ['Hourly at :20: pages organizations 20 at a time, serializing sweeps across ticks and batching superseded snapshot deletes per datasource', 'Sundays at 05:50 UTC: deletes expired facts, snapshots and manifest rows for every tier but Unlimited, saving its place after each delete. A failed run retries after 35 minutes, and a table that fails 3 times is skipped and reported. No organization can join or leave Unlimited until every table is done']
         }
       }
 

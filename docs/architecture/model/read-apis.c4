@@ -149,7 +149,7 @@ model {
     technology 'HTTPS POST /worker/authorize-body-access'
     navigateTo bodyRetrieval
   }
-  traceflow.rawApi.bodyLoader -> traceflow.storage 'reads bodies/{requestId}' {
+  traceflow.rawApi.bodyLoader -> traceflow.storage 'reads bodies/{requestId}, then bodies-unlimited/{orgId}/{requestId}' {
     #read-path
     technology 'R2 get'
     navigateTo bodyRetrieval

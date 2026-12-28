@@ -13,6 +13,7 @@ import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar';
 import { useEnsureRecap } from '@/components/recap/useEnsureRecap';
 import { useUserInitialization } from '@/hooks/useUserInitialization';
 import { Loader2 } from 'lucide-react';
+import { hasProFeatures } from '@trace-flow/types';
 
 type SessionContext = typeof api.app.sessionContext;
 
@@ -93,7 +94,8 @@ function AppLayoutContent({
 }) {
   useUserInitialization();
   useEnsureRecap(Boolean(data.user?.orgId));
-  const analystEnabled = data.subscription?.tier === 'pro' && data.subscription.status === 'active';
+  const analystEnabled =
+    hasProFeatures(data.subscription?.tier) && data.subscription?.status === 'active';
   const cacheIdentity = JSON.stringify([cacheUserId, data.user?.orgId ?? null]);
 
   return (

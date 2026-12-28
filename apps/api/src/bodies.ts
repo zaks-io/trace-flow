@@ -1,4 +1,5 @@
 import {
+  buildKeptBodyKey,
   buildStoredBodyKey,
   isEncryptedStoredBodiesPayload,
   type BodyEncryptionConfig,
@@ -158,9 +159,12 @@ export async function getStoredBodies(
   requestId: string,
   logger: Logger,
   encryption?: BodyEncryptionConfig,
+  readerOrgId?: string,
 ): Promise<StoredBodiesResult | null> {
   const objectKey = buildStoredBodyKey(requestId);
-  const combinedObject = await storage.get(objectKey);
+  const combinedObject =
+    (await storage.get(objectKey)) ??
+    (readerOrgId ? await storage.get(buildKeptBodyKey(readerOrgId, requestId)) : null);
 
   if (!combinedObject) {
     return null;
@@ -177,7 +181,8 @@ export async function getStoredBodies(
         logger,
       ),
       orgId,
-      uploaded: combinedObject.uploaded,
+      // A copy to the permanent prefix records when the body was first stored.
+      uploaded: new Date(combinedObject.customMetadata?.uploadedAt ?? combinedObject.uploaded),
     };
   } catch (error) {
     const { errorName, reason } = classifyStoredBodyError(error);

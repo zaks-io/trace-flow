@@ -8,10 +8,12 @@ import {
 import { v } from 'convex/values';
 import { requireAdmin } from '../auth/users';
 import { requireAuthenticated } from '../auth/auth';
+import { isLiveOrganization } from '../auth/userHelpers';
 import { internal } from '../_generated/api';
-import { organizationValidator } from '../validators';
+import { organizationValidator, subscriptionTierValidator } from '../validators';
 import { scheduleKVSync } from '../billing/subscriptions';
 import { ensureOrgHasSubscription } from '../auth/organizations';
+import { assertNoHistoryExpirySweep } from '../agentHistoryExpiry';
 import { TIER_CONFIG } from '@trace-flow/types';
 import { runOrgDeletion } from './orgDeletion';
 import {
@@ -38,6 +40,7 @@ export const stats = query({
     tierBreakdown: v.object({
       hobby: v.number(),
       pro: v.number(),
+      unlimited: v.number(),
     }),
   }),
   handler: async (ctx) => {
@@ -51,12 +54,8 @@ export const stats = query({
       ctx.db.query('subscriptions').collect(),
     ]);
 
-    const tierBreakdown = { hobby: 0, pro: 0 };
-    for (const sub of subscriptions) {
-      if (sub.tier === 'hobby' || sub.tier === 'pro') {
-        tierBreakdown[sub.tier]++;
-      }
-    }
+    const tierBreakdown = { hobby: 0, pro: 0, unlimited: 0 };
+    for (const sub of subscriptions) tierBreakdown[sub.tier]++;
 
     return {
       userCount: users.length,
@@ -96,7 +95,7 @@ const orgHealthRowValidator = v.object({
     v.null(),
     v.object({
       _id: v.id('subscriptions'),
-      tier: v.union(v.literal('hobby'), v.literal('pro')),
+      tier: subscriptionTierValidator,
       status: v.union(
         v.literal('active'),
         v.literal('grace'),
@@ -172,12 +171,15 @@ export const listOrgSubscriptionHealth = query({
 export const forceActivateSubscription = internalMutation({
   args: {
     orgId: v.id('organizations'),
-    tier: v.optional(v.union(v.literal('hobby'), v.literal('pro'))),
+    tier: v.optional(subscriptionTierValidator),
     monthlyUnits: v.optional(v.number()),
     periodDays: v.optional(v.number()),
   },
   returns: v.id('subscriptions'),
   handler: async (ctx, args) => {
+    if (!isLiveOrganization(await ctx.db.get(args.orgId))) {
+      throw new Error('This organization is deleted or being deleted.');
+    }
     let sub = await ctx.db
       .query('subscriptions')
       .withIndex('by_org_id', (q) => q.eq('orgId', args.orgId))
@@ -204,6 +206,9 @@ export const forceActivateSubscription = internalMutation({
     }
 
     const tier = args.tier ?? sub.tier ?? 'hobby';
+    if ((tier === 'unlimited') !== (sub.tier === 'unlimited')) {
+      await assertNoHistoryExpirySweep(ctx);
+    }
     const monthlyUnits = args.monthlyUnits ?? TIER_CONFIG[tier].monthlyUnits;
     const periodDays = Math.max(1, Math.min(365, Math.floor(args.periodDays ?? 30)));
     const now = Date.now();
@@ -217,6 +222,8 @@ export const forceActivateSubscription = internalMutation({
       currentPeriodOverageSpentCents: 0,
       gracePeriodSchedulerId: undefined,
       deletionSchedulerId: undefined,
+      // Drop paid-plan settings, so Unlimited usage reported late cannot buy units after a downgrade.
+      ...(tier === 'unlimited' && { autoOverage: false, cancelAtPeriodEnd: undefined }),
     });
 
     await scheduleKVSync(ctx, sub._id);
@@ -227,7 +234,7 @@ export const forceActivateSubscription = internalMutation({
 export const forceActivateAndVerify = action({
   args: {
     orgId: v.id('organizations'),
-    tier: v.optional(v.union(v.literal('hobby'), v.literal('pro'))),
+    tier: v.optional(subscriptionTierValidator),
     monthlyUnits: v.optional(v.number()),
     periodDays: v.optional(v.number()),
   },

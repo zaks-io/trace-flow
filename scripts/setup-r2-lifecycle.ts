@@ -53,6 +53,6 @@ for (const bucket of buckets) {
   console.log(
     agentDeliveryBucket
       ? `Verified four-day agent delivery object expiration in ${bucket}`
-      : `Verified pending trace deliveries are excluded from expiration in ${bucket}`,
+      : `Verified permanent bodies and pending trace deliveries are excluded from expiration in ${bucket}`,
   );
 }

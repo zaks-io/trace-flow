@@ -77,7 +77,7 @@ describe('Tinybird web read token scopes', () => {
     expect(() => buildWebReadScopes('not_allowlisted')).toThrow(/not allowed/);
   });
 
-  it.each(['hobby', 'pro'] as const)(
+  it.each(['hobby', 'pro', 'unlimited'] as const)(
     'stamps the %s visibility window that matches the data each web pipe reads',
     (tier) => {
       const proxyDays = RETENTION_DAYS[tier];

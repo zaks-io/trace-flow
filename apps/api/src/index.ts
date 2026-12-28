@@ -150,10 +150,16 @@ apiApp.get('/bodies/:requestId', async (c) => {
     requestLogger.warn('api.rate_limited', { route: 'bodies', keyClass: 'user' });
     return c.json({ error: 'Too many requests' }, 429, { 'Retry-After': '60' });
   }
-  const storedBodies = await getStoredBodies(c.env.STORAGE, requestId, requestLogger, {
-    rootKeyBase64: c.env.BODY_ENCRYPTION_ROOT_KEY,
-    keyId: c.env.BODY_ENCRYPTION_KEY_ID,
-  });
+  const storedBodies = await getStoredBodies(
+    c.env.STORAGE,
+    requestId,
+    requestLogger,
+    {
+      rootKeyBase64: c.env.BODY_ENCRYPTION_ROOT_KEY,
+      keyId: c.env.BODY_ENCRYPTION_KEY_ID,
+    },
+    bodyAccess.orgId,
+  );
   if (!storedBodies) {
     requestLogger.warn('api.bodies_not_found');
     return c.json({ error: 'Bodies not found' }, 404);

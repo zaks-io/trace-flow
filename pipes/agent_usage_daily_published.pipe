@@ -37,9 +37,13 @@ SQL >
         ARRAY JOIN SnapshotDays AS SnapshotDay
         WHERE OrgId = {{ String(org_id, '') }}
           AND SnapshotDay >= if(
-              toMonth(today()) = 2 AND toDayOfMonth(today()) = 29,
-              toDate(concat(toString(toYear(today()) - 1), '-03-01')),
-              addYears(today(), -1)
+              {{ Int32(retention_days, 7) }} > 366,
+              toDate(now() - toIntervalDay({{ Int32(retention_days, 7) }})),
+              if(
+                  toMonth(today()) = 2 AND toDayOfMonth(today()) = 29,
+                  toDate(concat(toString(toYear(today()) - 1), '-03-01')),
+                  addYears(today(), -1)
+              )
           )
           AND SnapshotDay <= today()
           AND SnapshotDay BETWEEN first_snapshot_day AND last_snapshot_day

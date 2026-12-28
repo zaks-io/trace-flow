@@ -364,7 +364,7 @@ Tinybird primary keys.
 Pending and completed objects have separate keys:
 
 - Pending envelope: `trace-deliveries/{environment-namespace}-{uuid}`
-- Completed combined Body Object: `bodies/{requestId}`
+- Completed combined Body Object: `bodies/{requestId}`, or `bodies-unlimited/{orgId}/{requestId}` for the Unlimited tier
 
 Proxy creates the pending envelope. Proxy Consumer copies the already encrypted body to its completed
 key before removing the envelope. Raw API reconstructs only the completed key from `requestId`.

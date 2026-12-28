@@ -38,7 +38,7 @@ ENGINE_SORTING_KEY "OrgId, toDate(DecidedAt), session_pk, review_unit_attributio
 ENGINE_VER "DeliverySequence"
 ENGINE_IS_DELETED "IsDeleted"
 ENGINE_PARTITION_KEY "toYYYYMM(DecidedAt)"
-ENGINE_TTL "toDateTime(DecidedAt) + toIntervalYear(1)"
+ENGINE_TTL "toDateTime(DecidedAt) + toIntervalYear(50)"
 ENGINE_SETTINGS "ttl_only_drop_parts=1"
 
 TOKEN "agent_consumer_versions_append" APPEND

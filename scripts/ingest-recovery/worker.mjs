@@ -1,5 +1,11 @@
 const PIPELINE_METHODS = {
-  proxy: new Set(['listRecovery', 'reconcileRecovery', 'replayDlq']),
+  proxy: new Set([
+    'listRecovery',
+    'reconcileRecovery',
+    'replayDlq',
+    'keepOrganizationBodies',
+    'purgeOrganizationKeptBodies',
+  ]),
   agent: new Set([
     'listRecovery',
     'reconcileRecovery',

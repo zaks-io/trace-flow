@@ -49,12 +49,14 @@ export const claimOrgDeletion = internalMutation({
         retryCount: deletion.retryCount >= ERASURE_ATTEMPTS ? 0 : deletion.retryCount,
       });
     } else {
+      const subscription = await getSubscriptionByOrgId(ctx, orgId);
+      // A cancellation timer that fired just before an Unlimited grant can no longer be canceled.
+      if (subscription?.tier === 'unlimited' && !adminRetry) return false;
       // A legacy deletion has the write fence but no confirmed steps. Keep its original fence
       // and recover from the beginning using the keys and subscription that still exist.
       if (org.deletionStartedAt === undefined) {
         await ctx.db.patch(orgId, { deletionStartedAt: now });
       }
-      const subscription = await getSubscriptionByOrgId(ctx, orgId);
       await ctx.db.insert('orgDeletions', {
         orgId,
         step: 'agentIngestion',

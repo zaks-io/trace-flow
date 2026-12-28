@@ -1,3 +1,9 @@
+// Unlimited-tier Body Objects and pending deliveries have no age limit.
+const PERMANENT_PREFIXES = {
+  'bodies-unlimited/': 'permanent bodies',
+  'trace-deliveries/': 'pending trace deliveries',
+};
+
 export function bodyRetentionRules(rules, { ensureBodyExpiration = false } = {}) {
   if (!Array.isArray(rules)) throw new Error('R2 lifecycle response is missing rules');
   const next = structuredClone(rules);
@@ -21,8 +27,10 @@ export function bodyRetentionRules(rules, { ensureBodyExpiration = false } = {})
     if (!rule.enabled || !rule.deleteObjectsTransition) continue;
     const prefix = rule.conditions?.prefix;
     if (typeof prefix !== 'string') throw new Error(`Missing lifecycle prefix: ${rule.id}`);
-    if ('trace-deliveries/'.startsWith(prefix) || prefix.startsWith('trace-deliveries/')) {
-      throw new Error(`Lifecycle rule ${rule.id} would delete pending trace deliveries`);
+    for (const [permanent, contents] of Object.entries(PERMANENT_PREFIXES)) {
+      if (permanent.startsWith(prefix) || prefix.startsWith(permanent)) {
+        throw new Error(`Lifecycle rule ${rule.id} would delete ${contents}`);
+      }
     }
   }
   return next;

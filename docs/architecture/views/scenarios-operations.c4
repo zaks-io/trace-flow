@@ -41,8 +41,9 @@ views 'Scenarios' {
       retry resumes at the first unconfirmed one. Failed steps retry after 1, 2, 4 and 8 minutes,
       then wait for an administrator in the admin console.
 
-      **Not deleted:** Proxy R2 `bodies/` objects, which expire only under the bucket\'s 30-day
-      lifecycle rule (the setup script ensures it only for preview); `trace-deliveries/` envelopes,
+      **Not deleted:** Proxy R2 `bodies/` objects, which production keeps until an operator
+      deletes them (development and preview expire them after 30 days); Unlimited `bodies-unlimited/` objects, which
+      never expire and need an operator purge; `trace-deliveries/` envelopes,
       which no lifecycle rule may delete and which stay until the Proxy Consumer completes their
       handoff; the `sub:{orgId}` record in API_KEYS; Workers Analytics Engine datapoints; and user
       accounts, which lose their organization but keep their feedback.
@@ -211,9 +212,9 @@ views 'Scenarios' {
       | [[traceflow.proxyConsumer.healthMonitor]] | Proxy Consumer cron | Every 5 minutes in production, hourly in development and preview |
       | [[traceflow.convex.kvSync]] | Convex cron and scheduler | Every 5 minutes, checks the OpenRouter fallback catalog and writes KV when changed or nearing TTL expiry. Full reconciliation attempts bulk writes and removals independently on each page. Credential, subscription or pricing syncs retry transient failures at 30 s, 2 m, 6 m and 10 m plus jitter (honoring Retry-After) past the 5-minute API lockout |
       | [[traceflow.convex.costAlerts]] | Convex scheduler and cron | Hourly per enabled monitor; at :05 each hour, reschedules up to 50 overdue monitors; Sundays at 04:15 UTC, prunes cost alert deliveries older than 90 days |
-      | [[traceflow.convex.collectorControl]] | Convex cron | Sundays at 04:30 UTC, prunes Agent Session ownership claims inactive for over 370 days |
+      | [[traceflow.convex.collectorControl]] | Convex cron | Sundays at 04:30 UTC, prunes Agent Session ownership claims inactive for over 400 days, except in Unlimited organizations |
       | [[traceflow.convex.providerQuota]] | Convex cron | Sundays at 04:45 UTC, prunes subscription limits older than 370 days |
-      | [[traceflow.convex.snapshotCleanup]] | Convex cron | Hourly at :20 |
+      | [[traceflow.convex.snapshotCleanup]] | Convex cron | Hourly at :20; Sundays at 05:50 UTC for expired agent history |
       | [[traceflow.convex.yearRecap]] | Convex scheduler and cron | Once per person after sign-in; daily at 05:00 UTC, deletes recaps a year after they were requested |
       | [[traceflow.convex.pricingCatalog]] | Convex cron | Hourly at :30 from models.dev and daily at 06:45 UTC from OpenRouter |
       | [[traceflow.convex.billing]] | Convex cron | Sundays at 04:00 UTC, prunes processed Stripe events older than 90 days |

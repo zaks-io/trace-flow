@@ -3,9 +3,9 @@ import { v } from 'convex/values';
 import { apiKeyPermissionValidator } from './apiKeyPermissions';
 import { orgDeletionFields } from './admin/orgDeletionState';
 import { modelPricingFields } from './billing/pricingSchema';
-import { providerQuotaReadingFields, providerQuotaSampleFields } from './providerQuotaSchema';
 import { yearRecapFields } from './recapSchema';
-import { collectorScopesValidator } from './validators';
+import { providerQuotaReadingFields, providerQuotaSampleFields } from './providerQuotaSchema';
+import { collectorScopesValidator, subscriptionTierValidator } from './validators';
 import {
   sandboxBackupHandle,
   sandboxRunEventFields,
@@ -46,7 +46,7 @@ export default defineSchema({
 
   subscriptions: defineTable({
     orgId: v.id('organizations'),
-    tier: v.union(v.literal('hobby'), v.literal('pro')),
+    tier: subscriptionTierValidator,
     status: v.union(
       v.literal('active'),
       v.literal('grace'),
@@ -480,7 +480,7 @@ export default defineSchema({
   // of `OrgId + session_pk` claims it for that `UserId`; while retained, a later
   // upload of the same transcript under a different user is a `session_owner_conflict`,
   // not an overwrite. Active owner uploads refresh `lastSeenAt` (at most daily),
-  // and weekly cleanup prunes claims inactive for over 370 days (past Tinybird's
+  // and weekly cleanup prunes claims inactive for over 400 days (past Tinybird's
   // 365-day fact TTL). `by_org_session` is the OCC first-writer guard.
   agentSessionOwners: defineTable({
     orgId: v.id('organizations'),
@@ -510,6 +510,19 @@ export default defineSchema({
     pendingDeleteStartedAt: v.optional(v.number()),
     pendingDeleteLeaseExpiresAt: v.optional(v.number()),
     updatedAt: v.number(),
+  }).index('by_key', ['key']),
+
+  // Progress of the weekly sweep that deletes expired agent history. While the row
+  // exists, a sweep is running or skipped a table, and no organization can join or leave Unlimited.
+  agentHistoryExpiryState: defineTable({
+    key: v.literal('singleton'),
+    oldestDay: v.string(),
+    tableIndex: v.number(),
+    cursor: v.union(v.string(), v.null()),
+    attempts: v.number(),
+    failedTables: v.array(v.string()),
+    nextRunId: v.optional(v.id('_scheduled_functions')),
+    leaseExpiresAt: v.optional(v.number()),
   }).index('by_key', ['key']),
 
   // Worker-side compatibility policy, owned in Convex (not env vars) so minimum

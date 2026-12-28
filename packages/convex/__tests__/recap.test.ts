@@ -1,8 +1,9 @@
+import { agentAnalyticsDayBounds } from '@trace-flow/utils';
 import { decodeJwt } from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, internal } from '../_generated/api';
 import type { Id } from '../_generated/dataModel';
-import { RECAP_BUILDS_UNTIL } from '../recap';
+import { RECAP_BUILDS_UNTIL, RECAP_YEAR } from '../recap';
 import { initConvexTest, type ConvexTest } from './convexTest.setup';
 
 const MINUTE_MS = 60_000;
@@ -208,7 +209,12 @@ describe('building a recap at sign-in', () => {
     expect(await ada.query(api.recap.status)).toMatchObject({ status: 'ready' });
   });
 
-  it('stops building once January has started to expire', async () => {
+  it('stops building before the history sweep reaches the recap year', async () => {
+    // Sweeps run on Sundays. The last one before builds stop must still leave January 1 alone.
+    const lastBuild = new Date(RECAP_BUILDS_UNTIL - 1);
+    const lastSweep = lastBuild.getTime() - lastBuild.getUTCDay() * 24 * HOUR_MS;
+    expect(agentAnalyticsDayBounds(lastSweep).oldestDay <= `${RECAP_YEAR}-01-01`).toBe(true);
+
     stubTinybird(YEAR);
     vi.setSystemTime(RECAP_BUILDS_UNTIL);
     const { t, ada } = await seed();

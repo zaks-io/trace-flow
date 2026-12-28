@@ -12,12 +12,12 @@ import {
 import { getActiveOrganizationMembership, getCurrentUser } from './auth/userHelpers';
 import { recapStatsValidator, recapStatus } from './recapSchema';
 
-// A recap is built once per person per year, when they sign in. Agent facts expire a year after the
-// event, so it cannot be rebuilt later from the same data.
+// A recap is built once per person per year, when they sign in. Most tiers lose agent facts a year
+// after the event, so it cannot be rebuilt later from the same data.
 export const RECAP_YEAR = 2026;
-// The January 2026 partition starts to expire once February 2027 begins; a later build would be
-// missing the start of the year. Finished recaps stay readable until they expire.
-export const RECAP_BUILDS_UNTIL = Date.UTC(2027, 1, 1);
+// The weekly history sweep (agentHistoryExpiry.ts) first deletes days of 2026 on Sunday, January 3 at
+// 05:50 UTC; a later build would be missing the start of the year. Finished recaps stay readable.
+export const RECAP_BUILDS_UNTIL = Date.UTC(2027, 0, 3);
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;

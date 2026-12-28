@@ -56,6 +56,28 @@ test('snapshot inspection is read-only and resume requires an agent mutation con
   assert.deepEqual(calls, [{ org: 'org-test', options }]);
 });
 
+test('copying or purging organization bodies requires an explicit mutation confirmation', async () => {
+  const calls = [];
+  const record = (method) => async (org, options) => {
+    calls.push({ method, org, options });
+    return {};
+  };
+  const env = {
+    PROXY_RECOVERY: {
+      keepOrganizationBodies: record('keep'),
+      purgeOrganizationKeptBodies: record('purge'),
+    },
+  };
+  const body = { pipeline: 'proxy', shardId: 'org-test', options: {} };
+  for (const method of ['keepOrganizationBodies', 'purgeOrganizationKeptBodies']) {
+    assert.equal((await worker.fetch(request(method, body), env)).status, 400);
+    assert.equal(calls.length, 0);
+    const confirmed = { ...body, confirm: 'apply-recovery' };
+    assert.equal((await worker.fetch(request(method, confirmed), env)).status, 200);
+    assert.equal(calls.pop().org, 'org-test');
+  }
+});
+
 test('returns full recovery payload from the selected private service', async () => {
   const payload = 'x'.repeat(100_000);
   const response = await worker.fetch(

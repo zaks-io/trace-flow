@@ -101,7 +101,7 @@ const claimDeleteSlotValidator = v.union(
 
 export { schedulePageRef as scheduleAgentSnapshotCleanup };
 
-function resolveCleanupEnv(): CleanupEnv {
+export function resolveCleanupEnv(): CleanupEnv {
   const token = process.env.TINYBIRD_ADMIN_TOKEN;
   const host = process.env.TINYBIRD_API_URL;
   if (!token || !host) throw new Error('Tinybird snapshot cleanup configuration is missing');
@@ -112,7 +112,7 @@ function resolveCleanupEnv(): CleanupEnv {
   };
 }
 
-async function isScheduledJobActive(
+export async function isScheduledJobActive(
   ctx: MutationCtx,
   schedulerId: Id<'_scheduled_functions'> | undefined,
 ): Promise<boolean> {
@@ -358,6 +358,11 @@ function clearDeleteSlotPatch(updatedAt: number) {
   };
 }
 
+/** Whether a submitted agent data delete has not been confirmed as finished. */
+export async function hasPendingDelete(ctx: MutationCtx): Promise<boolean> {
+  return evaluateDeleteSlot(await loadCleanupState(ctx), Date.now()).kind !== 'idle';
+}
+
 export const inspectDeleteSlot = internalQuery({
   args: {},
   returns: inspectDeleteSlotValidator,
@@ -524,7 +529,7 @@ export const releaseDeleteSlot = internalMutation({
   },
 });
 
-function createDeleteSlotController(ctx: ActionCtx): DeleteSlotController {
+export function createDeleteSlotController(ctx: ActionCtx): DeleteSlotController {
   return {
     inspect: () => ctx.runQuery(inspectDeleteSlotRef, {}),
     claim: (args) => ctx.runMutation(claimDeleteSlotRef, args),

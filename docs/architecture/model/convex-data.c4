@@ -65,7 +65,7 @@ model {
         technology 'Convex tables'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/schema.ts 'Table fields and indexes'
         metadata {
-          tables ['collectorCredentials', 'collectorLoginCodes', 'agentSessionOwners', 'agentSnapshotCleanupState', 'collectorCompatibilityPolicy']
+          tables ['collectorCredentials', 'collectorLoginCodes', 'agentSessionOwners', 'agentSnapshotCleanupState', 'agentHistoryExpiryState', 'collectorCompatibilityPolicy']
         }
       }
 

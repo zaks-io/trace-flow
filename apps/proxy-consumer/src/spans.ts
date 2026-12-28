@@ -1,5 +1,5 @@
 import type { QueueMessage, TinybirdTrace, AnthropicContentBlock } from '@trace-flow/types';
-import { RETENTION_DAYS } from '@trace-flow/types';
+import { RETENTION_DAYS, type SubscriptionTier } from '@trace-flow/types';
 import { generateSpanId } from '@trace-flow/utils';
 import {
   createSpan,
@@ -45,13 +45,12 @@ interface SSEWalk {
 
 /**
  * Retention enforcement: a Span's `RetentionExpiresAt` is stamped at write-time
- * from the Organization's Subscription Tier (`hobby`: 7d, `pro`: 30d). The Tier
+ * from the Organization's Subscription Tier (`RETENTION_DAYS`). The Tier
  * at ingestion is also persisted so a future upgrade can widen visibility for
  * already-stored Spans without rewriting their `RetentionExpiresAt`.
  */
-function calculateRetentionExpiresAt(receivedAt: number, tier?: string): number {
-  const retentionDays = tier === 'pro' ? RETENTION_DAYS.pro : RETENTION_DAYS.hobby;
-  return receivedAt + retentionDays * NANOSECONDS_PER_DAY;
+function calculateRetentionExpiresAt(receivedAt: number, tier: SubscriptionTier): number {
+  return receivedAt + RETENTION_DAYS[tier] * NANOSECONDS_PER_DAY;
 }
 
 function getNonStreamingOutputType(operationName: string): string {
@@ -62,7 +61,7 @@ function getNonStreamingOutputType(operationName: string): string {
 function deriveSharedState(data: QueueMessage): SharedState {
   const traceId = data.traceId ?? data.requestId;
   const tierAtIngestion = data.tier ?? 'hobby';
-  const retentionExpiresAt = calculateRetentionExpiresAt(data.receivedAt, data.tier);
+  const retentionExpiresAt = calculateRetentionExpiresAt(data.receivedAt, tierAtIngestion);
   const isStreaming = Boolean(
     data.sseStreamData?.messages && data.sseStreamData.messages.length > 0,
   );
