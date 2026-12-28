@@ -21,11 +21,10 @@ const IPV6_SEGMENT_PATTERN =
 const UUID_PATTERN =
   /(?:^|[^A-Za-z0-9])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:$|[^A-Za-z0-9])/i;
 const AWS_SECRET_ACCESS_KEY_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z0-9/+]{40}$/;
-const IBAN_PATTERN = /^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/;
+const IBAN_PATTERN = /(?:^|[^A-Za-z0-9])[A-Z]{2}\d{2}[A-Z0-9]{11,30}(?:$|[^A-Za-z0-9])/;
 const SECRET_LIKE_MODEL_PATTERNS = [
   UUID_PATTERN,
   IPV6_SEGMENT_PATTERN,
-  AWS_SECRET_ACCESS_KEY_PATTERN,
   IBAN_PATTERN,
   /(?:^|[^A-Za-z0-9])sk[-_][A-Za-z0-9_-]{8,}/i,
   /(?:^|[^A-Za-z0-9])[pr]k[-_](?:live|test)[-_][A-Za-z0-9_-]{12,}/i,
@@ -53,6 +52,24 @@ function boundedString(value: string | undefined): string | undefined {
   return boundedSSEMetadataValue(value);
 }
 
+function hasAwsSecretAccessKeyShape(value: string): boolean {
+  let start = 0;
+  for (;;) {
+    const candidate = value.slice(start);
+    const colonIndex = candidate.indexOf(':');
+    const withoutVariant = colonIndex === -1 ? candidate : candidate.slice(0, colonIndex);
+    if (
+      AWS_SECRET_ACCESS_KEY_PATTERN.test(candidate) ||
+      AWS_SECRET_ACCESS_KEY_PATTERN.test(withoutVariant)
+    ) {
+      return true;
+    }
+    const nextSlash = value.indexOf('/', start);
+    if (nextSlash === -1) return false;
+    start = nextSlash + 1;
+  }
+}
+
 /**
  * Retain only bounded, identifier-shaped, non-sensitive requested model names.
  * Rejects whitespace, URLs, path traversal, oversized values, credential-like tokens,
@@ -71,7 +88,12 @@ export function sanitizeRequestedModel(value: string | undefined): string | unde
   ) {
     return undefined;
   }
-  if (SECRET_LIKE_MODEL_PATTERNS.some((pattern) => pattern.test(bounded))) return undefined;
+  if (
+    hasAwsSecretAccessKeyShape(bounded) ||
+    SECRET_LIKE_MODEL_PATTERNS.some((pattern) => pattern.test(bounded))
+  ) {
+    return undefined;
+  }
   if (redactText(bounded) !== bounded) return undefined;
   return bounded;
 }
