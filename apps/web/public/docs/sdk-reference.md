@@ -152,11 +152,11 @@ const openai = new OpenAI({
 ```bash
 curl -X POST https://gateway.trace-flow.dev/openai/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $OPENAI_API_KEY" \
-  -H "X-Trace-Flow-Api-Key: $TRACE_FLOW_API_KEY" \
+  -H "Authorization: Bearer ${OPENAI_API_KEY}" \
+  -H "X-Trace-Flow-Api-Key: ${TRACE_FLOW_API_KEY}" \
   -d '{
-    "model": "'$OPENAI_MODEL'",
-    "messages": [{"role": "user", "content": "Hello!"}]
+    "model": "'"${OPENAI_MODEL:-gpt-4o-mini}"'",
+    "messages": [{"role": "user", "content": "Say hello from Trace Flow."}]
   }'
 ```
 

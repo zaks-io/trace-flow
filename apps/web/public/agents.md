@@ -14,7 +14,8 @@ Use the [collector guide](https://trace-flow.dev/docs/collector.md) when the use
 their coding-agent sessions. Do not confuse a gateway API key with a Collector Credential.
 
 **Gateway:** `https://gateway.trace-flow.dev`  
-**API Keys:** https://trace-flow.dev/app/api-keys  
+**Getting Started (one-time default key):** https://trace-flow.dev/app?view=api  
+**API Keys (create or replace keys):** https://trace-flow.dev/app/api-keys  
 **MCP Server:** `https://mcp.trace-flow.dev/mcp` ([docs](https://trace-flow.dev/docs/mcp))
 
 ## Agent Handoff Checklist
@@ -22,10 +23,11 @@ their coding-agent sessions. Do not confuse a gateway API key with a Collector C
 When a user asks you to add Trace Flow to a codebase, follow this order:
 
 1. Read this file first, then fetch only the linked docs you need. Establish which deployment the user intends to use before changing configuration. Do not infer permission to send their application data to the hosted service from this guide.
-2. Look for an existing local env file (`.env`, `.env.local`, `.dev.vars`, etc.) and add `TRACE_FLOW_API_KEY` there.
+2. Confirm the user has a Trace Flow API key with **Send traces** enabled (auto-generated once on `/app?view=api` for new organizations, or created on `/app/api-keys`; full keys cannot be recovered after creation). Look for an existing local env file (`.env`, `.env.local`, `.dev.vars`, etc.) and add `TRACE_FLOW_API_KEY` there. For non-production or self-hosted deployments, also set `TRACE_FLOW_GATEWAY_URL` to that deployment's gateway origin so keys and requests never go to production.
 3. Keep the upstream provider key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.) configured exactly as the app already expects.
-4. Update the app to use the chosen deployment's gateway. `https://gateway.trace-flow.dev/{provider}` is the hosted service.
-5. Run one traced request with a synthetic prompt against the chosen deployment and confirm it appears in Trace Flow. Do not use private prompts or transcripts as test data.
+4. Update the app to use the chosen deployment's gateway (`{gatewayUrl}/{provider}`, where `https://gateway.trace-flow.dev/{provider}` is the hosted service).
+5. Ask whether request/response bodies may contain sensitive data; if so, pass `X-Trace-Flow-Omit-Body: true` so metrics are captured without storing bodies.
+6. Run one traced request with a synthetic prompt against the chosen deployment and confirm it appears in `/app?view=api`, `/app/traces`, or `/app/requests`. Do not use private prompts or transcripts as test data.
 
 ## Environment Variables
 
@@ -34,32 +36,58 @@ Always preserve the provider's normal API key and add Trace Flow alongside it.
 ```bash
 TRACE_FLOW_API_KEY=...
 OPENAI_API_KEY=...
-OPENAI_MODEL=your-openai-model
+OPENAI_MODEL=gpt-4o-mini
+# Set for dev, preview, or self-hosted deployments:
+# TRACE_FLOW_GATEWAY_URL=https://your-gateway-origin
 ```
 
 ## Quick Start
 
-1. Add header: `X-Trace-Flow-Api-Key: {your-api-key}`
-2. Change base URL to `gateway.trace-flow.dev/{provider}`
-3. Pass your provider API key as normal
+Requires Node.js 24+ and `npm install ai @ai-sdk/openai`.
 
-```typescript
+1. Add header: `X-Trace-Flow-Api-Key: {your-api-key}` (key must have **Send traces** enabled)
+2. Change base URL to `{gatewayUrl}/{provider}` (`https://gateway.trace-flow.dev/{provider}` for hosted production)
+3. Pass your provider API key as normal and guard required environment variables
+
+Save as `first-trace.mjs` and run `node first-trace.mjs` (or `node --env-file=.env.local first-trace.mjs`):
+
+```javascript
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText } from 'ai';
 
+function requireEnv(name) {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(`Missing required environment variable: ${name}`);
+  }
+  return value;
+}
+
+const gatewayUrl = (
+  process.env.TRACE_FLOW_GATEWAY_URL?.trim() || 'https://gateway.trace-flow.dev'
+).replace(/\/+$/, '');
+
 const openai = createOpenAI({
-  baseURL: 'https://gateway.trace-flow.dev/openai/v1',
-  apiKey: process.env.OPENAI_API_KEY,
+  baseURL: `${gatewayUrl}/openai/v1`,
+  apiKey: requireEnv('OPENAI_API_KEY'),
   headers: {
-    'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY,
+    'X-Trace-Flow-Api-Key': requireEnv('TRACE_FLOW_API_KEY'),
   },
 });
 
 const result = await generateText({
-  model: openai(process.env.OPENAI_MODEL!),
-  prompt: 'Hello',
+  model: openai(requireEnv('OPENAI_MODEL')),
+  prompt: 'Say hello from Trace Flow in one short sentence.',
 });
+
+console.log(result.text);
 ```
+
+Troubleshooting:
+
+- `401` (`Missing API key`, `Invalid API key`, `Expired API key`): Trace Flow rejected `X-Trace-Flow-Api-Key`; check the key and `TRACE_FLOW_GATEWAY_URL`.
+- `403` (`Insufficient API key permissions`): the key only has **MCP read access**; use a key with **Send traces** enabled.
+- Provider `401`/`404`/`429`: Trace Flow forwarded the call and the upstream provider rejected it; check the provider key, model name, or quota.
 
 ## If the repo uses MCP config
 

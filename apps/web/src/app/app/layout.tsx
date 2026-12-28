@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { preloadQuery } from 'convex/nextjs';
 import { api } from '@trace-flow/convex/_generated/api';
 import { getSession } from '@/lib/auth0';
+import { readServerOnboardingEnv, resolveOnboardingEndpoints } from '@/lib/onboarding-endpoints';
 import { AppLayoutClient } from './AppLayoutClient';
 
 export const dynamic = 'force-dynamic';
@@ -26,8 +27,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     },
   );
 
+  const onboardingEndpoints = resolveOnboardingEndpoints(readServerOnboardingEnv());
+
   return (
-    <AppLayoutClient preloadedSessionContext={preloadedSessionContext} cacheUserId={cacheUserId}>
+    <AppLayoutClient
+      preloadedSessionContext={preloadedSessionContext}
+      cacheUserId={cacheUserId}
+      onboardingEndpoints={onboardingEndpoints}
+    >
       {children}
     </AppLayoutClient>
   );

@@ -6,8 +6,21 @@ import { auth0 } from '@/lib/auth0';
 import { clearAuthCookies } from '@/lib/auth-cookies';
 import { buildCsp, buildSentryReportUri, CSP_HEADER_NAME, readOrigin } from '@/lib/csp';
 import { isConvexTokenUsable } from '@/lib/convex-token';
+import { readDocMarkdown } from '@/lib/docs';
+import {
+  readServerOnboardingEnv,
+  resolveOnboardingEndpoints,
+  rewriteGatewayDocForDeployment,
+} from '@/lib/onboarding-endpoints';
 
 const CLEAR_BROWSER_STORAGE_HEADER = 'Clear-Site-Data';
+
+const GATEWAY_MARKDOWN_SLUGS: Record<string, string> = {
+  '/agents.md': 'agents',
+  '/docs/quick-start.md': 'quick-start',
+  '/docs/sdk-reference.md': 'sdk-reference',
+  '/docs/opentelemetry.md': 'opentelemetry',
+};
 
 function applyResponseSecurityHeaders(response: NextResponse, csp: string): void {
   applySecurityHeaders(response.headers);
@@ -28,8 +41,16 @@ function redirectToLogin(request: NextRequest, csp: string): NextResponse {
   return response;
 }
 
+function decodePathname(pathname: string): string {
+  try {
+    return decodeURI(pathname);
+  } catch {
+    return pathname;
+  }
+}
+
 export async function middleware(request: NextRequest) {
-  const pathname = request.nextUrl.pathname;
+  const pathname = decodePathname(request.nextUrl.pathname);
 
   const nonce = btoa(crypto.randomUUID());
   const reportUri = buildSentryReportUri(process.env.NEXT_PUBLIC_SENTRY_DSN);
@@ -55,6 +76,26 @@ export async function middleware(request: NextRequest) {
     (pathname.startsWith('/docs/') && pathname.endsWith('.md'));
 
   if (isPublicMachineReadablePath) {
+    const gatewayDocSlug = GATEWAY_MARKDOWN_SLUGS[pathname];
+    if (gatewayDocSlug && (request.method === 'GET' || request.method === 'HEAD')) {
+      const endpoints = resolveOnboardingEndpoints(readServerOnboardingEnv());
+      if (!endpoints.isHostedProduction) {
+        const raw = readDocMarkdown(gatewayDocSlug);
+        if (raw) {
+          const rewritten = rewriteGatewayDocForDeployment(raw, endpoints);
+          const response = new NextResponse(request.method === 'HEAD' ? null : rewritten, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/markdown; charset=utf-8',
+              'Cache-Control': 'no-store',
+            },
+          });
+          applyResponseSecurityHeaders(response, csp);
+          return response;
+        }
+      }
+    }
+
     const response = NextResponse.next();
     applyResponseSecurityHeaders(response, csp);
     return response;

@@ -9,6 +9,7 @@ import {
   previewWorkers,
   readConfig,
   resolveWorker,
+  webRunWorkerFirst,
 } from './preview-workers.mjs';
 import {
   RETIRED_PREVIEW_WEB_SECRETS,
@@ -73,6 +74,9 @@ test('resolves all eight workers to isolated runtime bindings at the reviewed SH
   expect(resolved.proxy.r2_buckets).toEqual(resolved.api.r2_buckets);
   expect(resolved.mcp.vars.CONNECT_BASE_URL).toBe('https://test-preview-123.convex.site');
   expect(resolved.proxy.vars.CONVEX_SITE_URL).toBe(resolved.mcp.vars.CONNECT_BASE_URL);
+  expect(fullResolved.web.assets.html_handling).toBe('none');
+  expect(fullResolved.web.assets.not_found_handling).toBe('none');
+  expect(fullResolved.web.assets.run_worker_first).toEqual(webRunWorkerFirst);
 });
 
 test('enforces observability.redact_query_string even when previewing older PR configs', async () => {
@@ -129,6 +133,10 @@ test('rejects accidental bindings and arbitrary deployment targets before Wrangl
     Object.assign(modified.env.preview, override);
     expect(() => resolveWorker('proxy', modified, environment)).toThrow(message);
   }
+  const webConfig = structuredClone(await readConfig(root, 'web'));
+  webConfig.assets.run_worker_first = [];
+  expect(() => resolveWorker('web', webConfig, environment)).toThrow('assets run_worker_first');
+
   expect(() =>
     resolveWorker('proxy', config, { ...environment, PREVIEW_API_KEYS_NAMESPACE_ID: '' }),
   ).toThrow('PREVIEW_API_KEYS_NAMESPACE_ID');

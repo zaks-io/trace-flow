@@ -3,6 +3,8 @@
 import { KeyRound, TerminalSquare } from 'lucide-react';
 import { CopyCodeButton } from '@/components/docs/CopyCodeButton';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { useOnboardingEndpoints } from './OnboardingEndpointsContext';
+import { buildEnvFileSnippet, buildShellExportSnippet } from './onboardingSnippets';
 
 type ApiKeyQuickStartProps = {
   apiKey: string | null;
@@ -44,13 +46,9 @@ export function ApiKeyQuickStart({
   keyLabel = 'Default key',
   statusMessage,
 }: ApiKeyQuickStartProps) {
-  const shellSnippet = apiKey
-    ? `export TRACE_FLOW_API_KEY="${apiKey}"`
-    : 'Generating your default API key...';
-
-  const envFileSnippet = apiKey
-    ? `TRACE_FLOW_API_KEY=${apiKey}\nOPENAI_API_KEY=your-provider-key\nOPENAI_MODEL=your-openai-model`
-    : 'TRACE_FLOW_API_KEY=...';
+  const endpoints = useOnboardingEndpoints();
+  const shellSnippet = buildShellExportSnippet(apiKey, endpoints);
+  const envFileSnippet = buildEnvFileSnippet(apiKey, endpoints);
 
   return (
     <Card className="border-primary/20 bg-card/80">
@@ -98,10 +96,15 @@ export function ApiKeyQuickStart({
         </div>
 
         <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-xs text-muted-foreground">
-          <TerminalSquare className="h-3.5 w-3.5" />
+          <TerminalSquare className="h-3.5 w-3.5 shrink-0" />
           <span>
-            Trace Flow does not replace your provider key. Keep `OPENAI_API_KEY` or the equivalent
-            provider env var set as usual.
+            Trace Flow does not replace your provider key. Keep <code>OPENAI_API_KEY</code> or the
+            equivalent provider env var set as usual.
+            {!endpoints.isHostedProduction
+              ? endpoints.gatewayUrl
+                ? ` This deployment routes gateway traffic to ${endpoints.gatewayUrl} rather than hosted production.`
+                : ' Set TRACE_FLOW_GATEWAY_URL to your local or dev gateway origin so keys are not sent to production.'
+              : ''}
           </span>
         </div>
       </CardContent>

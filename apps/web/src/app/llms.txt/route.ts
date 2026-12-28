@@ -1,19 +1,31 @@
 import { getDocMarkdownPath, getDocs } from '@/lib/docs';
+import {
+  readServerOnboardingEnv,
+  resolveOnboardingEndpoints,
+  type OnboardingEndpoints,
+} from '@/lib/onboarding-endpoints';
 
-function buildLlmsTxt(siteUrl: string) {
+function buildLlmsTxt(siteUrl: string | null, endpoints: OnboardingEndpoints) {
   const docs = getDocs();
+  const prefix = siteUrl ?? '';
 
   const docLinks = docs
     .map((doc) => {
-      const markdownUrl = `${siteUrl}${getDocMarkdownPath(doc.slug)}`;
+      const markdownUrl = `${prefix}${getDocMarkdownPath(doc.slug)}`;
       return `- [${doc.title}](${markdownUrl}): ${doc.description}`;
     })
     .join('\n');
 
+  const deploymentNotice = endpoints.isHostedProduction
+    ? ''
+    : endpoints.gatewayUrl
+      ? `\nNon-production deployment: use gateway \`${endpoints.gatewayUrl}\` instead of \`https://gateway.trace-flow.dev\` so keys and test traffic stay on this deployment.\n`
+      : '\nNon-production deployment: set `TRACE_FLOW_GATEWAY_URL` to this deployment gateway origin instead of sending keys or traffic to `https://gateway.trace-flow.dev`.\n';
+
   return `# Trace Flow
 
 > Trace Flow captures model API and coding-agent analytics so you can track costs and performance over time.
-
+${deploymentNotice}
 The hosted service requires an account with access. Coding-agent analytics is available in private alpha.
 For your own deployment, see /docs/quick-start#self-hosted-deployments.
 
@@ -27,22 +39,23 @@ ${docLinks}
 
 ## Agent Bootstrap
 
-- [Agent Bootstrap Markdown](${siteUrl}/agents.md): Canonical instructions for AI assistants
+- [Agent Bootstrap Markdown](${prefix}/agents.md): Canonical instructions for AI assistants
 
 ## Optional
 
-- [Documentation Index](${siteUrl}/docs): Human-friendly docs landing page
+- [Documentation Index](${prefix}/docs): Human-friendly docs landing page
 `;
 }
 
-export async function GET(request: Request) {
-  const envSiteUrl = process.env.NEXT_PUBLIC_SITE_URL;
-  const siteUrl = envSiteUrl ?? new URL(request.url).origin;
+export async function GET() {
+  const endpoints = resolveOnboardingEndpoints(readServerOnboardingEnv());
 
-  return new Response(buildLlmsTxt(siteUrl), {
+  return new Response(buildLlmsTxt(endpoints.siteUrl, endpoints), {
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'public, max-age=300, s-maxage=300',
+      'Cache-Control': endpoints.isHostedProduction
+        ? 'public, max-age=300, s-maxage=300'
+        : 'no-store',
     },
   });
 }

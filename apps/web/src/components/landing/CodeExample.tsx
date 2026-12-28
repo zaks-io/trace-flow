@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { HOSTED_PRODUCTION_GATEWAY_URL } from '@/lib/onboarding-endpoints';
 
 interface ProviderExample {
   name: string;
@@ -9,131 +10,133 @@ interface ProviderExample {
   highlightLines: number[];
 }
 
-const PROVIDERS: ProviderExample[] = [
-  {
-    name: 'OpenAI',
-    before: `import OpenAI from 'openai';
+function buildProviders(gatewayOrigin: string): ProviderExample[] {
+  return [
+    {
+      name: 'OpenAI',
+      before: `import OpenAI from 'openai';
 
 const client = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 });`,
-    after: `import OpenAI from 'openai';
+      after: `import OpenAI from 'openai';
 
 const client = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
-  baseURL: 'https://gateway.trace-flow.dev/openai/v1',
+  baseURL: '${gatewayOrigin}/openai/v1',
   defaultHeaders: {
     'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY,
   },
 });`,
-    highlightLines: [4, 5, 6, 7],
-  },
-  {
-    name: 'Anthropic',
-    before: `import Anthropic from '@anthropic-ai/sdk';
+      highlightLines: [4, 5, 6, 7],
+    },
+    {
+      name: 'Anthropic',
+      before: `import Anthropic from '@anthropic-ai/sdk';
 
 const client = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
 });`,
-    after: `import Anthropic from '@anthropic-ai/sdk';
+      after: `import Anthropic from '@anthropic-ai/sdk';
 
 const client = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
-  baseURL: 'https://gateway.trace-flow.dev/anthropic/v1',
+  baseURL: '${gatewayOrigin}/anthropic/v1',
   defaultHeaders: {
     'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY,
   },
 });`,
-    highlightLines: [4, 5, 6, 7],
-  },
-  {
-    name: 'Google',
-    before: `import { createGoogleGenerativeAI } from '@ai-sdk/google';
+      highlightLines: [4, 5, 6, 7],
+    },
+    {
+      name: 'Google',
+      before: `import { createGoogleGenerativeAI } from '@ai-sdk/google';
 
 const google = createGoogleGenerativeAI({
   apiKey: process.env.GEMINI_API_KEY,
 });`,
-    after: `import { createGoogleGenerativeAI } from '@ai-sdk/google';
+      after: `import { createGoogleGenerativeAI } from '@ai-sdk/google';
 
 const google = createGoogleGenerativeAI({
   apiKey: process.env.GEMINI_API_KEY,
-  baseURL: 'https://gateway.trace-flow.dev/google/v1beta',
+  baseURL: '${gatewayOrigin}/google/v1beta',
   headers: {
     'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY,
   },
 });`,
-    highlightLines: [4, 5, 6, 7],
-  },
-  {
-    name: 'Meta',
-    before: `import OpenAI from 'openai';
+      highlightLines: [4, 5, 6, 7],
+    },
+    {
+      name: 'Meta',
+      before: `import OpenAI from 'openai';
 
 const client = new OpenAI({
   apiKey: process.env.MODEL_API_KEY,
   baseURL: 'https://api.meta.ai/v1',
 });`,
-    after: `import OpenAI from 'openai';
+      after: `import OpenAI from 'openai';
 
 const client = new OpenAI({
   apiKey: process.env.MODEL_API_KEY,
-  baseURL: 'https://gateway.trace-flow.dev/meta/v1',
+  baseURL: '${gatewayOrigin}/meta/v1',
   defaultHeaders: {
     'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY,
   },
 });`,
-    highlightLines: [4, 5, 6, 7],
-  },
-  {
-    name: 'OpenRouter',
-    before: `import OpenAI from 'openai';
+      highlightLines: [4, 5, 6, 7],
+    },
+    {
+      name: 'OpenRouter',
+      before: `import OpenAI from 'openai';
 
 const client = new OpenAI({
   apiKey: process.env.OPENROUTER_API_KEY,
   baseURL: 'https://openrouter.ai/api/v1',
 });`,
-    after: `import OpenAI from 'openai';
+      after: `import OpenAI from 'openai';
 
 const client = new OpenAI({
   apiKey: process.env.OPENROUTER_API_KEY,
-  baseURL: 'https://gateway.trace-flow.dev/openrouter/v1',
+  baseURL: '${gatewayOrigin}/openrouter/v1',
   defaultHeaders: {
     'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY,
   },
 });`,
-    highlightLines: [4, 5, 6, 7],
-  },
-  {
-    name: 'Groq',
-    before: `import Groq from 'groq-sdk';
+      highlightLines: [4, 5, 6, 7],
+    },
+    {
+      name: 'Groq',
+      before: `import Groq from 'groq-sdk';
 
 const client = new Groq({
   apiKey: process.env.GROQ_API_KEY,
 });`,
-    after: `import Groq from 'groq-sdk';
+      after: `import Groq from 'groq-sdk';
 
 const client = new Groq({
   apiKey: process.env.GROQ_API_KEY,
-  baseURL: 'https://gateway.trace-flow.dev/groq/v1',
+  baseURL: '${gatewayOrigin}/groq/v1',
   defaultHeaders: {
     'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY,
   },
 });`,
-    highlightLines: [4, 5, 6, 7],
-  },
-  {
-    name: 'cURL',
-    before: `curl https://api.openai.com/v1/chat/completions \\
-  -H "Authorization: Bearer $OPENAI_API_KEY" \\
+      highlightLines: [4, 5, 6, 7],
+    },
+    {
+      name: 'cURL',
+      before: `curl https://api.openai.com/v1/chat/completions \\
+  -H "Authorization: Bearer \${OPENAI_API_KEY}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model": "'$OPENAI_MODEL'", "messages": [...]}'`,
-    after: `curl https://gateway.trace-flow.dev/openai/v1/chat/completions \\
-  -H "Authorization: Bearer $OPENAI_API_KEY" \\
-  -H "X-Trace-Flow-Api-Key: $TRACE_FLOW_API_KEY" \\
+  -d '{"model": "'"\${OPENAI_MODEL:-gpt-4o-mini}"'", "messages": [{"role": "user", "content": "Say hello from Trace Flow."}]}'`,
+      after: `curl ${gatewayOrigin}/openai/v1/chat/completions \\
+  -H "Authorization: Bearer \${OPENAI_API_KEY}" \\
+  -H "X-Trace-Flow-Api-Key: \${TRACE_FLOW_API_KEY}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model": "'$OPENAI_MODEL'", "messages": [...]}'`,
-    highlightLines: [0, 2],
-  },
-];
+  -d '{"model": "'"\${OPENAI_MODEL:-gpt-4o-mini}"'", "messages": [{"role": "user", "content": "Say hello from Trace Flow."}]}'`,
+      highlightLines: [0, 2],
+    },
+  ];
+}
 
 // Keywords and patterns for syntax coloring
 const TOKEN_RULES: [RegExp, string][] = [
@@ -254,14 +257,24 @@ function CodeBlock({
   );
 }
 
-export function CodeExample() {
-  const [activeProvider, setActiveProvider] = useState(PROVIDERS[0].name);
-  const provider = PROVIDERS.find((p) => p.name === activeProvider) ?? PROVIDERS[0];
+export function CodeExample({
+  gatewayUrl,
+  isHostedProduction = true,
+}: {
+  gatewayUrl?: string | null;
+  isHostedProduction?: boolean;
+}) {
+  const gatewayOrigin =
+    gatewayUrl ??
+    (isHostedProduction ? HOSTED_PRODUCTION_GATEWAY_URL : 'https://your-gateway-origin');
+  const providers = buildProviders(gatewayOrigin);
+  const [activeProvider, setActiveProvider] = useState(providers[0].name);
+  const provider = providers.find((p) => p.name === activeProvider) ?? providers[0];
 
   return (
     <div>
       <div role="group" aria-label="Provider" className="mb-6 flex flex-wrap items-center gap-1.5">
-        {PROVIDERS.map((p) => (
+        {providers.map((p) => (
           <button
             key={p.name}
             type="button"

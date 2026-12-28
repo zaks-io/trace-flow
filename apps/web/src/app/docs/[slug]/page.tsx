@@ -3,6 +3,13 @@ import { notFound } from 'next/navigation';
 import { FileCode2 } from 'lucide-react';
 import { MarkdownDoc } from '@/components/docs/MarkdownDoc';
 import { getDocBySlug, getDocMarkdownPath, getDocs, readDocMarkdown } from '@/lib/docs';
+import {
+  readServerOnboardingEnv,
+  resolveOnboardingEndpoints,
+  rewriteGatewayDocForDeployment,
+} from '@/lib/onboarding-endpoints';
+
+const GATEWAY_DOC_SLUGS = new Set(['quick-start', 'agents', 'sdk-reference', 'opentelemetry']);
 
 type DocPageProps = {
   params: Promise<{ slug: string }>;
@@ -34,11 +41,16 @@ export default async function DocPage({ params }: DocPageProps) {
     notFound();
   }
 
-  const content = readDocMarkdown(slug);
+  const rawContent = readDocMarkdown(slug);
 
-  if (!content) {
+  if (!rawContent) {
     notFound();
   }
+
+  const endpoints = resolveOnboardingEndpoints(readServerOnboardingEnv());
+  const content = GATEWAY_DOC_SLUGS.has(slug)
+    ? rewriteGatewayDocForDeployment(rawContent, endpoints)
+    : rawContent;
 
   return (
     <div className="animate-fade-in">

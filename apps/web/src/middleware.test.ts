@@ -195,4 +195,35 @@ describe('public discovery middleware', () => {
 
     expect(mockedAuth0.middleware).toHaveBeenCalledOnce();
   });
+
+  it('rewrites gateway markdown docs to the configured local gateway in non-production', async () => {
+    vi.stubEnv('APP_BASE_URL', 'http://127.0.0.1:3000');
+    vi.stubEnv('NEXT_PUBLIC_GATEWAY_URL', 'http://127.0.0.1:8787');
+    try {
+      const agentsRes = await middleware(request('/agents.md'));
+      expect(agentsRes.status).toBe(200);
+      expect(agentsRes.headers.get('content-type')).toContain('text/markdown');
+      const agentsText = await agentsRes.text();
+      expect(agentsText).toContain('http://127.0.0.1:8787');
+      expect(agentsText).not.toContain('gateway.trace-flow.dev');
+
+      const quickStartRes = await middleware(request('/docs/quick-start.md'));
+      const quickStartText = await quickStartRes.text();
+      expect(quickStartText).toContain("const gatewayUrl = 'http://127.0.0.1:8787';");
+      expect(quickStartText).not.toContain('gateway.trace-flow.dev');
+
+      const encodedRes = await middleware(request('/docs/%71uick-start.md'));
+      expect(encodedRes.status).toBe(200);
+      expect(await encodedRes.text()).toContain("const gatewayUrl = 'http://127.0.0.1:8787';");
+
+      const headRes = await middleware(
+        new NextRequest('https://trace-flow.dev/agents.md', { method: 'HEAD' }),
+      );
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get('content-type')).toContain('text/markdown');
+      expect(await headRes.text()).toBe('');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

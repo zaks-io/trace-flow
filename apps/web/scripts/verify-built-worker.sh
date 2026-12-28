@@ -37,15 +37,21 @@ fi
 # Without Auth0 config the middleware throws and redirects every page to /auth/login. Worker vars
 # override values OpenNext embeds from .env files, so local runs match CI. These are the
 # scripts/ci-check.sh placeholders, not credentials; the verifier never completes a sign-in.
+verify_gateway="http://127.0.0.1:18799"
 cat >"$vars" <<EOF
 APP_BASE_URL=$url
+NEXT_PUBLIC_SITE_URL=$url
+NEXT_PUBLIC_GATEWAY_URL=$verify_gateway
 AUTH0_DOMAIN=test.auth0.com
 AUTH0_CLIENT_ID=test-client-id
 AUTH0_CLIENT_SECRET=test
 AUTH0_SECRET=test-secret-at-least-32-characters-long
 EOF
 
-bunx opennextjs-cloudflare build
+# Build with deliberately conflicting hosted-production public URLs to prove Worker runtime vars win.
+NEXT_PUBLIC_SITE_URL=https://trace-flow.dev \
+NEXT_PUBLIC_GATEWAY_URL=https://gateway.trace-flow.dev \
+  bunx opennextjs-cloudflare build
 # The verify environment has no AI binding, so neither step needs Cloudflare credentials. The
 # verifier never requests Markdown, the only path that calls AI.
 bunx opennextjs-cloudflare populateCache local --env verify
@@ -60,6 +66,6 @@ for attempt in $(seq 120); do
   sleep 1
 done
 
-bun run scripts/verify-worker.ts "$url" || fail 'Worker verification failed'
+bun run scripts/verify-worker.ts "$url" "$verify_gateway" || fail 'Worker verification failed'
 # A Wrangler that lost the port mid-run would mean another process answered the checks.
 kill -0 "$server" 2>/dev/null || fail 'Wrangler exited during verification'

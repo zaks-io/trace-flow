@@ -226,7 +226,7 @@ views 'Scenarios' {
         }
       }
     }
-    webAgent -> traceflow.web.workerEntry 'GET /llms.txt, /auth.md or a /.well-known document'
-    traceflow.web.workerEntry -> traceflow.web.agentDiscovery 'serves the discovery document'
+    webAgent -> traceflow.web.workerEntry 'GET /llms.txt, /auth.md, /agents.md, gateway /docs/*.md or a /.well-known document'
+    traceflow.web.workerEntry -> traceflow.web.agentDiscovery 'serves the discovery document (rewriting gateway and site URLs on non-production deployments via Worker-first middleware)'
   }
 }
