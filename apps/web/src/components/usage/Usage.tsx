@@ -18,12 +18,15 @@ export default function Usage({ active = true }: { active?: boolean }) {
   const onboardingCompleted = Boolean(sessionContext?.onboardingCompletedAt);
   const completeOnboarding = useMutation(api.auth.organizations.completeOnboarding);
 
+  // Pass after_received_at: 0 so pipes-api treats this onboarding check as a live
+  // read (TTL 0) while preserving row-level api_keys and retention_days filters.
   const firstTraceQuery = useTinybirdQuery<TinybirdTraceListRow>({
     pipe: 'traces_list',
-    params: { limit: 1 },
+    params: { limit: 1, after_received_at: 0 },
     enabled: active && Boolean(sessionContext?.user) && !onboardingCompleted,
     pollInterval: 10_000,
     staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   const tinybirdHasTraces = (firstTraceQuery.data?.data?.length ?? 0) > 0;
@@ -65,9 +68,9 @@ export default function Usage({ active = true }: { active?: boolean }) {
         existingKeyPrefix={primaryApiKey?.keyPrefix ?? null}
         isPreparingApiKey={isCreatingDefaultKey}
         apiKeyError={defaultKeyError}
-        isWaitingForFirstTrace={
-          !firstTraceQuery.error && (firstTraceQuery.isFetching || firstTraceQuery.isLoading)
-        }
+        isWaitingForFirstTrace={firstTraceQuery.isFetching || firstTraceQuery.isLoading}
+        firstTraceError={firstTraceQuery.error ? firstTraceQuery.error.message : null}
+        onCheckFirstTrace={() => void firstTraceQuery.refetch()}
       />
     </Activity>
   );

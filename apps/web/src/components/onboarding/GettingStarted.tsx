@@ -2,7 +2,16 @@
 
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { Bot, BookOpen, CheckCircle2, ExternalLink, Loader2, PlayCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  Bot,
+  BookOpen,
+  CheckCircle2,
+  ExternalLink,
+  Loader2,
+  PlayCircle,
+  RefreshCw,
+} from 'lucide-react';
 import { CopyCodeButton } from '@/components/docs/CopyCodeButton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -15,6 +24,8 @@ type GettingStartedProps = {
   isPreparingApiKey: boolean;
   apiKeyError: string | null;
   isWaitingForFirstTrace: boolean;
+  firstTraceError?: string | null;
+  onCheckFirstTrace?: () => void;
 };
 
 function buildAgentPrompt(siteUrl: string): string {
@@ -102,6 +113,8 @@ export function GettingStarted({
   isPreparingApiKey,
   apiKeyError,
   isWaitingForFirstTrace,
+  firstTraceError = null,
+  onCheckFirstTrace,
 }: GettingStartedProps) {
   const siteUrl = 'https://trace-flow.dev';
   const agentPrompt = buildAgentPrompt(siteUrl);
@@ -198,20 +211,55 @@ export function GettingStarted({
           </div>
           <CardTitle>Wait for the first trace</CardTitle>
           <CardDescription>
-            As soon as a real request hits the gateway, this page will swap from onboarding to your
-            usage dashboard.
+            A sparse first request can take up to about a minute to flush into analytics. Once it
+            arrives, this page switches automatically to your usage dashboard.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3 text-sm text-muted-foreground">
-            <Loader2 className={`h-4 w-4 ${isWaitingForFirstTrace ? 'animate-spin' : ''}`} />
-            <span>
-              {isWaitingForFirstTrace
-                ? 'Watching for your first traced request...'
-                : 'Still no trace yet. Send a request when you are ready.'}
-            </span>
-          </div>
+          {firstTraceError ? (
+            <div role="alert" className="flex items-start gap-3 text-sm text-destructive">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                Could not check for your first trace ({firstTraceError}). Try checking again, or
+                inspect{' '}
+                <Link href="/app/requests" className="underline underline-offset-4">
+                  Requests
+                </Link>{' '}
+                or{' '}
+                <Link href="/app/traces" className="underline underline-offset-4">
+                  Traces
+                </Link>{' '}
+                directly.
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 text-sm text-muted-foreground">
+              <Loader2
+                className={`h-4 w-4 shrink-0 ${isWaitingForFirstTrace ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>
+                {isWaitingForFirstTrace
+                  ? 'Checking for your first traced request...'
+                  : 'No trace received yet. Send a request or check again after about a minute.'}
+              </span>
+            </div>
+          )}
           <div className="flex flex-wrap gap-3">
+            {onCheckFirstTrace ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onCheckFirstTrace}
+                disabled={isWaitingForFirstTrace}
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${isWaitingForFirstTrace ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>Check again</span>
+              </Button>
+            ) : null}
             <Button asChild variant="outline">
               <Link href="/docs">
                 <span>Read docs</span>
