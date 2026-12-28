@@ -44,8 +44,9 @@ function figures(stats: RecapStats): NonNullable<Scene['figures']> {
   ];
 }
 
-export function finale({ year, stats }: FinishedRecap): Scene {
-  const { title, reason } = character(stats);
+export function finale(recap: FinishedRecap): Scene {
+  const { year, stats } = recap;
+  const { title, reason } = character(recap);
   const colors = leaderColors(stats.months);
   const roles = stats.months.map(({ topModel }) =>
     topModel ? colors.get(topModel.model)! : ('soft' as const),

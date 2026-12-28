@@ -256,6 +256,89 @@ describe('building a recap at sign-in', () => {
   });
 });
 
+describe('building for everyone who has no recap when the year is over', () => {
+  const FIRST_RUN = Date.UTC(2027, 0, 2, 12);
+  const LAST_RUN = Date.UTC(2027, 0, 2, 21);
+  const run = async (t: ConvexTest) => {
+    await t.mutation(internal.recap.buildMissing, {});
+    await runBuilds(t);
+  };
+
+  it('uses UTC for people who never came and leaves finished recaps alone', async () => {
+    stubTinybird(YEAR);
+    const { t, ada, bob } = await seed();
+    await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+    await runBuilds(t);
+    const before = await ada.query(api.recap.get);
+
+    const requests = stubTinybird(YEAR);
+    vi.setSystemTime(FIRST_RUN);
+    await run(t);
+    expect(requests).toHaveLength(9);
+    expect(await bob.query(api.recap.get)).toMatchObject({ status: 'ready', timeZone: 'UTC' });
+    expect(await ada.query(api.recap.get)).toEqual(before);
+
+    vi.setSystemTime(RECAP_BUILDS_UNTIL + HOUR_MS);
+    expect(await bob.mutation(api.recap.ensure, { timeZone: TIME_ZONE })).toBe('kept');
+  });
+
+  it('tries failed recaps again in the time zone the person gave', async () => {
+    const { t, ada, adaId, orgId } = await seed();
+    await t.run((ctx) =>
+      ctx.db.insert('yearRecaps', {
+        orgId,
+        userId: adaId,
+        year: RECAP_YEAR,
+        timeZone: TIME_ZONE,
+        status: 'failed',
+        requestedAt: FIRST_RUN,
+      }),
+    );
+    stubTinybird(YEAR);
+    vi.setSystemTime(LAST_RUN);
+    await run(t);
+    expect(await ada.query(api.recap.get)).toMatchObject({ status: 'ready', timeZone: TIME_ZONE });
+    expect(await recaps(t)).toHaveLength(2);
+  });
+
+  it('reaches everyone, a few people at a time, and skips those who cannot have one', async () => {
+    const requests = stubTinybird(YEAR);
+    const { t, orgId } = await seed();
+    await t.run(async (ctx) => {
+      for (let index = 0; index < 25; index++) {
+        const userId = await ctx.db.insert('users', {
+          tokenIdentifier: `person-${index}`,
+          email: `person-${index}@example.com`,
+          enabled: index !== 0,
+          orgId,
+        });
+        await ctx.db.insert('organizationMembers', {
+          orgId,
+          userId,
+          role: 'member',
+          status: index === 1 ? 'removed' : 'active',
+        });
+      }
+    });
+    vi.setSystemTime(FIRST_RUN);
+    await t.mutation(internal.recap.buildMissing, {});
+    // The first ten include one disabled account and one former member.
+    expect(await recaps(t)).toHaveLength(8);
+    await runBuilds(t);
+    const built = await recaps(t);
+    expect(built).toHaveLength(25);
+    expect(built.every(({ status }) => status === 'ready')).toBe(true);
+    expect(requests).toHaveLength(25 * 9);
+  });
+
+  it('does nothing once builds are over', async () => {
+    const { t } = await seed();
+    vi.setSystemTime(RECAP_BUILDS_UNTIL);
+    await run(t);
+    expect(await recaps(t)).toEqual([]);
+  });
+});
+
 describe('a build that cannot finish', () => {
   const build = async (t: ConvexTest, recapId: Id<'yearRecaps'>, attempt: number) => {
     const recap = await t.run((ctx) => ctx.db.get(recapId));
@@ -364,7 +447,7 @@ describe('deleting an API key', () => {
     const requests = stubTinybird(YEAR);
     const seeded = await seed();
     await seeded.ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
-    vi.setSystemTime(NOW + 1000);
+    // In the same millisecond, the first build must still not be taken for the second.
     await deleteKey(seeded);
     await runBuilds(seeded.t);
     expect(requests).toHaveLength(9);
@@ -374,6 +457,19 @@ describe('deleting an API key', () => {
     expect(scopes[0]?.fixed_params.api_keys).toBe('__NO_KEYS__');
     expect(await seeded.ada.query(api.recap.status)).toMatchObject({ status: 'ready' });
   });
+});
+
+it('does not restart a build for a deleted key once builds are over', async () => {
+  const requests = stubTinybird(YEAR);
+  const { t, ada, adaId } = await seed();
+  vi.setSystemTime(RECAP_BUILDS_UNTIL - 1);
+  await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+  vi.setSystemTime(RECAP_BUILDS_UNTIL);
+  const keys = await t.run((ctx) => ctx.db.query('apiKeys').collect());
+  await ada.mutation(api.apiKeys.remove, { id: keys.find((key) => key.userId === adaId)!._id });
+  await runBuilds(t);
+  expect(requests).toEqual([]);
+  expect(await ada.query(api.recap.status)).toMatchObject({ status: 'failed' });
 });
 
 it('remembers the first time a finished recap was opened', async () => {

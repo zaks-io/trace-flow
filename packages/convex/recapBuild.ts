@@ -9,7 +9,7 @@ const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 30_000;
 const QUERY_TIMEOUT_MS = 60_000;
 
-/** Reads one person's year from Tinybird and stores the result. Scheduled by `recap.ensure`. */
+/** Reads one person's year from Tinybird and stores the result. Scheduled by `recap.ts`. */
 export const build = internalAction({
   args: { recapId: v.id('yearRecaps'), requestedAt: v.number(), attempt: v.number() },
   returns: v.null(),

@@ -1,6 +1,6 @@
 import { hoursShare, longestStreak, weekendShare } from './facts';
-import { count, percent } from './phrases';
-import type { RecapStats } from './types';
+import { count, inUtc, percent } from './phrases';
+import type { FinishedRecap } from './types';
 
 export interface Character {
   title: string;
@@ -18,9 +18,11 @@ const SETTLED_DAYS = 10;
 const isNight = (hour: number) => hour >= 22 || hour < 5;
 const isMorning = (hour: number) => hour >= 5 && hour < 9;
 
-function traits(stats: RecapStats): Trait[] {
-  const night = hoursShare(stats.hours, isNight);
-  const morning = hoursShare(stats.hours, isMorning);
+function traits({ timeZone, stats }: FinishedRecap): Trait[] {
+  // Hours in UTC say nothing about whether it was late or early for the person.
+  const hours = inUtc(timeZone) ? [] : stats.hours;
+  const night = hoursShare(hours, isNight);
+  const morning = hoursShare(hours, isMorning);
   const weekend = weekendShare(stats.days);
   const delegated = stats.turns === 0 ? 0 : stats.subagents.turns / stats.turns;
   const streak = longestStreak(stats.days)?.length ?? 0;
@@ -37,7 +39,7 @@ function traits(stats: RecapStats): Trait[] {
     },
     {
       title: 'The early start',
-      reason: `${percent(morning, 1)} of your turns were done before 9 am.`,
+      reason: `${percent(morning, 1)} of your turns landed between 5 am and 9 am.`,
       strength: morning / 0.25,
     },
     {
@@ -67,7 +69,8 @@ function traits(stats: RecapStats): Trait[] {
 }
 
 /** What the year says about how someone works: their most pronounced habit, if any stands out. */
-export function character(stats: RecapStats): Character {
+export function character(recap: FinishedRecap): Character {
+  const { stats } = recap;
   if (stats.turns === 0) {
     return {
       title: 'The builder',
@@ -80,7 +83,7 @@ export function character(stats: RecapStats): Character {
       reason: `${count(stats.days.length, 'day')} with agents so far. Too early to call a habit.`,
     };
   }
-  const strongest = traits(stats).reduce((best, trait) =>
+  const strongest = traits(recap).reduce((best, trait) =>
     trait.strength > best.strength ? trait : best,
   );
   if (strongest.strength < 1) {

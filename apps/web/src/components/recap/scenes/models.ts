@@ -70,7 +70,7 @@ export function crown({ stats }: FinishedRecap): Scene | null {
     frame: 'corner',
     headline:
       leaders === 1
-        ? `${modelName(latest.model)} was your favorite every month`
+        ? `${modelName(latest.model)} was your favorite every month you worked`
         : `${leaders} models took turns as your favorite`,
     body: lines(
       leaders === 1 && `Nothing else led a month from ${span}.`,
@@ -84,7 +84,11 @@ export function crown({ stats }: FinishedRecap): Scene | null {
         space,
         stats.months.map(({ topModel }) =>
           topModel
-            ? { name: shortModelName(topModel.model), role: colors.get(topModel.model)! }
+            ? {
+                model: topModel.model,
+                name: shortModelName(topModel.model),
+                role: colors.get(topModel.model)!,
+              }
             : null,
         ),
       ),
@@ -139,7 +143,7 @@ export function delegation({ stats }: FinishedRecap): Scene | null {
     body: lines(
       `Your agents handed ${percent(subagents.turns, stats.turns)} of the work to them, the bright dots here.`,
       favorite &&
-        `${modelName(favorite.model)} got the job most often${second ? `, then ${modelName(second.model)}` : ''}.`,
+        `${modelName(favorite.model)} took the most subagent turns${second ? `, then ${modelName(second.model)}` : ''}.`,
       subagents.mostInOneConversation > 1 &&
         `One conversation alone used ${subagents.mostInOneConversation}.`,
     ),

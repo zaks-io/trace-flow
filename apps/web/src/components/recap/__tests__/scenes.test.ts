@@ -38,6 +38,8 @@ function spaceFor(frame: FrameName, { width, height }: { width: number; height: 
 
 /** Words sit in the middle of these on purpose. */
 const AROUND_WORDS = ['tokens', 'delegation'];
+/** The outer rings pass behind the edge of a small screen, also on purpose. */
+const PAST_THE_EDGE = ['delegation'];
 
 const YEARS = { 'a full year': fullYear, 'two days': twoDays, 'API use alone': apiOnly };
 
@@ -99,6 +101,18 @@ describe('time and switching', () => {
     );
   });
 
+  it('says when the hours are in UTC, and draws no habits from them', () => {
+    const utc = { ...recapOf(fullYear), timeZone: 'UTC' };
+    const words = Object.fromEntries(
+      buildScenes(utc).map(({ id, headline, body }) => [id, { headline, body: body.join(' ') }]),
+    );
+    expect(words.clock.headline).toBe('3 pm UTC was your busiest hour');
+    expect(words.clock.body).toContain('the clock is in UTC');
+    expect(words.clock.body).not.toContain('after midnight');
+    expect(words.hours.body).toContain('on March 4 at 11 pm UTC.');
+    expect(words.hours.body).toContain('The hours of the week are in UTC.');
+  });
+
   it('compares the two halves of the time between the first and last active day', () => {
     const { headline, body } = scene(fullYear, 'growth');
     expect(headline).toBe('Your busiest stretch came early');
@@ -114,10 +128,31 @@ describe('time and switching', () => {
     expect(scene(lateBloomer, 'growth').headline).toBe(
       'You picked up to 3 times the pace along the way',
     );
-    const months = fullYear.months.map((month) => ({ ...month, turns: 10 }));
+    const months = fullYear.months.map((month, index) => ({
+      ...month,
+      turns: index < 6 ? 10 : 30,
+    }));
     expect(scene({ ...lateBloomer, months }, 'growth').headline).toBe(
       'You did 3 times as much in the second half of the year',
     );
+  });
+
+  it('never prices a coin at nothing', () => {
+    expect(scene({ ...fullYear, estimatedCostUsd: 1 }, 'money').body).toContain(
+      'Each coin is less than a cent.',
+    );
+  });
+
+  it('gives models that share a display name a lane each', () => {
+    const versions = ['claude-3-5-sonnet-20240620', 'claude-3-5-sonnet-20241022'];
+    const months = fullYear.months.map((month, index) => ({
+      ...month,
+      topModel: versions[index] ? { model: versions[index], turns: 1 } : null,
+    }));
+    const crown = buildScenes(recapOf({ ...fullYear, months })).find(({ id }) => id === 'crown')!;
+    const { labels } = crown.layout(spaceFor(crown.frame, SCREENS.desktop));
+    const lanes = labels.filter(({ text }) => text.includes('Sonnet'));
+    expect(new Set(lanes.map(({ y }) => y)).size).toBe(2);
   });
 
   it('says a model did everything only when no other turn went unnamed', () => {
@@ -144,11 +179,12 @@ describe.each(Object.entries(YEARS))('drawing %s', (_, stats) => {
       expect(dots, id).toHaveLength(DOT_COUNT);
       for (const { x, y, radius, width = radius * 2, height = radius * 2 } of dots) {
         expect(Math.min(width, height), id).toBeGreaterThan(0);
-        if (AROUND_WORDS.includes(id)) continue;
+        if (PAST_THE_EDGE.includes(id)) continue;
         expect(x, id).toBeGreaterThanOrEqual(stage.x - 1);
         expect(x, id).toBeLessThanOrEqual(stage.x + stage.width + 1);
         expect(y, id).toBeGreaterThanOrEqual(stage.y - 1);
         expect(y, id).toBeLessThanOrEqual(stage.y + stage.height + 1);
+        if (AROUND_WORDS.includes(id)) continue;
         const overWords =
           Math.abs(x - (text.x + text.width / 2)) < (text.width + width) / 2 - 1 &&
           Math.abs(y - (text.y + text.height / 2)) < (text.height + height) / 2 - 1;

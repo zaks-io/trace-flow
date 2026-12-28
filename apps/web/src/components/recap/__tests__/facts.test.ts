@@ -4,7 +4,7 @@ import { calendar, leaderColors, longestStreak, reigns, weekendShare } from '../
 import { apportion } from '../layouts/dots';
 import { modelName, projectName, topLanguage } from '../names';
 import { dollars, duration, hourName, percent, spelled } from '../phrases';
-import { apiOnly, fullYear, twoDays } from './recapFixture';
+import { apiOnly, fullYear, recapOf, twoDays } from './recapFixture';
 
 const on = (...days: string[]) =>
   days.map((day) => ({ day, turns: 1, tokens: 1, costUsd: 0, provider: null }));
@@ -68,18 +68,20 @@ describe('favorite models', () => {
 
 describe('the closing title', () => {
   it('names the most pronounced habit', () => {
-    expect(character({ ...fullYear, subagents: { ...fullYear.subagents, turns: 900 } }).title).toBe(
-      'The orchestrator',
-    );
-    const late = fullYear.hours.map((_, hour) => (hour === 23 ? 1000 : 0));
     expect(
-      character({ ...fullYear, hours: late, subagents: { ...fullYear.subagents, turns: 0 } }).title,
-    ).toBe('The night shift');
+      character(recapOf({ ...fullYear, subagents: { ...fullYear.subagents, turns: 900 } })).title,
+    ).toBe('The orchestrator');
+    const late = fullYear.hours.map((_, hour) => (hour === 23 ? 1000 : 0));
+    const subagents = { ...fullYear.subagents, turns: 0 };
+    const nights = recapOf({ ...fullYear, hours: late, subagents });
+    expect(character(nights).title).toBe('The night shift');
+    // Those hours could be anyone's afternoon.
+    expect(character({ ...nights, timeZone: 'UTC' }).title).not.toBe('The night shift');
   });
 
   it('does not read habits into a few days or no agent work', () => {
-    expect(character(twoDays).title).toBe('The new arrival');
-    expect(character(apiOnly).title).toBe('The builder');
+    expect(character(recapOf(twoDays)).title).toBe('The new arrival');
+    expect(character(recapOf(apiOnly)).title).toBe('The builder');
   });
 });
 

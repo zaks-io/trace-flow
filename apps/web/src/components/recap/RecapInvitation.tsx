@@ -17,7 +17,7 @@ export function RecapInvitation() {
     >
       <div className="min-w-0 flex-1 pr-8 sm:pr-0 lg:flex lg:items-baseline lg:gap-3">
         <p className="text-lg font-bold tracking-tight">Your {recap.year} is ready to watch</p>
-        <p className="text-sm">What you spent, what you ran and when you were at it.</p>
+        <p className="text-sm">What you used, what you ran and when you were at it.</p>
       </div>
       <Link
         href="/app/recap"

@@ -36,7 +36,7 @@ export function DotField({ layout, tone, arrival, width, height, animate }: DotF
       size.current = next;
     }
     // Following a window edge with an animation would lag behind it.
-    engine.current?.show(layout, tone, arrival, animate && !resized);
+    engine.current?.show(layout, tone, arrival, { animate, snap: resized });
   }, [layout, tone, arrival, width, height, animate]);
 
   return <canvas ref={canvas} aria-hidden className="absolute inset-0 size-full" />;

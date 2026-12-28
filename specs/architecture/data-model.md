@@ -336,8 +336,10 @@ the finished aggregates (`packages/convex/recapSchema.ts`). Signing in calls `re
 schedules one build. The build reads the `agent_recap_*` and `llm_recap_usage` pipes with a
 two-minute token fixed to that organization, user, API keys, time zone and year, so the recap covers
 the full year on every Subscription Tier. A failed build retries twice, and a person can start ten
-builds a day. Deleting an API key clears its owner's API totals. Builds stop on January 3 of
-the following year, just before the weekly history sweep first deletes agent facts from the recap
+builds a day. Agent totals use the person's time zone; API totals use UTC days,
+because their rollup is daily. Deleting an API key clears its owner's API totals. On January 2 of
+the following year `recap.buildMissing` runs four times and builds recaps for everyone still without
+one, in UTC when their time zone is unknown. Builds stop on January 3, just before the weekly history sweep first deletes agent facts from the recap
 year, and a daily job deletes rows a year after they were requested.
 
 ### MCP Tables

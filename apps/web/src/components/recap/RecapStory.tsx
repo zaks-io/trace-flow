@@ -27,7 +27,9 @@ export function RecapStory({ recap, onClose }: { recap: FinishedRecap; onClose: 
 
 function Stage({ recap, onClose }: { recap: FinishedRecap; onClose: () => void }) {
   const scenes = useMemo(() => buildScenes(recap), [recap]);
-  const [index, setIndex] = useState(0);
+  const [requested, setIndex] = useState(0);
+  // Deleting an API key in another tab can take a scene away while the story is open.
+  const index = Math.min(requested, scenes.length - 1);
   const nextRef = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const animate = !useReducedMotion();

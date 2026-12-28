@@ -29,6 +29,14 @@ export function RecapPage() {
 
   if (finished) return <RecapStory recap={finished} onClose={() => router.push('/app')} />;
 
+  if (outcome === 'closed' && recap?.status === 'empty') {
+    return (
+      <RecapNotice title={`There was nothing in your ${recap.year}`}>
+        <p>A recap needs agent sessions or API requests from that year.</p>
+        <DashboardLink />
+      </RecapNotice>
+    );
+  }
   if (outcome === 'closed') {
     return (
       <RecapNotice title="It is too late to make this recap">
@@ -93,12 +101,20 @@ function DashboardLink() {
 }
 
 function RetryButton({ label, retry }: { label: string; retry: () => Promise<void> }) {
-  const [asked, setAsked] = useState(false);
+  const [answer, setAnswer] = useState<string>();
+  const ask = () =>
+    retry().then(
+      // A new build replaces this notice, so still being here means it was too soon.
+      () => setAnswer('That was checked recently. Try again later.'),
+      (error: unknown) => {
+        setAnswer('That did not go through. Try again.');
+        throw error;
+      },
+    );
   return (
     <div className="flex items-center gap-4">
-      <Button onClick={() => void retry().finally(() => setAsked(true))}>{label}</Button>
-      {/* A new build replaces this notice, so still being here means it was too soon. */}
-      {asked && <span className="text-sm">That was checked recently. Try again later.</span>}
+      <Button onClick={() => void ask()}>{label}</Button>
+      {answer && <span className="text-sm">{answer}</span>}
     </div>
   );
 }

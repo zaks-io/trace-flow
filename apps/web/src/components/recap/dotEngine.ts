@@ -71,21 +71,26 @@ export class DotEngine {
     this.draw();
   }
 
-  show({ dots, motion }: Layout, tone: Tone, arrival: Arrival, animate: boolean) {
+  /** With `snap` the dots jump to their places, and only the scene's own motion carries on. */
+  show(
+    { dots, motion }: Layout,
+    tone: Tone,
+    arrival: Arrival,
+    { animate, snap }: { animate: boolean; snap: boolean },
+  ) {
     if (dots.length !== DOT_COUNT) throw new Error(`A scene must place all ${DOT_COUNT} dots`);
     dots.forEach((dot, index) => this.to.set(fieldsOf(dot, tone), index * FIELDS));
     cancelAnimationFrame(this.frame);
     this.arrival = arrival;
     this.motion = motion;
-    if (!animate) {
-      this.now.set(this.to);
-      this.placed = true;
-      return this.draw();
-    }
-    if (!this.placed) this.scatter();
+    const still = !animate || snap;
+    if (still) this.now.set(this.to);
+    else if (!this.placed) this.scatter();
     this.placed = true;
+    if (still) this.draw();
+    if (still && !(animate && motion)) return;
     this.from.set(this.now);
-    this.started = performance.now();
+    this.started = performance.now() - (still ? MOVE_MS : 0);
     this.frame = requestAnimationFrame(this.step);
   }
 

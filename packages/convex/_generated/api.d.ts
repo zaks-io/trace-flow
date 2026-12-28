@@ -3428,6 +3428,12 @@ export declare const internal: {
         year: number;
       }
     >;
+    buildMissing: FunctionReference<
+      "mutation",
+      "internal",
+      { cursor?: string },
+      null
+    >;
     finish: FunctionReference<
       "mutation",
       "internal",

@@ -136,6 +136,6 @@ The MCP Worker verifies access tokens and routes tool calls, but Convex owns dur
 - `packages/convex/integrations/cloudflare.ts` - KV sync actions
 - `packages/convex/billing/` - subscriptions, usage, pricing, and Stripe integration
 - `packages/convex/costAlerts.ts` - alert config and delivery state
-- `packages/convex/recap.ts`, `recapBuild.ts`, `recapStats.ts`, `recapProviders.ts` - yearly recap built at sign-in
+- `packages/convex/recap.ts`, `recapBuild.ts`, `recapStats.ts`, `recapProviders.ts` - yearly recap built at sign-in or on January 2
 - `packages/convex/http.ts` - HTTP routes, MCP routes, collector login, and agent-ingest actions
 - `packages/convex/mcp/` - MCP OAuth/control-plane implementation

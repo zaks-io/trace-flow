@@ -73,6 +73,7 @@ export function money({ stats }: FinishedRecap): Scene | null {
   if (stats.estimatedCostUsd <= 0) return apiMoney(stats);
   const months = stats.months.map((month, index) => ({ ...month, index }));
   const top = peak(months, (month) => month.costUsd)!;
+  const coin = stats.estimatedCostUsd / DOT_COUNT;
   const [dark] = apportion([top.costUsd, stats.estimatedCostUsd - top.costUsd]);
   return {
     id: 'money',
@@ -83,7 +84,7 @@ export function money({ stats }: FinishedRecap): Scene | null {
     headline: { value: stats.estimatedCostUsd, format: dollars },
     body: lines(
       'What your agents would have cost at API list prices. On a subscription, you paid for the plan instead.',
-      `Each coin is ${dollars(stats.estimatedCostUsd / DOT_COUNT)}. The dark ones are ${monthName(top.index)}, your biggest month at ${shortDollars(top.costUsd)}.`,
+      `Each coin is ${coin < 0.01 ? 'less than a cent' : dollars(coin)}. The dark ones are ${monthName(top.index)}, your biggest month at ${shortDollars(top.costUsd)}.`,
       stats.pricedTurns / stats.turns < 0.99 &&
         `${percent(stats.turns - stats.pricedTurns, stats.turns)} of turns ran on models without a known price and are not counted.`,
       apiLine(stats),

@@ -52,12 +52,15 @@ export function dayName(day: string, month: 'long' | 'short' = 'long'): string {
   });
 }
 
-/** A moment as "December 7 at 3 pm", where the person was. */
+/** A recap built before the person ever signed in is in UTC, so its hours have to say so. */
+export const inUtc = (timeZone: string) => timeZone === 'UTC';
+
+/** A moment as "December 7 at 3 pm", where the person was if that is known. */
 export function momentName(at: number, timeZone: string): string {
   const part = (options: Intl.DateTimeFormatOptions) =>
     new Date(at).toLocaleString('en-US', { timeZone, ...options });
   const hour = Number(part({ hour: 'numeric', hourCycle: 'h23' }));
-  return `${part({ month: 'long', day: 'numeric' })} at ${hourName(hour)}`;
+  return `${part({ month: 'long', day: 'numeric' })} at ${hourName(hour)}${inUtc(timeZone) ? ' UTC' : ''}`;
 }
 
 export function hourName(hour: number): string {

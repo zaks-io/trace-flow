@@ -13,8 +13,9 @@ import { getActiveOrganizationMembership, getCurrentUser } from './auth/userHelp
 import { rateLimiter } from './rateLimits';
 import { recapStatsValidator, recapStatus } from './recapSchema';
 
-// A recap is built once per person per year, when they sign in. Most tiers lose agent facts a year
-// after the event, so it cannot be rebuilt later from the same data.
+// A recap is built once per person per year: when they sign in, or by `buildMissing` for everyone who
+// has not by the time the year is over. Most tiers lose agent facts a year after the event, so it
+// cannot be rebuilt later from the same data.
 export const RECAP_YEAR = 2026;
 // The weekly history sweep (agentHistoryExpiry.ts) first deletes days of 2026 on Sunday, January 3 at
 // 05:50 UTC; a later build would be missing the start of the year. Finished recaps stay readable.
@@ -28,6 +29,10 @@ const EXPIRY_BATCH = 100;
 /** How long a build that did not finish, found nothing or failed keeps the next sign-in from trying. */
 const RESTART_AFTER_MS = { building: 15 * MINUTE_MS, empty: 24 * HOUR_MS, failed: HOUR_MS };
 const RETRY_AFTER_MS = MINUTE_MS;
+/** Only a browser knows someone's time zone. The story names this one wherever it gives an hour. */
+const UNKNOWN_TIME_ZONE = 'UTC';
+/** `buildMissing` starts this many people a minute, because each build is nine Tinybird reads. */
+const PEOPLE_PER_MINUTE = 10;
 
 function assertTimeZone(timeZone: string) {
   try {
@@ -98,24 +103,65 @@ export const ensure = mutation({
       key: `${active.orgId}:${active.user._id}`,
     });
     if (!ok) return 'kept';
-    const recapId =
-      existing?._id ??
-      (await ctx.db.insert('yearRecaps', {
-        orgId: active.orgId,
-        userId: active.user._id,
-        year: RECAP_YEAR,
-        timeZone,
-        status: 'building',
-        requestedAt: now,
-      }));
+    const recapId = existing?._id ?? (await insertRecap(ctx, active, timeZone));
     await startBuild(ctx, recapId, timeZone);
     return 'started';
   },
 });
 
+/**
+ * Builds a recap for everyone still without one, in their current organization. Runs several times
+ * between the end of the year and the end of builds, so a later run picks up what an earlier one
+ * could not finish.
+ */
+export const buildMissing = internalMutation({
+  args: { cursor: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { cursor }) => {
+    const now = Date.now();
+    if (now >= RECAP_BUILDS_UNTIL) return null;
+    const people = await ctx.db
+      .query('users')
+      .paginate({ cursor: cursor ?? null, numItems: PEOPLE_PER_MINUTE });
+    for (const user of people.page) {
+      const active = await getActiveOrganizationMembership(ctx, user);
+      if (!active) continue;
+      const existing = await findRecap(ctx, active.orgId, user._id);
+      if (existing?.status === 'ready') continue;
+      if (existing && now - existing.requestedAt < RESTART_AFTER_MS[existing.status]) continue;
+      const timeZone = existing?.timeZone ?? UNKNOWN_TIME_ZONE;
+      const recapId = existing?._id ?? (await insertRecap(ctx, active, timeZone));
+      await startBuild(ctx, recapId, timeZone);
+    }
+    if (!people.isDone) {
+      await ctx.scheduler.runAfter(MINUTE_MS, internal.recap.buildMissing, {
+        cursor: people.continueCursor,
+      });
+    }
+    return null;
+  },
+});
+
+function insertRecap(
+  ctx: MutationCtx,
+  { orgId, user }: { orgId: Id<'organizations'>; user: { _id: Id<'users'> } },
+  timeZone: string,
+) {
+  return ctx.db.insert('yearRecaps', {
+    orgId,
+    userId: user._id,
+    year: RECAP_YEAR,
+    timeZone,
+    status: 'building',
+    requestedAt: Date.now(),
+  });
+}
+
 /** Starts a build that replaces any earlier one still running for the same recap. */
 async function startBuild(ctx: MutationCtx, recapId: Id<'yearRecaps'>, timeZone: string) {
-  const requestedAt = Date.now();
+  const previous = await ctx.db.get(recapId);
+  // The time identifies the build, so two in the same millisecond must still differ.
+  const requestedAt = Math.max(Date.now(), (previous?.requestedAt ?? 0) + 1);
   await ctx.db.patch(recapId, { timeZone, status: 'building', requestedAt });
   await ctx.scheduler.runAfter(0, internal.recapBuild.build, { recapId, requestedAt, attempt: 1 });
 }
@@ -129,7 +175,10 @@ export async function forgetApiUsage(
   { orgId, userId }: Pick<Doc<'apiKeys'>, 'orgId' | 'userId'>,
 ) {
   const recap = await findRecap(ctx, orgId, userId);
-  if (recap?.status === 'building') await startBuild(ctx, recap._id, recap.timeZone);
+  if (recap?.status === 'building') {
+    if (Date.now() < RECAP_BUILDS_UNTIL) await startBuild(ctx, recap._id, recap.timeZone);
+    else await ctx.db.patch(recap._id, { status: 'failed' });
+  }
   if (!recap?.stats?.api) return;
   await ctx.db.patch(
     recap._id,

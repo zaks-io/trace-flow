@@ -10,6 +10,8 @@ import {
 import { MONTHS } from './time';
 
 export interface Leader {
+  /** Tells apart models that share a display name. */
+  model: string;
   name: string;
   role: DotRole;
 }
@@ -33,9 +35,9 @@ export function lanesLayout(space: Space, months: readonly (Leader | null)[]): L
   const { plot } = space;
   const slot = plot.width / months.length;
   const floor = plot.y + plot.height - FLOOR_LABEL;
-  const names = [...new Set(months.flatMap((month) => month?.name ?? []))];
+  const models = [...new Set(months.flatMap((month) => month?.model ?? []))];
   const held = months.flatMap((month, index) =>
-    month ? [{ ...month, index, lane: names.indexOf(month.name) }] : [],
+    month ? [{ ...month, index, lane: models.indexOf(month.model) }] : [],
   );
   const base = floor - 22;
   const pitch = held.reduce((most, { index, lane }) => {
@@ -80,8 +82,8 @@ export function lanesLayout(space: Space, months: readonly (Leader | null)[]): L
     text: plot.width < 480 ? text.charAt(0) : text,
     align: 'center',
   }));
-  for (const name of names) {
-    const { index, lane } = held.find((month) => month.name === name)!;
+  for (const model of models) {
+    const { index, lane, name } = held.find((month) => month.model === model)!;
     const y = base - lane * pitch;
     // Left of where the line climbs into the lane is always open, except at the edge itself.
     const beside = index * slot > name.length * LETTER + 20;

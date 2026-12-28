@@ -83,8 +83,8 @@ export function projects({ stats }: FinishedRecap): Scene | null {
         : `${projectName(top)} got ${share > 0.5 ? 'most' : 'the biggest share'} of your year`,
     body: lines(
       stats.projectCount > 1
-        ? `${percent(top.turns, stats.turns)} of your turns, out of ${count(stats.projectCount, 'project')}.`
-        : `It was the only project you worked on, across ${count(top.activeDays, 'day')}.`,
+        ? `${percent(top.turns, stats.turns)} of your turns, out of ${count(stats.projectCount, 'repo')}.`
+        : `It was the only repo you worked in, across ${count(top.activeDays, 'day')}.`,
       language && `Your agents edited ${language} more than any other language.`,
       mostEdited &&
         mostEdited.edits > 1 &&

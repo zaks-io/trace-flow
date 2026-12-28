@@ -10,6 +10,7 @@ import {
   dayName,
   duration,
   hourName,
+  inUtc,
   momentName,
   percent,
   spelled,
@@ -89,12 +90,13 @@ export function hours({ timeZone, stats }: FinishedRecap): Scene | null {
       mostAtOnce &&
         mostAtOnce.agents > 1 &&
         `At the peak, ${whole(mostAtOnce.agents)} worked within the same five minutes, on ${momentName(mostAtOnce.at, timeZone)}.`,
+      inUtc(timeZone) && 'The hours of the week are in UTC.',
     ),
     layout: ({ plot }) => weekLayout(plot, stats.week),
   };
 }
 
-export function clock({ stats }: FinishedRecap): Scene | null {
+export function clock({ timeZone, stats }: FinishedRecap): Scene | null {
   if (stats.turns === 0) return null;
   const top = peak(
     stats.hours.map((turns, hour) => ({ turns, hour })),
@@ -102,16 +104,19 @@ export function clock({ stats }: FinishedRecap): Scene | null {
   )!;
   const night = hoursShare(stats.hours, (hour) => hour < 5);
   const name = hourName(top.hour);
+  const utc = inUtc(timeZone);
   return {
     id: 'clock',
     tone: 'night',
     frame: 'mirror',
-    headline: `${name.charAt(0).toUpperCase()}${name.slice(1)} was your busiest hour`,
+    headline: `${name.charAt(0).toUpperCase()}${name.slice(1)}${utc ? ' UTC' : ''} was your busiest hour`,
     body: lines(
       `${percent(top.turns, stats.turns)} of your turns landed between ${name} and ${hourName((top.hour + 1) % 24)}.`,
-      night >= 0.01
-        ? `${percent(night, 1)} came after midnight and before 5 am.`
-        : stats.days.length >= 30 && 'You kept almost nothing for the small hours.',
+      utc
+        ? 'We did not know your time zone when we made this, so the clock is in UTC.'
+        : night >= 0.01
+          ? `${percent(night, 1)} came after midnight and before 5 am.`
+          : stats.days.length >= 30 && 'You kept almost nothing for the small hours.',
     ),
     layout: ({ plot }) => clockLayout(plot, stats.hours, top.hour),
   };
