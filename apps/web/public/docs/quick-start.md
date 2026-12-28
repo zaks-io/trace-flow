@@ -1,110 +1,238 @@
 # Quick Start
 
-These examples use the hosted Trace Flow service. An account with access is required.
+Send your first traced LLM request through the Trace Flow gateway in a few minutes.
+
+These examples target the hosted Trace Flow service (`https://gateway.trace-flow.dev`). If you are
+testing a development, preview, or self-hosted deployment, set `TRACE_FLOW_GATEWAY_URL` so your key
+and test traffic stay on that deployment instead of going to production (see
+[Self-hosted deployments](#self-hosted-deployments)).
 
 Trace Flow Analyst, the in-app chat for investigating your analytics, requires an active Pro
 subscription and is not available on Hobby.
 
-This guide connects model API traffic to Trace Flow. Gateway requests produce LLM spans and
-event metadata. Add W3C trace context or export application spans over OTLP when you want those LLM
-spans joined to the rest of an application trace.
+To observe a local coding agent (Claude Code, Codex CLI, Cursor, Antigravity, or Muse Code),
+install the separate [coding-agent collector](/docs/collector). If you want a coding agent to wire
+your application's model calls through the gateway, give it [`/agents.md`](/agents.md).
 
-To observe the coding agent itself, install the separate
-[coding-agent collector](https://trace-flow.dev/docs/collector). If you want an agent to wire your
-application's model calls through the gateway, give it
-[`/agents.md`](https://trace-flow.dev/agents.md).
+## Prerequisites
 
-## 1) Add your env vars
+- Node.js 24 or newer (`node -v`) with `npm`
+- A Trace Flow account with access
+- An upstream provider API key (this guide uses OpenAI; see [SDK Reference](/docs/sdk-reference)
+  for Anthropic, Google, Meta, OpenRouter, Groq, and TypeSafe)
 
-Keep your upstream provider key exactly as you already do, then add your Trace Flow key:
+## 1) Get a Trace Flow API key
+
+Open [Getting Started](/app?view=api) in Trace Flow. For a new organization with no traces yet,
+Trace Flow generates a default API key automatically and shows the full key once.
+
+If you already dismissed that one-time key, lost it, or want a separate key for this app, open
+[API Keys](/app/api-keys) and create a new key. Full keys cannot be revealed again after creation.
+
+Make sure the key has **Send traces** enabled (checked by default). Keys with only **MCP read
+access** cannot send gateway requests and return `403`.
+
+## 2) Create a project and install dependencies
 
 ```bash
-export TRACE_FLOW_API_KEY="your-trace-flow-key"
-export OPENAI_API_KEY="your-provider-key"
-export OPENAI_MODEL="your-openai-model"
-```
-
-## 2) Install SDK dependencies
-
-```bash
+mkdir trace-flow-quickstart && cd trace-flow-quickstart
+npm init -y
 npm install ai @ai-sdk/openai
 ```
 
-## 3) Configure your provider to use the Trace Flow gateway
+## 3) Set your environment variables
 
-Use your normal provider API key and add your Trace Flow API key in headers.
+Keep your upstream provider API key configured normally and add `TRACE_FLOW_API_KEY` alongside it.
+Replace `gpt-4o-mini` with any OpenAI model available on your account.
 
-```typescript
+```bash
+export TRACE_FLOW_API_KEY="your-trace-flow-key"
+export OPENAI_API_KEY="your-openai-key"
+export OPENAI_MODEL="gpt-4o-mini"
+```
+
+If you are targeting a dev, preview, or self-hosted deployment, also export its gateway origin so
+requests do not go to production:
+
+```bash
+export TRACE_FLOW_GATEWAY_URL="https://your-gateway-origin"
+```
+
+## 4) Save `first-trace.mjs` and run it
+
+Save this complete program as `first-trace.mjs`. Using the `.mjs` extension runs as standard ES
+modules in Node.js 24 even with the default `package.json` from `npm init -y`.
+
+```javascript
 import { createOpenAI } from '@ai-sdk/openai';
+import { generateText } from 'ai';
+
+function requireEnv(name) {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(`Missing required environment variable: ${name}`);
+  }
+  return value;
+}
+
+const gatewayUrl = (
+  process.env.TRACE_FLOW_GATEWAY_URL?.trim() || 'https://gateway.trace-flow.dev'
+).replace(/\/+$/, '');
 
 const openai = createOpenAI({
-  baseURL: 'https://gateway.trace-flow.dev/openai/v1',
-  apiKey: process.env.OPENAI_API_KEY,
+  baseURL: `${gatewayUrl}/openai/v1`,
+  apiKey: requireEnv('OPENAI_API_KEY'),
   headers: {
-    'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY,
+    'X-Trace-Flow-Api-Key': requireEnv('TRACE_FLOW_API_KEY'),
+    // Uncomment to keep token, latency, and cost metrics without storing request/response bodies:
+    // 'X-Trace-Flow-Omit-Body': 'true',
   },
 });
-```
-
-## 4) Send requests as normal
-
-```typescript
-import { generateText } from 'ai';
 
 const result = await generateText({
-  model: openai(process.env.OPENAI_MODEL!),
-  prompt: 'Plan a weekend trip to Portland.',
+  model: openai(requireEnv('OPENAI_MODEL')),
+  prompt: 'Say hello from Trace Flow in one short sentence.',
 });
+
+console.log(result.text);
 ```
 
-## 5) Link requests to your app traces
+Run the script:
 
-To stitch LLM calls into your existing trace hierarchy, pass W3C trace context headers.
+```bash
+node first-trace.mjs
+```
 
-```typescript
-import { trace, context } from '@opentelemetry/api';
+If you saved your variables in `.env.local` instead of exporting them in your shell, run:
+
+```bash
+node --env-file=.env.local first-trace.mjs
+```
+
+You should see the model's reply printed to your terminal.
+
+## 5) Confirm your first trace in Trace Flow
+
+Wait a few seconds for ingestion to finish, then open:
+
+- [API Usage](/app?view=api): switches automatically from Getting Started to your usage dashboard
+  once your first trace lands
+- [Traces](/app/traces): trace list and timeline view
+- [Requests](/app/requests): individual LLM requests, token usage, cost, and stored bodies
+
+## Sensitive data and body storage
+
+By default, when recording is enabled for your organization, Trace Flow stores encrypted request
+and response bodies so you can inspect prompts and outputs in `/app/requests` and `/app/traces`.
+
+For requests with sensitive prompts or outputs, or if you only want metrics (tokens, latency,
+model metadata, status codes, and cost estimates) without storing bodies, pass the
+`X-Trace-Flow-Omit-Body: true` header on those requests. Use a synthetic prompt for your initial
+setup check rather than private user data.
+
+## Troubleshooting
+
+- **`Missing required environment variable: ...`**: export the variable in the same terminal before
+  running `node first-trace.mjs`, or load your env file with
+  `node --env-file=.env.local first-trace.mjs`.
+- **HTTP `401` (`Missing API key`, `Invalid API key`, or `Expired API key`)**: Trace Flow rejected
+  `X-Trace-Flow-Api-Key`. Confirm you copied the full key, create a fresh key at
+  [API Keys](/app/api-keys) if needed, and verify `TRACE_FLOW_GATEWAY_URL` matches the deployment
+  where that key was created.
+- **HTTP `403` (`Insufficient API key permissions` / `This API key does not allow sending traces`)**:
+  the key only has **MCP read access**. Create or update a key with **Send traces** enabled at
+  [API Keys](/app/api-keys).
+- **Upstream provider error (such as OpenAI `401 Incorrect API key provided`, `404` unknown model,
+  or `429` quota/rate limit)**: Trace Flow accepted your gateway key and forwarded the request, and
+  OpenAI rejected it. Check `OPENAI_API_KEY`, `OPENAI_MODEL`, and your provider account quota.
+- **Model printed output, but no trace appears yet**: wait a few seconds and refresh
+  [Requests](/app/requests) or [Traces](/app/traces). Confirm your organization's billing status is
+  active and that `TRACE_FLOW_GATEWAY_URL` points to the same deployment you are viewing.
+
+## Optional: Link requests to your app traces
+
+Once `first-trace.mjs` succeeds, you can group multiple LLM calls into one trace and attach
+filterable metadata with W3C `traceparent` and `baggage` headers.
+
+This standalone script (`linked-trace.mjs`) uses only built-in `node:crypto` and requires no extra
+packages:
+
+```javascript
+import { randomBytes } from 'node:crypto';
+import { createOpenAI } from '@ai-sdk/openai';
 import { generateText } from 'ai';
 
-const parentSpan = tracer.startSpan('user-request');
-const ctx = parentSpan.spanContext();
+function requireEnv(name) {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(`Missing required environment variable: ${name}`);
+  }
+  return value;
+}
+
+const gatewayUrl = (
+  process.env.TRACE_FLOW_GATEWAY_URL?.trim() || 'https://gateway.trace-flow.dev'
+).replace(/\/+$/, '');
+
+const openai = createOpenAI({
+  baseURL: `${gatewayUrl}/openai/v1`,
+  apiKey: requireEnv('OPENAI_API_KEY'),
+  headers: {
+    'X-Trace-Flow-Api-Key': requireEnv('TRACE_FLOW_API_KEY'),
+  },
+});
+
+const traceId = randomBytes(16).toString('hex');
+const parentSpanId = randomBytes(8).toString('hex');
 
 const result = await generateText({
-  model: openai(process.env.OPENAI_MODEL!),
-  prompt: userMessage,
+  model: openai(requireEnv('OPENAI_MODEL')),
+  prompt: 'Plan a short afternoon walk in Portland.',
   headers: {
-    traceparent: `00-${ctx.traceId}-${ctx.spanId}-01`,
+    traceparent: `00-${traceId}-${parentSpanId}-01`,
     baggage: 'operation=chat,user_id=user_123',
   },
 });
 
-parentSpan.end();
+console.log({ traceId, text: result.text });
 ```
 
-## Required headers
+Run it with `node linked-trace.mjs`.
 
-| Header                 | Format     | Purpose                                 |
-| ---------------------- | ---------- | --------------------------------------- |
-| `X-Trace-Flow-Api-Key` | string     | Required. Your Trace Flow API key       |
-| `traceparent`          | W3C format | Optional. Join an existing trace        |
-| `baggage`              | W3C format | Optional. Add filterable trace metadata |
+Already instrumenting your service with OpenTelemetry? Follow the
+[OpenTelemetry guide](/docs/opentelemetry) to install `@opentelemetry/api` and
+`@opentelemetry/sdk-node`, initialize a `tracer`, export application spans to `/v1/traces`, and
+inject active trace context with `propagation.inject`.
+
+## Headers
+
+| Header                   | Format     | Purpose                                                               |
+| ------------------------ | ---------- | --------------------------------------------------------------------- |
+| `X-Trace-Flow-Api-Key`   | string     | Required. Your Trace Flow API key with **Send traces** enabled        |
+| `X-Trace-Flow-Omit-Body` | `'true'`   | Optional. Keep metrics and trace metadata while skipping body storage |
+| `traceparent`            | W3C format | Optional. Join an existing trace                                      |
+| `baggage`                | W3C format | Optional. Add filterable trace metadata                               |
 
 ## What can be tracked
 
-- Request and response bodies when recording is enabled and body storage is not omitted
+- Request and response bodies when recording is enabled and `X-Trace-Flow-Omit-Body` is not `'true'`
 - Token usage reported by the provider, including cached or reasoning tokens where available
 - Timing metrics, including time to first token for streaming responses
 - Model/provider metadata and finish reason
 - Errors and status codes
+- Cost estimates
 
 ## Next docs
 
+- [SDK Reference](/docs/sdk-reference) (Anthropic, Google, Meta, OpenRouter, Groq, TypeSafe, cURL)
+- [OpenTelemetry](/docs/opentelemetry)
 - [AI Agents](/docs/agents)
 - [Coding-Agent Collector](/docs/collector)
-- [SDK Reference](/docs/sdk-reference)
-- [OpenTelemetry](/docs/opentelemetry)
+- [MCP Server](/docs/mcp)
 
 ## Self-hosted deployments
 
-For your own deployment, replace the hosted endpoints and credentials in these examples with
-those from your installation. Requests and captured activity are sent to the deployment you
-configure. Use synthetic data when testing your setup.
+For your own, dev, or preview deployment, set `TRACE_FLOW_GATEWAY_URL` (or replace
+`https://gateway.trace-flow.dev`) with your deployment's gateway origin and use an API key created
+in that deployment. Requests and captured activity go to the deployment you configure. Use
+synthetic data when testing your setup.

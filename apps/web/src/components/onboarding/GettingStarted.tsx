@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatApiKeyPrefix } from '@/hooks/useDefaultApiKey.shared';
 import { ApiKeyQuickStart } from './ApiKeyQuickStart';
+import { useOnboardingEndpoints } from './OnboardingEndpointsContext';
+import { buildAgentPrompt, buildSampleRequestSnippet } from './onboardingSnippets';
 
 type GettingStartedProps = {
   apiKey: string | null;
@@ -16,38 +18,6 @@ type GettingStartedProps = {
   apiKeyError: string | null;
   isWaitingForFirstTrace: boolean;
 };
-
-function buildAgentPrompt(siteUrl: string): string {
-  return [
-    'Integrate Trace Flow into this repository.',
-    `Read ${siteUrl}/agents.md and follow it exactly.`,
-    'Use TRACE_FLOW_API_KEY from the project environment or local env files.',
-    'Set the provider base URL to the Trace Flow gateway and keep the upstream provider API key configured normally.',
-    'After the integration is in place, run one traced request and confirm the first trace appears in the dashboard.',
-  ].join('\n');
-}
-
-function buildSampleRequestSnippet(): string {
-  return [
-    "import { createOpenAI } from '@ai-sdk/openai';",
-    "import { generateText } from 'ai';",
-    '',
-    'const openai = createOpenAI({',
-    "  baseURL: 'https://gateway.trace-flow.dev/openai/v1',",
-    '  apiKey: process.env.OPENAI_API_KEY,',
-    '  headers: {',
-    "    'X-Trace-Flow-Api-Key': process.env.TRACE_FLOW_API_KEY,",
-    '  },',
-    '});',
-    '',
-    'const result = await generateText({',
-    '  model: openai(process.env.OPENAI_MODEL!),',
-    "  prompt: 'Say hello from Trace Flow.',",
-    '});',
-    '',
-    'console.log(result.text);',
-  ].join('\n');
-}
 
 function ActionCard({
   step,
@@ -103,9 +73,9 @@ export function GettingStarted({
   apiKeyError,
   isWaitingForFirstTrace,
 }: GettingStartedProps) {
-  const siteUrl = 'https://trace-flow.dev';
-  const agentPrompt = buildAgentPrompt(siteUrl);
-  const sampleRequestSnippet = buildSampleRequestSnippet();
+  const endpoints = useOnboardingEndpoints();
+  const agentPrompt = buildAgentPrompt(endpoints);
+  const sampleRequestSnippet = buildSampleRequestSnippet(endpoints);
 
   let statusMessage: string | null = null;
   if (isPreparingApiKey) {
@@ -141,13 +111,43 @@ export function GettingStarted({
             <p className="font-medium text-foreground">What happens next</p>
             <ol className="mt-2 space-y-1.5">
               <li>1. Copy your Trace Flow API key.</li>
-              <li>2. Add `TRACE_FLOW_API_KEY` to your local env.</li>
-              <li>3. Hand `/agents.md` to your coding agent.</li>
+              <li>
+                2. Add <code>TRACE_FLOW_API_KEY</code> to your local env.
+              </li>
+              <li>
+                3. Hand <code>/agents.md</code> to your coding agent.
+              </li>
               <li>4. Run one traced request and watch this page switch to analytics.</li>
             </ol>
           </div>
         </div>
       </section>
+
+      {!endpoints.isHostedProduction ? (
+        <div className="rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-foreground">
+          {endpoints.gatewayUrl ? (
+            <>
+              Non-production environment: send test requests to{' '}
+              <code className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-xs">
+                {endpoints.gatewayUrl}
+              </code>{' '}
+              instead of hosted production.
+            </>
+          ) : (
+            <>
+              Non-production environment without a configured gateway origin. Set{' '}
+              <code className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-xs">
+                NEXT_PUBLIC_GATEWAY_URL
+              </code>{' '}
+              on this web app or export{' '}
+              <code className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-xs">
+                TRACE_FLOW_GATEWAY_URL
+              </code>{' '}
+              before running snippets so keys are not sent to hosted production.
+            </>
+          )}
+        </div>
+      ) : null}
 
       {!apiKey && existingKeyPrefix ? (
         <Card className="border-primary/20 bg-card/80">
@@ -183,7 +183,7 @@ export function GettingStarted({
           step="Step 3"
           icon={<PlayCircle className="h-4 w-4" />}
           title="Send one traced request"
-          description="The fastest v1 path is a single real request with your provider key and the Trace Flow gateway."
+          description="Install ai and @ai-sdk/openai on Node 24+, save this as first-trace.mjs, and run node first-trace.mjs (or node --env-file=.env.local first-trace.mjs)."
           code={sampleRequestSnippet}
           href="/docs/quick-start"
           hrefLabel="Open quick start"

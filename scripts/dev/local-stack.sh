@@ -517,6 +517,8 @@ write_web_env() {
   } | sort -u | while read -r key; do printf '%s=\n' "$key"; done
   printf '%s\n' \
     "APP_BASE_URL=$WEB_URL" \
+    "NEXT_PUBLIC_SITE_URL=$WEB_URL" \
+    "NEXT_PUBLIC_GATEWAY_URL=$PROXY_URL" \
     "AUTH0_DOMAIN=$OIDC_ISSUER" \
     "AUTH0_CLIENT_ID=$OIDC_CLIENT_ID" \
     "AUTH0_CLIENT_SECRET=$OIDC_CLIENT_SECRET" \

@@ -1,0 +1,179 @@
+export type OnboardingEnv = {
+  APP_BASE_URL?: string;
+  NEXT_PUBLIC_SITE_URL?: string;
+  NEXT_PUBLIC_GATEWAY_URL?: string;
+  NEXT_PUBLIC_API_URL?: string;
+  NEXT_PUBLIC_RAW_API_URL?: string;
+  NEXT_PUBLIC_PIPES_API_URL?: string;
+  SENTRY_ENVIRONMENT?: string;
+  NEXT_PUBLIC_SENTRY_ENVIRONMENT?: string;
+  NODE_ENV?: string;
+};
+
+export type OnboardingEndpoints = {
+  siteUrl: string | null;
+  gatewayUrl: string | null;
+  isHostedProduction: boolean;
+};
+
+export const HOSTED_PRODUCTION_SITE_URL = 'https://trace-flow.dev';
+export const HOSTED_PRODUCTION_GATEWAY_URL = 'https://gateway.trace-flow.dev';
+const PREVIEW_SITE_URL = 'https://preview.trace-flow.dev';
+const PREVIEW_GATEWAY_URL = 'https://gateway.preview.trace-flow.dev';
+const PREVIEW_PIPES_URL = 'https://pipes.preview.trace-flow.dev';
+const PREVIEW_RAW_URL = 'https://raw.preview.trace-flow.dev';
+const PRODUCTION_PIPES_URL = 'https://pipes.trace-flow.dev';
+const PRODUCTION_RAW_URL = 'https://raw.trace-flow.dev';
+
+const DEV_WORKER_ORIGIN_RE =
+  /^https:\/\/trace-flow-(?:web|proxy|pipes-api|raw-api|api|mcp|agent-ingest)-dev\.([a-z0-9-]+)\.workers\.dev$/i;
+
+function parseHttpOrigin(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function isLocalHostname(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]' ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.ts.net')
+  );
+}
+
+function isNonProductionOrigin(origin: string | null): boolean {
+  if (!origin) return false;
+  if (
+    origin === HOSTED_PRODUCTION_SITE_URL ||
+    origin === HOSTED_PRODUCTION_GATEWAY_URL ||
+    origin === PRODUCTION_PIPES_URL ||
+    origin === PRODUCTION_RAW_URL
+  ) {
+    return false;
+  }
+  try {
+    const { hostname, protocol } = new URL(origin);
+    if (protocol === 'http:') return true;
+    if (isLocalHostname(hostname)) return true;
+    if (hostname.endsWith('.workers.dev')) return true;
+    if (hostname === 'preview.trace-flow.dev' || hostname.endsWith('.preview.trace-flow.dev')) {
+      return true;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function deriveDevWorkerGateway(origins: Array<string | null>): string | null {
+  for (const origin of origins) {
+    if (!origin) continue;
+    const match = DEV_WORKER_ORIGIN_RE.exec(origin);
+    if (match?.[1]) {
+      return `https://trace-flow-proxy-dev.${match[1].toLowerCase()}.workers.dev`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves onboarding site and gateway origins strictly from trusted server or
+ * build configuration, never from browser `window.location` or inbound request
+ * headers. Non-production environments never silently fall back to hosted
+ * production URLs so dev/local keys are not sent to production.
+ */
+export function resolveOnboardingEndpoints(env: OnboardingEnv): OnboardingEndpoints {
+  const appBaseOrigin = parseHttpOrigin(env.APP_BASE_URL);
+  const publicSiteOrigin = parseHttpOrigin(env.NEXT_PUBLIC_SITE_URL);
+  const explicitGatewayOrigin = parseHttpOrigin(env.NEXT_PUBLIC_GATEWAY_URL);
+  const apiOrigin = parseHttpOrigin(env.NEXT_PUBLIC_API_URL);
+  const rawOrigin = parseHttpOrigin(env.NEXT_PUBLIC_RAW_API_URL);
+  const pipesOrigin = parseHttpOrigin(env.NEXT_PUBLIC_PIPES_API_URL);
+
+  const sentryEnv = (env.SENTRY_ENVIRONMENT ?? env.NEXT_PUBLIC_SENTRY_ENVIRONMENT ?? '')
+    .trim()
+    .toLowerCase();
+  const isExplicitPreview =
+    sentryEnv === 'preview' ||
+    appBaseOrigin === PREVIEW_SITE_URL ||
+    publicSiteOrigin === PREVIEW_SITE_URL ||
+    pipesOrigin === PREVIEW_PIPES_URL ||
+    rawOrigin === PREVIEW_RAW_URL;
+  const isExplicitDev = sentryEnv === 'development' || sentryEnv === 'dev';
+
+  const configuredOrigins = [
+    appBaseOrigin,
+    publicSiteOrigin,
+    explicitGatewayOrigin,
+    apiOrigin,
+    rawOrigin,
+    pipesOrigin,
+  ];
+  const hasNonProdOrigin = configuredOrigins.some((origin) => isNonProductionOrigin(origin));
+
+  const allowProductionDefault =
+    env.NODE_ENV === 'production' && !isExplicitPreview && !isExplicitDev && !hasNonProdOrigin;
+
+  let siteUrl = appBaseOrigin ?? publicSiteOrigin;
+  if (!siteUrl) {
+    if (isExplicitPreview) {
+      siteUrl = PREVIEW_SITE_URL;
+    } else if (allowProductionDefault) {
+      siteUrl = HOSTED_PRODUCTION_SITE_URL;
+    }
+  }
+
+  let gatewayUrl = explicitGatewayOrigin;
+  if (!gatewayUrl) {
+    if (siteUrl === HOSTED_PRODUCTION_SITE_URL && !isExplicitPreview && !isExplicitDev) {
+      gatewayUrl = HOSTED_PRODUCTION_GATEWAY_URL;
+    } else if (isExplicitPreview) {
+      gatewayUrl = PREVIEW_GATEWAY_URL;
+    } else {
+      const devWorkerGateway = deriveDevWorkerGateway([siteUrl, pipesOrigin, rawOrigin, apiOrigin]);
+      if (devWorkerGateway) {
+        gatewayUrl = devWorkerGateway;
+      } else if (apiOrigin && rawOrigin && apiOrigin !== rawOrigin && apiOrigin !== pipesOrigin) {
+        // scripts/dev/local-stack.sh sets NEXT_PUBLIC_API_URL to the local proxy
+        // while keeping NEXT_PUBLIC_RAW_API_URL and NEXT_PUBLIC_PIPES_API_URL distinct.
+        gatewayUrl = apiOrigin;
+      } else if (allowProductionDefault) {
+        gatewayUrl = HOSTED_PRODUCTION_GATEWAY_URL;
+      }
+    }
+  }
+
+  return {
+    siteUrl,
+    gatewayUrl,
+    isHostedProduction:
+      siteUrl === HOSTED_PRODUCTION_SITE_URL && gatewayUrl === HOSTED_PRODUCTION_GATEWAY_URL,
+  };
+}
+
+/**
+ * Reads only statically-inlined `NEXT_PUBLIC_*` build variables for client
+ * fallback when rendered outside `AppLayout` (for example in unit tests).
+ */
+export function readClientOnboardingEnv(): OnboardingEnv {
+  return {
+    NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
+    NEXT_PUBLIC_GATEWAY_URL: process.env.NEXT_PUBLIC_GATEWAY_URL,
+    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
+    NEXT_PUBLIC_RAW_API_URL: process.env.NEXT_PUBLIC_RAW_API_URL,
+    NEXT_PUBLIC_PIPES_API_URL: process.env.NEXT_PUBLIC_PIPES_API_URL,
+    NEXT_PUBLIC_SENTRY_ENVIRONMENT: process.env.NEXT_PUBLIC_SENTRY_ENVIRONMENT,
+    NODE_ENV: process.env.NODE_ENV,
+  };
+}

@@ -3,6 +3,9 @@ import { notFound } from 'next/navigation';
 import { FileCode2 } from 'lucide-react';
 import { MarkdownDoc } from '@/components/docs/MarkdownDoc';
 import { getDocBySlug, getDocMarkdownPath, getDocs, readDocMarkdown } from '@/lib/docs';
+import { resolveOnboardingEndpoints } from '@/lib/onboarding-endpoints';
+
+const GATEWAY_DOC_SLUGS = new Set(['quick-start', 'agents', 'sdk-reference', 'opentelemetry']);
 
 type DocPageProps = {
   params: Promise<{ slug: string }>;
@@ -40,6 +43,9 @@ export default async function DocPage({ params }: DocPageProps) {
     notFound();
   }
 
+  const endpoints = resolveOnboardingEndpoints(process.env);
+  const showNonProdNotice = !endpoints.isHostedProduction && GATEWAY_DOC_SLUGS.has(slug);
+
   return (
     <div className="animate-fade-in">
       <div className="mb-8 flex items-center justify-between gap-4 rounded-xl border border-border/50 bg-card/40 px-4 py-3">
@@ -54,6 +60,29 @@ export default async function DocPage({ params }: DocPageProps) {
           View Markdown
         </Link>
       </div>
+      {showNonProdNotice ? (
+        <div className="mb-6 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-foreground">
+          {endpoints.gatewayUrl ? (
+            <>
+              This is a non-production Trace Flow deployment. Export{' '}
+              <code className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-xs">
+                TRACE_FLOW_GATEWAY_URL=&quot;{endpoints.gatewayUrl}&quot;
+              </code>{' '}
+              before running these examples so your keys and test traffic stay on this deployment
+              instead of hosted production.
+            </>
+          ) : (
+            <>
+              This is a non-production Trace Flow deployment. Export{' '}
+              <code className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-xs">
+                TRACE_FLOW_GATEWAY_URL
+              </code>{' '}
+              with your deployment&apos;s gateway origin before running these examples so your keys
+              and test traffic are not sent to hosted production.
+            </>
+          )}
+        </div>
+      ) : null}
       <MarkdownDoc content={content} />
     </div>
   );

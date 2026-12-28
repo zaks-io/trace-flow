@@ -9,6 +9,8 @@ import { AppSidebar } from '@/components/AppSidebar';
 import { AdminProvider } from '@/components/admin/AdminContext';
 import { AnalystProvider } from '@/components/analyst/AnalystContext';
 import { AnalystSidebar } from '@/components/analyst/AnalystSidebar';
+import { OnboardingEndpointsProvider } from '@/components/onboarding/OnboardingEndpointsContext';
+import type { OnboardingEndpoints } from '@/lib/onboarding-endpoints';
 import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar';
 import { useUserInitialization } from '@/hooks/useUserInitialization';
 import { Loader2 } from 'lucide-react';
@@ -124,28 +126,32 @@ function AppLayoutContent({
 interface AppLayoutClientProps {
   preloadedSessionContext: Preloaded<SessionContext> | null;
   cacheUserId: string;
+  onboardingEndpoints: OnboardingEndpoints;
   children: React.ReactNode;
 }
 
 export function AppLayoutClient({
   preloadedSessionContext,
   cacheUserId,
+  onboardingEndpoints,
   children,
 }: AppLayoutClientProps) {
   return (
-    <Providers>
-      <RequireAuth hasPreloadedData={preloadedSessionContext !== null}>
-        {preloadedSessionContext ? (
-          <AppLayoutInnerWithPreload
-            preloadedSessionContext={preloadedSessionContext}
-            cacheUserId={cacheUserId}
-          >
-            {children}
-          </AppLayoutInnerWithPreload>
-        ) : (
-          <AppLayoutInnerWithQuery cacheUserId={cacheUserId}>{children}</AppLayoutInnerWithQuery>
-        )}
-      </RequireAuth>
-    </Providers>
+    <OnboardingEndpointsProvider value={onboardingEndpoints}>
+      <Providers>
+        <RequireAuth hasPreloadedData={preloadedSessionContext !== null}>
+          {preloadedSessionContext ? (
+            <AppLayoutInnerWithPreload
+              preloadedSessionContext={preloadedSessionContext}
+              cacheUserId={cacheUserId}
+            >
+              {children}
+            </AppLayoutInnerWithPreload>
+          ) : (
+            <AppLayoutInnerWithQuery cacheUserId={cacheUserId}>{children}</AppLayoutInnerWithQuery>
+          )}
+        </RequireAuth>
+      </Providers>
+    </OnboardingEndpointsProvider>
   );
 }

@@ -270,3 +270,38 @@ tinybird_cli ${command}
     assert.equal(readFileSync(path.join(root, '.tinyb'), 'utf8'), original);
   });
 }
+
+test('write_web_env exports local site and gateway origins alongside APP_BASE_URL', (t) => {
+  const { scripts, env, root } = fixture(t);
+  mkdirSync(path.join(root, 'apps/web'), { recursive: true });
+  writeFileSync(
+    path.join(root, 'apps/web/.env.local'),
+    'NEXT_PUBLIC_GATEWAY_URL=https://cloud.example\n',
+  );
+  const result = bash(
+    `
+source <(sed -n '/^write_web_env()/,/^}/p' '${scripts}/local-stack.sh')
+TRACE_FLOW_ROOT='${root}'
+WEB_URL='http://127.0.0.1:3000'
+PROXY_URL='http://127.0.0.1:8787'
+PIPES_URL='http://127.0.0.1:8788'
+RAW_API_URL='http://127.0.0.1:8789'
+CONVEX_URL='http://127.0.0.1:3210'
+OIDC_ISSUER='http://127.0.0.1:3230/'
+OIDC_CLIENT_ID='trace-flow-local'
+OIDC_CLIENT_SECRET='fixture-oidc-secret'
+AUTH0_SECRET='fixture-auth0-secret'
+TRACE_FLOW_TINYBIRD_HOST='http://127.0.0.1:7181'
+PUBLIC_HOST='127.0.0.1'
+write_web_env
+`,
+    env,
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const lines = result.stdout.trim().split('\n');
+  assert.ok(lines.includes('APP_BASE_URL=http://127.0.0.1:3000'));
+  assert.ok(lines.includes('NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3000'));
+  assert.ok(lines.includes('NEXT_PUBLIC_GATEWAY_URL=http://127.0.0.1:8787'));
+  assert.ok(lines.includes('NEXT_PUBLIC_API_URL=http://127.0.0.1:8787'));
+  assert.ok(lines.includes('NEXT_PUBLIC_RAW_API_URL=http://127.0.0.1:8789'));
+});
