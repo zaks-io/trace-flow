@@ -13,12 +13,22 @@ interface UseTinybirdQueryOptions<T, TResult> {
   transform?: (response: TinybirdResponse<T>) => TResult;
   staleTime?: number;
   gcTime?: number;
+  refetchOnWindowFocus?: boolean;
 }
 
 export function useTinybirdQuery<T = unknown, TResult = TinybirdResponse<T>>(
   options: UseTinybirdQueryOptions<T, TResult>,
 ) {
-  const { pipe, params, enabled = true, pollInterval, transform, staleTime, gcTime } = options;
+  const {
+    pipe,
+    params,
+    enabled = true,
+    pollInterval,
+    transform,
+    staleTime,
+    gcTime,
+    refetchOnWindowFocus,
+  } = options;
 
   const generateWebReadToken = useAction(api.integrations.tinybird.generateWebReadToken);
 
@@ -35,6 +45,7 @@ export function useTinybirdQuery<T = unknown, TResult = TinybirdResponse<T>>(
     retry: false,
     staleTime,
     gcTime,
+    ...(refetchOnWindowFocus !== undefined ? { refetchOnWindowFocus } : {}),
   });
 
   return {

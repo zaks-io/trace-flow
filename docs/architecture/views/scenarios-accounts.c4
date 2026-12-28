@@ -30,8 +30,8 @@ views 'Scenarios' {
     clientApp -> traceflow.proxy.router 'sends a model request' {
       navigateTo llmRequestCapture
     }
-    loop 'every ten seconds until a trace appears' {
-      traceflow.web.usageViews -> traceflow.web.pipeClient 'queries traces_list with limit 1' {
+    loop 'every ten seconds, on tab focus, or on manual retry until a trace appears' {
+      traceflow.web.usageViews -> traceflow.web.pipeClient 'queries traces_list with limit 1 and after_received_at 0 (live read)' {
         navigateTo dashboardQuery
       }
     }
