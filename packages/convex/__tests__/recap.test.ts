@@ -20,7 +20,6 @@ const ACTIVITY = {
   output_token_total: 1,
   cache_read_token_total: 1,
   cache_write_token_total: 1,
-  reasoning_token_total: 1,
   estimated_cost_usd: 2,
   priced_turns: 4,
 };
@@ -172,6 +171,9 @@ describe('building a recap at sign-in', () => {
             org_id: orgId,
             user_id: adaId,
             api_keys: `sha256:${'a'.repeat(64)}`,
+            time_zone: TIME_ZONE,
+            year_start: '2026-01-01 00:00:00',
+            year_end: '2027-01-01 00:00:00',
           },
         });
       }
@@ -217,9 +219,32 @@ describe('building a recap at sign-in', () => {
 
     stubTinybird(YEAR);
     vi.setSystemTime(RECAP_BUILDS_UNTIL);
-    const { t, ada } = await seed();
-    expect(await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE })).toBe('unavailable');
+    const { t, ada, adaId, orgId } = await seed();
+    const ask = () => ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE, retry: true });
+    expect(await ask()).toBe('closed');
     expect(await recaps(t)).toEqual([]);
+
+    // A build that began in time may finish, but one that failed or stalled is over.
+    const recap = { orgId, userId: adaId, year: RECAP_YEAR, timeZone: TIME_ZONE };
+    const recapId = await t.run((ctx) =>
+      ctx.db.insert('yearRecaps', { ...recap, status: 'building', requestedAt: Date.now() - 1 }),
+    );
+    expect(await ask()).toBe('kept');
+    vi.setSystemTime(RECAP_BUILDS_UNTIL + HOUR_MS);
+    expect(await ask()).toBe('closed');
+    await t.run((ctx) => ctx.db.patch(recapId, { status: 'failed' }));
+    expect(await ask()).toBe('closed');
+  });
+
+  it('limits how often one person can ask for another build', async () => {
+    const requests = stubTinybird({ ...YEAR, agent_recap_activity: [] });
+    const { t, ada } = await seed();
+    for (let ask = 0; ask < 15; ask++) {
+      await ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE, retry: true });
+      await runBuilds(t);
+      vi.setSystemTime(Date.now() + 2 * MINUTE_MS);
+    }
+    expect(requests).toHaveLength(10 * 9);
   });
 
   it('refuses a time zone it cannot use instead of guessing one', async () => {
@@ -300,6 +325,54 @@ describe('a build that cannot finish', () => {
     await build(t, recapId, 1);
     expect(requests).toEqual([]);
     expect(await recaps(t)).toMatchObject([{ status: 'building' }]);
+  });
+});
+
+describe('deleting an API key', () => {
+  const API_USE = [{ top_model: 'gpt-6.2-sol', requests: 3, total_tokens: 9, cost_usd: 1 }];
+
+  async function deleteKey({ t, ada, adaId }: Awaited<ReturnType<typeof seed>>) {
+    const keys = await t.run((ctx) => ctx.db.query('apiKeys').collect());
+    await ada.mutation(api.apiKeys.remove, { id: keys.find((key) => key.userId === adaId)!._id });
+  }
+
+  it('takes API use out of a finished recap and leaves the agents', async () => {
+    stubTinybird({ ...YEAR, llm_recap_usage: API_USE });
+    const seeded = await seed();
+    await seeded.ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+    await runBuilds(seeded.t);
+    expect((await seeded.ada.query(api.recap.get))?.stats?.api).toMatchObject({ requests: 3 });
+    await deleteKey(seeded);
+    expect(await seeded.ada.query(api.recap.get)).toMatchObject({
+      status: 'ready',
+      stats: { turns: 4, api: null },
+    });
+  });
+
+  it('empties a recap that had nothing else', async () => {
+    stubTinybird({ ...YEAR, agent_recap_activity: [], llm_recap_usage: API_USE });
+    const seeded = await seed();
+    await seeded.ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+    await runBuilds(seeded.t);
+    await deleteKey(seeded);
+    const recap = await seeded.ada.query(api.recap.get);
+    expect(recap?.status).toBe('empty');
+    expect(recap?.stats).toBeUndefined();
+  });
+
+  it('restarts a running build without the key', async () => {
+    const requests = stubTinybird(YEAR);
+    const seeded = await seed();
+    await seeded.ada.mutation(api.recap.ensure, { timeZone: TIME_ZONE });
+    vi.setSystemTime(NOW + 1000);
+    await deleteKey(seeded);
+    await runBuilds(seeded.t);
+    expect(requests).toHaveLength(9);
+    const { scopes } = decodeJwt<{ scopes: { fixed_params: Record<string, string> }[] }>(
+      requests[0]!.token,
+    );
+    expect(scopes[0]?.fixed_params.api_keys).toBe('__NO_KEYS__');
+    expect(await seeded.ada.query(api.recap.status)).toMatchObject({ status: 'ready' });
   });
 });
 

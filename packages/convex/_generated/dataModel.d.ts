@@ -1609,7 +1609,6 @@ export type DataModel = {
           cacheWrite: number;
           input: number;
           output: number;
-          reasoning: number;
         };
         tools: {
           activities: Array<{
@@ -1707,7 +1706,6 @@ export type DataModel = {
       | "stats.tokens.cacheWrite"
       | "stats.tokens.input"
       | "stats.tokens.output"
-      | "stats.tokens.reasoning"
       | "stats.tools"
       | "stats.tools.activities"
       | "stats.tools.calls"

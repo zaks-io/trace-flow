@@ -6,10 +6,10 @@ import { api } from '@trace-flow/convex/_generated/api';
 type Outcome = FunctionReturnType<typeof api.recap.ensure> | 'error';
 
 /**
- * Asks for the signed-in person's recap once per visit. The server decides whether there is
+ * Asks for the signed-in person's recap once per mount. The server decides whether there is
  * anything to do, so calling this from more than one place is harmless.
  */
-export function useEnsureRecap(ready = true) {
+export function useEnsureRecap() {
   const { isAuthenticated } = useConvexAuth();
   const ensure = useMutation(api.recap.ensure);
   const asked = useRef(false);
@@ -25,7 +25,7 @@ export function useEnsureRecap(ready = true) {
     );
 
   useEffect(() => {
-    if (!ready || !isAuthenticated || asked.current) return;
+    if (!isAuthenticated || asked.current) return;
     asked.current = true;
     void ask();
   });

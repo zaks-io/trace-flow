@@ -323,7 +323,7 @@ model {
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/recapStats.ts 'Aggregates'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Schedule'
         metadata {
-          schedule ['At sign-in, once per person: builds the recap and retries twice after a failure', 'Daily at 05:00 UTC: deletes recaps a year after they were requested, 100 at a time']
+          schedule ['At sign-in, once per person: builds the recap and retries twice after a failure. At most ten builds a day each', 'Daily at 05:00 UTC: deletes recaps a year after they were requested, 100 at a time']
         }
       }
 
@@ -405,7 +405,8 @@ model {
       analyst -> readGrants 'mints row-filtered tokens for Analyst Tools' {
         navigateTo analystQuestion
       }
-      yearRecap -> readGrants 'mints tokens fixed to one person, their API Keys and the year'
+      yearRecap -> readGrants 'mints tokens fixed to one person, their API Keys and the year in their time zone'
+      apiKeys -> yearRecap 'takes API totals out of the owner\'s recap when a key is deleted, or restarts a running build'
       mcpBackend.mint -> readGrants 'mints scoped Tinybird tokens' {
         navigateTo mcpToolCall
       }

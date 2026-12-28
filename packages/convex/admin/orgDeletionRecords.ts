@@ -14,6 +14,8 @@ import {
 } from './orgDeletionState';
 
 const PAGE_SIZE = 500;
+// A full recap is tens of kilobytes, so a whole page of them would pass Convex's read limit.
+const RECAP_PAGE_SIZE = 100;
 
 async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
   const counts = emptyDeleteCounts();
@@ -45,7 +47,6 @@ async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
     'costAlertStates',
     'costAlertDeliveries',
     'apiKeyErasures',
-    'yearRecaps',
   ] as const;
   for (const table of uncountedTables) {
     const rows = await ctx.db
@@ -59,6 +60,15 @@ async function deleteOrgRecords(ctx: MutationCtx, orgId: Id<'organizations'>) {
     }
     if (ops >= PAGE_SIZE) return { counts, hasMore: true };
   }
+
+  const recapLimit = Math.min(RECAP_PAGE_SIZE, PAGE_SIZE - ops);
+  const recaps = await ctx.db
+    .query('yearRecaps')
+    .withIndex('by_org_id', (q) => q.eq('orgId', orgId))
+    .take(recapLimit);
+  for (const { _id } of recaps) await ctx.db.delete(_id);
+  ops += recaps.length;
+  if (recaps.length === recapLimit) return { counts, hasMore: true };
 
   // Retired runtime rows still belong to the organization until approved data cleanup.
   for (const table of ['analystSandboxRunEvents', 'analystSandboxRuns'] as const) {

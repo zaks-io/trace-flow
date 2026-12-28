@@ -14,7 +14,6 @@ interface ActivityRow {
   output_token_total: number;
   cache_read_token_total: number;
   cache_write_token_total: number;
-  reasoning_token_total: number;
   estimated_cost_usd: number;
   priced_turns: number;
 }
@@ -79,8 +78,7 @@ interface FileRow {
 }
 
 interface ApiUsageRow {
-  provider: string;
-  model: string;
+  top_model: string;
   requests: number;
   total_tokens: number;
   cost_usd: number;
@@ -139,7 +137,7 @@ function tallyModels(rows: ModelRow[]): [string, Tally][] {
 const weekday = (day: string) => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
 
 function summarizeActivity(rows: ActivityRow[]) {
-  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
+  const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const hours = Array.from({ length: 24 }, () => 0);
   const week = Array.from({ length: 7 * 24 }, () => 0);
   let activeHours = 0;
@@ -156,7 +154,6 @@ function summarizeActivity(rows: ActivityRow[]) {
     tokens.output += row.output_token_total;
     tokens.cacheRead += row.cache_read_token_total;
     tokens.cacheWrite += row.cache_write_token_total;
-    tokens.reasoning += row.reasoning_token_total;
     if (row.turns === 0) continue;
     week[weekday(row.day) * 24 + row.hour]! += row.turns;
     activeHours += 1;
@@ -167,8 +164,7 @@ function summarizeActivity(rows: ActivityRow[]) {
       row.input_token_total +
       row.output_token_total +
       row.cache_read_token_total +
-      row.cache_write_token_total +
-      row.reasoning_token_total;
+      row.cache_write_token_total;
     byDay.set(row.day, day);
   }
   const days = [...byDay]
@@ -177,17 +173,18 @@ function summarizeActivity(rows: ActivityRow[]) {
   return { turns, prompts, pricedTurns, estimatedCostUsd, tokens, hours, week, activeHours, days };
 }
 
-function summarizeModels(rows: ModelRow[]) {
+/** Month totals come from the days, so the two agree even if turns synced between the reads. */
+function summarizeModels(rows: ModelRow[], days: ({ day: string } & Tally)[]) {
   const models = tallyModels(rows);
   const months = Array.from({ length: 12 }, (_, index) => {
-    const inMonth = rows.filter((row) => row.month === index + 1);
     const total: Tally = { turns: 0, tokens: 0, costUsd: 0 };
-    for (const row of inMonth) {
-      total.turns += row.turns;
-      total.tokens += row.total_tokens;
-      total.costUsd += row.estimated_cost_usd;
+    for (const { day, turns, tokens, costUsd } of days) {
+      if (Number(day.slice(5, 7)) !== index + 1) continue;
+      total.turns += turns;
+      total.tokens += tokens;
+      total.costUsd += costUsd;
     }
-    const top = tallyModels(inMonth)[0];
+    const top = tallyModels(rows.filter((row) => row.month === index + 1))[0];
     return { ...total, topModel: top ? { model: top[0], turns: top[1].turns } : null };
   });
 
@@ -252,15 +249,13 @@ function summarizeFiles(rows: FileRow[]): RecapStats['files'] {
 }
 
 function summarizeApi(rows: ApiUsageRow[]): RecapStats['api'] {
-  const top = rows[0];
-  if (!top) return null;
-  const sum = (pick: (row: ApiUsageRow) => number) =>
-    rows.reduce((total, row) => total + pick(row), 0);
+  const [use] = rows;
+  if (!use) return null;
   return {
-    requests: sum((row) => row.requests),
-    tokens: sum((row) => row.total_tokens),
-    costUsd: sum((row) => row.cost_usd),
-    topModel: top.model,
+    requests: use.requests,
+    tokens: use.total_tokens,
+    costUsd: use.cost_usd,
+    topModel: use.top_model,
   };
 }
 
@@ -268,6 +263,9 @@ function summarizeApi(rows: ApiUsageRow[]): RecapStats['api'] {
 export function buildRecapStats(rows: RecapRows): RecapStats | null {
   const activity = summarizeActivity(rows.agent_recap_activity);
   const api = summarizeApi(rows.llm_recap_usage);
+  if (activity.turns === 0 && rows.agent_recap_models.length > 0) {
+    throw new Error('The first turns of the year synced during the reads');
+  }
   if (activity.turns === 0 && !api) return null;
 
   const session = rows.agent_recap_sessions[0];
@@ -284,7 +282,7 @@ export function buildRecapStats(rows: RecapRows): RecapStats | null {
     mostAtOnce:
       time.most_at_once > 0 ? { agents: time.most_at_once, at: time.most_at_once_ms } : null,
     providers,
-    ...summarizeModels(rows.agent_recap_models),
+    ...summarizeModels(rows.agent_recap_models, activity.days),
     conversations: session.conversations,
     longest:
       session.longest_turns > 0
@@ -305,7 +303,11 @@ export function buildRecapStats(rows: RecapRows): RecapStats | null {
     subagents: {
       count: session.subagent_total,
       mostInOneConversation: session.most_subagents,
-      turns: delegated.reduce((total, row) => total + row.turns, 0),
+      // Turns can sync between the reads, and a part must not pass the whole.
+      turns: Math.min(
+        delegated.reduce((total, row) => total + row.turns, 0),
+        activity.turns,
+      ),
       models: tallyModels(delegated)
         .slice(0, MAX_SUBAGENT_MODELS)
         .map(([model, { turns }]) => ({ model, turns })),

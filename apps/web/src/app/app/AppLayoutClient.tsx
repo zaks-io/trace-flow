@@ -10,7 +10,7 @@ import { AdminProvider } from '@/components/admin/AdminContext';
 import { AnalystProvider } from '@/components/analyst/AnalystContext';
 import { AnalystSidebar } from '@/components/analyst/AnalystSidebar';
 import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar';
-import { useEnsureRecap } from '@/components/recap/useEnsureRecap';
+import { EnsureRecap } from '@/components/recap/EnsureRecap';
 import { useUserInitialization } from '@/hooks/useUserInitialization';
 import { Loader2 } from 'lucide-react';
 import { hasProFeatures } from '@trace-flow/types';
@@ -93,7 +93,6 @@ function AppLayoutContent({
   children: React.ReactNode;
 }) {
   useUserInitialization();
-  useEnsureRecap(Boolean(data.user?.orgId));
   const analystEnabled =
     hasProFeatures(data.subscription?.tier) && data.subscription?.status === 'active';
   const cacheIdentity = JSON.stringify([cacheUserId, data.user?.orgId ?? null]);
@@ -104,6 +103,7 @@ function AppLayoutContent({
       identity={cacheIdentity}
       fallback={<FullScreenSpinner />}
     >
+      {data.user?.orgId && <EnsureRecap />}
       <AdminProvider value={data.isAdmin}>
         <AnalystProvider enabled={analystEnabled}>
           <SidebarProvider>

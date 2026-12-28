@@ -9,12 +9,15 @@ import { monthName } from './spending';
 const MIN_SPAN = 60;
 const MIN_ACTIVE_DAYS = 10;
 
-function headline(growth: number): string {
+function headline(growth: number, allYear: boolean): string {
   if (growth >= 1.5) {
-    const times = growth >= 10 ? Math.round(growth) : Number(growth.toFixed(1));
-    return `You did ${times.toLocaleString('en-US')} times as much in the second half of the year`;
+    const rounded = growth >= 10 ? Math.round(growth) : Number(growth.toFixed(1));
+    const times = `${rounded.toLocaleString('en-US')} times`;
+    return allYear
+      ? `You did ${times} as much in the second half of the year`
+      : `You picked up to ${times} the pace along the way`;
   }
-  if (growth > 0.67) return 'You kept a steady pace all year';
+  if (growth > 0.67) return `You kept a steady pace ${allYear ? 'all year' : 'throughout'}`;
   return 'Your busiest stretch came early';
 }
 
@@ -24,14 +27,17 @@ export function growth({ year, stats }: FinishedRecap): Scene | null {
   if (span < MIN_SPAN) return null;
   const active = stats.months.flatMap(({ turns }, month) => (turns > 0 ? [{ turns, month }] : []));
   const [start, end] = [active[0], active[active.length - 1]];
+  const allYear = start.month === 0 && end.month === 11;
+  const [from, to] = [stats.days[0], stats.days[stats.days.length - 1]];
   const best = peak(stats.days, ({ turns }) => turns)!;
   return {
     id: 'growth',
     tone: 'paper',
     frame: 'corner',
-    headline: headline(second / first),
+    headline: headline(second / first, allYear),
     body: lines(
       `You went from ${count(start.turns, 'turn')} in ${monthName(start.month)} to ${count(end.turns, 'turn')} in ${monthName(end.month)}.`,
+      !allYear && `That compares the two halves of ${dayName(from.day)} to ${dayName(to.day)}.`,
       'Each bar is a day, and the line is your weekly average.',
     ),
     layout: (space) =>

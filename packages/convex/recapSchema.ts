@@ -2,10 +2,10 @@ import { v, type Infer } from 'convex/values';
 
 const tokenCounts = v.object({
   input: v.number(),
+  /** Includes reasoning, as every agent reports it. */
   output: v.number(),
   cacheRead: v.number(),
   cacheWrite: v.number(),
-  reasoning: v.number(),
 });
 
 /** Where the work happened. The web app turns this into a name. */
@@ -131,7 +131,7 @@ export const recapStatsValidator = v.object({
     }),
   ),
   pullRequests: v.number(),
-  /** Metered use through the person's own Trace Flow API keys. */
+  /** Metered use through the person's own Trace Flow API keys, until they delete one of them. */
   api: v.union(
     v.object({
       requests: v.number(),

@@ -17,17 +17,17 @@ export function favorites({ stats }: FinishedRecap): Scene | null {
   const [top] = stats.models;
   if (!top) return null;
   const shown = stats.models.slice(0, MAX_BARS);
+  const only = top.turns === stats.turns;
   const rest = stats.turns - shown.reduce((sum, { turns }) => sum + turns, 0);
   return {
     id: 'models',
     tone: 'plum',
     frame: 'above',
-    headline:
-      stats.modelCount === 1
-        ? `It was always ${modelName(top.model)}`
-        : `${modelName(top.model)} was your most used model`,
+    headline: only
+      ? `It was always ${modelName(top.model)}`
+      : `${modelName(top.model)} was your most used model`,
     body: lines(
-      stats.modelCount === 1
+      only
         ? `It answered ${count(top.turns, 'time')}, and nothing else got a turn.`
         : `It answered ${count(top.turns, 'time')}, ${percent(top.turns, stats.turns)} of every turn your agents took.`,
       stats.modelCount > 1 && `You worked with ${count(stats.modelCount, 'model')} in all.`,

@@ -17,14 +17,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const utc = (day: string) => Date.parse(`${day}T00:00:00Z`);
 
-export function totalTokens({
-  input,
-  output,
-  cacheRead,
-  cacheWrite,
-  reasoning,
-}: RecapStats['tokens']) {
-  return input + output + cacheRead + cacheWrite + reasoning;
+export function totalTokens({ input, output, cacheRead, cacheWrite }: RecapStats['tokens']) {
+  return input + output + cacheRead + cacheWrite;
 }
 
 /** The longest run of consecutive active days, the earliest one if several tie. */

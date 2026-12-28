@@ -17,10 +17,10 @@ SQL >
         -- Prompts a person typed: delegated agents receive their briefs as user messages too.
         countIf(role = 'user' AND agent_depth = 0 AND is_sidechain = 0 AND parent_session_pk = '') AS prompts,
         sumIf(toUInt64(input_tokens), role = 'assistant') AS input_token_total,
+        -- Every agent's output count includes its reasoning tokens.
         sumIf(toUInt64(output_tokens), role = 'assistant') AS output_token_total,
         sumIf(toUInt64(cache_read_tokens), role = 'assistant') AS cache_read_token_total,
         sumIf(toUInt64(cache_creation_tokens), role = 'assistant') AS cache_write_token_total,
-        sumIf(toUInt64(reasoning_tokens), role = 'assistant') AS reasoning_token_total,
         sumIf(ifNull(cost_usd, 0.), role = 'assistant') AS estimated_cost_usd,
         countIf(role = 'assistant' AND cost_usd IS NOT NULL) AS priced_turns
     FROM agent_message_fact_versions FINAL

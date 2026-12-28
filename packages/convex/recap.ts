@@ -10,6 +10,7 @@ import {
   type QueryCtx,
 } from './_generated/server';
 import { getActiveOrganizationMembership, getCurrentUser } from './auth/userHelpers';
+import { rateLimiter } from './rateLimits';
 import { recapStatsValidator, recapStatus } from './recapSchema';
 
 // A recap is built once per person per year, when they sign in. Most tiers lose agent facts a year
@@ -57,7 +58,8 @@ function findRecap(
 
 /**
  * Starts the signed-in person's recap unless they already have one. Safe to call on every sign-in.
- * Returns `kept` when what they have stands, and `unavailable` when they have none and cannot get one.
+ * Returns `kept` when what they have stands, `closed` when they have none and builds are over, and
+ * `unavailable` without an active organization.
  */
 export const ensure = mutation({
   args: {
@@ -65,7 +67,12 @@ export const ensure = mutation({
     /** The person asked again after an empty or failed build. */
     retry: v.optional(v.boolean()),
   },
-  returns: v.union(v.literal('started'), v.literal('kept'), v.literal('unavailable')),
+  returns: v.union(
+    v.literal('started'),
+    v.literal('kept'),
+    v.literal('closed'),
+    v.literal('unavailable'),
+  ),
   handler: async (ctx, { timeZone, retry }) => {
     const now = Date.now();
     const active = await getActiveOrganizationMembership(ctx, await getCurrentUser(ctx));
@@ -73,35 +80,64 @@ export const ensure = mutation({
 
     const existing = await findRecap(ctx, active.orgId, active.user._id);
     if (existing?.status === 'ready') return 'kept';
-    if (now >= RECAP_BUILDS_UNTIL) return existing ? 'kept' : 'unavailable';
+    const age = existing ? now - existing.requestedAt : Infinity;
+    if (now >= RECAP_BUILDS_UNTIL) {
+      const finishing = existing?.status === 'building' && age < RESTART_AFTER_MS.building;
+      return finishing ? 'kept' : 'closed';
+    }
     if (existing) {
       const wait =
         retry && existing.status !== 'building'
           ? RETRY_AFTER_MS
           : RESTART_AFTER_MS[existing.status];
-      if (now - existing.requestedAt < wait) return 'kept';
+      if (age < wait) return 'kept';
     }
 
     assertTimeZone(timeZone);
-    const build = { timeZone, status: 'building' as const, requestedAt: now };
-    let recapId = existing?._id;
-    if (recapId) await ctx.db.patch(recapId, build);
-    else {
-      recapId = await ctx.db.insert('yearRecaps', {
+    const { ok } = await rateLimiter.limit(ctx, 'buildRecap', {
+      key: `${active.orgId}:${active.user._id}`,
+    });
+    if (!ok) return 'kept';
+    const recapId =
+      existing?._id ??
+      (await ctx.db.insert('yearRecaps', {
         orgId: active.orgId,
         userId: active.user._id,
         year: RECAP_YEAR,
-        ...build,
-      });
-    }
-    await ctx.scheduler.runAfter(0, internal.recapBuild.build, {
-      recapId,
-      requestedAt: now,
-      attempt: 1,
-    });
+        timeZone,
+        status: 'building',
+        requestedAt: now,
+      }));
+    await startBuild(ctx, recapId, timeZone);
     return 'started';
   },
 });
+
+/** Starts a build that replaces any earlier one still running for the same recap. */
+async function startBuild(ctx: MutationCtx, recapId: Id<'yearRecaps'>, timeZone: string) {
+  const requestedAt = Date.now();
+  await ctx.db.patch(recapId, { timeZone, status: 'building', requestedAt });
+  await ctx.scheduler.runAfter(0, internal.recapBuild.build, { recapId, requestedAt, attempt: 1 });
+}
+
+/**
+ * Deleting an API key erases its requests, so its owner's recap must not keep their totals. The
+ * totals cover all of the person's keys together, and the whole API part goes.
+ */
+export async function forgetApiUsage(
+  ctx: MutationCtx,
+  { orgId, userId }: Pick<Doc<'apiKeys'>, 'orgId' | 'userId'>,
+) {
+  const recap = await findRecap(ctx, orgId, userId);
+  if (recap?.status === 'building') await startBuild(ctx, recap._id, recap.timeZone);
+  if (!recap?.stats?.api) return;
+  await ctx.db.patch(
+    recap._id,
+    recap.stats.turns > 0
+      ? { stats: { ...recap.stats, api: null } }
+      : { status: 'empty', stats: undefined },
+  );
+}
 
 /** Whether there is a recap to offer. Small, because the app shell subscribes to it. */
 export const status = query({

@@ -185,7 +185,7 @@ How far back a Subscription Tier may query, enforced at read-time. Can be shorte
 _Avoid_: "retention" when you mean what a Tier can see.
 
 **Year Recap**:
-One **User**'s calendar year as stored aggregates: tokens, estimated cost, models, agents, active days and projects. Convex builds it once, at the first sign-in while the year's facts are still complete, from that User's own agent facts and API keys in their current Organization. Only that User can read it. It covers the whole year on every Subscription Tier, so it deliberately shows a Hobby User totals from outside their **Visibility Window**, never individual sessions or requests. Deleted a year after it is requested.
+One **User**'s calendar year as stored aggregates: tokens, estimated cost, models, agents, active days and projects. Convex builds it once, at the first sign-in while the year's facts are still complete, from that User's own agent facts and API keys in their current Organization. Only that User can read it. It covers the whole year on every Subscription Tier, so it deliberately shows a Hobby User totals from outside their **Visibility Window**, plus a few facts about their longest conversation and most edited file. It never lists sessions or requests. Deleting one of that User's API keys removes the API totals. Deleted a year after it is requested.
 _Avoid_: "report", "wrapped"; treating its agent cost as money paid (it is an estimate at API list prices).
 
 ### Environments

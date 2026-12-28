@@ -95,7 +95,7 @@ describe('time and switching', () => {
 
   it('puts the most agents at once in the time zone of the person', () => {
     expect(scene(fullYear, 'hours').body).toContain(
-      'At the peak, 6 were running at once, on March 4 at 3 pm.',
+      'At the peak, 6 worked within the same five minutes, on March 4 at 3 pm.',
     );
   });
 
@@ -103,6 +103,28 @@ describe('time and switching', () => {
     const { headline, body } = scene(fullYear, 'growth');
     expect(headline).toBe('Your busiest stretch came early');
     expect(body).toContain('in March to');
+    expect(body).toContain('the two halves of March 1 to June 20');
+  });
+
+  it('speaks of halves of the year only to someone who was there for all of it', () => {
+    const lateBloomer = {
+      ...fullYear,
+      days: fullYear.days.map((day, index) => ({ ...day, turns: index === 12 ? 2160 : 60 })),
+    };
+    expect(scene(lateBloomer, 'growth').headline).toBe(
+      'You picked up to 3 times the pace along the way',
+    );
+    const months = fullYear.months.map((month) => ({ ...month, turns: 10 }));
+    expect(scene({ ...lateBloomer, months }, 'growth').headline).toBe(
+      'You did 3 times as much in the second half of the year',
+    );
+  });
+
+  it('says a model did everything only when no other turn went unnamed', () => {
+    expect(scene(twoDays, 'models').body).toContain('nothing else got a turn');
+    const unnamed = scene({ ...twoDays, turns: 84 }, 'models');
+    expect(unnamed.headline).not.toContain('always');
+    expect(unnamed.body).toContain('50% of every turn');
   });
 
   it('says how often the leading provider changed', () => {

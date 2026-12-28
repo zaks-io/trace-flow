@@ -11,7 +11,6 @@ const activity = (over: Partial<RecapRows['agent_recap_activity'][number]> = {})
   output_token_total: 10,
   cache_read_token_total: 1000,
   cache_write_token_total: 50,
-  reasoning_token_total: 5,
   estimated_cost_usd: 1,
   priced_turns: 1,
   ...over,
@@ -23,7 +22,7 @@ const model = (over: Partial<RecapRows['agent_recap_models'][number]> = {}) => (
   model_name: 'claude-opus-5-5',
   delegated: 0,
   turns: 1,
-  total_tokens: 1165,
+  total_tokens: 1160,
   estimated_cost_usd: 1,
   ...over,
 });
@@ -68,10 +67,7 @@ describe('buildRecapStats', () => {
   it('recaps a person who only used the API', () => {
     const stats = buildRecapStats(
       rows({
-        llm_recap_usage: [
-          { provider: 'anthropic', model: 'a', requests: 3, total_tokens: 30, cost_usd: 2 },
-          { provider: 'openai', model: 'b', requests: 1, total_tokens: 5, cost_usd: 0.5 },
-        ],
+        llm_recap_usage: [{ top_model: 'a', requests: 4, total_tokens: 35, cost_usd: 2.5 }],
       }),
     );
     expect(stats).toMatchObject({
@@ -92,8 +88,8 @@ describe('buildRecapStats', () => {
       }),
     );
     expect(stats?.days).toEqual([
-      { day: '2026-06-01', turns: 3, tokens: 2330, costUsd: 1, provider: null },
-      { day: '2026-06-02', turns: 1, tokens: 1165, costUsd: 1, provider: null },
+      { day: '2026-06-01', turns: 3, tokens: 2320, costUsd: 1, provider: null },
+      { day: '2026-06-02', turns: 1, tokens: 1160, costUsd: 1, provider: null },
     ]);
     expect(stats).toMatchObject({ turns: 4, prompts: 2, pricedTurns: 2, estimatedCostUsd: 2 });
     expect(stats?.hours.map((turns, hour) => [hour, turns]).filter(([, turns]) => turns)).toEqual([
@@ -169,7 +165,7 @@ describe('buildRecapStats', () => {
   it('never crowns a model the agent could not name, but still counts its turns', () => {
     const stats = buildRecapStats(
       rows({
-        agent_recap_activity: [activity({ turns: 12 })],
+        agent_recap_activity: [activity({ day: '2026-01-04', turns: 9 }), activity({ turns: 3 })],
         agent_recap_models: [
           model({ month: 1, source: 'cursor', model_name: 'default', turns: 9 }),
           model({ turns: 2 }),
@@ -191,6 +187,18 @@ describe('buildRecapStats', () => {
       turns: 1,
       models: [{ model: 'gpt-6.3-astra', turns: 1 }],
     });
+  });
+
+  it('stays consistent when turns sync between the reads', () => {
+    const late = rows({
+      agent_recap_activity: [activity({ turns: 2 })],
+      agent_recap_models: [model({ turns: 2 }), model({ month: 7, delegated: 1, turns: 5 })],
+    });
+    const stats = buildRecapStats(late);
+    expect(stats?.months.map(({ turns }) => turns).filter(Boolean)).toEqual([2]);
+    expect(stats?.subagents.turns).toBe(2);
+    // Without any day to stand on, the build has to run again.
+    expect(() => buildRecapStats({ ...late, agent_recap_activity: [] })).toThrow('synced');
   });
 
   it('accounts for tool calls beyond the rows the pipe lists', () => {

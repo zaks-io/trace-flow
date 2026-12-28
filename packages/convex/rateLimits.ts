@@ -40,5 +40,7 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
   },
   bodyAccessToken: { kind: 'token bucket', rate: 120, period: MINUTE, capacity: 240 },
   analystSendMessage: { kind: 'token bucket', rate: 20, period: MINUTE, capacity: 40 },
+  // Each build reads a whole year nine times over.
+  buildRecap: { kind: 'fixed window', rate: 10, period: 24 * HOUR },
   submitFeedback: { kind: 'fixed window', rate: 5, period: HOUR },
 });

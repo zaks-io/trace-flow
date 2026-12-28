@@ -20,18 +20,14 @@ export const build = internalAction({
     const coveredThrough = Math.min(Date.now(), Date.UTC(input.year + 1, 0, 1));
     try {
       const token = await generateRecapToken(input);
-      const params = {
-        time_zone: input.timeZone,
-        year_start: `${input.year}-01-01 00:00:00`,
-        year_end: `${input.year + 1}-01-01 00:00:00`,
-      };
       const rows = await withTinybirdTracing(async (sentryScope) => {
         const read = <P extends RecapPipe>(pipe: P) =>
           fetchPipe<RecapRows[P][number]>({
             baseUrl: tinybirdApiUrl,
             token,
             pipe,
-            params,
+            // The token fixes every parameter.
+            params: {},
             requireData: true,
             signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
             sentryScope,

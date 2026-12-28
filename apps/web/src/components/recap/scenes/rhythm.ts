@@ -88,7 +88,7 @@ export function hours({ timeZone, stats }: FinishedRecap): Scene | null {
         `End to end, that is ${count(Math.round(worked / 24), 'day')} without a break.`,
       mostAtOnce &&
         mostAtOnce.agents > 1 &&
-        `At the peak, ${whole(mostAtOnce.agents)} were running at once, on ${momentName(mostAtOnce.at, timeZone)}.`,
+        `At the peak, ${whole(mostAtOnce.agents)} worked within the same five minutes, on ${momentName(mostAtOnce.at, timeZone)}.`,
     ),
     layout: ({ plot }) => weekLayout(plot, stats.week),
   };

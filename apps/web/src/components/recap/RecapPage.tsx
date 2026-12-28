@@ -29,6 +29,17 @@ export function RecapPage() {
 
   if (finished) return <RecapStory recap={finished} onClose={() => router.push('/app')} />;
 
+  if (outcome === 'closed') {
+    return (
+      <RecapNotice title="It is too late to make this recap">
+        <p>
+          Recaps could be made until January 2, while the whole year was still stored. Yours was not
+          finished by then.
+        </p>
+        <DashboardLink />
+      </RecapNotice>
+    );
+  }
   if (recap?.status === 'failed') {
     return (
       <RecapNotice title={`Your ${recap.year} recap did not finish`}>
@@ -57,11 +68,9 @@ export function RecapPage() {
         <p>
           {outcome === 'error'
             ? 'Trace Flow could not start one. Reload the page to try again.'
-            : 'Recaps are made when you sign in at the end of the year.'}
+            : 'Join or create an organization to get one.'}
         </p>
-        <Button asChild variant="outline">
-          <Link href="/app">Go to the dashboard</Link>
-        </Button>
+        <DashboardLink />
       </RecapNotice>
     );
   }
@@ -75,13 +84,21 @@ export function RecapPage() {
   );
 }
 
+function DashboardLink() {
+  return (
+    <Button asChild variant="outline">
+      <Link href="/app">Go to the dashboard</Link>
+    </Button>
+  );
+}
+
 function RetryButton({ label, retry }: { label: string; retry: () => Promise<void> }) {
   const [asked, setAsked] = useState(false);
   return (
     <div className="flex items-center gap-4">
       <Button onClick={() => void retry().finally(() => setAsked(true))}>{label}</Button>
       {/* A new build replaces this notice, so still being here means it was too soon. */}
-      {asked && <span className="text-sm">That was checked a moment ago. Give it a minute.</span>}
+      {asked && <span className="text-sm">That was checked recently. Try again later.</span>}
     </div>
   );
 }

@@ -228,16 +228,21 @@ async function signTinybirdToken(
   };
 }
 
-/** A short-lived token that can read only this person's rows, and only through the recap pipes. */
+/** A short-lived token that can read only this person's year, and only through the recap pipes. */
 export async function generateRecapToken(person: {
   orgId: Id<'organizations'>;
   userId: Id<'users'>;
   apiKeys: { analyticsKeyId: string }[];
+  timeZone: string;
+  year: number;
 }): Promise<string> {
   const fixed_params = {
     org_id: person.orgId,
     user_id: person.userId,
     api_keys: joinAnalyticsKeyIds(person.apiKeys) || NO_KEYS_SENTINEL,
+    time_zone: person.timeZone,
+    year_start: `${person.year}-01-01 00:00:00`,
+    year_end: `${person.year + 1}-01-01 00:00:00`,
   };
   const { token } = await signTinybirdToken(
     RECAP_PIPES.map((resource) => ({ type: 'PIPES:READ', resource, fixed_params })),

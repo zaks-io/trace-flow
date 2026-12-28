@@ -40,8 +40,7 @@ export function opening({ year, stats }: FinishedRecap): Scene {
 export function tokens({ stats }: FinishedRecap): Scene | null {
   const total = totalTokens(stats.tokens);
   if (total === 0) return null;
-  const { cacheRead, cacheWrite, input, output, reasoning } = stats.tokens;
-  const written = output + reasoning;
+  const { cacheRead, cacheWrite, input, output: written } = stats.tokens;
   const [reread, , wrote] = apportion([cacheRead, input + cacheWrite, written]);
   const novels = Math.round(written / WAR_AND_PEACE_TOKENS);
   return {

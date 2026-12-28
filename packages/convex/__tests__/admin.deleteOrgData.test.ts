@@ -901,6 +901,32 @@ describe('admin.deleteOrgData', () => {
     expect(status?.convexDeleted.alerts).toBe(0);
   });
 
+  it('deletes the recaps of a large organization a page at a time', async () => {
+    const t = initConvexTest();
+    const orgId = await t.run(async (ctx) => {
+      const userId = await ctx.db.insert('users', {
+        email: 'recaps@example.com',
+        enabled: true,
+        tokenIdentifier: 'recaps',
+      });
+      const org = await ctx.db.insert('organizations', { name: 'Recaps', ownerId: userId });
+      const recap = { orgId: org, userId, timeZone: 'UTC', status: 'empty' as const };
+      for (let year = 0; year < 150; year++) {
+        await ctx.db.insert('yearRecaps', { ...recap, year, requestedAt: 1 });
+      }
+      return org;
+    });
+    const remaining = () =>
+      t.run(async (ctx) => (await ctx.db.query('yearRecaps').collect()).length);
+
+    const run = await beginDeletionSweep(t, orgId);
+    const sweep = () => t.mutation(internal.admin.orgDeletionRecords.deleteOrgRecordsBatch, run);
+    expect(await sweep()).toMatchObject({ hasMore: true });
+    expect(await remaining()).toBe(50);
+    expect(await sweep()).toMatchObject({ hasMore: false });
+    expect(await remaining()).toBe(0);
+  });
+
   it('preserves historical convexDeleted.alerts counts on pre-existing orgDeletions records', async () => {
     const t = initConvexTest();
     const orgId = await t.run(async (ctx) => {

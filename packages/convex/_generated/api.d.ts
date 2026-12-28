@@ -1263,7 +1263,7 @@ export declare const api: {
       "mutation",
       "public",
       { retry?: boolean; timeZone: string },
-      "started" | "kept" | "unavailable"
+      "started" | "kept" | "closed" | "unavailable"
     >;
     get: FunctionReference<
       "query",
@@ -1362,7 +1362,6 @@ export declare const api: {
             cacheWrite: number;
             input: number;
             output: number;
-            reasoning: number;
           };
           tools: {
             activities: Array<{
@@ -3535,7 +3534,6 @@ export declare const internal: {
                   cacheWrite: number;
                   input: number;
                   output: number;
-                  reasoning: number;
                 };
                 tools: {
                   activities: Array<{
