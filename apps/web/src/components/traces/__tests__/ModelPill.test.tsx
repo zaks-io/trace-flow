@@ -15,6 +15,15 @@ it('preserves the routed model name and exposes only its text to assistive techn
     await act(() => root.render(<ModelPill model="openai/gpt-5" provider="openrouter" />));
     expect(container.textContent).toBe('openai/gpt-5');
     expect(container.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    await act(() => root.render(<ModelPill model="google/gemma-3-27b-it" provider="openrouter" />));
+    expect(container.textContent).toBe('google/gemma-3-27b-it');
+    expect(container.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    for (const provider of ['openrouter', 'groq']) {
+      const model = provider + '/other-model';
+      await act(() => root.render(<ModelPill model={model} provider={provider} />));
+      expect(container.textContent).toBe(model);
+      expect(container.querySelector('svg')).toBeNull();
+    }
     await act(() => root.render(<ModelPill model="private-model" />));
     expect(container.textContent).toBe('private-model');
     expect(container.querySelector('svg')).toBeNull();

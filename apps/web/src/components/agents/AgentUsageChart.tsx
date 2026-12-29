@@ -205,40 +205,48 @@ export function AgentUsageChart({
           )}
         </ComposedChart>
       </ChartContainer>
-      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
+      <div
+        className={`mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs ${models ? 'justify-start' : 'justify-center'}`}
+      >
         {groups.map(([maker, items]) => (
           <div
             key={maker ?? 'ungrouped'}
-            className={maker ? 'flex w-full flex-wrap items-center gap-x-3 gap-y-1' : 'contents'}
+            className={maker ? 'flex w-full items-start gap-x-3' : 'contents'}
           >
             {maker && (
-              <span className="flex items-center gap-1.5 font-medium">
+              <span className="flex shrink-0 items-center gap-1.5 py-1 font-medium">
                 <ProviderIcon maker={maker} size="sm" />
                 {PROVIDER_NAMES[maker]}
               </span>
             )}
-            {items.map((s) => (
-              <button
-                type="button"
-                key={s.id}
-                disabled={!s.value}
-                aria-label={
-                  s.value
-                    ? drillDown
-                      ? `Explore ${s.name} in Agents`
-                      : `Toggle filter for ${s.name}`
-                    : undefined
-                }
-                onClick={() => {
-                  if (s.value) onGroupClick(s.value);
-                }}
-                className="flex min-w-0 items-center gap-1.5 rounded-sm py-1 text-muted-foreground enabled:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span className="size-2.5 shrink-0 rounded-sm" style={usageFill(s)} />
-                {!models && <ProviderIcon maker={s.maker} size="sm" />}
-                <span className="truncate">{s.name}</span>
-              </button>
-            ))}
+            <div
+              className={
+                maker ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5' : 'contents'
+              }
+            >
+              {items.map((s) => (
+                <button
+                  type="button"
+                  key={s.id}
+                  disabled={!s.value}
+                  aria-label={
+                    s.value
+                      ? drillDown
+                        ? `Explore ${s.name} in Agents`
+                        : `Toggle filter for ${s.name}`
+                      : undefined
+                  }
+                  onClick={() => {
+                    if (s.value) onGroupClick(s.value);
+                  }}
+                  className="flex min-w-0 items-center gap-1.5 rounded-sm py-1 text-muted-foreground enabled:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="size-2.5 shrink-0 rounded-sm" style={usageFill(s)} />
+                  {!models && <ProviderIcon maker={s.maker} size="sm" />}
+                  <span className="truncate">{s.name}</span>
+                </button>
+              ))}
+            </div>
           </div>
         ))}
         {hasReference && (

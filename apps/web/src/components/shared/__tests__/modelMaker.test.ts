@@ -58,11 +58,30 @@ describe('model maker identity', () => {
     expect(modelMaker('openai/gpt-5', 'openrouter')).toBe('openai');
     expect(modelMaker('anthropic/claude-opus-4', 'groq')).toBe('anthropic');
     expect(modelMaker('private', 'Google')).toBe('google');
-    expect(modelMaker('private', 'openrouter')).toBe('openrouter');
+    expect(modelMaker('private', 'openrouter')).toBeNull();
+    expect(modelMaker('private', 'Groq')).toBeNull();
+    expect(modelMaker('microsoft/phi-4', 'openrouter')).toBeNull();
+    expect(modelMaker('openrouter/other-model', 'openrouter')).toBeNull();
     expect(modelMaker('unrecognized', 'constructor')).toBeNull();
     expect(agentSourceMaker('unknown')).toBeNull();
     expect(providerColor(explicitProviderId('openrouter'))).toBe('var(--color-muted-foreground)');
   });
+
+  it.each([
+    ['google/gemma-3-27b-it', 'openrouter', 'google'],
+    ['gemma2-9b-it', 'groq', 'google'],
+    ['mixtral-8x7b-32768', 'groq', 'mistral'],
+    ['openai/text-embedding-3-small', 'openrouter', 'openai'],
+    ['openrouter/meta-llama/custom', 'groq', 'meta'],
+    ['groq/MistralAI/custom', 'Google', 'mistral'],
+    ['openrouter/openai/google/custom', 'groq', 'google'],
+    ['google/gpt-5', 'openrouter', 'openai'],
+  ])(
+    'identifies %s through %s by family before namespace before provider',
+    (model, provider, maker) => {
+      expect(modelMaker(model, provider)).toBe(maker);
+    },
+  );
 
   it('recognizes Google tool aliases in addition to the pipe’s Gemini prefix', () => {
     expect(modelMaker('neon')).toBe('google');

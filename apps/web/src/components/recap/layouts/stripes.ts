@@ -10,7 +10,7 @@ export interface Key {
 
 const MONTH_ROW = 28;
 const KEY_ROW = 26;
-const KEY_WIDTH = 170; // Swatch, provider name and up to three digits of days.
+const KEY_WIDTH = 150; // Swatch, provider name and up to three digits of days.
 
 /** The year as one band of color from edge to edge, a stripe for every day. */
 export function stripesLayout(

@@ -82,6 +82,10 @@ describe('choosing scenes', () => {
       TONES.paper.soft,
     ]);
     expect(labels.at(-1)).toMatchObject({ text: 'Other', detail: '2 days' });
+    const phone = scene.layout(spaceFor(scene.frame, { width: 360, height: 780 }));
+    const phoneKeys = phone.labels.filter((label) => label.detail);
+    expect(new Set(phoneKeys.map((key) => key.x)).size).toBe(2);
+    expect(new Set(phoneKeys.map((key) => key.y)).size).toBe(3);
     const tablet = scene.layout(spaceFor(scene.frame, { width: 640, height: 890 }));
     const keys = tablet.labels.filter((label) => label.detail);
     expect(new Set(keys.map((key) => key.y)).size).toBeGreaterThan(1);
