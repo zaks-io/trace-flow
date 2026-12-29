@@ -1,3 +1,5 @@
+import { ProviderIcon } from '@/components/shared/ProviderIcon';
+import { explicitProviderId } from '@/components/shared/modelMaker';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
 import { AccountIdentityBadge } from '@/components/shared/AccountIdentityBadge';
@@ -95,7 +97,12 @@ export function UpstreamAccountTable({
                     <span className="text-muted-foreground/50">-</span>
                   )}
                 </td>
-                <td className="py-2 text-muted-foreground">{account?.provider ?? '-'}</td>
+                <td className="py-2 text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ProviderIcon maker={explicitProviderId(account?.provider)} />
+                    {account?.provider ?? '-'}
+                  </span>
+                </td>
                 <td className="py-2 text-right font-mono text-muted-foreground">
                   {formatNumber(row.request_count)}
                 </td>

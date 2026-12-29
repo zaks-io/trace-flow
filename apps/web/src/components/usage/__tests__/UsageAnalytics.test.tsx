@@ -280,6 +280,22 @@ describe('UsageAnalytics rendered states and interactive controls', () => {
     expect(container.querySelector('[aria-label="Loading Duration percentiles"]')).toBeNull();
   });
 
+  it.each([
+    ['Provider', 'openai', true],
+    ['Model', 'gpt-4.1', true],
+    ['Operation', 'summarize', false],
+    ['API Key', 'Production Key', false],
+  ] as const)(
+    'keeps %s option names accessible with decorative marks only for providers and models',
+    async (label, name, marked) => {
+      await renderUsageAnalytics();
+      const options = await openDropdown(label);
+      const option = options.find((item) => item.textContent?.trim() === name);
+      expect(option).toBeDefined();
+      expect(Boolean(option?.querySelector('svg[aria-hidden="true"]'))).toBe(marked);
+    },
+  );
+
   it('persists seen provider options across filter narrowing and preserves other filters when clearing', async () => {
     await renderUsageAnalytics();
 

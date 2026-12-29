@@ -1,3 +1,5 @@
+import { ProviderIcon } from '@/components/shared/ProviderIcon';
+import { explicitProviderId, providerColor } from '@/components/shared/modelMaker';
 import { Check, Route, SquareTerminal } from 'lucide-react';
 
 const REQUEST_ROWS = [
@@ -12,8 +14,6 @@ const REQUEST_ROWS = [
   { provider: 'Google', model: 'gemini-2.5-pro', tokens: '22.4k', latency: '3.6s', cost: '$0.11' },
   { provider: 'OpenRouter', model: 'qwen3-coder', tokens: '31.8k', latency: '6.2s', cost: '$0.09' },
 ] as const;
-
-const PROVIDER_DOT_COLORS = ['bg-chart-1', 'bg-chart-4', 'bg-chart-3', 'bg-chart-5'] as const;
 
 export function ProductShowcase() {
   return (
@@ -83,28 +83,33 @@ export function ProductShowcase() {
                   <span className="hidden sm:block">Latency</span>
                   <span className="text-right">Cost</span>
                 </div>
-                {REQUEST_ROWS.map((row, index) => (
-                  <div
-                    key={row.model}
-                    className="grid grid-cols-[1fr_0.7fr_0.6fr] items-center border-border/60 px-3 py-3 text-xs not-last:border-b sm:grid-cols-[0.8fr_1.35fr_0.55fr_0.55fr_0.5fr]"
-                  >
-                    <span className="flex items-center gap-2">
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${PROVIDER_DOT_COLORS[index]}`}
-                        aria-hidden="true"
-                      />
-                      <span className="text-foreground">{row.provider}</span>
-                    </span>
-                    <span className="hidden truncate font-mono text-muted-foreground sm:block">
-                      {row.model}
-                    </span>
-                    <span className="font-mono text-muted-foreground">{row.tokens}</span>
-                    <span className="hidden font-mono text-muted-foreground sm:block">
-                      {row.latency}
-                    </span>
-                    <span className="text-right font-mono text-foreground">{row.cost}</span>
-                  </div>
-                ))}
+                {REQUEST_ROWS.map((row) => {
+                  const maker = explicitProviderId(row.provider);
+                  return (
+                    <div
+                      key={row.model}
+                      className="grid grid-cols-[1fr_0.7fr_0.6fr] items-center border-border/60 px-3 py-3 text-xs not-last:border-b sm:grid-cols-[0.8fr_1.35fr_0.55fr_0.55fr_0.5fr]"
+                    >
+                      <span className="flex items-center gap-2">
+                        <span
+                          className="size-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: providerColor(maker) }}
+                          aria-hidden="true"
+                        />
+                        <ProviderIcon maker={maker} size="sm" />
+                        <span className="text-foreground">{row.provider}</span>
+                      </span>
+                      <span className="hidden truncate font-mono text-muted-foreground sm:block">
+                        {row.model}
+                      </span>
+                      <span className="font-mono text-muted-foreground">{row.tokens}</span>
+                      <span className="hidden font-mono text-muted-foreground sm:block">
+                        {row.latency}
+                      </span>
+                      <span className="text-right font-mono text-foreground">{row.cost}</span>
+                    </div>
+                  );
+                })}
               </div>
               <p className="mt-3 text-xs text-muted-foreground">Illustrative request data</p>
             </div>

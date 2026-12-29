@@ -1,3 +1,5 @@
+import { agentSourceMaker, hasProviderColors, type ProviderFamily } from '../../shared/modelMaker';
+import type { ToneName } from '../tones';
 import { leaderColors, reigns } from '../facts';
 import { discLayout } from '../layouts/amounts';
 import { apportion } from '../layouts/dots';
@@ -95,13 +97,22 @@ export function crown({ stats }: FinishedRecap): Scene | null {
   };
 }
 
+const AGENT_TONES = {
+  anthropic: 'ember',
+  openai: 'leaf',
+  google: 'sky',
+  meta: 'plum',
+  cursor: 'sun',
+} satisfies Record<ProviderFamily, ToneName>;
+
 export function agents({ stats }: FinishedRecap): Scene | null {
   const [top] = stats.agents;
   if (!top) return null;
+  const maker = agentSourceMaker(top.source);
   const only = stats.agents.length === 1;
   return {
     id: 'agents',
-    tone: 'ember',
+    tone: hasProviderColors(maker) ? AGENT_TONES[maker] : 'night',
     frame: 'mirror',
     headline: only
       ? `${agentName(top.source)} did it all`

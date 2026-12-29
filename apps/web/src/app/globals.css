@@ -107,6 +107,23 @@
   --chart-7: #4a3aa7; /* violet */
   --chart-8: #e34948; /* red */
 
+  /* Provider families, in stack order (ADR 0010). */
+  --provider-anthropic: #eb6834;
+  --provider-anthropic-light: #a23a0b;
+  --provider-anthropic-dark: #611e05;
+  --provider-google: #2a78d6;
+  --provider-google-light: #124888;
+  --provider-google-dark: #052044;
+  --provider-openai: #1baf7a;
+  --provider-openai-light: #076f4c;
+  --provider-openai-dark: #043920;
+  --provider-meta: #9e3699;
+  --provider-meta-light: #661362;
+  --provider-meta-dark: #2f042c;
+  --provider-cursor: #eda100;
+  --provider-cursor-light: #a06100;
+  --provider-cursor-dark: #5e3600;
+
   /* Status is fixed across themes and never doubles as a series color (ADR 0010). */
   --status-good: #0ca30c;
   --status-warning: #fab219;
@@ -161,6 +178,23 @@
   --chart-6: #008300; /* green */
   --chart-7: #9085e9; /* violet */
   --chart-8: #e66767; /* red */
+
+  /* Provider families, in stack order (ADR 0010). */
+  --provider-anthropic: #d95926;
+  --provider-anthropic-light: #f1a185;
+  --provider-anthropic-dark: #89533e;
+  --provider-google: #3987e5;
+  --provider-google-light: #8ebef8;
+  --provider-google-dark: #42658b;
+  --provider-openai: #199e70;
+  --provider-openai-light: #9cdbbc;
+  --provider-openai-dark: #446a57;
+  --provider-meta: #b04aab;
+  --provider-meta-light: #e29dde;
+  --provider-meta-dark: #715a6f;
+  --provider-cursor: #c98500;
+  --provider-cursor-light: #ffd17b;
+  --provider-cursor-dark: #885b09;
 
   --sidebar: oklch(0.14 0.005 270);
   --sidebar-foreground: oklch(0.95 0.005 90);

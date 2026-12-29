@@ -18,11 +18,13 @@ export function FilterDropdown({
   options,
   onChange,
   labelMap,
+  renderOptionIcon,
 }: {
   label: string;
   value: string;
   options: string[];
   onChange: (val: string) => void;
+  renderOptionIcon?: (value: string) => React.ReactNode;
   labelMap?: Map<string, string>;
 }) {
   const sortedOptions = useMemo(() => sortFilterOptions(options, labelMap), [options, labelMap]);
@@ -56,6 +58,9 @@ export function FilterDropdown({
             onClick={() => onChange(opt)}
             className={cn('text-xs', value === opt && 'bg-muted font-medium')}
           >
+            {renderOptionIcon && (
+              <span className="empty:hidden shrink-0">{renderOptionIcon(opt)}</span>
+            )}
             {labelMap?.get(opt) ?? opt}
           </DropdownMenuItem>
         ))}

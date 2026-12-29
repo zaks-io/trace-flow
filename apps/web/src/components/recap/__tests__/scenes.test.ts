@@ -1,3 +1,6 @@
+import { TONES } from '../tones';
+import { agents } from '../scenes/models';
+import { switching } from '../scenes/switching';
 import { describe, expect, it } from 'vitest';
 import { DOT_COUNT, type Space } from '../layouts/dots';
 import type { FrameName } from '../frames';
@@ -44,6 +47,50 @@ const PAST_THE_EDGE = ['delegation'];
 const YEARS = { 'a full year': fullYear, 'two days': twoDays, 'API use alone': apiOnly };
 
 describe('choosing scenes', () => {
+  it.each([
+    ['claude', 'ember'],
+    ['codex', 'leaf'],
+    ['antigravity', 'sky'],
+    ['muse', 'plum'],
+    ['cursor', 'sun'],
+    ['unknown', 'night'],
+  ])('uses the winning %s tool’s tone', (source, tone) => {
+    expect(
+      agents(recapOf({ ...fullYear, agents: [{ ...fullYear.agents[0], source }] }))?.tone,
+    ).toBe(tone);
+  });
+
+  it('uses provider colors on the corresponding days and keys independent of rank', () => {
+    const makers = ['cursor', 'meta', 'anthropic', 'openai', 'google', 'xai', 'deepseek'];
+    const days = makers.map((provider, i) => ({
+      ...fullYear.days[0],
+      day: '2026-01-0' + (i + 1),
+      provider,
+    }));
+    const ranked = makers.map((provider) => ({ provider, daysLed: 1, turns: 1 }));
+    const scene = switching(
+      recapOf({ ...fullYear, days, providers: { ...fullYear.providers, ranked } }),
+    )!;
+    const { dots, labels } = scene.layout(spaceFor(scene.frame, SCREENS.desktop));
+    const colors = dots.map(({ role }) =>
+      typeof role === 'number' ? TONES.paper.series[role] : TONES.paper[role],
+    );
+    const expected = ['#eda100', '#9e3699', '#eb6834', '#1baf7a', '#2a78d6', TONES.paper.soft];
+    expect(colors.slice(-expected.length)).toEqual(expected);
+    expect(colors.slice(-365 - expected.length).slice(0, 7)).toEqual([
+      ...expected,
+      TONES.paper.soft,
+    ]);
+    expect(labels.at(-1)).toMatchObject({ text: 'Other', detail: '2 days' });
+    const phone = scene.layout(spaceFor(scene.frame, { width: 360, height: 780 }));
+    const phoneKeys = phone.labels.filter((label) => label.detail);
+    expect(new Set(phoneKeys.map((key) => key.x)).size).toBe(2);
+    expect(new Set(phoneKeys.map((key) => key.y)).size).toBe(3);
+    const tablet = scene.layout(spaceFor(scene.frame, { width: 640, height: 890 }));
+    const keys = tablet.labels.filter((label) => label.detail);
+    expect(new Set(keys.map((key) => key.y)).size).toBeGreaterThan(1);
+  });
+
   it('tells every chapter of a full year', () => {
     expect(ids(fullYear)).toHaveLength(17);
   });

@@ -1,3 +1,5 @@
+import { ProviderIcon } from '@/components/shared/ProviderIcon';
+import { agentSourceMaker, modelMaker } from '@/components/shared/modelMaker';
 import { X } from 'lucide-react';
 import { PageToolbar } from '@/components/shared/PageToolbar';
 import { TIME_RANGES } from '@/components/usage/types';
@@ -45,6 +47,7 @@ export function AgentToolbar({
       )}
       <MultiFilterDropdown
         label="Source"
+        renderOptionIcon={(value) => <ProviderIcon maker={agentSourceMaker(value)} />}
         values={sources}
         options={[...AGENT_SOURCES]}
         labelMap={SOURCE_LABELS}
@@ -53,6 +56,7 @@ export function AgentToolbar({
       />
       <MultiFilterDropdown
         label="Model"
+        renderOptionIcon={(value) => <ProviderIcon maker={modelMaker(value)} />}
         values={models}
         options={modelOptions}
         onToggle={toggleModel}
