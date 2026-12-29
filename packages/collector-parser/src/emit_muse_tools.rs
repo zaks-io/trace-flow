@@ -455,4 +455,167 @@ mod tests {
             .unwrap()
             .contains("PRIVATE_CUSTOMER_STDOUT_FROM_MUSE"));
     }
+
+    #[test]
+    fn correlates_live_assistant_tool_calls_and_result_batches_without_leaking_output() {
+        let records = [
+            json!({
+                "sequence": 10,
+                "recorded_at": 1_796_863_845_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "assistant_tool_calls_committed",
+                        "tool_calls": [
+                            {
+                                "id": "fc_1",
+                                "call_id": "call_bash_ok",
+                                "name": "bash",
+                                "args": "{\"command\":\"cargo test --workspace\",\"description\":\"Run tests\"}"
+                            },
+                            {
+                                "id": "fc_2",
+                                "call_id": "call_bash_fail_reason",
+                                "name": "bash",
+                                "args": "{\"command\":\"python3 probe.py\"}"
+                            },
+                            {
+                                "id": "fc_3",
+                                "call_id": "call_bash_fail_no_reason",
+                                "name": "bash",
+                                "args": "{\"command\":\"cat secret.txt && exit 1\"}"
+                            },
+                            {
+                                "id": "fc_4",
+                                "call_id": "call_bash_bg",
+                                "name": "bash",
+                                "args": "{\"command\":\"npm run dev\"}"
+                            },
+                            {
+                                "id": "fc_5",
+                                "call_id": "call_bash_input_cancel",
+                                "name": "bash_input",
+                                "args": "{\"session_id\":\"s1\",\"terminate\":true}"
+                            },
+                            {
+                                "id": "fc_6",
+                                "call_id": "call_edit_fail",
+                                "name": "edit_file",
+                                "args": "{\"path\":\"src/lib.rs\",\"find\":\"a\",\"replace\":\"b\"}"
+                            },
+                            {
+                                "id": "fc_7",
+                                "call_id": "call_skill_err",
+                                "name": "read_skill",
+                                "args": "{\"name\":\"missing\"}"
+                            }
+                        ]
+                    }
+                }
+            }),
+            json!({
+                "sequence": 11,
+                "recorded_at": 1_796_863_846_500_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_result_batch_committed",
+                        "results": [
+                            {
+                                "tool_call_index": 0,
+                                "tool_call_id": "call_bash_ok",
+                                "text": "{\"exit_code\":0,\"terminal_status\":\"completed\",\"output\":\"all passed\"}"
+                            },
+                            {
+                                "tool_call_index": 1,
+                                "tool_call_id": "call_bash_fail_reason",
+                                "text": "{\"exit_code\":1,\"terminal_status\":\"failed\",\"terminal_reason\":\"process exited with status 1\",\"output\":\"CUSTOMER_STDOUT_LEAK_1\"}"
+                            },
+                            {
+                                "tool_call_index": 2,
+                                "tool_call_id": "call_bash_fail_no_reason",
+                                "text": "{\"exit_code\":1,\"terminal_status\":\"failed\",\"output\":\"CUSTOMER_STDOUT_LEAK_2\"}"
+                            },
+                            {
+                                "tool_call_index": 3,
+                                "tool_call_id": "call_bash_bg",
+                                "text": "{\"execution_state\":\"background_running\",\"output\":\"listening\"}"
+                            },
+                            {
+                                "tool_call_index": 4,
+                                "tool_call_id": "call_bash_input_cancel",
+                                "text": "{\"terminal_status\":\"cancelled\",\"terminal_reason\":\"terminated by bash_input\",\"output\":\"\"}"
+                            },
+                            {
+                                "tool_call_index": 5,
+                                "tool_call_id": "call_edit_fail",
+                                "text": "tool failed: No such file or directory; resolved candidate \"/Users/alice/src/lib.rs\""
+                            },
+                            {
+                                "tool_call_index": 6,
+                                "tool_call_id": "call_skill_err",
+                                "text": "<read-skill-result name=\"missing\" status=\"error\">\nPRIVATE_BODY\n</read-skill-result>"
+                            }
+                        ]
+                    }
+                }
+            }),
+        ];
+
+        let facts = muse_tool_facts(&records, &ctx());
+        assert_eq!(facts.len(), 7);
+
+        // 0: bash success with elapsed duration from batch timestamp.
+        assert_eq!(facts[0].tool_use_id.as_deref(), Some("call_bash_ok"));
+        assert_eq!(facts[0].command_program, "cargo");
+        assert_eq!(facts[0].command_subcommand, "test");
+        assert_eq!(facts[0].status, AgentEventStatus::Success);
+        assert_eq!(facts[0].exit_code, Some(0));
+        assert_eq!(facts[0].duration_ms, Some(1500));
+
+        // 1: bash failed with structured terminal_reason; stdout withheld.
+        assert_eq!(facts[1].status, AgentEventStatus::Failure);
+        assert_eq!(facts[1].exit_code, Some(1));
+        assert_eq!(facts[1].error_excerpt, "process exited with status 1");
+        assert!(!serde_json::to_string(&facts[1])
+            .unwrap()
+            .contains("CUSTOMER_STDOUT_LEAK_1"));
+
+        // 2: bash failed without explicit error; mixed stdout withheld and counted.
+        assert_eq!(facts[2].status, AgentEventStatus::Failure);
+        assert_eq!(facts[2].exit_code, Some(1));
+        assert!(facts[2].error_excerpt.is_empty());
+        assert_eq!(facts[2].dropped_sensitive, 1);
+        assert!(!serde_json::to_string(&facts[2])
+            .unwrap()
+            .contains("CUSTOMER_STDOUT_LEAK_2"));
+
+        // 3: background_running shell stays Unknown.
+        assert_eq!(facts[3].status, AgentEventStatus::Unknown);
+        assert_eq!(facts[3].exit_code, None);
+
+        // 4: bash_input cancelled stays Unknown and does not populate error_excerpt.
+        assert_eq!(facts[4].tool_name, "bash_input");
+        assert_eq!(facts[4].status, AgentEventStatus::Unknown);
+        assert!(facts[4].error_excerpt.is_empty());
+
+        // 5: edit_file failure captures diagnostic and redacts home username.
+        assert_eq!(facts[5].tool_name, "edit_file");
+        assert_eq!(facts[5].status, AgentEventStatus::Failure);
+        assert!(facts[5]
+            .error_excerpt
+            .contains("/Users/[REDACTED]/src/lib.rs"));
+        assert!(!facts[5].error_excerpt.contains("alice"));
+        assert!(facts[5].dropped_sensitive >= 1);
+
+        // 6: XML status="error" marks Failure without copying XML body into error_excerpt.
+        assert_eq!(facts[6].tool_name, "read_skill");
+        assert_eq!(facts[6].status, AgentEventStatus::Failure);
+        assert!(facts[6].error_excerpt.is_empty());
+        assert!(!serde_json::to_string(&facts[6])
+            .unwrap()
+            .contains("PRIVATE_BODY"));
+    }
 }

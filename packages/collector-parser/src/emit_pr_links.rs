@@ -507,8 +507,9 @@ fn collect_muse_text_fragments<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
 }
 
 /// Emits one [`AgentPullRequestLinkFact`] per distinct canonical hosted-review link observed in a
-/// Muse `session.jsonl`: `model_completed` assistant text, tool result output (never tool call
-/// arguments), and `runtime.user_intent.accepted` user text.
+/// Muse `session.jsonl`: assistant text (`model_completed` / `assistant_message_committed`), tool
+/// result output (never tool call arguments or echoed shell commands), and
+/// `runtime.user_intent.accepted` user text.
 pub fn muse_pr_link_facts(
     records: &[Value],
     ctx: &SessionContext,
@@ -552,7 +553,10 @@ pub fn muse_pr_link_facts(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_ascii_lowercase();
-        if kind == "model_completed" || pt == "runtime.model.completed" {
+        if kind == "model_completed"
+            || kind == "assistant_message_committed"
+            || pt == "runtime.model.completed"
+        {
             let mut fragments = Vec::new();
             for key in ["text", "content", "output_text", "message"] {
                 if let Some(v) = event.get(key) {
@@ -581,6 +585,47 @@ pub fn muse_pr_link_facts(
                         PullRequestLinkEvidence::ToolOutput,
                         ctx,
                     );
+                }
+            }
+        } else if kind == "tool_result_batch_committed" {
+            if let Some(results) = event.get("results").and_then(Value::as_array) {
+                for item in results {
+                    for key in ["output", "stdout", "result", "content", "text"] {
+                        let Some(text) = item.get(key).and_then(Value::as_str) else {
+                            continue;
+                        };
+                        // Muse shell result JSON echoes the invoked `command`; scan only `output`
+                        // so command arguments never produce PR attribution links.
+                        let trimmed = text.trim();
+                        if trimmed.starts_with('{') {
+                            if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
+                                let is_shell_wrapper = map.contains_key("command")
+                                    || map.contains_key("terminal_status")
+                                    || map.contains_key("execution_state")
+                                    || map.contains_key("exit_code");
+                                if is_shell_wrapper {
+                                    if let Some(output) = map.get("output").and_then(Value::as_str)
+                                    {
+                                        acc.scan(
+                                            output,
+                                            Some(&source_event_id),
+                                            event_at,
+                                            PullRequestLinkEvidence::ToolOutput,
+                                            ctx,
+                                        );
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+                        acc.scan(
+                            text,
+                            Some(&source_event_id),
+                            event_at,
+                            PullRequestLinkEvidence::ToolOutput,
+                            ctx,
+                        );
+                    }
                 }
             }
         }
@@ -976,5 +1021,56 @@ mod tests {
         assert_eq!(facts.len(), 2);
         assert_ne!(facts[0].source_event_id, facts[1].source_event_id);
         assert_eq!(facts[1].stable_turn_index, 1);
+    }
+
+    #[test]
+    fn muse_scans_assistant_message_and_batch_tool_output_without_scanning_shell_commands() {
+        let command_only_pr = "https://github.com/zaks-io/trace-flow/pull/999";
+        let output_pr = "https://github.com/zaks-io/trace-flow/pull/271";
+        let records = [
+            json!({
+                "sequence": 1,
+                "recorded_at": 1_796_863_845_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "assistant_message_committed",
+                        "text": format!("Opened {PR}")
+                    }
+                }
+            }),
+            json!({
+                "sequence": 2,
+                "recorded_at": 1_796_863_846_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_result_batch_committed",
+                        "results": [
+                            {
+                                "tool_call_index": 0,
+                                "tool_call_id": "call_1",
+                                "text": serde_json::to_string(&json!({
+                                    "command": format!("gh pr view {command_only_pr}"),
+                                    "exit_code": 0,
+                                    "terminal_status": "completed",
+                                    "output": format!("created {output_pr}")
+                                })).unwrap()
+                            }
+                        ]
+                    }
+                }
+            }),
+        ];
+
+        let facts = muse_pr_link_facts(&records, &ctx());
+        assert_eq!(facts.len(), 2);
+        assert_eq!(facts[0].evidence, PullRequestLinkEvidence::AssistantText);
+        assert_eq!(facts[0].url, PR);
+        assert_eq!(facts[1].evidence, PullRequestLinkEvidence::ToolOutput);
+        assert_eq!(facts[1].url, output_pr);
+        assert!(facts.iter().all(|f| f.url != command_only_pr));
     }
 }

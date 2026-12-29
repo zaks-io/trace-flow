@@ -15,6 +15,23 @@ per working session or task hand-off. Copy the template.
 
 ---
 
+## 2026-12-28 Capture Muse background provider calls and live tool events fix/muse-token-undercount
+
+**Status:** in review
+**Changed:** Muse Code logs background provider calls (such as skill-reminder invocations) only on
+`goal_usage_attribution` records (`usage_family: "provider"`, `reported: true`, `main_llm_steps: 0`)
+rather than `model_completed`, and logs tool invocations on `assistant_tool_calls_committed` /
+`tool_result_batch_committed` (plus assistant replies on `assistant_message_committed`) rather than
+legacy `tool_started` / `tool_completed`. Updated `collector-parser` to emit sidechain
+`AgentMessageFact` rows for non-main reported provider attributions without duplicating
+`model_completed` or shifting main-thread turn indices, decode live Muse tool call/result batches
+(withholding shell stdout on failure) and file/PR facts, and bumped `PARSER_VERSION` to `0.5.0` so
+upgraded collectors re-parse known Muse transcripts automatically.
+**Verified:** `collector-parser`, `collector-sync`, `collector-embedder`, and `trace-flow-cli` test
+suites plus end-to-end envelope validation across live local Muse transcripts.
+**Next / blockers:** Merge and roll out updated CLI/Desktop builds so fleet collectors re-parse
+known Muse sessions under parser `0.5.0`.
+
 ## 2026-12-21 Operator removal of copied facts feat/remove-copied-agent-facts
 
 **Status:** in review
