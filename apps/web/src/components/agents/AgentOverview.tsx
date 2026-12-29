@@ -1,3 +1,5 @@
+import { ProviderIcon } from '../shared/ProviderIcon';
+import { usageFill } from './usageFill';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -98,11 +100,12 @@ export function AgentOverview({
               <AnalyticsSkeleton label="usage breakdown" className="mt-2" />
             ) : (
               <ul className="mt-2 max-h-64 overflow-y-auto px-1 -mx-1">
-                {chart.series.map((series) => {
+                {chart.contributions.map((series) => {
                   const share = chart.total > 0 ? (series.current / chart.total) * 100 : null;
                   const content = (
                     <>
                       <div className="flex items-center gap-2 text-xs">
+                        <ProviderIcon maker={series.maker} />
                         <span className="truncate font-medium">{series.name}</span>
                         {series.value && (
                           <ArrowUpRight
@@ -120,7 +123,7 @@ export function AgentOverview({
                       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
                         <div
                           className="h-full rounded-full"
-                          style={{ width: (share ?? 0) + '%', backgroundColor: series.color }}
+                          style={{ width: (share ?? 0) + '%', ...usageFill(series) }}
                         />
                       </div>
                     </>

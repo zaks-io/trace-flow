@@ -1,5 +1,7 @@
 'use client';
 
+import { ProviderIcon } from '@/components/shared/ProviderIcon';
+import { modelMaker } from '@/components/shared/modelMaker';
 import { useState, useMemo, useCallback } from 'react';
 import { ChevronDown, ChevronUp, ArrowUpDown } from 'lucide-react';
 import { formatNumber, formatCurrency, formatPercent, formatDuration } from '@/lib/format';
@@ -99,7 +101,12 @@ export function ModelComparisonTable({ data }: { data: ModelRow[] }) {
               row.output_tokens > 0 ? (row.reasoning_tokens / row.output_tokens) * 100 : 0;
             return (
               <tr key={row.model} className="border-b border-border/50">
-                <td className="py-2 font-medium text-foreground">{row.model}</td>
+                <td className="py-2 font-medium text-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ProviderIcon maker={modelMaker(row.model)} />
+                    {row.model}
+                  </span>
+                </td>
                 <td className="py-2 text-right font-mono text-muted-foreground">
                   {formatNumber(row.request_count)}
                 </td>

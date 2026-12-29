@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { TONES } from '../tones';
 import { character } from '../character';
 import { calendar, leaderColors, longestStreak, reigns, weekendShare } from '../facts';
 import { apportion } from '../layouts/dots';
@@ -58,11 +59,23 @@ describe('favorite models', () => {
     ]);
   });
 
-  it('keeps one color for a model that returns', () => {
-    expect([...leaderColors(months)]).toEqual([
-      ['a', 0],
-      ['b', 1],
-    ]);
+  it('uses the maker family, ranking returning leaders by their combined winning turns', () => {
+    const colors = leaderColors(
+      ['o3', 'claude-3', 'gpt-5', 'gpt-5', 'codex-mini', 'gpt-4', 'local'].map((model) => ({
+        ...months[0],
+        topModel: { model, turns: 1 },
+      })),
+    );
+    const ink = (model: string) => {
+      const role = colors.get(model)!;
+      return role === 'soft' ? TONES.night.soft : TONES.night.series[role];
+    };
+    expect(ink('gpt-5')).toBe('#199e70');
+    expect(ink('o3')).toBe('#9cdbbc');
+    expect(ink('codex-mini')).toBe('#446a57');
+    expect(ink('gpt-4')).toBe('#199e70');
+    expect(ink('claude-3')).toBe('#d95926');
+    expect(ink('local')).toBe(TONES.night.soft);
   });
 });
 

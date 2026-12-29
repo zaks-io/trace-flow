@@ -6,7 +6,7 @@ We are adopting a new design aesthetic called "Refined Data Canvas" for Trace Fl
 
 ## Color Palette
 
-Data visualizations (models, providers, token types, latency) use an 8-slot categorical palette exposed as `--chart-1..8` (`bg-chart-N`, `var(--color-chart-N)`). Terracotta stays the brand accent as `--primary`; it is no longer a series color.
+Data visualizations without a provider identity (token types, latency) use an 8-slot categorical palette exposed as `--chart-1..8` (`bg-chart-N`, `var(--color-chart-N)`). Terracotta stays the brand accent as `--primary`; it is no longer a series color.
 
 ### Amendment (October 2026): colorblind-safe categorical palette
 
@@ -45,8 +45,8 @@ Rules that follow from the validation:
   - Output against Reasoning: PASS, 16.0 / 19.7.
   - All pairs, all five: FAIL, Cache Read against Reasoning at 1.9 / 9.8. They can only meet where lines cross, so line charts carry a dash per series.
   - Light card: PASS on every check above, including all pairs for all five.
-- **Secondary encodings in use.** Bar cards (`BarCard`) leave a gap at every color change, so segments that meet after zero values drop out stay separable. The agents usage chart and the usage cost chart give every series its own dash (`components/shared/seriesDash.ts`) with matching legend icons; no slot pair that fails the validator shares a dash. The cost pie keeps its padding gaps and the value table beside it.
-- **Agent groups** (by repo, model or source) use slots 1-8 in order and fold the rest into "Other", which takes neutral ink instead of cycling back to slot 1. They pass adjacent (8.4 / 19.3) and fail all-pairs (1.6 / 7.1, the three-series cap binding), so lines and stacked areas rely on the dash per series and the legend.
+- **Secondary encodings in use.** Bar cards (`BarCard`) leave a gap at every color change, so segments that meet after zero values drop out stay separable. The agents usage chart separates stacked bars with thin background strokes. The usage cost chart gives every series its own dash (`components/shared/seriesDash.ts`) with matching legend icons; no slot pair that fails the validator shares a dash. The cost pie keeps its padding gaps and the value table beside it.
+- **Agent projects** (`repo`) use slots 1-8 in rank order and fold the rest into neutral “Other”. They pass adjacent (8.4 / 19.3) and fail all-pairs (1.6 / 7.1), so the stack keeps its separating strokes, legend and breakdown.
 - **Validated non-consecutive sets** (render order, dark card `#111114`, CVD / normal-vision ΔE; all also pass on the light card):
   - Trace Duration bar, TTFT and Generation (slots 2, 1): 26.8 / 31.8.
   - Usage duration line, Avg and P95 (3, 7): 17.3 / 24.6.
@@ -57,6 +57,35 @@ Rules that follow from the validation:
   - Usage card tints, Requests through Caching with Projected Cost on slot 1 (5, 4, 1, 2, 7, 3): 13.2 / 19.3.
   - Admin operational totals, skip rate, TTFB, prompt and bytes (2, 7, 5, 1): 15.9 / 19.7.
 - **Light-mode relief rule.** Light slots below 3:1 on their surface (the WARN rows above) may only ship with visible direct labels or a table view of the same values. The contrast WARN obligates that relief channel; it is not dismissable.
+
+### Amendment (December 2026) · Provider and coding tool identity
+
+Stack Anthropic, Google, OpenAI, Meta and Cursor in that order regardless of rank. Keep Google between Anthropic and OpenAI. The tool uses its owner's base color. A routed model uses its maker, while a provider column identifies the actual provider, including routers. Unassigned colors use muted ink. Monochrome marks identify the maker or owner beside names. The eight categorical slots stay unchanged.
+
+Within each maker, rank models by current usage, breaking ties by prior usage. Assign the base, light and dark steps, then combine the rest in a diagonally hatched “Other” in the same base color. On light surfaces both auxiliary shades are deeper than the base to retain contrast, with the lighter of the two first. Show up to eight additional models from known makers without a color. Combine the rest and unidentified models in neutral “Other”. Group the legend and tooltip by maker and show subtotals. Keep contributions ranked by volume.
+
+Yearly Recap uses the same colors for daily provider leaders and monthly model leaders. Rank models by total turns in months they led, reusing shades only within the same maker when more than three lead. The winning tool selects the agents scene tone. Canvas labels stay text only.
+
+#### Palette measurements
+
+Each triple follows base, light, dark order. Contrast ratios use the dark card `#111114` or light card `#f6f5f1`. Each ΔE entry gives normal vision / worst simulated CVD, in OKLab ×100 with Machado 2009 at full severity (protanopia, deuteranopia and tritanopia, clipped linear RGB).
+
+| Maker and tool            | Theme | Hex colors                        | Contrast             | Base to light | Light to dark | Base to dark |
+| ------------------------- | ----- | --------------------------------- | -------------------- | ------------- | ------------- | ------------ |
+| Anthropic · Claude Code   | Dark  | `#d95926` / `#f1a185` / `#89533e` | 4.85 / 9.13 / 3.03   | 17.35/16.05   | 28.35/27.29   | 15.46/9.32   |
+| Google · Antigravity      | Dark  | `#3987e5` / `#8ebef8` / `#42658b` | 5.18 / 9.76 / 3.11   | 17.90/14.88   | 29.35/29.13   | 15.31/14.75  |
+| OpenAI · Codex CLI        | Dark  | `#199e70` / `#9cdbbc` / `#446a57` | 5.53 / 11.91 / 3.09  | 22.48/20.64   | 35.12/35.02   | 15.14/13.22  |
+| Meta · Muse Code (orchid) | Dark  | `#b04aab` / `#e29dde` / `#715a6f` | 3.96 / 9.08 / 3.05   | 21.47/20.83   | 29.51/27.11   | 15.54/9.78   |
+| Cursor                    | Dark  | `#c98500` / `#ffd17b` / `#885b09` | 6.14 / 13.16 / 3.18  | 21.54/20.30   | 37.58/35.81   | 16.68/15.40  |
+| Anthropic · Claude Code   | Light | `#eb6834` / `#a23a0b` / `#611e05` | 2.93 / 6.12 / 11.35  | 18.21/17.05   | 15.95/13.56   | 34.09/30.54  |
+| Google · Antigravity      | Light | `#2a78d6` / `#124888` / `#052044` | 4.05 / 8.34 / 14.85  | 17.54/17.12   | 16.40/15.94   | 33.93/33.05  |
+| OpenAI · Codex CLI        | Light | `#1baf7a` / `#076f4c` / `#043920` | 2.58 / 5.68 / 11.95  | 19.30/18.93   | 17.86/17.48   | 37.15/36.40  |
+| Meta · Muse Code (orchid) | Light | `#9e3699` / `#661362` / `#2f042c` | 5.59 / 10.49 / 16.39 | 15.67/14.71   | 15.99/13.78   | 31.55/28.39  |
+| Cursor                    | Light | `#eda100` / `#a06100` / `#5e3600` | 1.98 / 4.58 / 9.61   | 21.86/21.09   | 18.05/16.80   | 39.86/38.24  |
+
+All within-family pairs clear 15 normal and 8 CVD. Every auxiliary shade and both orchid bases clear 3:1. The fixed light orange, aqua and yellow bases retain the light-mode label or table requirement above.
+
+Adjacent bases in stack order measure 31.84/26.81, 20.94/3.97, 30.65/11.68 and 26.87/10.87 on dark, and 33.59/24.74, 24.04/9.62, 35.23/18.89 and 36.56/25.12 on light. Dark Google and OpenAI drop to 3.97 under tritanopia (minimum 19.56 across protanopia and deuteranopia for that pair). Across all 15 colors, independent minima are 5.74/1.39 dark and 6.00/3.53 light. Missing segments can bring these colors together. Keep the strokes, grouped labels, hatching and value breakdown even when the base hues look distinct.
 
 ### Status colors
 
@@ -84,4 +113,4 @@ When a series means good or bad (success and failure, errors, priced and unprice
 
 1. **Prioritize Legibility**: The primary purpose of Trace Flow is to observe data. Typography and contrast must always prioritize reading data over aesthetic flourish.
 2. **Subtle Transitions**: Use gentle color transitions and shadows (if any). Avoid harsh neon glows unless absolutely necessary for critical alerts.
-3. **Consistent Visualization**: Always map the same properties (e.g., specific models or providers) to the same colors from the 8-color palette when visualizing data to build user familiarity over time.
+3. **Consistent Visualization**: Use named provider families for makers and tools, and keep categorical slots consistent across other charts.

@@ -1,3 +1,5 @@
+import { ProviderIcon } from '../shared/ProviderIcon';
+import { usageFill } from './usageFill';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { AgentWindow } from './filters';
 import type { UsageChartData } from './pivot';
@@ -44,14 +46,12 @@ export function UsageContributions({
           </tr>
         </thead>
         <tbody>
-          {chart.series.map((s) => (
+          {chart.contributions.map((s) => (
             <tr key={s.id} className="border-t border-border/60">
               <th scope="row" className="text-left font-sans font-medium">
                 <span className="flex items-center gap-1.5">
-                  <span
-                    className="size-2 shrink-0 rounded-sm"
-                    style={{ backgroundColor: s.color }}
-                  />
+                  <span className="size-2.5 shrink-0 rounded-sm" style={usageFill(s)} />
+                  <ProviderIcon maker={s.maker} />
                   <span className="break-all">{s.name}</span>
                 </span>
               </th>

@@ -1,3 +1,4 @@
+import { explicitProviderId, PROVIDER_NAMES } from '../shared/modelMaker';
 import { SOURCE_LABELS } from '@/components/agents/pivot';
 import { deriveRepoLabel } from '@/components/agents/repoLabel';
 
@@ -27,24 +28,10 @@ export function shortModelName(model: string): string {
   return modelName(model).replace(/^Claude /, '');
 }
 
-const PROVIDERS = new Map([
-  ['anthropic', 'Anthropic'],
-  ['openai', 'OpenAI'],
-  ['google', 'Google'],
-  ['meta', 'Meta'],
-  ['xai', 'xAI'],
-  ['cursor', 'Cursor'],
-  ['deepseek', 'DeepSeek'],
-  ['moonshot', 'Moonshot'],
-  ['zai', 'Z.ai'],
-  ['alibaba', 'Alibaba'],
-  ['mistral', 'Mistral'],
-]);
-
 export function providerName(provider: string): string {
-  const name = PROVIDERS.get(provider);
-  if (!name) throw new Error(`No name for the provider ${provider}`);
-  return name;
+  const id = explicitProviderId(provider);
+  if (!id) throw new Error(`No name for the provider ${provider}`);
+  return PROVIDER_NAMES[id];
 }
 
 export function agentName(source: string): string {

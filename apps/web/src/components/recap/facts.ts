@@ -1,3 +1,5 @@
+import { modelMaker, type ProviderId } from '../shared/modelMaker';
+import { providerSlot } from './tones';
 import type { RecapStats } from './types';
 
 export interface YearDay {
@@ -95,11 +97,19 @@ export function reigns(months: RecapStats['months']): Reign[] {
   return result;
 }
 
-/** A series slot for each monthly leader, in order of arrival, so a model keeps one color. */
-export function leaderColors(months: RecapStats['months']): Map<string, number> {
-  const colors = new Map<string, number>();
-  for (const { model } of reigns(months)) {
-    if (!colors.has(model)) colors.set(model, colors.size);
+// Rank distinct leaders within each family by turns in the months they led.
+export function leaderColors(months: RecapStats['months']) {
+  const totals = new Map<string, number>();
+  for (const { topModel } of months) {
+    if (topModel) totals.set(topModel.model, (totals.get(topModel.model) ?? 0) + topModel.turns);
+  }
+  const colors = new Map<string, number | 'soft'>();
+  const counts = new Map<ProviderId | null, number>();
+  for (const [model] of [...totals].sort(([, a], [, b]) => b - a)) {
+    const maker = modelMaker(model);
+    const step = counts.get(maker) ?? 0;
+    colors.set(model, providerSlot(maker, step));
+    counts.set(maker, step + 1);
   }
   return colors;
 }

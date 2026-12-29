@@ -1,5 +1,7 @@
 'use client';
 
+import { ProviderIcon } from '@/components/shared/ProviderIcon';
+import { modelMaker, providerColor } from '@/components/shared/modelMaker';
 import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
 import { useMemo } from 'react';
 import { formatCurrency, formatDuration, formatNumber } from '@/lib/format';
@@ -38,7 +40,7 @@ export function SpendConcentrationDetail({
     <div className="flex flex-col gap-5">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <RollupStrip title="By repo" rows={byRepo} totalCost={totalCost} />
-        <RollupStrip title="By model" rows={byModel} totalCost={totalCost} />
+        <RollupStrip title="By model" models rows={byModel} totalCost={totalCost} />
       </div>
 
       <div>
@@ -69,7 +71,12 @@ export function SpendConcentrationDetail({
                   >
                     {repoLabel(s.repo_fingerprint, labelFor)}
                   </Td>
-                  <Td className="text-muted-foreground">{s.model || 'unknown'}</Td>
+                  <Td className="text-muted-foreground">
+                    <span className="flex items-center gap-1.5">
+                      <ProviderIcon maker={modelMaker(s.model || '')} />
+                      {s.model || 'unknown'}
+                    </span>
+                  </Td>
                   <Td className="text-right font-mono tabular-nums text-muted-foreground">
                     {formatNumber(s.message_count)}
                   </Td>
@@ -113,10 +120,12 @@ function rollup(sessions: AgentSessionRow[], keyOf: (s: AgentSessionRow) => stri
 
 function RollupStrip({
   title,
+  models,
   rows,
   totalCost,
 }: {
   title: string;
+  models?: boolean;
   rows: RollupRow[];
   totalCost: number;
 }) {
@@ -125,6 +134,8 @@ function RollupStrip({
       <p className="mb-2 text-xs font-medium text-muted-foreground">{title}</p>
       <div className="flex flex-col gap-1.5">
         {rows.slice(0, 6).map((row) => {
+          const maker = models ? modelMaker(row.key) : null;
+          const color = models ? providerColor(maker) : 'var(--color-chart-1)';
           const share = totalCost > 0 ? row.cost / totalCost : 0;
           return (
             <div key={row.key} className="flex items-center gap-2">
@@ -133,14 +144,15 @@ function RollupStrip({
                   className="absolute inset-y-0 left-0 rounded-md"
                   style={{
                     width: `${Math.max(2, share * 100)}%`,
-                    backgroundColor: 'color-mix(in oklch, var(--color-chart-1) 25%, transparent)',
+                    backgroundColor: `color-mix(in oklch, ${color} 25%, transparent)`,
                   }}
                 />
                 <span
-                  className="absolute inset-y-0 left-2 flex items-center truncate text-[11px] text-foreground"
+                  className="absolute inset-y-0 left-2 right-2 flex gap-1.5 items-center text-[11px] text-foreground"
                   title={row.key}
                 >
-                  {row.key}
+                  <ProviderIcon maker={maker} />
+                  <span className="truncate">{row.key}</span>
                 </span>
               </div>
               <span className="w-16 shrink-0 text-right font-mono text-[11px] font-semibold tabular-nums text-foreground">

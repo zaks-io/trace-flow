@@ -10,6 +10,7 @@ export interface Key {
 
 const MONTH_ROW = 28;
 const KEY_ROW = 26;
+const KEY_WIDTH = 170; // Swatch, provider name and up to three digits of days.
 
 /** The year as one band of color from edge to edge, a stripe for every day. */
 export function stripesLayout(
@@ -17,7 +18,10 @@ export function stripesLayout(
   days: readonly { month: number; role: DotRole }[],
   keys: readonly Key[],
 ): Layout {
-  const columns = plot.width < 480 ? 2 : Math.max(keys.length, 4);
+  const columns = Math.max(
+    1,
+    Math.min(Math.floor(plot.width / KEY_WIDTH), Math.max(keys.length, 4)),
+  );
   const keyRows = Math.ceil(keys.length / columns);
   const height = plot.y + plot.height - MONTH_ROW - keyRows * KEY_ROW;
   // From edge to edge, unless the words stand next to the stripes.

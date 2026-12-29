@@ -1,5 +1,7 @@
 'use client';
 
+import { ProviderIcon } from '@/components/shared/ProviderIcon';
+import { explicitProviderId, modelMaker } from '@/components/shared/modelMaker';
 import { Activity, Fragment, useState, useMemo, useRef } from 'react';
 import { AnalyticsSkeleton } from '@/components/shared/AnalyticsSkeleton';
 import type { FunctionReturnType } from 'convex/server';
@@ -131,12 +133,14 @@ function UsageReports({
           </div>
           <FilterDropdown
             label="Provider"
+            renderOptionIcon={(value) => <ProviderIcon maker={explicitProviderId(value)} />}
             value={providerFilter}
             options={providerOptions}
             onChange={setProviderFilter}
           />
           <FilterDropdown
             label="Model"
+            renderOptionIcon={(value) => <ProviderIcon maker={modelMaker(value)} />}
             value={modelFilter}
             options={modelOptions}
             onChange={setModelFilter}

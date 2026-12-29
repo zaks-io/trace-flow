@@ -171,7 +171,12 @@ export function UsageOverTimeCell({
           )}
           {chart.series.some((s) => s.value === null) && (
             <p className="text-xs text-muted-foreground">
-              Other combines groups outside the top eight.
+              {groupBy === 'repo' && 'Other combines projects outside the top eight.'}
+              {chart.series.some((s) => s.isMakerOther) &&
+                'Hatched bars combine models beyond each provider’s top three. '}
+              {groupBy === 'model' &&
+                chart.series.some((s) => !s.maker) &&
+                'Other includes unidentified models and any remaining models without a provider color.'}
             </p>
           )}
           {stats && !limited && (

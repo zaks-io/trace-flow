@@ -1,6 +1,14 @@
+import {
+  hasProviderColors,
+  PROVIDER_ORDER,
+  PROVIDER_STEPS,
+  type ProviderFamily,
+  type ProviderId,
+} from '../shared/modelMaker';
+
 /**
  * The scenes' color worlds. Every color comes from the app's own palette in globals.css, written
- * out because the canvas cannot read CSS variables. `series` follows the chart slot order (ADR 0010).
+ * out because the canvas cannot read CSS variables. `series` on night and paper follows the provider order (ADR 0010).
  */
 export interface Tone {
   background: string;
@@ -16,26 +24,27 @@ export interface Tone {
 const INK = '#17181c';
 const PAPER = '#fbfaf6';
 
-const LIGHT_SERIES = [
-  '#2a78d6',
-  '#eb6834',
-  '#1baf7a',
-  '#eda100',
-  '#e87ba4',
-  '#008300',
-  '#4a3aa7',
-  '#e34948',
-];
-const DARK_SERIES = [
-  '#3987e5',
-  '#d95926',
-  '#199e70',
-  '#c98500',
-  '#d55181',
-  '#008300',
-  '#9085e9',
-  '#e66767',
-];
+const DARK_PROVIDERS = {
+  anthropic: ['#d95926', '#f1a185', '#89533e'],
+  google: ['#3987e5', '#8ebef8', '#42658b'],
+  openai: ['#199e70', '#9cdbbc', '#446a57'],
+  meta: ['#b04aab', '#e29dde', '#715a6f'],
+  cursor: ['#c98500', '#ffd17b', '#885b09'],
+} satisfies Record<ProviderFamily, [string, string, string]>;
+
+const LIGHT_PROVIDERS = {
+  anthropic: ['#eb6834', '#a23a0b', '#611e05'],
+  google: ['#2a78d6', '#124888', '#052044'],
+  openai: ['#1baf7a', '#076f4c', '#043920'],
+  meta: ['#9e3699', '#661362', '#2f042c'],
+  cursor: ['#eda100', '#a06100', '#5e3600'],
+} satisfies Record<ProviderFamily, [string, string, string]>;
+
+export function providerSlot(maker: ProviderId | null, step = 0) {
+  if (!hasProviderColors(maker)) return 'soft';
+  const count = PROVIDER_STEPS.length;
+  return PROVIDER_ORDER.indexOf(maker) * count + (step % count);
+}
 
 export const TONES = {
   ember: {
@@ -54,7 +63,7 @@ export const TONES = {
     strong: '#ff7a52',
     soft: '#868792',
     faint: '#2f3037',
-    series: DARK_SERIES,
+    series: PROVIDER_ORDER.flatMap((id) => DARK_PROVIDERS[id]),
   },
   sun: {
     background: '#eda100',
@@ -72,7 +81,7 @@ export const TONES = {
     strong: '#ee5a33',
     soft: '#b9b8b1',
     faint: '#e4e2da',
-    series: LIGHT_SERIES,
+    series: PROVIDER_ORDER.flatMap((id) => LIGHT_PROVIDERS[id]),
   },
   leaf: {
     background: '#0c6b4a',
