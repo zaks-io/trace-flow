@@ -66,7 +66,7 @@ struct PrLink {
 }
 
 /// Every canonical hosted-review link in `text`, in first-appearance order (duplicates are collapsed
-/// later, at session scope). A `number` that overflows `i64` is not a real review id and is skipped.
+/// later, at session scope). A `number` that overflows `u32` (the ingest wire bound) is skipped.
 fn parse_pr_links(text: &str) -> Vec<PrLink> {
     let bytes = text.as_bytes();
     REVIEW_URL_PATTERN
@@ -109,7 +109,7 @@ fn parse_pr_links(text: &str) -> Vec<PrLink> {
             };
             let (owner, repo) = normalized_path.rsplit_once('/')?;
             let number_match = caps.get(3).or_else(|| caps.get(4)).or_else(|| caps.get(5)).or_else(|| caps.get(6))?;
-            let number = number_match.as_str().parse::<i64>().ok()?;
+            let number = number_match.as_str().parse::<u32>().ok().map(i64::from)?;
             let review_path = if is_github_pull {
                 format!("pull/{number}")
             } else if caps.get(4).is_some() {
@@ -931,6 +931,8 @@ mod tests {
             "the mirror my-github.com/zaks-io/trace-flow/pull/270",
             "via api.github.com/zaks-io/trace-flow/pull/270",
             "an enterprise github.com.evil.example/zaks-io/trace-flow/pull/270",
+            // Exceeds ingest wire uint32 bound (4294967295).
+            "https://github.com/zaks-io/trace-flow/pull/4294967296",
         ];
         for case in cases {
             let records = [claude_assistant("u1", case, "2026-05-27T12:00:00Z")];

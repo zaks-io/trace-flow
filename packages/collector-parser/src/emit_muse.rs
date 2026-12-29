@@ -17,8 +17,6 @@
 //!   uncached input is `input_tokens.saturating_sub(cache_read_tokens)`.
 //! - `output_tokens` already includes `reasoning_tokens`.
 
-use std::collections::HashMap;
-
 use collector_contracts::enums::{AgentMessageRole, CacheCoverage, TokenCoverage};
 use collector_contracts::facts::AgentMessageFact;
 use serde_json::Value;
@@ -173,7 +171,6 @@ fn parse_background_provider_usage(
     pos: usize,
     session_provider_is_anthropic: bool,
     active_model: &str,
-    task_models: &HashMap<String, String>,
     fallback_agent_id: &str,
 ) -> Option<BackgroundProviderUsage> {
     let rec = event.get("record").filter(|v| v.is_object())?;
@@ -186,29 +183,27 @@ fn parse_background_provider_usage(
     if quantity.get("reported").and_then(Value::as_bool) != Some(true) {
         return None;
     }
-    // Main LLM steps are already emitted from `model_completed`; skip them here to avoid double
-    // counting.
-    if quantity
+    // Fail closed when `main_llm_steps` is absent or nonzero: main LLM turns are already emitted
+    // from `model_completed` and must never be double-counted here.
+    let main_llm_steps = quantity
         .get("main_llm_steps")
         .or_else(|| quantity.get("mainLlmSteps"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        != 0
-    {
+        .and_then(Value::as_i64)?;
+    if main_llm_steps != 0 {
         return None;
     }
 
-    let owner = rec.get("owner").filter(|v| v.is_object());
-    let requester_kind = owner.and_then(|o| non_empty_str(o, &["requester_kind", "requesterKind"]));
-    let owner_type = owner.and_then(|o| non_empty_str(o, &["owner_type", "ownerType"]));
-    if requester_kind.is_some_and(|k| k.eq_ignore_ascii_case("main"))
-        || owner_type.is_some_and(|t| t.eq_ignore_ascii_case("main_root"))
-    {
+    // Fail closed when `owner`, `requester_kind`, or `owner_type` is absent so a format change on
+    // main attributions cannot accidentally fall through as background usage.
+    let owner = rec.get("owner").filter(|v| v.is_object())?;
+    let requester_kind = non_empty_str(owner, &["requester_kind", "requesterKind"])?;
+    let owner_type = non_empty_str(owner, &["owner_type", "ownerType"])?;
+    if requester_kind.eq_ignore_ascii_case("main") || owner_type.eq_ignore_ascii_case("main_root") {
         return None;
     }
 
     let rec_provider_is_anthropic = non_empty_str(rec, &["provider_id", "provider"])
-        .or_else(|| owner.and_then(|o| non_empty_str(o, &["provider_id", "provider"])))
+        .or_else(|| non_empty_str(owner, &["provider_id", "provider"]))
         .map(|p| p.to_ascii_lowercase().contains("anthropic"))
         .unwrap_or(session_provider_is_anthropic);
 
@@ -223,7 +218,7 @@ fn parse_background_provider_usage(
         return None;
     }
 
-    let owner_id = owner.and_then(|o| non_empty_str(o, &["owner_id", "ownerId"]));
+    let owner_id = non_empty_str(owner, &["owner_id", "ownerId"]);
     let vendor_message_id = non_empty_str(rec, &["usage_id", "usageId"])
         .filter(|id| id.len() <= MAX_IDENTIFIER_BYTES)
         .map(str::to_string)
@@ -233,12 +228,11 @@ fn parse_background_provider_usage(
     let model = non_empty_str(rec, MODEL_KEYS)
         .filter(|m| !m.eq_ignore_ascii_case("same-as-main"))
         .map(str::to_string)
-        .or_else(|| owner_id.and_then(|id| task_models.get(id)).cloned())
         .unwrap_or_else(|| active_model.to_string());
 
     let agent_id = owner_id
         .filter(|id| id.len() <= MAX_IDENTIFIER_BYTES)
-        .or_else(|| requester_kind.filter(|k| k.len() <= MAX_IDENTIFIER_BYTES))
+        .or_else(|| (requester_kind.len() <= MAX_IDENTIFIER_BYTES).then_some(requester_kind))
         .map(str::to_string)
         .unwrap_or_else(|| fallback_agent_id.to_string());
 
@@ -276,8 +270,8 @@ pub fn muse_message_facts(records: &[Value], ctx: &SessionContext) -> Vec<AgentM
 
     let mut facts = Vec::new();
     let mut turn_index = 0i64;
+    let mut next_sidechain_turn_index = 2i64;
     let mut active_model = String::new();
-    let mut task_models: HashMap<String, String> = HashMap::new();
     let is_sidechain = ctx.agent_depth > 0;
     let parent_vendor_session_id = if is_sidechain {
         ctx.parent_vendor_session_id.clone()
@@ -334,23 +328,6 @@ pub fn muse_message_facts(records: &[Value], ctx: &SessionContext) -> Vec<AgentM
             continue;
         };
 
-        if event
-            .get("kind")
-            .and_then(Value::as_str)
-            .is_some_and(|k| k.eq_ignore_ascii_case("task_stream_linked"))
-        {
-            if let (Some(task_id), Some(model)) = (
-                non_empty_str(event, &["task_id", "taskId"]),
-                event
-                    .get("display")
-                    .and_then(|d| non_empty_str(d, &["model", "model_id", "modelId"]))
-                    .filter(|m| !m.eq_ignore_ascii_case("same-as-main")),
-            ) {
-                task_models.insert(task_id.to_string(), model.to_string());
-            }
-            continue;
-        }
-
         if is_goal_usage_attribution(event) {
             let Some(bg) = parse_background_provider_usage(
                 record,
@@ -358,14 +335,15 @@ pub fn muse_message_facts(records: &[Value], ctx: &SessionContext) -> Vec<AgentM
                 pos,
                 provider_is_anthropic,
                 &active_model,
-                &task_models,
                 &ctx.agent_id,
             ) else {
                 continue;
             };
-            // Keep main-thread turn indices unchanged and stay at or above 2 so sidechain
-            // reminder calls never take `FirstTurnIndex` from the session's opening main turn.
-            let sidechain_turn_index = turn_index.max(2);
+            // Keep main-thread turn indices unchanged and monotonically advance sidechain turn
+            // indices from at least 2 so reminders neither displace the session's opening main
+            // turn nor tie with one another in a reminder-only window.
+            let sidechain_turn_index = turn_index.max(next_sidechain_turn_index);
+            next_sidechain_turn_index = sidechain_turn_index.saturating_add(1);
             facts.push(AgentMessageFact {
                 parent_vendor_session_id: parent_vendor_session_id.clone(),
                 vendor_session_id: ctx.vendor_session_id.clone(),
@@ -730,42 +708,6 @@ mod tests {
             }),
             json!({
                 "sequence": 3,
-                "recorded_at": 1_796_863_845_000_000i64,
-                "payload_type": "runtime.session",
-                "payload": {
-                    "kind": "run",
-                    "event": {
-                        "kind": "task_stream_linked",
-                        "task_id": "rem-task-1",
-                        "execution_mode": "background",
-                        "display": {
-                            "label": "skill-reminder reminder",
-                            "role": "reminder",
-                            "model": "same-as-main"
-                        }
-                    }
-                }
-            }),
-            json!({
-                "sequence": 4,
-                "recorded_at": 1_796_863_845_500_000i64,
-                "payload_type": "runtime.session",
-                "payload": {
-                    "kind": "run",
-                    "event": {
-                        "kind": "task_stream_linked",
-                        "task_id": "rem-task-2",
-                        "execution_mode": "background",
-                        "display": {
-                            "label": "fast reminder",
-                            "role": "reminder",
-                            "model": "muse-spark-1.3"
-                        }
-                    }
-                }
-            }),
-            json!({
-                "sequence": 5,
                 "recorded_at": 1_796_863_846_000_000i64,
                 "payload_type": "runtime.session",
                 "payload": {
@@ -785,7 +727,7 @@ mod tests {
             }),
             // Duplicate main attribution: must be skipped because model_completed already emitted it.
             json!({
-                "sequence": 6,
+                "sequence": 4,
                 "recorded_at": 1_796_863_846_001_000i64,
                 "payload_type": "runtime.session",
                 "payload": {
@@ -813,9 +755,9 @@ mod tests {
                     }
                 }
             }),
-            // Unreported tool/reminder bookkeeping stubs: must be skipped.
+            // Unreported tool/reminder bookkeeping stubs and fail-closed incomplete records: skipped.
             json!({
-                "sequence": 7,
+                "sequence": 5,
                 "recorded_at": 1_796_863_846_100_000i64,
                 "payload_type": "runtime.session",
                 "payload": {
@@ -831,7 +773,40 @@ mod tests {
                     }
                 }
             }),
-            // Real background reminder call using same-as-main model.
+            json!({
+                "sequence": 6,
+                "recorded_at": 1_796_863_846_200_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "goal_usage_attribution",
+                        "record": {
+                            "usage_id": "usage-missing-steps",
+                            "usage_family": "provider",
+                            "quantity": { "reported": true, "input_tokens": 5_000, "output_tokens": 50 },
+                            "owner": { "requester_kind": "reminder", "owner_type": "reminder_child", "owner_id": "rem-task-x" }
+                        }
+                    }
+                }
+            }),
+            json!({
+                "sequence": 7,
+                "recorded_at": 1_796_863_846_300_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "goal_usage_attribution",
+                        "record": {
+                            "usage_id": "usage-missing-owner",
+                            "usage_family": "provider",
+                            "quantity": { "reported": true, "input_tokens": 5_000, "output_tokens": 50, "main_llm_steps": 0 }
+                        }
+                    }
+                }
+            }),
+            // Real background reminder call using session active_model.
             json!({
                 "sequence": 8,
                 "recorded_at": 1_796_863_847_000_000i64,
@@ -861,7 +836,7 @@ mod tests {
                     }
                 }
             }),
-            // Real background reminder call with explicit task model override.
+            // Real background reminder call with explicit record-level model override.
             json!({
                 "sequence": 9,
                 "recorded_at": 1_796_863_848_000_000i64,
@@ -873,6 +848,7 @@ mod tests {
                         "record": {
                             "usage_id": "usage-rem-2",
                             "usage_family": "provider",
+                            "model_id": "muse-spark-1.3",
                             "quantity": {
                                 "unit": "tokens",
                                 "reported": true,
@@ -922,12 +898,12 @@ mod tests {
         // Main assistant turn 1.
         assert_eq!(facts[1].role, AgentMessageRole::Assistant);
         assert_eq!(facts[1].turn_index, 1);
-        assert_eq!(facts[1].vendor_message_id.as_deref(), Some("pos:4"));
+        assert_eq!(facts[1].vendor_message_id.as_deref(), Some("pos:2"));
         assert!(!facts[1].is_sidechain);
         assert_eq!(facts[1].agent_depth, 0);
         assert_eq!(facts[1].parent_vendor_session_id, "");
 
-        // Reminder 1 (same-as-main -> active_model).
+        // Reminder 1 (session active_model, sidechain turn_index = 2).
         assert_eq!(facts[2].role, AgentMessageRole::Assistant);
         assert_eq!(facts[2].vendor_message_id.as_deref(), Some("usage-rem-1"));
         assert_eq!(facts[2].turn_index, 2);
@@ -943,9 +919,9 @@ mod tests {
         assert_eq!(facts[2].agent_id, "rem-task-1");
         assert_eq!(facts[2].parent_vendor_session_id, "");
 
-        // Reminder 2 (explicit task model override; must not poison active_model for turn 2).
+        // Reminder 2 (explicit model override, monotonically incremented sidechain turn_index = 3).
         assert_eq!(facts[3].vendor_message_id.as_deref(), Some("usage-rem-2"));
-        assert_eq!(facts[3].turn_index, 2);
+        assert_eq!(facts[3].turn_index, 3);
         assert_eq!(facts[3].model, "muse-spark-1.3");
         assert_eq!(facts[3].input_tokens, 5_000);
         assert_eq!(facts[3].cache_read_tokens, 0);

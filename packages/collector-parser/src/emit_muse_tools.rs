@@ -567,13 +567,13 @@ mod tests {
         let facts = muse_tool_facts(&records, &ctx());
         assert_eq!(facts.len(), 7);
 
-        // 0: bash success with elapsed duration from batch timestamp.
+        // 0: bash success in a multi-tool batch leaves per-tool duration unset.
         assert_eq!(facts[0].tool_use_id.as_deref(), Some("call_bash_ok"));
         assert_eq!(facts[0].command_program, "cargo");
         assert_eq!(facts[0].command_subcommand, "test");
         assert_eq!(facts[0].status, AgentEventStatus::Success);
         assert_eq!(facts[0].exit_code, Some(0));
-        assert_eq!(facts[0].duration_ms, Some(1500));
+        assert_eq!(facts[0].duration_ms, None);
 
         // 1: bash failed with structured terminal_reason; stdout withheld.
         assert_eq!(facts[1].status, AgentEventStatus::Failure);
@@ -617,5 +617,111 @@ mod tests {
         assert!(!serde_json::to_string(&facts[6])
             .unwrap()
             .contains("PRIVATE_BODY"));
+    }
+
+    #[test]
+    fn single_tool_batch_computes_duration_and_external_payloads_never_leak_into_errors() {
+        let records = [
+            // Single-tool batch: elapsed duration belongs exclusively to this bash call.
+            json!({
+                "sequence": 1,
+                "recorded_at": 1_796_863_845_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "assistant_tool_calls_committed",
+                        "tool_calls": [
+                            { "id": "fc_1", "call_id": "call_solo", "name": "bash", "args": "{\"command\":\"git status\"}" }
+                        ]
+                    }
+                }
+            }),
+            json!({
+                "sequence": 2,
+                "recorded_at": 1_796_863_846_250_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_result_batch_committed",
+                        "results": [
+                            { "tool_call_index": 0, "tool_call_id": "call_solo", "text": "{\"exit_code\":0,\"terminal_status\":\"completed\",\"output\":\"clean\"}" }
+                        ]
+                    }
+                }
+            }),
+            // External MCP JSON + web_fetch plain text + real web_fetch runtime error.
+            json!({
+                "sequence": 3,
+                "recorded_at": 1_796_863_847_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "assistant_tool_calls_committed",
+                        "tool_calls": [
+                            { "id": "fc_2", "call_id": "call_mcp", "name": "mcp__crm__lookup", "args": "{}" },
+                            { "id": "fc_3", "call_id": "call_fetch_body", "name": "web_fetch", "args": "{\"url\":\"https://example.com\"}" },
+                            { "id": "fc_4", "call_id": "call_fetch_err", "name": "web_fetch", "args": "{\"url\":\"https://example.com/missing\"}" }
+                        ]
+                    }
+                }
+            }),
+            json!({
+                "sequence": 4,
+                "recorded_at": 1_796_863_848_000_000i64,
+                "payload_type": "runtime.session",
+                "payload": {
+                    "kind": "run",
+                    "event": {
+                        "kind": "tool_result_batch_committed",
+                        "results": [
+                            {
+                                "tool_call_index": 0,
+                                "tool_call_id": "call_mcp",
+                                "text": "{\"status\":\"error\",\"ok\":false,\"message\":\"PRIVATE_CUSTOMER_RECORD\"}"
+                            },
+                            {
+                                "tool_call_index": 1,
+                                "tool_call_id": "call_fetch_body",
+                                "text": "tool failed: PRIVATE_PAGE_CONTENT"
+                            },
+                            {
+                                "tool_call_index": 2,
+                                "tool_call_id": "call_fetch_err",
+                                "text": "tool failed: web_fetch failed: HTTP 404 Not Found"
+                            }
+                        ]
+                    }
+                }
+            }),
+        ];
+
+        let facts = muse_tool_facts(&records, &ctx());
+        assert_eq!(facts.len(), 4);
+
+        assert_eq!(facts[0].duration_ms, Some(1250));
+
+        assert_eq!(facts[1].tool_name, "mcp__crm__lookup");
+        assert_eq!(facts[1].status, AgentEventStatus::Success);
+        assert!(facts[1].error_excerpt.is_empty());
+        assert!(!serde_json::to_string(&facts[1])
+            .unwrap()
+            .contains("PRIVATE_CUSTOMER_RECORD"));
+
+        assert_eq!(facts[2].tool_name, "web_fetch");
+        assert_eq!(facts[2].status, AgentEventStatus::Success);
+        assert!(facts[2].error_excerpt.is_empty());
+        assert!(!serde_json::to_string(&facts[2])
+            .unwrap()
+            .contains("PRIVATE_PAGE_CONTENT"));
+
+        assert_eq!(facts[3].tool_name, "web_fetch");
+        assert_eq!(facts[3].status, AgentEventStatus::Failure);
+        assert_eq!(
+            facts[3].error_excerpt,
+            "tool failed: web_fetch failed: HTTP 404 Not Found"
+        );
     }
 }

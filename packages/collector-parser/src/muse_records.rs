@@ -233,6 +233,47 @@ pub fn is_shell_tool(tool_name: &str) -> bool {
     )
 }
 
+/// True when `tool_name` is a known built-in Muse runtime tool whose single-line `"tool failed:"`
+/// error strings come from Muse itself rather than an arbitrary external MCP payload.
+fn is_known_muse_builtin_tool(tool_name: &str) -> bool {
+    is_shell_tool(tool_name)
+        || matches!(
+            tool_name.to_ascii_lowercase().as_str(),
+            "read"
+                | "read_file"
+                | "view_file"
+                | "edit"
+                | "edit_file"
+                | "replace"
+                | "search_replace"
+                | "write"
+                | "write_file"
+                | "create_file"
+                | "delete_file"
+                | "remove_file"
+                | "apply_patch"
+                | "patch"
+                | "search"
+                | "grep"
+                | "grep_search"
+                | "write_todos"
+                | "read_skill"
+                | "work_list"
+                | "web_fetch"
+                | "web_search"
+        )
+}
+
+fn is_shell_result_envelope(obj: &Value) -> bool {
+    obj.get("chunk_id").is_some()
+        || obj.get("terminal_status").is_some()
+        || obj.get("terminalStatus").is_some()
+        || obj.get("execution_state").is_some()
+        || obj.get("executionState").is_some()
+        || obj.get("exit_code").is_some()
+        || obj.get("exitCode").is_some()
+}
+
 /// One normalized tool invocation collected from Muse `session.jsonl` run events.
 #[derive(Debug, Clone)]
 pub struct MuseToolCall {
@@ -248,6 +289,9 @@ pub struct MuseToolCall {
     pub error_text: Option<String>,
     pub dropped_mixed_output: bool,
     pub output_text: Option<String>,
+    /// True when committed in a multi-call batch so batch elapsed time is not attributed to each
+    /// sibling tool individually.
+    in_multi_call_batch: bool,
 }
 
 fn status_from_muse(event: &Value, exit_code: Option<i64>) -> AgentEventStatus {
@@ -411,7 +455,12 @@ struct ParsedBatchToolResult {
     mixed_output_for_drop_check: Option<String>,
 }
 
-fn parse_batch_tool_result(item: &Value) -> ParsedBatchToolResult {
+fn starts_with_ascii_case(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+fn parse_batch_tool_result(item: &Value, tool_name: Option<&str>) -> ParsedBatchToolResult {
     let raw_output = extract_output_text(item);
     let item_exit_code = extract_exit_code(item);
     let item_duration_ms = extract_duration_ms(item);
@@ -422,46 +471,72 @@ fn parse_batch_tool_result(item: &Value) -> ParsedBatchToolResult {
         .and_then(Value::as_bool);
 
     let trimmed = raw_output.as_deref().map(str::trim).unwrap_or("");
+    let is_shell = tool_name.is_some_and(is_shell_tool);
+    let lower_tool = tool_name.map(str::to_ascii_lowercase);
+
+    // Only parse JSON result payloads for recognized Muse runtime envelopes (shell tools and
+    // `write_todos`). Arbitrary JSON returned by MCP tools, `web_fetch`, or `read_file` is
+    // customer/external data and must never become failure metadata or `error_excerpt`.
     if trimmed.starts_with('{') {
-        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
-            let obj = Value::Object(map);
-            let exit_code = extract_exit_code(&obj).or(item_exit_code);
-            let duration_ms = extract_duration_ms(&obj).or(item_duration_ms);
-            let terminal_status = non_empty_str(
-                &obj,
-                &["terminal_status", "terminalStatus", "status", "outcome"],
-            );
-            let execution_state = non_empty_str(&obj, &["execution_state", "executionState"]);
-            let ok_flag = obj.get("ok").and_then(Value::as_bool);
-            let status = match item_is_error {
-                Some(true) => AgentEventStatus::Failure,
-                Some(false) => AgentEventStatus::Success,
-                None => status_from_terminal_fields(
-                    terminal_status,
-                    execution_state,
-                    exit_code,
-                    ok_flag,
-                ),
-            };
-            let explicit_error = item_explicit_error
-                .or_else(|| extract_error_text(&obj))
-                .or_else(|| {
-                    non_empty_str(&obj, &["terminal_reason", "terminalReason"]).map(str::to_string)
-                });
-            let mixed_output_for_drop_check = obj
-                .get("output")
-                .or_else(|| obj.get("stdout"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .or_else(|| raw_output.clone());
-            return ParsedBatchToolResult {
-                status,
-                exit_code,
-                duration_ms,
-                explicit_error,
-                output_text: raw_output,
-                mixed_output_for_drop_check,
-            };
+        if is_shell {
+            if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
+                let obj = Value::Object(map);
+                if is_shell_result_envelope(&obj) {
+                    let exit_code = extract_exit_code(&obj).or(item_exit_code);
+                    let duration_ms = extract_duration_ms(&obj).or(item_duration_ms);
+                    let terminal_status = non_empty_str(
+                        &obj,
+                        &["terminal_status", "terminalStatus", "status", "outcome"],
+                    );
+                    let execution_state =
+                        non_empty_str(&obj, &["execution_state", "executionState"]);
+                    let status = match item_is_error {
+                        Some(true) => AgentEventStatus::Failure,
+                        Some(false) => AgentEventStatus::Success,
+                        None => status_from_terminal_fields(
+                            terminal_status,
+                            execution_state,
+                            exit_code,
+                            None,
+                        ),
+                    };
+                    let explicit_error = item_explicit_error.or_else(|| {
+                        non_empty_str(&obj, &["terminal_reason", "terminalReason"])
+                            .map(str::to_string)
+                    });
+                    let mixed_output_for_drop_check = obj
+                        .get("output")
+                        .or_else(|| obj.get("stdout"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    return ParsedBatchToolResult {
+                        status,
+                        exit_code,
+                        duration_ms,
+                        explicit_error,
+                        output_text: raw_output,
+                        mixed_output_for_drop_check,
+                    };
+                }
+            }
+        } else if lower_tool.as_deref() == Some("write_todos") {
+            if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
+                if let Some(ok) = map.get("ok").and_then(Value::as_bool) {
+                    return ParsedBatchToolResult {
+                        status: match item_is_error {
+                            Some(true) => AgentEventStatus::Failure,
+                            Some(false) => AgentEventStatus::Success,
+                            None if ok => AgentEventStatus::Success,
+                            None => AgentEventStatus::Failure,
+                        },
+                        exit_code: item_exit_code,
+                        duration_ms: item_duration_ms,
+                        explicit_error: item_explicit_error,
+                        mixed_output_for_drop_check: None,
+                        output_text: raw_output,
+                    };
+                }
+            }
         }
     }
 
@@ -475,32 +550,39 @@ fn parse_batch_tool_result(item: &Value) -> ParsedBatchToolResult {
             exit_code: item_exit_code,
             duration_ms: item_duration_ms,
             explicit_error: item_explicit_error,
-            mixed_output_for_drop_check: raw_output.clone(),
+            mixed_output_for_drop_check: is_shell.then(|| raw_output.clone()).flatten(),
             output_text: raw_output,
         };
     }
 
-    if trimmed
-        .get(..12)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("tool failed:"))
-    {
-        let first_line = trimmed
-            .lines()
-            .next()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        return ParsedBatchToolResult {
-            status: AgentEventStatus::Failure,
-            exit_code: item_exit_code,
-            duration_ms: item_duration_ms,
-            explicit_error: item_explicit_error.or(first_line),
-            mixed_output_for_drop_check: raw_output.clone(),
-            output_text: raw_output,
+    // Muse built-in tool runtime errors are emitted as single-line `"tool failed: ..."` strings.
+    // Restrict `web_fetch`/`web_search` to their tool-specific prefix so external page text cannot
+    // spoof a runtime error, and never scan MCP/unknown tool bodies as runtime diagnostics.
+    let single_line = !trimmed.is_empty() && !trimmed.contains('\n');
+    if single_line {
+        let matched_builtin_error = match lower_tool.as_deref() {
+            Some("web_fetch") => starts_with_ascii_case(trimmed, "tool failed: web_fetch failed:"),
+            Some("web_search") => {
+                starts_with_ascii_case(trimmed, "tool failed: web_search failed:")
+            }
+            Some(name) if is_known_muse_builtin_tool(name) => {
+                starts_with_ascii_case(trimmed, "tool failed:")
+            }
+            _ => false,
         };
+        if matched_builtin_error {
+            return ParsedBatchToolResult {
+                status: AgentEventStatus::Failure,
+                exit_code: item_exit_code,
+                duration_ms: item_duration_ms,
+                explicit_error: item_explicit_error.or_else(|| Some(trimmed.to_string())),
+                mixed_output_for_drop_check: is_shell.then(|| raw_output.clone()).flatten(),
+                output_text: raw_output,
+            };
+        }
     }
 
-    if trimmed.starts_with('<') {
+    if lower_tool.as_deref() == Some("read_skill") && trimmed.starts_with("<read-skill-result") {
         let first_line = trimmed.lines().next().unwrap_or("");
         if first_line.contains("status=\"error\"") || first_line.contains("status='error'") {
             return ParsedBatchToolResult {
@@ -508,7 +590,7 @@ fn parse_batch_tool_result(item: &Value) -> ParsedBatchToolResult {
                 exit_code: item_exit_code,
                 duration_ms: item_duration_ms,
                 explicit_error: item_explicit_error,
-                mixed_output_for_drop_check: raw_output.clone(),
+                mixed_output_for_drop_check: None,
                 output_text: raw_output,
             };
         }
@@ -523,7 +605,7 @@ fn parse_batch_tool_result(item: &Value) -> ParsedBatchToolResult {
         exit_code: item_exit_code,
         duration_ms: item_duration_ms,
         explicit_error: item_explicit_error,
-        mixed_output_for_drop_check: raw_output.clone(),
+        mixed_output_for_drop_check: is_shell.then(|| raw_output.clone()).flatten(),
         output_text: raw_output,
     }
 }
@@ -588,6 +670,7 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
         //    `runtime.model.completed`, or `assistant_tool_calls_committed`.
         if is_model_completed(record, event) || kind == "assistant_tool_calls_committed" {
             if let Some(batch) = event.get("tool_calls").and_then(Value::as_array) {
+                let in_multi_call_batch = batch.len() > 1;
                 for (sub_idx, item) in batch.iter().enumerate() {
                     let Some(tool_name) = extract_tool_name(item) else {
                         continue;
@@ -617,6 +700,7 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
                         error_text: None,
                         dropped_mixed_output: false,
                         output_text: None,
+                        in_multi_call_batch,
                     });
                 }
             }
@@ -658,6 +742,7 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
                 error_text: None,
                 dropped_mixed_output: false,
                 output_text: None,
+                in_multi_call_batch: false,
             });
             continue;
         }
@@ -745,24 +830,27 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
                 error_text,
                 dropped_mixed_output,
                 output_text,
+                in_multi_call_batch: false,
             });
             continue;
         }
 
         // 4. Batched tool results (`tool_result_batch_committed`): correlate each result item by
-        //    `tool_call_id` into its committed tool call without leaking shell stdout into errors.
+        //    `tool_call_id` into its committed tool call without leaking shell stdout or external
+        //    tool payloads into errors.
         if kind == "tool_result_batch_committed" {
             let Some(results) = event.get("results").and_then(Value::as_array) else {
                 continue;
             };
+            let single_result_batch = results.len() == 1;
             for (sub_idx, item) in results.iter().enumerate() {
                 let tool_call_id = extract_tool_call_id(item);
-                let parsed = parse_batch_tool_result(item);
                 let parsed_args = parse_tool_args(item);
 
                 if let Some(ref cid) = tool_call_id {
                     if let Some(&existing_idx) = index_by_call_id.get(cid) {
                         let entry = &mut calls[existing_idx];
+                        let parsed = parse_batch_tool_result(item, Some(&entry.tool_name));
                         let error_text = (parsed.status == AgentEventStatus::Failure)
                             .then_some(parsed.explicit_error)
                             .flatten();
@@ -779,9 +867,10 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
                         }
                         if parsed.duration_ms.is_some() {
                             entry.duration_ms = parsed.duration_ms;
-                        } else if let Some(elapsed) = elapsed_duration_ms(entry.event_at, event_at)
-                        {
-                            entry.duration_ms = Some(elapsed);
+                        } else if single_result_batch && !entry.in_multi_call_batch {
+                            if let Some(elapsed) = elapsed_duration_ms(entry.event_at, event_at) {
+                                entry.duration_ms = Some(elapsed);
+                            }
                         }
                         merge_tool_args(&mut entry.args, parsed_args);
                         if error_text.is_some() {
@@ -800,6 +889,7 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
                 let Some(tool_name) = extract_tool_name(item) else {
                     continue;
                 };
+                let parsed = parse_batch_tool_result(item, Some(&tool_name));
                 let error_text = (parsed.status == AgentEventStatus::Failure)
                     .then_some(parsed.explicit_error)
                     .flatten();
@@ -827,6 +917,7 @@ pub fn collect_tool_calls(records: &[Value], ctx: &SessionContext) -> Vec<MuseTo
                     error_text,
                     dropped_mixed_output,
                     output_text: parsed.output_text,
+                    in_multi_call_batch: !single_result_batch,
                 });
             }
         }
