@@ -186,7 +186,7 @@ describe('shared cross-language agent fact identity contract (agent-consumer)', 
         kv,
       );
       const rev2 = await priceDelivery(
-        buildQueueMessage(vector.source, secondQueueFacts, ENQUEUED_AT_MS),
+        buildQueueMessage(vector.source, secondQueueFacts, ENQUEUED_AT_MS + 1_000),
         2,
         EXPIRES_AT_MS,
         kv,
@@ -217,20 +217,9 @@ describe('shared cross-language agent fact identity contract (agent-consumer)', 
       const secondRowId = rowIdentity(secondTarget, ROW_IDENTITY_FIELDS[vector.category]);
       expect(firstRowId === secondRowId).toBe(expected.consumer.same_target_row_identity);
 
-      // Compare ContentHash with DeliverySequence equalized (revisions 1 and 2 have distinct sequence numbers).
-      const rev1AtSeq10 = await versionDeliveryRows(rev1.rows, {
-        orgId: ORG_ID,
-        revision: 10,
-        expiresAt: EXPIRES_AT_MS,
-      });
-      const rev2AtSeq10 = await versionDeliveryRows(rev2.rows, {
-        orgId: ORG_ID,
-        revision: 10,
-        expiresAt: EXPIRES_AT_MS,
-      });
-      const hash1 = (rev1AtSeq10.rows[vector.category][0] as Record<string, unknown>).ContentHash;
-      const hash2 = (rev2AtSeq10.rows[vector.category][0] as Record<string, unknown>).ContentHash;
-      expect(hash1 !== hash2).toBe(expected.consumer.distinct_content_hash);
+      expect(firstTarget.ContentHash !== secondTarget.ContentHash).toBe(
+        expected.consumer.distinct_content_hash,
+      );
 
       // 3. Same-revision un-normalized merge check: duplicates collapse, conflicting payloads reject.
       const rawRev1 = emptyAccumulator();

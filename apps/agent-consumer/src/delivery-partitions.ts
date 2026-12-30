@@ -1,4 +1,3 @@
-import { sha256Hex } from '@trace-flow/utils';
 import {
   CATEGORIES,
   ROW_IDENTITY_FIELDS,
@@ -7,7 +6,7 @@ import {
   type Category,
 } from './facts';
 import { lookupFactIdentityDays } from './fact-identity-days';
-import type { DeliveryRows } from './delivery-rows';
+import { factContentHash, type DeliveryRows } from './delivery-rows';
 
 interface PartitionLookupEnv {
   TINYBIRD_HOST: string;
@@ -38,11 +37,14 @@ export async function prepareDeliveryPartitions(
   }
   for (const category of CATEGORIES) {
     const rows = delivery.rows[category] as Record<string, unknown>[];
+    const changed: Record<string, unknown>[] = [];
     const tombstones: Record<string, unknown>[] = [];
     const byIdentity = identityDays[category];
     for (const row of rows) {
       const day = factPartitionKey(category, row);
       const previous = byIdentity.get(rowIdentity(row, ROW_IDENTITY_FIELDS[category]));
+      if (previous?.EventDay === day && previous.ContentHash === row.ContentHash) continue;
+      changed.push(row);
       dirtyDays.add(day);
       if (!previous || previous.EventDay === day) continue;
       const timestampField = category === 'review_unit_attributions' ? 'DecidedAt' : 'EventAt';
@@ -51,12 +53,11 @@ export async function prepareDeliveryPartitions(
         [timestampField]: `${previous.EventDay} 00:00:00.000`,
         IsDeleted: 1,
       };
-      delete tombstone.ContentHash;
-      tombstone.ContentHash = await sha256Hex(JSON.stringify(tombstone));
+      tombstone.ContentHash = await factContentHash(tombstone);
       tombstones.push(tombstone);
       dirtyDays.add(previous.EventDay);
     }
-    rows.push(...tombstones);
+    delivery.rows[category] = changed.concat(tombstones);
   }
   return [...dirtyDays].sort();
 }

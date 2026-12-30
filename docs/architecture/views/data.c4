@@ -230,15 +230,15 @@ views 'Data' {
     traceflow.agentQueue -> traceflow.agentConsumer 'delivery reference' {
       navigateTo agentSnapshotPublish
     }
-    traceflow.agentConsumer -> traceflow.tinybird.agentFacts 'priced, versioned facts'
+    traceflow.agentConsumer -> traceflow.tinybird.agentFacts 'new or changed facts and tombstones'
     traceflow.tinybird.agentFacts -> traceflow.tinybird.materializations 'new fact rows'
     traceflow.tinybird.materializations -> traceflow.tinybird.agentReceipts 'receipts and identity days'
-    traceflow.agentConsumer -> traceflow.snapshotQueue 'snapshot request after the debounce'
+    traceflow.agentConsumer -> traceflow.snapshotQueue 'snapshot request five minutes after the first dirty day'
     traceflow.snapshotQueue -> traceflow.agentConsumer 'snapshot request'
     traceflow.agentConsumer -> traceflow.tinybird.copies 'Copy jobs for the dirty days'
     traceflow.tinybird.agentFacts -> traceflow.tinybird.copies 'facts for those days'
     traceflow.tinybird.copies -> traceflow.tinybird.agentSnapshots 'a snapshot generation'
-    traceflow.tinybird.agentSnapshots -> traceflow.tinybird.endpoints 'published generations'
+    traceflow.tinybird.agentSnapshots -> traceflow.tinybird.endpoints 'rows matching each day and its latest published generation'
     traceflow.tinybird.endpoints -> traceflow.pipesApi 'JSON rows'
     traceflow.pipesApi -> traceflow.web 'agent dashboard data' {
       navigateTo exploreAgentSessions

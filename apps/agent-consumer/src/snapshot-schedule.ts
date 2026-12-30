@@ -8,7 +8,7 @@ import type { AgentDeliveryCoordinatorStats } from './agent-delivery-coordinator
 import { readSnapshotCheck, SNAPSHOT_FIRST_CHECK_MS, snapshotStartedAt } from './snapshot-checks';
 import { readSnapshotFailure } from './snapshot-failure';
 
-const AGENT_SNAPSHOT_DEBOUNCE_MS = 60_000;
+const AGENT_SNAPSHOT_DEBOUNCE_MS = 300_000;
 const DISPATCH_RECOVERY_MS = 60_000;
 
 export async function readSnapshotSchedule(storage: DurableObjectStorage) {

@@ -391,7 +391,7 @@ model {
       }
 
       delivery = durableObject 'AgentDelivery' {
-        summary 'Per-delivery receipt: reserves its revision, validates the reference, decrypts the envelope, prices and stages rows, writes facts, and requeues itself or the next pending delivery'
+        summary 'Per-delivery receipt: reserves its revision, validates the reference, decrypts the envelope, prices facts and stages only changes, writes facts, and requeues itself or the next pending delivery'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-delivery.ts 'Source'
         metadata {
           storageKeys ['receipt', 'removal']
@@ -400,7 +400,7 @@ model {
 
       coordinator = durableObject 'AgentDeliveryCoordinator' {
         #bottleneck
-        summary 'One per Organization: reserves revisions, serializes canonical writes, tracks dirty days and schedules snapshots with a 60-second alarm'
+        summary 'One per Organization: reserves revisions, serializes canonical writes, tracks dirty days and schedules snapshots with a five-minute debounce'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-delivery-coordinator.ts 'Source'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-delivery-coordinator-storage.ts 'SQLite schema'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/agent-snapshot-progress.ts 'SQLite schema'

@@ -36,8 +36,11 @@ completed Tinybird insert.
 Six versioned `ReplacingMergeTree` fact tables replace same-identity versions using the accepted
 revision. Natural replacement keys include the event date. Moving an identity between dates writes
 an old-date tombstone and a new-date live row under the same revision. A bounded identity lookup
-provides the previous date, revision, content hash, and source ingest time. Queue and DLQ messages
-accepted before migration keep that source ordering: older facts cannot replace newer canonical
+selects the highest revision per category and identity across months before applying retention.
+If the indexed date and content hash match, the consumer omits the fact from the persisted write
+plan. The hash includes the deletion flag and excludes the revision, ingest time and hash itself.
+An empty plan releases the write permit without marking any dates dirty. Queue and DLQ messages
+accepted before migration still use the indexed ingest time for ordering. Older facts cannot replace newer canonical
 facts, and ambiguous equal-time conflicts fail for operator review. Receipt materializations permit
 uncertain inserts to be reconciled without blindly inserting again.
 
@@ -63,8 +66,8 @@ publication. Copy start intents are durable before the HTTP request, and unknown
 unresolved until a matching terminal job is found. Copy job history is not assumed to prove that an
 unknown request never ran.
 
-Snapshot scheduling targets roughly five-minute dashboard freshness for ordinary batches. The
-coordinator batches dirty dates for one minute, then uses one durable alarm to dispatch each
+The coordinator batches dirty dates for five minutes from the first change to reduce repeated
+rebuilds of active dates. Later changes do not extend that window. One durable alarm dispatches each
 continuation. A Copy's first status check is after five seconds, followed by a ten-second delay
 to retain the previous 15-second observation for jobs that are still running. Later checks use
 30-second and then 60-second delays. This adds at most one status read before the old first check;
@@ -93,14 +96,16 @@ Each Copy permits 15 Jobs API checks. A missing start receipt or expired Jobs AP
 three bounded `jobs_log` discovery queries; normal successful execution makes none. Exhausting
 either budget stops scheduling, emits an error, and retains the gate and capacity reservation for
 operator recovery. The private recovery service exposes inspection and an explicit, reasoned resume
-of the same generation. Large linked corrections and provider delays can exceed five minutes;
+of the same generation. Copy execution and queue delivery add time after batching, so
 `agent_snapshot.published` records dirty age and gate duration rather than promising a hard deadline.
 For a verified non-submission, explicit operator recovery may retire an exhausted jobless intent
 and its unpublished generation, retain dirty days, and resume them in a new generation. The exact
 intent and expired claim must match; an empty job history alone never authorizes this action.
 
-Superseded snapshot generations are deleted by the existing privileged Convex backend after a grace
-period. Consumer Workers receive scoped append, Copy, and read permissions. Tinybird datasource
+Convex finds the highest generation per date published at least ten minutes ago and deletes
+only lower generations. Filtering publication times before grouping lets cleanup advance even
+when a date is republished throughout the reader grace period.
+Consumer Workers receive scoped append, Copy, and read permissions. Tinybird datasource
 deletion authority remains outside the data-plane Workers. The snapshot runner has a separate
 `TINYBIRD_AGENT_SNAPSHOT_JOBS_TOKEN` with `DATASOURCES:CREATE`: dev Copy job reads returned 403
 with target-scoped `APPEND` despite the Jobs API documentation. Isaac approved this permission on

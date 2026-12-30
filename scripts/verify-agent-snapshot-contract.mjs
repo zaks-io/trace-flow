@@ -126,11 +126,17 @@ for (const name of serving) {
     /SnapshotDay >= if\([\s\S]*addYears\(today\(\), -1\)[\s\S]*SnapshotDay <= today\(\)/,
     'published manifest expansion must stay inside the calendar-year window except for Unlimited',
   );
-  requireMatch(
-    published,
-    new RegExp(`FROM ${name}_snapshots AS s FINAL`),
-    'published reads must dedupe retries',
-  );
+  const snapshotReads = read(published).split(`FROM ${name}_snapshots AS s FINAL`).slice(1);
+  if (
+    snapshotReads.length !== (name === 'agent_session_signals' ? 2 : 1) ||
+    snapshotReads.some(
+      (sql) => !/\(s\.SnapshotDay, s\.SnapshotGeneration\) IN \(/.test(sql.split('\nNODE ')[0]),
+    )
+  ) {
+    failures.push(
+      `${published}: every snapshot read must dedupe retries and prune by committed day and generation`,
+    );
+  }
   if (datePrunedServing.has(name)) {
     requireMatch(
       published,
@@ -232,11 +238,14 @@ for (const name of identityViews)
     /IngestedAt/,
     'identity-day index must retain source ordering for legacy deliveries',
   );
-requireMatch(
-  'pipes/agent_fact_identity_day_batch.pipe',
-  /DeliverySequence, ContentHash, IngestedAt/,
-  'identity-day endpoint must return the current content proof',
-);
+const identityBatch = 'pipes/agent_fact_identity_day_batch.pipe';
+for (const column of ['EventDay', 'ContentHash', 'IngestedAt']) {
+  requireMatch(
+    identityBatch,
+    new RegExp(`argMax\\(f\\.${column}, f\\.DeliverySequence\\) AS ${column}`),
+    `identity-day endpoint must return ${column} from the latest version`,
+  );
+}
 requireMatch(
   'datasources/agent_fact_identity_days.datasource',
   /ENGINE_SORTING_KEY "OrgId, Category, FactIdentity"/,
@@ -248,24 +257,24 @@ requireMatch(
   'identity-day metadata must retain the canonical source ingest time',
 );
 requireMatch(
-  'pipes/agent_fact_identity_day_batch.pipe',
-  /\(Category, FactIdentity\) IN/,
+  identityBatch,
+  /WHERE has\(\s*arrayZip\(\{\{ Array\(categories, 'String'\) \}\}, \{\{ Array\(identities, 'String'\) \}\}\),\s*\(Category, FactIdentity\)/,
   'identity-day endpoint must match each identity only within its requested category',
 );
 requireMatch(
-  'pipes/agent_fact_identity_day_batch.pipe',
-  /FINAL\s+PREWHERE OrgId = [^\n]*\n\s+AND \(Category, FactIdentity\) IN/,
-  'identity-day endpoint must filter sorting-key columns before FINAL merges versions',
+  identityBatch,
+  /PREWHERE OrgId = \{\{ String\(org_id\) \}\}\s+AND Category IN \{\{ Array\(categories, 'String'\) \}\}\s+AND FactIdentity IN \{\{ Array\(identities, 'String'\) \}\}/,
+  'identity-day endpoint must prune sorting-key columns with constant arrays',
 );
 requireMatch(
-  'pipes/agent_fact_identity_day_batch.pipe',
-  /FROM agent_fact_identity_days FINAL/,
-  'identity-day endpoint must reconcile versions across event-month partitions',
+  identityBatch,
+  /max\(f\.DeliverySequence\) AS DeliverySequence/,
+  'identity-day endpoint must return the highest delivery sequence',
 );
 requireMatch(
-  'pipes/agent_fact_identity_day_batch.pipe',
-  /EventDay >= \{\{ Date\(oldest_day\) \}\}[\s\S]*EventDay <= \{\{ Date\(today_day\) \}\}/,
-  'identity-day endpoint must exclude asynchronously retained rows outside caller retention bounds',
+  identityBatch,
+  /GROUP BY Category, FactIdentity\s+HAVING EventDay >= \{\{ Date\(oldest_day\) \}\}\s+AND EventDay <= \{\{ Date\(today_day\) \}\}/,
+  'identity-day endpoint must apply retention after reconciling versions across event months',
 );
 for (const [table, key] of [
   ['agent_message_fact_versions', 'message_pk'],

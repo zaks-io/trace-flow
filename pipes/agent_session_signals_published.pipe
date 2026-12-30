@@ -39,13 +39,6 @@ SQL >
         s.repo_fingerprint AS repo_fingerprint,
         s.session_pk AS session_pk
     FROM agent_session_signals_snapshots AS s FINAL
-    INNER JOIN (
-        SELECT SnapshotDay, SnapshotGeneration
-        FROM signal_manifest
-        WHERE SnapshotDay BETWEEN start_date AND end_date
-    ) AS m
-      ON s.SnapshotDay = m.SnapshotDay
-      AND s.SnapshotGeneration = m.SnapshotGeneration
     PREWHERE s.OrgId = {{ String(org_id, '') }}
         AND s.SnapshotDay BETWEEN start_date AND end_date
         {% if defined(repos) %}
@@ -57,6 +50,11 @@ SQL >
             AND 0
             {% end %}
         {% end %}
+    WHERE (s.SnapshotDay, s.SnapshotGeneration) IN (
+        SELECT SnapshotDay, SnapshotGeneration
+        FROM signal_manifest
+        WHERE SnapshotDay BETWEEN start_date AND end_date
+    )
     GROUP BY repo_fingerprint, session_pk
     HAVING maxMerge(LastEventAt) >= start_dt
         AND maxMerge(LastEventAt) >= now() - toIntervalDay({{ Int32(retention_days, 7) }})
@@ -68,8 +66,8 @@ SQL >
     -- Full retained history is required to score candidates and reject sessions active after end_dt.
     SELECT s.*
     FROM agent_session_signals_snapshots AS s FINAL
-    INNER JOIN signal_manifest AS m
-      ON s.SnapshotDay = m.SnapshotDay
-      AND s.SnapshotGeneration = m.SnapshotGeneration
     PREWHERE s.OrgId = {{ String(org_id, '') }}
         AND (s.repo_fingerprint, s.session_pk) IN (SELECT repo_fingerprint, session_pk FROM signal_candidates)
+    WHERE (s.SnapshotDay, s.SnapshotGeneration) IN (
+        SELECT SnapshotDay, SnapshotGeneration FROM signal_manifest
+    )

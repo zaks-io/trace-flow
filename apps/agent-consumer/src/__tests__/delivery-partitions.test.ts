@@ -78,7 +78,7 @@ describe('delivery partition corrections', () => {
     for (const category of CATEGORIES) expect(plan.rows[category]).toHaveLength(33);
   });
 
-  it('writes a tombstone in the old partition and dirties both days', async () => {
+  it('moves an identity with a matching hash across days and dirties both partitions', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -89,7 +89,7 @@ describe('delivery partition corrections', () => {
               FactIdentity: 'org\x1fs\x1fm',
               EventDay: '2026-09-12',
               DeliverySequence: 2,
-              ContentHash: 'b'.repeat(64),
+              ContentHash: 'a'.repeat(64),
               IngestedAt: '2026-09-13 00:00:00.000',
             },
           ],

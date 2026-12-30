@@ -310,7 +310,12 @@ async function planOrgCleanup(
       baseUrl: env.TINYBIRD_HOST,
       token: env.TINYBIRD_AGENT_SNAPSHOT_TOKEN,
       pipe: 'agent_snapshot_manifest_latest',
-      params: { org_id: candidate.orgId, oldest_day: oldestDay, today_day: today },
+      params: {
+        org_id: candidate.orgId,
+        oldest_day: oldestDay,
+        today_day: today,
+        cutoff_ms: cutoff,
+      },
       requireData: true,
       signal,
       schema: {

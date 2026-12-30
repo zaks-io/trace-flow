@@ -229,9 +229,11 @@ batch. A larger composer travels alone. Each batch reads headers and bubbles in 
 transaction and releases it before upload. If Cursor commits changes during the pass, the Collector
 keeps accepted progress and retries the unfinished discovery window on the next sync.
 
-Ordinary snapshot batches wait one minute, then check each Copy through the Tinybird Jobs API after
-15 seconds, with subsequent checks after 30 and then 60 seconds. Two generations may run globally.
-Nine promptly completed Copies publish in at least three minutes and fifteen seconds including batching; queue delivery adds latency.
+The first changed fact starts a five-minute wait for an ordinary snapshot batch. Unchanged resends
+do not schedule a rebuild. The runner checks each Copy through the Tinybird Jobs API after five
+seconds, then waits ten seconds, thirty seconds and finally a minute between checks. Two generations
+may run globally. Nine Copies that finish by their first check take at least five minutes and
+forty-five seconds including batching. Queue delivery adds latency.
 Large corrections and slow jobs take longer. `agent_snapshot.check` records the persisted check
 counts; `agent_snapshot.published` records `dirtyAgeMs` and `gateDurationMs`.
 
