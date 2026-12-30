@@ -14,7 +14,7 @@ SQL >
         SELECT SnapshotDays, SnapshotGeneration AS manifest_generation, PublishedAt
         FROM agent_snapshot_manifest
         WHERE OrgId = {{ String(org_id) }}
-          AND (cutoff_ms = 0 OR PublishedAt <= fromUnixTimestamp64Milli(cutoff_ms))
+          AND (cutoff_ms <= 0 OR PublishedAt <= fromUnixTimestamp64Milli(cutoff_ms))
     )
     ARRAY JOIN SnapshotDays AS SnapshotDay
     WHERE SnapshotDay >= {{ Date(oldest_day) }}

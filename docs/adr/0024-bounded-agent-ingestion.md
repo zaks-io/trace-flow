@@ -37,7 +37,15 @@ Six versioned `ReplacingMergeTree` fact tables replace same-identity versions us
 revision. Natural replacement keys include the event date. Moving an identity between dates writes
 an old-date tombstone and a new-date live row under the same revision. A bounded identity lookup
 selects the highest revision per category and identity across months before applying retention.
-If the indexed date and content hash match, the consumer omits the fact from the persisted write
+Tinybird can acknowledge an insert before all replicas see it. In parallel with the lookup, the
+consumer reads matching writes from the organization's coordinator and uses the higher revision.
+This prevents a fast return to an earlier value or date from matching a stale replica. The coordinator
+records only confirmed live writes in the transaction that releases the permit. It keeps the identity,
+date, revision and hash for 15 minutes, capped at 20,000 rows per organization. Evicting unexpired
+entries, expiring a pending write or completing without a recoverable plan disables skipping for
+15 minutes. Partition changes still generate tombstones. Organization erasure clears this history.
+
+When history is complete and the date and content hash match, the consumer omits the fact from the persisted write
 plan. The hash includes the deletion flag and excludes the revision, ingest time and hash itself.
 An empty plan releases the write permit without marking any dates dirty. Queue and DLQ messages
 accepted before migration still use the indexed ingest time for ordering. Older facts cannot replace newer canonical
@@ -50,6 +58,13 @@ path as an upload, and the check runs again under the permit. Tinybird can confi
 queries see it, so the coordinator also records removed facts for four days and refuses a later list
 that names one of them as an original. It also records when each date last received an upload and
 refuses a removal for 15 minutes after that, so a lookup cannot miss a newer version of a listed fact.
+The identity index materializes only live rows (`WHERE IsDeleted = 0`) so a move's tombstone and
+replacement cannot tie in `argMax`. By the time removal is allowed, the coordinator's recent writes
+for the day have expired. The index retains the last live hash. An identical same-day resend with a
+matching canonical hash leaves the copy deleted, while changed content restores it. This is resend
+deduplication, not a permanent deletion rule. Legacy hashes and periods of uncertain history can
+also cause a resend to write again.
+
 User prompts carry no provider id, so each needs a copied response from the same two sessions in its
 request. A failed check completes as an empty delivery so that it cannot hold the organization's queue
 until the delivery expires.
@@ -231,8 +246,8 @@ The isolated branch produced these measurements on 2026-09-13:
   so asynchronous TTL cleanup cannot expose an expired prior day. A 32-identity lookup against the
   two-million-row fixture read 16,384 index rows and 2,533,522 bytes in 8.307 milliseconds.
 - Delivery and frozen-replay identity lookups pair each identity with its category in one POST
-  request, splitting only at 512 identities or 64 KiB of identity text; Tinybird rejects queries
-  above its maximum size. Production had issued one 200 to 450 millisecond request per 32 identities
+  request. The current limit is 512 pairs or 32 KiB of category and identity text because the
+  query renders both arrays twice under ClickHouse's 256 KiB query limit. Production had issued one 200 to 450 millisecond request per 32 identities
   per category ([TRACE-FLOW-2Y](https://zaksio.sentry.io/issues/TRACE-FLOW-2Y)). On a
   three-million-row Tinybird Local index with 13 monthly partitions, one 261-identity, six-category
   lookup read 1,140,219 rows in 23 to 28 milliseconds and peaked at 93 MiB or less. The same identities

@@ -317,7 +317,9 @@ views 'Scenarios' {
     #gated
     title 'Agent analytics / Write facts and publish a snapshot'
     description '''
-      The Agent Consumer skips facts whose latest indexed day and content hash match.
+      The Agent Consumer compares the Tinybird index with writes confirmed in the last 15 minutes.
+      It skips matches on day and hash at the highest revision. If recent history is incomplete,
+      it writes through for 15 minutes while replicas catch up.
       It saves the remaining rows for retries. An unchanged delivery releases its write permit
       without scheduling a snapshot. The coordinator pins the model grouping
       version when capturing days. Hourly and daily usage and hourly context Copies reuse
@@ -338,10 +340,13 @@ views 'Scenarios' {
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'begins the write with its reservation and write permit'
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.pricing 'prices message facts'
     traceflow.agentConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
-    traceflow.agentConsumer.delivery -> traceflow.tinybird.deliveryPipes 'looks up the latest version of each category and identity pair'
+    par {
+      traceflow.agentConsumer.delivery -> traceflow.tinybird.deliveryPipes 'looks up the latest version of each category and identity pair'
+      traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'reads recent writes for the same pairs'
+    }
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.factWriter 'writes only changed facts and tombstones'
     traceflow.agentConsumer.factWriter -> traceflow.tinybird.agentFacts 'inserts versioned facts into six datasources'
-    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'finishes the delivery and marks only changed days dirty'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'records confirmed live versions and marks changed days dirty before releasing the permit'
     traceflow.agentConsumer.coordinator -> traceflow.snapshotQueue 'publishes a snapshot request after the five-minute debounce'
     traceflow.snapshotQueue -> traceflow.agentConsumer.queueRouter 'delivers the snapshot request'
     traceflow.agentConsumer.queueRouter -> traceflow.agentConsumer.snapshotRunner 'runs the snapshot'

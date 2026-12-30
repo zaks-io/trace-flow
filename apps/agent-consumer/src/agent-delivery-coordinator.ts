@@ -29,6 +29,16 @@ import {
   type FactRemovalRefusal,
 } from './removed-facts';
 import * as Sentry from '@sentry/cloudflare';
+import {
+  clearRecentFactWrites,
+  initializeRecentFactWrites,
+  markRecentWritesUncertain,
+  readRecentFactWrites,
+  recordRecentFactWrites,
+  type FactIdentities,
+  type RecentFactWrites,
+  type WrittenFact,
+} from './recent-fact-writes';
 import { recordSnapshotProducer, snapshotProducerHeaders } from './snapshot-tracing';
 import { TRACE_FLOW_PROPAGATION_TARGETS } from '@trace-flow/utils/sentry-tracing';
 import { DurableObject } from 'cloudflare:workers';
@@ -137,6 +147,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     initializeSnapshotChecks(this.ctx.storage);
     initializeSnapshotFailure(this.ctx.storage);
     initializeRemovedFacts(this.ctx.storage);
+    initializeRecentFactWrites(this.ctx.storage);
     // Older versions could reopen a clean gate before the alarm cleared its dirty timestamp.
     if (
       this.ctx.storage.kv.get('snapshot_dirty_since_ms') !== undefined &&
@@ -279,15 +290,28 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     return { deliverySequence, dirtyDays };
   }
 
-  private completeReservation(input: { deliveryId: string; payloadSha256: string }) {
+  private completeReservation(
+    input: { deliveryId: string; payloadSha256: string },
+    plan?: { plannedDirtyDays: string[]; writes?: WrittenFact[] },
+  ) {
     assertExactKeys(input, ['deliveryId', 'payloadSha256'], 'complete delivery');
     const deliveryId = validateDeliveryId(input.deliveryId);
     const payloadSha256 = validatePayloadSha256(input.payloadSha256);
     return this.ctx.storage.transactionSync(() => {
       const reservation = requireStoredReservation(this.ctx.storage, deliveryId, payloadSha256);
       const dirtyDays = readDeliveryDays(this.ctx.storage, deliveryId);
+      if (plan && !sameStrings(dirtyDays, plan.plannedDirtyDays)) {
+        throw new Error('Completed delivery dirty days do not match its persisted plan');
+      }
+      const now = Date.now();
+      if (!agentIngestionErasureStarted(this.ctx.storage)) {
+        // Older callers and expired committing receipts may have no recoverable row plan.
+        if (plan?.writes)
+          recordRecentFactWrites(this.ctx.storage, reservation.delivery_sequence, plan.writes, now);
+        else if (dirtyDays.length) markRecentWritesUncertain(this.ctx.storage, now);
+      }
       markDirtyDays(this.ctx.storage, dirtyDays, false);
-      recordDayUploads(this.ctx.storage, deliveryId, dirtyDays, Date.now());
+      recordDayUploads(this.ctx.storage, deliveryId, dirtyDays, now);
       recordSnapshotProducer(this.ctx.storage, dirtyDays);
       deleteReservation(this.ctx.storage, deliveryId);
       const clearedAll = pruneRetainedDayMetadata(this.ctx.storage, Date.now());
@@ -295,9 +319,8 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     });
   }
 
-  // The three delivery-step methods below each replace a sequence of separate RPCs, because every
-  // round trip from AgentDelivery costs about 100 ms while the organization's write permit is held.
-  // Each one runs the same calls in the same order, so a lost reply retries exactly as before.
+  // Batch the delivery steps because each round trip costs about 100 ms under the permit.
+  // The recent-write lookup runs alongside the Tinybird request.
 
   beginWrite(input: { deliveryId: string; payloadSha256: string }): {
     reservation: AgentDeliveryReservation | null;
@@ -306,6 +329,31 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     assertExactKeys(input, ['deliveryId', 'payloadSha256'], 'begin write');
     const reservation = this.getReservation({ deliveryId: input.deliveryId });
     return { reservation, writePermit: reservation !== null && this.acquireWrite(input) };
+  }
+
+  recentFactWrites(input: {
+    deliveryId: string;
+    payloadSha256: string;
+    identities: FactIdentities;
+    lookupStartedMs: number;
+  }): RecentFactWrites {
+    assertExactKeys(
+      input,
+      ['deliveryId', 'payloadSha256', 'identities', 'lookupStartedMs'],
+      'read recent facts',
+    );
+    const { deliveryId, payloadSha256, identities } = input;
+    if (!this.acquireWrite({ deliveryId, payloadSha256 })) {
+      throw new AgentDeliveryCoordinatorRetryableError(
+        'active delivery does not hold write permit',
+      );
+    }
+    // A row must not expire in transit after the parallel Tinybird lookup has started.
+    return readRecentFactWrites(
+      this.ctx.storage,
+      identities,
+      Math.min(input.lookupStartedMs, Date.now()),
+    );
   }
 
   planWrite(input: {
@@ -331,21 +379,29 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     orgId: string;
     hasReservation: boolean;
     plannedDirtyDays: string[];
+    writes?: WrittenFact[];
   }): Promise<{ next: AgentDeliveryReservation | null }> {
     assertExactKeys(
       input,
-      ['deliveryId', 'hasReservation', 'orgId', 'payloadSha256', 'plannedDirtyDays'],
+      [
+        'deliveryId',
+        'hasReservation',
+        'orgId',
+        'payloadSha256',
+        'plannedDirtyDays',
+        ...('writes' in input ? ['writes'] : []),
+      ],
       'finish delivery',
     );
     const { deliveryId, payloadSha256, orgId, hasReservation } = input;
     const plannedDirtyDays = validateDeliveryPlanDays(input.plannedDirtyDays);
     let dirtyWorkRemains: boolean;
     if (hasReservation) {
-      const completed = this.completeReservation({ deliveryId, payloadSha256 });
+      const completed = this.completeReservation(
+        { deliveryId, payloadSha256 },
+        { plannedDirtyDays, writes: input.writes },
+      );
       dirtyWorkRemains = !completed.clearedAll;
-      if (!sameStrings(completed.dirtyDays, plannedDirtyDays)) {
-        throw new Error('Completed delivery dirty days do not match its persisted plan');
-      }
     } else {
       dirtyWorkRemains =
         plannedDirtyDays.length > 0 && countRows(this.ctx.storage, 'dirty_days') > 0;
@@ -368,6 +424,9 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
       if (Date.now() < reservation.expires_at_ms)
         throw new Error('active delivery has not expired');
       const dirtyDays = readDeliveryDays(this.ctx.storage, deliveryId);
+      if (dirtyDays.length && !agentIngestionErasureStarted(this.ctx.storage)) {
+        markRecentWritesUncertain(this.ctx.storage, Date.now());
+      }
       markDirtyDays(this.ctx.storage, dirtyDays, true);
       recordDayUploads(this.ctx.storage, deliveryId, dirtyDays, Date.now());
       deleteReservation(this.ctx.storage, deliveryId);
@@ -695,6 +754,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     this.recoverCoordinatorMetadata();
     const state = beginAgentIngestionErasure(this.ctx.storage, Date.now());
     clearRemovedFacts(this.ctx.storage);
+    clearRecentFactWrites(this.ctx.storage);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.delete('snapshot_org_id');
     return state;

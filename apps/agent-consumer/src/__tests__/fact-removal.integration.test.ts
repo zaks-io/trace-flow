@@ -2,7 +2,9 @@ import { env } from 'cloudflare:workers';
 import { createExecutionContext, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentDeliveryReference } from '@trace-flow/types';
-import { agentAnalyticsDayBounds } from '@trace-flow/utils';
+import { priceDelivery } from '../delivery-rows';
+import { emptyQueueFacts, messageFact, queueMessage } from './factories';
+import { agentAnalyticsDayBounds, stageAgentDelivery } from '@trace-flow/utils';
 import { MAX_COPIES_PER_REMOVAL, factRemovalReference, validateFactRemoval } from '../fact-removal';
 import { TraceRecovery } from '../index';
 
@@ -148,6 +150,63 @@ describe('copied fact removal', () => {
     expect(writes[0]![0]!.ContentHash).not.toBe('a'.repeat(64));
     expect(await stats()).toMatchObject({ activeDeliveries: 0, dirtyDays: 1, dirtyDayLinks: 0 });
     expect(await env.AGENT_DELIVERIES.head(status.reference.key)).toBeNull();
+  });
+
+  it('keeps a removed copy deleted on an identical resend and restores changed content', async () => {
+    const fact = messageFact({
+      session_pk: 'fork',
+      message_pk: 'm1',
+      event_at: Date.parse(`${day}T10:00:00Z`),
+    });
+    const upload = queueMessage({
+      enqueued_at: Date.now(),
+      facts: { ...emptyQueueFacts(), messages: [fact] },
+    });
+    upload.tenancy.org_id = orgId;
+    const original = await priceDelivery(upload, 1, Date.now() + 60_000, env.MODEL_PRICING);
+    const hash = (original.rows.messages[0] as Row).ContentHash;
+    Object.assign(table[1]!, { DeliverySequence: 1, ContentHash: hash });
+    const transport = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (new URL(String(input)).pathname.endsWith('/agent_fact_identity_day_batch.json')) {
+        // The index materializes only live rows, so it still shows the pre-removal hash.
+        return Response.json({
+          data: [
+            {
+              Category: 'messages',
+              FactIdentity: `${orgId}\x1ffork\x1fm1`,
+              EventDay: day,
+              DeliverySequence: 1,
+              ContentHash: hash,
+              IngestedAt: table[1]!.IngestedAt,
+            },
+          ],
+        });
+      }
+      return transport(input, init);
+    });
+    async function resend() {
+      const staged = await stageAgentDelivery({
+        storage: env.AGENT_DELIVERIES,
+        message: upload,
+        encryption: { rootKeyBase64: env.BODY_ENCRYPTION_ROOT_KEY },
+      });
+      const host = env.AGENT_DELIVERY.getByName(staged.key);
+      const revision = await host.register(staged, [day]);
+      if (!revision) throw new Error('Expected a registered resend');
+      await expect(host.process({ ...staged, delivery_revision: revision })).resolves.toBe(
+        'complete',
+      );
+    }
+    await service().removeCopiedFacts(orgId, request());
+    await expect(processNext()).resolves.toBe('complete');
+    await resend();
+    expect(writes).toHaveLength(1);
+    expect(live()).toEqual(['parent']);
+    fact.output_tokens += 1;
+    await resend();
+    expect(writes).toHaveLength(2);
+    expect(live()).toEqual(['parent', 'fork']);
   });
 
   it('returns the same delivery for a repeated request', async () => {

@@ -197,6 +197,7 @@ def verify_cleanup_manifest(client) -> None:
     for suffix, expected in (
         ("", 50),
         ("&cutoff_ms=0", 50),
+        ("&cutoff_ms=-1", 50),
         (f"&cutoff_ms={cutoff_ms}", 48),
         (f"&cutoff_ms={cutoff_ms - 300_000}", 48),
         (f"&cutoff_ms={cutoff_ms - 300_001}", 47),

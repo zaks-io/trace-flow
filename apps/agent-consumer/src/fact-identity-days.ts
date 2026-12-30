@@ -16,7 +16,8 @@ export interface FactIdentityDay {
   IngestedAt: string;
 }
 
-export type FactIdentityDays = Record<Category, Map<string, FactIdentityDay>>;
+export type FactVersion = Omit<FactIdentityDay, 'IngestedAt'>;
+export type FactIdentityDays = Record<Category, Map<string, FactVersion>>;
 
 interface LookupBatch {
   categories: Category[];
@@ -25,8 +26,8 @@ interface LookupBatch {
 
 // agent_fact_identity_day_batch returns at most one row per requested identity, up to its LIMIT.
 const BATCH_IDENTITIES = 512;
-// Tinybird renders both arrays into the query text and rejects queries over its maximum size.
-const BATCH_BYTES = 64 * 1024;
+// Both arrays appear twice in SQL. Budget a quarter of the 256 KiB limit after duplication.
+const BATCH_BYTES = 32 * 1024;
 // Workers allow six simultaneous outbound connections per invocation.
 const BATCH_CONCURRENCY = 6;
 
@@ -44,7 +45,7 @@ export async function lookupFactIdentityDays(
   const { oldestDay, today } = agentAnalyticsDayBounds(Date.now());
   const batches = lookupBatches(identities);
   const found = Object.fromEntries(
-    CATEGORIES.map((category) => [category, new Map<string, FactIdentityDay>()]),
+    CATEGORIES.map((category) => [category, new Map<string, FactVersion>()]),
   ) as FactIdentityDays;
   for (let offset = 0; offset < batches.length; offset += BATCH_CONCURRENCY) {
     const results = await Promise.all(

@@ -54,7 +54,7 @@ async function register(message: ReturnType<typeof source>) {
 
 type Row = Record<string, unknown>;
 
-async function previousFacts(message: ReturnType<typeof source>) {
+async function previousFacts(message: ReturnType<typeof source>, ambiguous = true) {
   const { rows } = await priceDelivery(
     { ...message, enqueued_at: now - 60_000 },
     1,
@@ -95,7 +95,9 @@ async function previousFacts(message: ReturnType<typeof source>) {
           .map((line) => JSON.parse(line) as Row),
       );
       // Exercise receipt recovery after an insert with an ambiguous response.
-      return Response.json({}, { status: 202 });
+      return ambiguous
+        ? Response.json({}, { status: 202 })
+        : Response.json({ successful_rows: inserts.at(-1)!.length, quarantined_rows: 0 });
     }
     throw new Error(`Unexpected request ${url.pathname}`);
   });
@@ -190,3 +192,80 @@ it.each(['changed content', 'legacy hash'])(
     expect(await coordinator.getStats({})).toMatchObject({ activeDeliveries: 0, dirtyDays: 1 });
   },
 );
+
+it.each(['content correction', 'partition move', 'identical resend'])(
+  'handles a rapid %s even when Tinybird still reports the original version',
+  async (scenario) => {
+    const original = source();
+    const { inserts, lookup, index } = await previousFacts(original, false);
+    const coordinator = env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${original.tenancy.org_id}`);
+    for (const entry of index) entry.DeliverySequence = 10;
+    await runInDurableObject(coordinator, (_instance, state) => {
+      state.storage.sql.exec('UPDATE coordinator_state SET last_delivery_sequence = 10');
+    });
+
+    const changed = structuredClone(original);
+    const row = changed.facts.messages[1]!;
+    const moved = scenario === 'partition move';
+    if (moved) row.event_at = yesterday;
+    else row.output_tokens += 1;
+    const correction = await register(changed);
+    await expect(correction.host.process(correction.reference)).resolves.toBe('complete');
+    expect(inserts[0]![0]).toMatchObject({ DeliverySequence: 11, IsDeleted: 0 });
+
+    // Only the coordinator has seen 11. The replica stays at 10.
+    if (scenario === 'identical resend') {
+      const resend = await register({ ...changed, enqueued_at: now + 1 });
+      await expect(resend.host.process(resend.reference)).resolves.toBe('complete');
+      expect(inserts).toHaveLength(1);
+      await runInDurableObject(coordinator, (_instance, state) => {
+        expect(
+          state.storage.sql
+            .exec('SELECT event_day, delivery_sequence FROM recent_fact_writes')
+            .toArray(),
+        ).toEqual([{ event_day: today, delivery_sequence: 11 }]);
+      });
+
+      return;
+    }
+    const revert = await register({ ...original, enqueued_at: now + 2 });
+    await expect(revert.host.process(revert.reference)).resolves.toBe('complete');
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(inserts).toHaveLength(2);
+    expect(inserts[1]).toHaveLength(moved ? 2 : 1);
+    expect(inserts[1]![0]).toMatchObject({
+      message_pk: 'm2',
+      DeliverySequence: 12,
+      IsDeleted: 0,
+      ContentHash: index.find((entry) => entry.FactIdentity.endsWith('\x1fm2'))!.ContentHash,
+    });
+    if (moved) {
+      expect(inserts[1]![1]).toMatchObject({
+        message_pk: 'm2',
+        DeliverySequence: 12,
+        IsDeleted: 1,
+        EventAt: `${previousDay} 00:00:00.000`,
+      });
+    }
+  },
+);
+
+it('recovers the confirmed live versions from the stored plan before releasing the permit', async () => {
+  const original = source();
+  const { inserts, lookup } = await previousFacts(original, false);
+  original.facts.messages[1]!.output_tokens += 1;
+  const { host, reference, coordinator } = await register(original);
+  await runInDurableObject(host, async (instance) => {
+    const target = instance as unknown as { finishCommit(): Promise<void> };
+    vi.spyOn(target, 'finishCommit').mockRejectedValueOnce(new Error('interrupted commit'));
+    await expect(instance.process(reference)).rejects.toThrow('interrupted commit');
+  });
+  expect(await coordinator.getReservation({ deliveryId: reference.key })).not.toBeNull();
+  await expect(host.process(reference)).resolves.toBe('complete');
+  expect(lookup).toHaveBeenCalledOnce();
+  expect(inserts).toHaveLength(1);
+  const resend = await register({ ...original, enqueued_at: now + 1 });
+  await expect(resend.host.process(resend.reference)).resolves.toBe('complete');
+  expect(inserts).toHaveLength(1);
+  expect(await coordinator.getStats({})).toMatchObject({ activeDeliveries: 0, dirtyDays: 1 });
+});
