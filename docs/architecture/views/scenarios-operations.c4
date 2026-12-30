@@ -143,8 +143,11 @@ views 'Scenarios' {
       An operator deletes facts that a forked Claude session reported twice. The request is an
       explicit list, and each entry names the original that must stay. One bad entry refuses the
       whole list. The identity index keeps only live versions so that a move and its tombstone
-      cannot tie. After removal, an identical same-day resend matches the last live hash and
-      leaves the copy deleted. Changed content restores it.
+      cannot tie. After removal, an identical same-day resend leaves the copy deleted when resend
+      skipping is enabled, recent-write history is complete, and the stored same-day hash matches
+      the canonical content hash. While the 15-minute recent-write window is uncertain or the
+      stored hash is a legacy pre-canonical hash, the identical resend writes again and can restore
+      the removed copy. Changed content restores it.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/runbook.md 'Ingestion and snapshot runbook'
     link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/fact-removal.ts 'Removal contract'

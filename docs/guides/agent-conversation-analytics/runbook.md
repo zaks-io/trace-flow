@@ -229,8 +229,12 @@ batch. A larger composer travels alone. Each batch reads headers and bubbles in 
 transaction and releases it before upload. If Cursor commits changes during the pass, the Collector
 keeps accepted progress and retries the unfinished discovery window on the next sync.
 
-The first changed fact starts a five-minute wait for an ordinary snapshot batch. Unchanged resends
-do not schedule a rebuild. The runner checks each Copy through the Tinybird Jobs API after five
+The first changed fact starts a five-minute wait for an ordinary snapshot batch. Unchanged same-day
+resends do not schedule a rebuild when recent-write history is complete and the identity index holds
+the canonical hash. During the 15-minute write-through window, while recent-write history is
+uncertain, or when the existing identity index holds a legacy pre-canonical hash, an unchanged
+same-day resend still writes and schedules a rebuild. The runner checks each Copy through the
+Tinybird Jobs API after five
 seconds, then waits ten seconds, thirty seconds and finally a minute between checks. Two generations
 may run globally. Nine Copies that finish by their first check take at least five minutes and
 forty-five seconds including batching. Queue delivery adds latency.
