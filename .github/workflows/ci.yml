@@ -295,7 +295,7 @@ jobs:
       contents: read
     services:
       tinybird-local:
-        image: tinybirdco/tinybird-local:latest
+        image: tinybirdco/tinybird-local:latest@sha256:44dd8678805d12a74e14068242a0ac9fc036f58bf8a1ac92c6c518482b7874d0
         ports:
           - 7181:7181
     steps:
