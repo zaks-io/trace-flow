@@ -12,7 +12,7 @@ What exists today:
 - dev and production-configured queue/consumer wiring
 - Tinybird `agent_*` datasources and read pipes
 - Rust parser/sync libraries for Claude Code, Codex CLI, Antigravity, Muse Code, and macOS Cursor
-- `trace-flow` CLI 0.3.1 with Antigravity and Muse Code support, login, source listing, sync, status, and disconnect
+- `trace-flow` CLI 0.3.2 with Antigravity and Muse Code support, login, source listing, sync, status, and disconnect
 - macOS/Windows Tauri desktop Collector code path using the shared collector embedder
 - Linux `trace-flow` systemd service, per-user or host-wide, with `collector.toml` inputs and an
   owner-only credential file; verified locally against a fake ingest, not yet against production
