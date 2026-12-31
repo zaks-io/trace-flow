@@ -33,7 +33,8 @@ bun install --frozen-lockfile
 ```
 
 Approved self-contained runs use `scripts/dev/local-stack.sh` on a Linux host with Docker,
-Compose v2, Node 24, Bun 1.3.5, and the Tinybird CLI. See `local-environment.md`.
+Compose v2, Node 24, the Bun version pinned in `package.json`, and the Tinybird CLI. See
+`local-environment.md`.
 
 ## Workflow skills
 

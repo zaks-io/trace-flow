@@ -11,8 +11,8 @@ Code checks and `--help` do not start services.
 
 ## Prerequisites and setup
 
-Use a Linux host with Bash, Node 24, Bun 1.3.5, Tinybird CLI, Docker, Compose v2, curl, setsid,
-and sha256sum. Install dependencies with the pinned package manager:
+Use a Linux host with Bash, Node 24, the Bun version pinned in `package.json`, Tinybird CLI,
+Docker, Compose v2, curl, setsid, and sha256sum. Install dependencies with the pinned package manager:
 
 ```bash
 bun install --frozen-lockfile
