@@ -108,6 +108,7 @@ jobs:
     needs: setup
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    environment: Production
     strategy:
       fail-fast: false
       matrix:
