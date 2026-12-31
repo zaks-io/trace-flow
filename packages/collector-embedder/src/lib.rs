@@ -32,6 +32,7 @@ pub mod defaults;
 mod fact_sources;
 pub mod keychain;
 pub mod login;
+pub mod memory;
 pub mod private_file;
 pub mod quota;
 pub mod sources;

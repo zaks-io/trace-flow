@@ -1,6 +1,6 @@
 [package]
 name = "trace-flow-cli"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 license = "Apache-2.0"
 description = "Trace Flow Collector CLI: login, sources, sync, status, disconnect"
@@ -32,7 +32,7 @@ dirs = "5"
 glob = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
+tokio = { version = "1", features = ["rt", "macros", "signal", "time"] }
 # `collector.toml`. TOML rather than YAML because serde_yaml is archived and unmaintained.
 toml = "1"
 

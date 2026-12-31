@@ -26,7 +26,7 @@ use std::sync::LazyLock;
 
 use collector_contracts::enums::AgentFileOperation;
 use collector_contracts::facts::AgentFileEventFact;
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde_json::Value;
 
 use crate::codex_continuation::continuation_scope;
@@ -38,7 +38,10 @@ use crate::timestamp::rfc3339_to_epoch_ms;
 /// Anchored per line (multiline) so the surrounding `*** Begin Patch` / hunk / `+`/`-` lines are
 /// ignored. Capture 1 is the verb, capture 2 the path.
 static PATCH_FILE_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^\*\*\* (Add|Update|Delete) File: (.+)$").expect("patch file pattern")
+    RegexBuilder::new(r"(?m)^\*\*\* (Add|Update|Delete) File: (.+)$")
+        .dfa_size_limit(64 * 1024)
+        .build()
+        .expect("patch file pattern")
 });
 
 /// The record's `payload.type`, or `None`.
@@ -71,7 +74,7 @@ fn apply_patch_text(record: &Value) -> Option<String> {
 }
 
 /// The `(operation, path)` of every file marker in a patch body, in document order.
-fn patch_files(patch: &str) -> Vec<(AgentFileOperation, String)> {
+pub(crate) fn patch_files(patch: &str) -> Vec<(AgentFileOperation, String)> {
     PATCH_FILE_PATTERN
         .captures_iter(patch)
         .filter_map(|caps| {

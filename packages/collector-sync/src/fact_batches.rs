@@ -1,7 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::io;
+
 use collector_contracts::{AgentIngestFacts, AgentMessageFact, AgentPullRequestLinkFact};
 use serde::Serialize;
+
+/// Counts serialized bytes without allocating an intermediate `Vec<u8>`.
+struct CountingWriter(usize);
+
+impl io::Write for CountingWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn serialized_len<T: Serialize>(value: &T) -> Option<usize> {
+    let mut counter = CountingWriter(0);
+    serde_json::to_writer(&mut counter, value).ok()?;
+    Some(counter.0)
+}
 
 pub(crate) struct SessionFactContext {
     attribution: Option<AgentMessageFact>,
@@ -42,19 +64,13 @@ fn facts_are_empty(facts: &AgentIngestFacts) -> bool {
 /// Measure serialized fact bytes before merging into an envelope. This intentionally overcounts some
 /// object-key overhead across sessions, which is safer than undercounting request bodies.
 pub(crate) fn serialized_facts_bytes(facts: &AgentIngestFacts) -> usize {
-    serde_json::to_vec(facts)
-        .map(|bytes| bytes.len())
-        .unwrap_or(usize::MAX / 2)
+    serialized_len(facts).unwrap_or(usize::MAX / 2)
 }
 
 fn appended_size<T: Serialize>(current: usize, existing_rows: usize, row: &T) -> usize {
     current
         .saturating_add(usize::from(existing_rows > 0))
-        .saturating_add(
-            serde_json::to_vec(row)
-                .map(|bytes| bytes.len())
-                .unwrap_or(usize::MAX),
-        )
+        .saturating_add(serialized_len(row).unwrap_or(usize::MAX))
 }
 
 /// Split one session's facts without dropping rows. Later chunks repeat the first message because

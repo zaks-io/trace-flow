@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use collector_contracts::AgentSource;
 use collector_sync::{
     assemble_snapshot, read_transcript_file, resident_bytes, select_changed, uncompressed_path,
-    walk_transcripts_for, CodexLineage, CursorStore, CursorStoreError, DiscoveredFile,
-    GitRemoteCache, ImportWindow, SyncUnit, DISCOVERY_INCOMPLETE,
+    walk_transcripts_for, CodexLineage, CursorStore, CursorStoreError, DiscoveredFile, FileCursor,
+    GitRemoteCache, ImportWindow, SyncUnit, UnitCursor, DISCOVERY_INCOMPLETE,
 };
 
 use crate::sync::SourceReport;
@@ -16,6 +16,9 @@ const ASSEMBLY_BATCH_FILES: usize = 16;
 pub(crate) struct FactSources {
     source: AgentSource,
     files: VecDeque<DiscoveredFile>,
+    /// All Codex files discovered this pass, retained only while selected Codex files remain so
+    /// [`CodexLineage`] can be built lazily if a legacy child session omits explicit depth.
+    codex_files: Vec<DiscoveredFile>,
     lineage: Option<CodexLineage>,
 }
 
@@ -48,7 +51,11 @@ impl FactSources {
                 .first_error
                 .get_or_insert_with(|| DISCOVERY_INCOMPLETE.to_string());
         }
-        let lineage = (source == AgentSource::Codex).then(|| CodexLineage::index(&files));
+        let all_codex = if source == AgentSource::Codex {
+            files.clone()
+        } else {
+            Vec::new()
+        };
         let files = if replay || reparse_known {
             let mut selected = Vec::new();
             for file in files {
@@ -64,10 +71,16 @@ impl FactSources {
             select_changed(files, store, source, window)?
         };
         report.selected = files.len();
+        let codex_files = if files.is_empty() {
+            Vec::new()
+        } else {
+            all_codex
+        };
         Ok(Self {
             source,
             files: files.into(),
-            lineage,
+            codex_files,
+            lineage: None,
         })
     }
 
@@ -80,11 +93,29 @@ impl FactSources {
     ) -> Option<Vec<SyncUnit>> {
         let files = self.take_batch();
         if files.is_empty() {
+            self.codex_files.clear();
+            self.codex_files.shrink_to_fit();
+            self.lineage = None;
             return None;
         }
         let mut units = Vec::with_capacity(files.len());
         for (file, counted_bytes) in files {
-            let assembled = match read_transcript_file(&file, counted_bytes) {
+            // Skip already-quarantined files before opening/parsing them. Quarantine keys only on
+            // `(path, mtime_ms, byte_offset)`, so `content_hash_head` is unused here.
+            let probe_cursor = UnitCursor::File(FileCursor {
+                file_path: file.path.clone(),
+                mtime_ms: file.mtime_ms,
+                byte_offset: file.size_bytes,
+                content_hash_head: String::new(),
+            });
+            if store
+                .is_quarantined(self.source, &probe_cursor)
+                .unwrap_or(false)
+            {
+                report.skipped_quarantined += 1;
+                continue;
+            }
+            let assembled = match read_transcript_file(&file, self.source, counted_bytes) {
                 // Counted before assembly so a file that then fails still reports its skipped lines.
                 Ok(snapshot) => {
                     report.skipped_lines = report
@@ -94,6 +125,14 @@ impl FactSources {
                         // No cursor: nothing was sent. Old mtimes keep it out of routine passes.
                         report.skipped_collapsed_archives += 1;
                         continue;
+                    }
+                    if self.source == AgentSource::Codex
+                        && snapshot.needs_codex_lineage()
+                        && self.lineage.is_none()
+                    {
+                        self.lineage = Some(CodexLineage::index(&self.codex_files));
+                        self.codex_files.clear();
+                        self.codex_files.shrink_to_fit();
                     }
                     assemble_snapshot(
                         &file,
@@ -336,6 +375,7 @@ mod tests {
                     size_bytes: *size,
                 })
                 .collect(),
+            codex_files: Vec::new(),
             lineage: None,
         }
     }

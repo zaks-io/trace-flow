@@ -17,6 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use collector_parser::antigravity_records::{arg_string, record_type};
+use collector_parser::stream_antigravity::AntigravityStreamMeta;
 use collector_parser::timestamp::rfc3339_to_epoch_ms;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
@@ -29,6 +30,53 @@ pub struct AntigravitySessionFields {
     pub fields: ClaudeSessionFields,
     pub parent_conversation_id: Option<String>,
     pub agent_depth: i64,
+}
+
+/// Extract per-session metadata from streamed Antigravity metadata plus the sibling
+/// `conversation_summaries.db` (if present).
+pub fn antigravity_session_fields_from_meta(
+    transcript_path: &str,
+    meta: &AntigravityStreamMeta,
+) -> AntigravitySessionFields {
+    let (app_data_dir, path_conv_id) = locate_antigravity_conversation(Path::new(transcript_path));
+    let vendor_session_id = path_conv_id
+        .or_else(|| meta.conversation_id.clone())
+        .unwrap_or_default();
+
+    let summary = app_data_dir
+        .as_deref()
+        .filter(|_| !vendor_session_id.is_empty())
+        .and_then(|dir| read_conversation_summary(dir, &vendor_session_id));
+
+    let cwd = summary
+        .as_ref()
+        .and_then(|s| s.cwd.clone())
+        .or_else(|| meta.cwd.clone())
+        .or_else(|| meta.inferred_cwd.clone());
+
+    let parent_conversation_id = summary
+        .as_ref()
+        .and_then(|s| s.parent_conversation_id.clone())
+        .filter(|parent| !parent.is_empty() && parent != &vendor_session_id);
+
+    let raw_depth = summary.as_ref().map(|s| s.nesting_depth).unwrap_or(0);
+    let agent_depth = if parent_conversation_id.is_some() {
+        raw_depth.max(1)
+    } else {
+        raw_depth.max(0)
+    };
+
+    AntigravitySessionFields {
+        fields: ClaudeSessionFields {
+            vendor_session_id,
+            agent_id: String::new(),
+            vendor_started_at: meta.vendor_started_at,
+            cwd,
+            git_branch: None,
+        },
+        parent_conversation_id,
+        agent_depth,
+    }
 }
 
 /// Extract per-session metadata for an Antigravity `transcript.jsonl`.

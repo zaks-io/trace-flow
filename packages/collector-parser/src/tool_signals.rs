@@ -58,6 +58,36 @@ pub fn classify_tool_error(
     }
 }
 
+/// Combines two error categories using [`error_category`]'s exact precedence order so streaming
+/// multi-part error folds match joining all parts before classification.
+pub(crate) fn merge_error_categories(
+    a: AgentToolErrorCategory,
+    b: AgentToolErrorCategory,
+) -> AgentToolErrorCategory {
+    if error_category_rank(a) <= error_category_rank(b) {
+        a
+    } else {
+        b
+    }
+}
+
+fn error_category_rank(category: AgentToolErrorCategory) -> u8 {
+    match category {
+        AgentToolErrorCategory::MissingFile => 0,
+        AgentToolErrorCategory::ReadDirectory => 1,
+        AgentToolErrorCategory::EditBeforeRead => 2,
+        AgentToolErrorCategory::StaleFileBeforeEdit => 3,
+        AgentToolErrorCategory::ExternalSchemaValidation => 4,
+        AgentToolErrorCategory::RuntimeEnvMismatch => 5,
+        AgentToolErrorCategory::ToolInputValidation => 6,
+        AgentToolErrorCategory::HumanOrPolicyRejection => 7,
+        AgentToolErrorCategory::WrongToolName => 8,
+        AgentToolErrorCategory::OversizedRead => 9,
+        AgentToolErrorCategory::Other => 10,
+        AgentToolErrorCategory::Unknown => 11,
+    }
+}
+
 fn error_category(text: &str) -> AgentToolErrorCategory {
     let t = text.to_ascii_lowercase();
     if any(

@@ -159,5 +159,30 @@ listen('desktop-update-status', (event) => applyUpdateStatus(event.payload)).cat
   msg(`Update status listener failed: ${err}`);
 });
 
+async function refreshStatusOnly() {
+  if (document.hidden) return;
+  try {
+    await refreshStatus();
+  } catch (err) {
+    msg(`${err}`);
+  }
+}
+
+async function refreshSourcesOnly() {
+  if (document.hidden) return;
+  try {
+    await refreshSources();
+  } catch (err) {
+    msg(`${err}`);
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    refresh();
+  }
+});
+
 refresh();
-setInterval(refresh, 4000);
+setInterval(refreshStatusOnly, 4000);
+setInterval(refreshSourcesOnly, 60000);

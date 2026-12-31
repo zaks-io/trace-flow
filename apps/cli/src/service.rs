@@ -286,6 +286,8 @@ mod tests {
                 exec,
                 ["ExecStart=\"/usr/bin/trace-flow\" \"--system\" \"sync\" \"--watch\""]
             );
+            assert!(unit.lines().any(|l| l.starts_with("MemoryHigh=")));
+            assert!(unit.lines().any(|l| l.starts_with("MemoryMax=")));
         }
     }
 }

@@ -25,7 +25,7 @@ mod updater;
 
 use std::sync::Arc;
 
-use tauri::{Manager, Runtime};
+use tauri::{Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 
 use crate::engine::EngineHandle;
 use crate::menu::refresh::spawn_menu_refresh;
@@ -40,14 +40,59 @@ fn refresh_autostart<R: Runtime>(app: &tauri::AppHandle<R>, bus: &AppStateBus) {
     }
 }
 
+/// Serializes lazy creation/focus of the `"main"` WebView so rapid tray clicks or concurrent
+/// single-instance launches cannot race two `WebviewWindowBuilder::build()` calls.
+static MAIN_WINDOW_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Synchronously surface or create the settings/first-run window. Safe inside `.setup()` and from
+/// a background thread; callers inside tray or single-instance callbacks must use
+/// [`show_or_create_main_window`] to avoid Tauri's documented Windows WebView2 deadlock.
+fn open_or_focus_main_window_sync<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let _guard = MAIN_WINDOW_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    match WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Trace Flow Desktop")
+        .inner_size(460.0, 620.0)
+        .resizable(false)
+        .center()
+        .visible(true)
+        .build()
+    {
+        Ok(window) => {
+            let _ = window.set_focus();
+        }
+        Err(err) => {
+            tracing::error!(error = %err, "failed to create settings window");
+        }
+    }
+}
+
+/// Surface the settings/first-run window, creating it lazily on a background thread so background
+/// menu-bar operation carries no idle WebView memory and event handlers never deadlock WebView2 on
+/// Windows. Closing the window destroys the WebView and reclaims memory.
+pub(crate) fn show_or_create_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let handle = app.clone();
+    if let Err(err) = std::thread::Builder::new()
+        .name("trace-flow-window".to_string())
+        .spawn(move || open_or_focus_main_window_sync(&handle))
+    {
+        tracing::error!(error = %err, "failed to spawn settings window thread");
+    }
+}
+
 pub fn run() {
+    collector_embedder::memory::configure_allocator();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // A second launch just surfaces the existing window instead of starting a duplicate.
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            // A second launch just surfaces the settings window instead of starting a duplicate.
+            show_or_create_main_window(app);
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -114,12 +159,10 @@ pub fn run() {
                 Box::new(std::io::Error::other(err.to_string())) as Box<dyn std::error::Error>
             })?;
 
-            // Show the window on first run (no connection yet); otherwise stay in the tray.
+            // Show the window on first run (no connection yet); otherwise stay in the tray with
+            // no WebView allocated until the user opens it.
             if !commands::is_connected() {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                open_or_focus_main_window_sync(app.handle());
             }
 
             tracing::info!("trace flow desktop tray initialised");
@@ -132,11 +175,19 @@ pub fn run() {
             // `code: None` is a user/window-close request (the case we want to swallow); `code: Some(_)`
             // is a programmatic `app.exit()` (the tray "Quit" item). Preventing the latter too would
             // make Quit a no-op, so only block the window-close case.
-            if let tauri::RunEvent::ExitRequested {
-                code: None, api, ..
-            } = event
-            {
-                api.prevent_exit();
+            match event {
+                tauri::RunEvent::ExitRequested {
+                    code: None, api, ..
+                } => {
+                    api.prevent_exit();
+                }
+                tauri::RunEvent::WindowEvent {
+                    event: tauri::WindowEvent::Destroyed,
+                    ..
+                } => {
+                    collector_embedder::memory::reclaim_memory();
+                }
+                _ => {}
             }
         });
 }

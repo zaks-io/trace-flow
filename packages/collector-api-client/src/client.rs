@@ -3,7 +3,7 @@
 // Trace Flow owns the contract, IDs, pricing, redaction, and storage around this code.
 
 use std::error::Error as _;
-use std::io::Write as _;
+use std::io;
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
@@ -73,6 +73,8 @@ impl CollectorApiClient {
         let client = Client::builder()
             // gzip(true) enables automatic response decompression only — not request compression.
             .gzip(true)
+            .pool_max_idle_per_host(1)
+            .pool_idle_timeout(Duration::from_secs(15))
             .timeout(config.timeout)
             .build()
             .context("build http client")?;
@@ -282,14 +284,34 @@ struct EncodedBody {
     json_bytes: usize,
 }
 
+struct CountingWriter<W> {
+    inner: W,
+    bytes: usize,
+}
+
+impl<W: io::Write> io::Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.bytes = self.bytes.saturating_add(written);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 fn gzip_json<T: serde::Serialize>(value: &T) -> Result<EncodedBody> {
-    let json = serde_json::to_vec(value).context("serialize envelope to JSON")?;
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(&json).context("gzip write")?;
-    let gzip_bytes = encoder.finish().context("gzip finish")?;
+    let mut writer = CountingWriter {
+        inner: GzEncoder::new(Vec::new(), Compression::default()),
+        bytes: 0,
+    };
+    serde_json::to_writer(&mut writer, value).context("serialize and gzip envelope")?;
+    let json_bytes = writer.bytes;
+    let gzip_bytes = writer.inner.finish().context("gzip finish")?;
     Ok(EncodedBody {
         gzip_bytes: Bytes::from(gzip_bytes),
-        json_bytes: json.len(),
+        json_bytes,
     })
 }
 

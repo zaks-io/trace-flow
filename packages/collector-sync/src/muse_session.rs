@@ -14,6 +14,7 @@
 use std::path::Path;
 
 use collector_parser::muse_records::{muse_timestamp_ms, payload_type};
+use collector_parser::stream_muse::MuseStreamMeta;
 use serde_json::Value;
 
 use crate::claude_session::ClaudeSessionFields;
@@ -38,6 +39,41 @@ fn non_empty_str(obj: &Value, keys: &[&str]) -> Option<String> {
         }
     }
     None
+}
+
+/// Convert streamed Muse session metadata and transcript path into [`MuseSessionFields`].
+pub fn muse_session_fields_from_meta(
+    transcript_path: &str,
+    meta: &MuseStreamMeta,
+) -> MuseSessionFields {
+    let dir_id = Path::new(transcript_path)
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && *n != "sessions")
+        .map(str::to_string);
+    let vendor_session_id = meta.stream_id.clone().or(dir_id).unwrap_or_default();
+    let parent_session_id = meta
+        .parent_session_id
+        .clone()
+        .filter(|parent| !parent.is_empty() && parent != &vendor_session_id);
+    let agent_depth = if parent_session_id.is_some() {
+        meta.raw_depth.max(1)
+    } else {
+        meta.raw_depth.max(0)
+    };
+
+    MuseSessionFields {
+        fields: ClaudeSessionFields {
+            vendor_session_id,
+            agent_id: String::new(),
+            vendor_started_at: meta.vendor_started_at,
+            cwd: meta.cwd.clone(),
+            git_branch: meta.git_branch.clone(),
+        },
+        parent_session_id,
+        agent_depth,
+    }
 }
 
 /// Extract per-session identity fields from a Muse `session.jsonl`.

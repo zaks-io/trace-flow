@@ -25,20 +25,26 @@
 use std::io::{BufRead, BufReader, Cursor, Error, ErrorKind};
 
 use collector_contracts::AgentSource;
+use collector_parser::assemble::session_facts;
+use collector_parser::lenient_de::read_jsonl_lines;
 use collector_parser::session_context::SessionContext;
+use collector_parser::stream_antigravity::{AntigravityLine, AntigravitySessionStream};
+use collector_parser::stream_claude::{ClaudeLine, ClaudeSessionStream};
+use collector_parser::stream_codex::{CodexLine, CodexSessionStream};
+use collector_parser::stream_muse::{MuseLine, MuseSessionStream};
 use serde_json::Value;
 
-use crate::antigravity_session::antigravity_session_fields;
+use crate::antigravity_session::antigravity_session_fields_from_meta;
 use crate::claude_session::{
-    agent_depth_from_transcript_path, claude_session_fields, ClaudeSessionFields,
+    agent_depth_from_transcript_path, claude_session_fields, claude_session_fields_from_meta,
+    ClaudeSessionFields,
 };
-use crate::codex_archive::is_collapsed_archive;
 use crate::codex_lineage::CodexLineage;
-use crate::codex_session::codex_session_fields;
+use crate::codex_session::codex_session_fields_from_meta;
 use crate::cursor::{CursorStore, FileCursor};
 use crate::discovery::{head_hash, DiscoveredFile};
 use crate::git::GitRemoteCache;
-use crate::muse_session::muse_session_fields;
+use crate::muse_session::muse_session_fields_from_meta;
 use crate::session_git::SessionGit;
 use crate::sync_cycle::{SyncUnit, UnitCursor};
 use crate::transcript_file::{is_compressed, resident_bytes, uncompressed_path, BoundedText};
@@ -62,22 +68,23 @@ pub async fn assemble_sync_unit_with_lineage(
     store: &CursorStore,
     lineage: Option<&CodexLineage>,
 ) -> std::io::Result<SyncUnit> {
-    let snapshot = read_transcript_file(file, resident_bytes(file))?;
+    let snapshot = read_transcript_file(file, source, resident_bytes(file))?;
     assemble_snapshot(file, source, cache, store, snapshot, lineage).await
 }
 
-/// Read and parse `file`, bounded to its discovered size. Separate from [`assemble_snapshot`] so an
-/// embedder can report [`TranscriptSnapshot::skipped_lines`] even when assembly then fails. A
-/// `.jsonl.zst` transcript is decompressed; its bound and shrink check apply to the on-disk bytes,
-/// and its text fails the read past `max_text_bytes`, which batching sets to what it counted from
-/// [`resident_bytes`].
+/// Read and parse `file` in a single streaming pass, bounded to its discovered size, without
+/// retaining raw JSON ASTs. Separate from [`assemble_snapshot`] so an embedder can report
+/// [`TranscriptSnapshot::skipped_lines`] even when assembly then fails. A `.jsonl.zst` transcript
+/// is decompressed; its bound and shrink check apply to the on-disk bytes, and its text fails the
+/// read past `max_text_bytes`, which batching sets to what it counted from [`resident_bytes`].
 pub fn read_transcript_file(
     file: &DiscoveredFile,
+    source: AgentSource,
     max_text_bytes: u64,
 ) -> std::io::Result<TranscriptSnapshot> {
     // Bound this pass to the discovered snapshot. A concurrent append belongs to the next pass.
     let mut bounded = BoundedText::open(file, max_text_bytes)?;
-    let snapshot = parse_snapshot(&mut bounded.text)?;
+    let snapshot = parse_snapshot(&mut bounded.text, source)?;
     expect_discovered_size(bounded.consumed(), file.size_bytes)?;
     Ok(snapshot)
 }
@@ -93,16 +100,7 @@ pub async fn assemble_snapshot(
     snapshot: TranscriptSnapshot,
     lineage: Option<&CodexLineage>,
 ) -> std::io::Result<SyncUnit> {
-    assemble_records(
-        file,
-        source,
-        cache,
-        store,
-        snapshot.parsed.records,
-        snapshot.content_hash_head,
-        lineage,
-    )
-    .await
+    assemble_stream(file, source, cache, store, snapshot, lineage).await
 }
 
 /// Assemble a [`SyncUnit`] from an already-read snapshot of `file`.
@@ -135,33 +133,27 @@ pub async fn assemble_sync_unit_from_bytes(
             ),
         ));
     }
-    let snapshot = parse_snapshot(BufReader::new(Cursor::new(&bytes[..size])))?;
-    assemble_records(
-        file,
-        source,
-        cache,
-        store,
-        snapshot.parsed.records,
-        snapshot.content_hash_head,
-        None,
-    )
-    .await
+    let snapshot = parse_snapshot(BufReader::new(Cursor::new(&bytes[..size])), source)?;
+    assemble_stream(file, source, cache, store, snapshot, None).await
 }
 
-async fn assemble_records(
+async fn assemble_stream(
     file: &DiscoveredFile,
     source: AgentSource,
     cache: &GitRemoteCache,
     store: &CursorStore,
-    records: Vec<Value>,
-    content_hash_head: String,
+    snapshot: TranscriptSnapshot,
     lineage: Option<&CodexLineage>,
 ) -> std::io::Result<SyncUnit> {
-    // Claude repeats sessionId/cwd/gitBranch per line; Codex embeds them in session_meta. Using
-    // the Claude extractor for Codex loses cwd and remote, incorrectly falling back to path identity.
-    let (fields, meta, head_sha, codex_agent_depth, parent_vendor_session_id) = match source {
-        AgentSource::Codex => {
-            let codex = codex_session_fields(&records);
+    let TranscriptSnapshot {
+        stream,
+        content_hash_head,
+        ..
+    } = snapshot;
+    let (fields, meta, head_sha, codex_agent_depth, parent_vendor_session_id) = match &stream {
+        StreamedSession::Codex(codex_stream) => {
+            let codex_meta = codex_stream.resolved_meta();
+            let codex = codex_session_fields_from_meta(&codex_meta);
             if codex.parent_thread_id.as_deref() == Some(codex.fields.vendor_session_id.as_str()) {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
@@ -210,8 +202,8 @@ async fn assemble_records(
                 parent_vendor_session_id,
             )
         }
-        AgentSource::Claude | AgentSource::Cursor => {
-            let fields = claude_session_fields(&records);
+        StreamedSession::Claude(claude_stream) => {
+            let fields = claude_session_fields_from_meta(claude_stream.meta());
             let meta = store
                 .resolve_session_git(
                     source,
@@ -222,8 +214,20 @@ async fn assemble_records(
                 .await?;
             (fields, meta, String::new(), None, String::new())
         }
-        AgentSource::Antigravity => {
-            let agy = antigravity_session_fields(&file.path, &records);
+        StreamedSession::Cursor(records) => {
+            let fields = claude_session_fields(records);
+            let meta = store
+                .resolve_session_git(
+                    source,
+                    uncompressed_path(&file.path),
+                    fields.cwd.as_deref(),
+                    cache,
+                )
+                .await?;
+            (fields, meta, String::new(), None, String::new())
+        }
+        StreamedSession::Antigravity(agy_stream) => {
+            let agy = antigravity_session_fields_from_meta(&file.path, agy_stream.meta());
             let meta = store
                 .resolve_session_git(
                     source,
@@ -240,8 +244,8 @@ async fn assemble_records(
                 agy.parent_conversation_id.unwrap_or_default(),
             )
         }
-        AgentSource::Muse => {
-            let muse = muse_session_fields(&file.path, &records);
+        StreamedSession::Muse(muse_stream) => {
+            let muse = muse_session_fields_from_meta(&file.path, muse_stream.meta());
             let meta = store
                 .resolve_session_git(
                     source,
@@ -265,6 +269,14 @@ async fn assemble_records(
         ctx.agent_depth = agent_depth;
     }
 
+    let facts = match stream {
+        StreamedSession::Claude(s) => s.finish(&ctx),
+        StreamedSession::Codex(s) => s.finish(&ctx),
+        StreamedSession::Antigravity(s) => s.finish(&ctx),
+        StreamedSession::Muse(s) => s.finish(&ctx),
+        StreamedSession::Cursor(records) => session_facts(source, &records, &ctx),
+    };
+
     let next_cursor = UnitCursor::File(FileCursor {
         file_path: file.path.clone(),
         mtime_ms: file.mtime_ms,
@@ -272,7 +284,7 @@ async fn assemble_records(
         content_hash_head,
     });
     Ok(SyncUnit {
-        records,
+        facts,
         ctx,
         next_cursor,
     })
@@ -310,48 +322,85 @@ pub fn read_transcript(text: &str) -> TranscriptRecords {
     parsed
 }
 
-/// One transcript read at its discovered size: the parsed records plus the head hash its cursor keeps.
+enum StreamedSession {
+    Claude(ClaudeSessionStream),
+    Codex(CodexSessionStream),
+    Antigravity(AntigravitySessionStream),
+    Muse(MuseSessionStream),
+    Cursor(Vec<Value>),
+}
+
+/// One transcript read at its discovered size: the streamed session state plus the head hash its
+/// cursor keeps.
 pub struct TranscriptSnapshot {
-    parsed: TranscriptRecords,
+    stream: StreamedSession,
+    skipped_lines: u32,
     content_hash_head: String,
 }
 
 impl TranscriptSnapshot {
     /// Lines skipped as malformed; see [`TranscriptRecords::skipped_lines`].
     pub fn skipped_lines(&self) -> u32 {
-        self.parsed.skipped_lines
+        self.skipped_lines
     }
 
     /// True for a Codex rollout that Codex collapsed when it compressed the file. Its turns no longer
     /// match the live rollout's, so sync skips it rather than send it over facts already ingested.
     pub fn is_collapsed_codex_archive(&self) -> bool {
-        is_collapsed_archive(&self.parsed.records)
+        match &self.stream {
+            StreamedSession::Codex(codex) => codex.is_collapsed_archive(),
+            _ => false,
+        }
+    }
+
+    /// True when this Codex snapshot names a parent session without an explicit spawn depth, so
+    /// [`assemble_snapshot`] needs a [`CodexLineage`] index.
+    pub fn needs_codex_lineage(&self) -> bool {
+        match &self.stream {
+            StreamedSession::Codex(codex) => {
+                let meta = codex.resolved_meta();
+                meta.agent_depth.is_none() && meta.parent_thread_id.is_some()
+            }
+            _ => false,
+        }
     }
 }
 
-fn parse_snapshot(mut reader: impl BufRead) -> std::io::Result<TranscriptSnapshot> {
-    let mut parsed = TranscriptRecords::default();
-    let mut line = String::new();
-    let mut head = String::new();
-    let mut head_chars = 0usize;
-    loop {
-        let count = reader.read_line(&mut line)?;
-        if count == 0 {
-            break;
+fn parse_snapshot(
+    reader: impl BufRead,
+    source: AgentSource,
+) -> std::io::Result<TranscriptSnapshot> {
+    let (stream, stats) = match source {
+        AgentSource::Claude => {
+            let mut acc = ClaudeSessionStream::new();
+            let stats = read_jsonl_lines(reader, |line: ClaudeLine| acc.push_line(line))?;
+            (StreamedSession::Claude(acc), stats)
         }
-        if head_chars < 4096 {
-            let remaining = 4096 - head_chars;
-            for ch in line.chars().take(remaining) {
-                head.push(ch);
-                head_chars += 1;
-            }
+        AgentSource::Codex => {
+            let mut acc = CodexSessionStream::new();
+            let stats = read_jsonl_lines(reader, |line: CodexLine| acc.push_line(line))?;
+            (StreamedSession::Codex(acc), stats)
         }
-        parsed.push_line(&line);
-        line.clear();
-    }
+        AgentSource::Antigravity => {
+            let mut acc = AntigravitySessionStream::new();
+            let stats = read_jsonl_lines(reader, |line: AntigravityLine| acc.push_line(line))?;
+            (StreamedSession::Antigravity(acc), stats)
+        }
+        AgentSource::Muse => {
+            let mut acc = MuseSessionStream::new();
+            let stats = read_jsonl_lines(reader, |line: MuseLine| acc.push_line(line))?;
+            (StreamedSession::Muse(acc), stats)
+        }
+        AgentSource::Cursor => {
+            let mut records = Vec::new();
+            let stats = read_jsonl_lines(reader, |value: Value| records.push(value))?;
+            (StreamedSession::Cursor(records), stats)
+        }
+    };
     Ok(TranscriptSnapshot {
-        parsed,
-        content_hash_head: head_hash(&head),
+        stream,
+        skipped_lines: stats.skipped_lines,
+        content_hash_head: head_hash(&stats.head),
     })
 }
 
@@ -598,7 +647,7 @@ mod tests {
         assert_eq!(unit.ctx.normalized_git_remote, "github.com/acme/demo");
         assert!(!unit.ctx.repo_root.is_empty());
         assert_eq!(unit.ctx.vendor_session_id, "s-1");
-        assert_eq!(unit.records.len(), 1);
+        assert_eq!(unit.ctx.vendor_started_at, Some(1_779_813_539_892));
         // The cursor pins the whole-file size and a head hash that matches a fresh disk read next scan.
         let UnitCursor::File(cursor) = &unit.next_cursor else {
             panic!("a JSONL source assembles a file cursor");
@@ -701,9 +750,9 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(streamed.records, from_bytes.records);
+        assert_eq!(streamed.facts, from_bytes.facts);
         assert_eq!(
-            read_transcript_file(&file, resident_bytes(&file))
+            read_transcript_file(&file, AgentSource::Claude, resident_bytes(&file))
                 .unwrap()
                 .skipped_lines(),
             1
@@ -721,11 +770,11 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let first = format!(
             "{}\n",
-            json!({ "type": "user", "sessionId": "bounded", "message": {} })
+            json!({ "type": "user", "sessionId": "bounded", "message": { "role": "user", "content": "first" } })
         );
         let appended = format!(
             "{}\n",
-            json!({ "type": "assistant", "sessionId": "bounded", "message": {} })
+            json!({ "type": "assistant", "sessionId": "bounded", "message": { "id": "m2", "role": "assistant", "content": [] } })
         );
         let path = dir.path().join("bounded.jsonl");
         std::fs::write(&path, &first).unwrap();
@@ -751,8 +800,8 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(streamed.records.len(), 1);
-        assert_eq!(streamed.records, from_bytes.records);
+        assert_eq!(streamed.facts.messages.len(), 1);
+        assert_eq!(streamed.facts, from_bytes.facts);
         assert_eq!(streamed.next_cursor, from_bytes.next_cursor);
         let UnitCursor::File(cursor) = streamed.next_cursor else {
             panic!("JSONL source has a file cursor");
@@ -798,11 +847,11 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(from_compressed.records, from_plain.records);
+        assert_eq!(from_compressed.facts, from_plain.facts);
         assert_eq!(from_compressed.ctx, from_plain.ctx);
         assert_eq!(from_compressed.ctx.vendor_session_id, "compressed");
         assert_eq!(
-            read_transcript_file(&compressed, resident_bytes(&compressed))
+            read_transcript_file(&compressed, AgentSource::Codex, resident_bytes(&compressed))
                 .unwrap()
                 .skipped_lines(),
             1
@@ -837,7 +886,7 @@ mod tests {
         let bytes = std::fs::read(&file.path).unwrap();
         std::fs::write(&file.path, &bytes[..bytes.len() / 2]).unwrap();
 
-        assert!(read_transcript_file(&file, resident_bytes(&file)).is_err());
+        assert!(read_transcript_file(&file, AgentSource::Codex, resident_bytes(&file)).is_err());
         let cache = GitRemoteCache::new();
         let store = CursorStore::open_in_memory("org").unwrap();
         assert!(

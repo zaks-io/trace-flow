@@ -11,9 +11,18 @@
 
 use std::sync::LazyLock;
 
-use regex::{Captures, Regex};
+use regex::{Captures, Regex, RegexBuilder};
 
 const REDACTED: &str = "[REDACTED]";
+/// Bounds per-regex lazy DFA cache growth so long-lived collector processes stay lightweight.
+const REGEX_DFA_SIZE_LIMIT: usize = 64 * 1024;
+
+fn compile_regex(pattern: &str, name: &str) -> Regex {
+    RegexBuilder::new(pattern)
+        .dfa_size_limit(REGEX_DFA_SIZE_LIMIT)
+        .build()
+        .expect(name)
+}
 
 /// Outcome of redacting one free-text field.
 ///
@@ -32,11 +41,11 @@ pub struct Redaction {
 /// discard a header the canary says to keep. The `regex` crate has no lookahead, but the char class
 /// excludes whitespace, so `+` stops at the token boundary on its own.
 static BEARER_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*").expect("bearer pattern"));
+    LazyLock::new(|| compile_regex(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*", "bearer pattern"));
 
 /// `/Users/<name>/` or `/home/<name>/` — masks the username, keeps the path shape.
 static HOME_PATH_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(/(?:Users|home)/)([^/\s]+)").expect("home path pattern"));
+    LazyLock::new(|| compile_regex(r"(/(?:Users|home)/)([^/\s]+)", "home path pattern"));
 
 // --- Drop matchers (a match withholds the whole field; high-confidence, low-false-positive only) ---
 
@@ -104,7 +113,7 @@ static DROP_MATCHERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         ),
     ]
     .into_iter()
-    .map(|src| Regex::new(&src).expect("drop matcher"))
+    .map(|src| compile_regex(&src, "drop matcher"))
     .collect()
 });
 
@@ -113,10 +122,10 @@ static DROP_MATCHERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 /// `echo 'PGPASSWORD= secret' >> .env`, and `set "PGPASSWORD= secret"`. Checked alongside
 /// `is_shell_c_prefix` so POSIX shell `-c` scripts like `sh -c 'PGPASSWORD= psql'` stay preserved.
 static QUOTED_LEADING_SPACE_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r#"(?i)(?:"{CRED_VAR_PATTERN}=[ \t]+[^"\s]|'{CRED_VAR_PATTERN}=[ \t]+[^'\s])"#
-    ))
-    .expect("quoted leading-space assignment matcher")
+    compile_regex(
+        &format!(r#"(?i)(?:"{CRED_VAR_PATTERN}=[ \t]+[^"\s]|'{CRED_VAR_PATTERN}=[ \t]+[^'\s])"#),
+        "quoted leading-space assignment matcher",
+    )
 });
 
 fn command_basename(word: &str) -> &str {
@@ -568,33 +577,40 @@ fn is_shell_c_prefix(prefix: &str) -> bool {
 // --- Residual PII masks (run last, only on a field we are keeping) ---
 
 static CARD_CANDIDATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:\d{4}[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{0,7}|\d{13,19})\b")
-        .expect("card pattern")
+    compile_regex(
+        r"\b(?:\d{4}[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{0,7}|\d{13,19})\b",
+        "card pattern",
+    )
 });
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b").expect("email")
+    compile_regex(
+        r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+        "email",
+    )
 });
-static SSN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\d{3}-\d{2}-\d{4}\b").expect("ssn"));
+static SSN: LazyLock<Regex> = LazyLock::new(|| compile_regex(r"\b\d{3}-\d{2}-\d{4}\b", "ssn"));
 static IPV4: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b")
-        .expect("ipv4")
+    compile_regex(
+        r"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b",
+        "ipv4",
+    )
 });
 /// US-style phone numbers. The TS pattern uses a `(?<![A-Za-z0-9])` lookbehind the `regex` crate
 /// can't express, so capture the leading boundary char and re-emit it around the mask instead.
 /// Unprefixed numbers need a separator: bare ten-digit runs are usually timestamps or ids.
 /// Keep in sync with PHONE_PATTERN in packages/utils/src/redaction.ts.
 static PHONE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+    compile_regex(
         r"(^|[^A-Za-z0-9])((?:\+1[\s.-]?\d{3}[-.\s]?\d{3}[-.\s]?\d{4}|(?:\(\d{3}\)\s*|\d{3}[-.\s])\d{3}[-.\s]?\d{4}|\d{6}[-.\s]\d{4}))\b",
+        "phone",
     )
-    .expect("phone")
 });
 /// JSON-ish quoted value after a sensitive key — masks the value, keeps the key and quotes.
 static SENSITIVE_JSON_VALUE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+    compile_regex(
         r#"(?i)("(?:api_key|apikey|access_token|refresh_token|client_secret|password|secret|token|authorization|auth_token|private_key|x_api_key|x-api-key)"\s*:\s*")((?:[^"\\]|\\.)*)(")"#,
+        "sensitive json value",
     )
-    .expect("sensitive json value")
 });
 
 /// Masks or drops sensitive substrings in a single free-text field.

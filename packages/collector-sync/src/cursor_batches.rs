@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
     build_cursor_context, composer_header, composer_ids, headerless, in_window, is_changed,
-    max_bubble_created_at, read_bubbles_bounded, watermark, CursorReadError, CursorSnapshot,
+    read_bubbles_bounded, watermark_projected, CursorReadError, CursorSnapshot,
 };
 use crate::{CursorStore, ImportWindow, SyncUnit, UnitCursor};
 use collector_contracts::AgentSource;
@@ -71,33 +71,38 @@ impl CursorBatches {
             } else {
                 BATCH_BYTES - bytes
             };
-            let Some((records, size)) = read_bubbles_bounded(&tx, &composer, budget)? else {
+            let Some((projected, size)) = read_bubbles_bounded(&tx, &composer, budget)? else {
                 break;
             };
             self.remaining.pop_first();
             // A composer removed after discovery must not advance an empty replacement cursor.
-            if !has_header && records.is_empty() {
+            if !has_header && projected.is_empty() {
                 continue;
             }
             let id = &composer.composer_id;
-            let recent = in_window(
-                self.window,
-                composer.created_at_ms,
-                max_bubble_created_at(&records),
+            let (next, max_bubble) = watermark_projected(
+                &composer,
+                &projected,
+                store.active_parser_version.as_deref(),
             );
+            let recent = in_window(self.window, composer.created_at_ms, max_bubble);
             let stored = store.get_composer(AgentSource::Cursor, id)?;
             if stored.is_none() && !recent && !store.has_stale_composer_quarantine(id)? {
                 continue;
             }
-            let next = watermark(id, &records, store.active_parser_version.as_deref())?;
             if !is_changed(stored.as_ref(), &next) && !(self.replay && recent) {
                 continue;
             }
-            units.push(SyncUnit {
-                ctx: build_cursor_context(&records),
-                records,
-                next_cursor: UnitCursor::Composer(next),
-            });
+            let records: Vec<serde_json::Value> = projected.into_iter().map(|b| b.record).collect();
+            let ctx = build_cursor_context(&records);
+            units.push(SyncUnit::from_records(
+                AgentSource::Cursor,
+                &records,
+                ctx,
+                UnitCursor::Composer(next),
+            ));
+            // Drop projected bubble JSON immediately so only compact typed facts survive across the batch.
+            drop(records);
             bytes = bytes.saturating_add(size);
             if bytes >= BATCH_BYTES {
                 break;

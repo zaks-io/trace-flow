@@ -249,10 +249,8 @@ async fn duplicate_identities_across_units_are_sent_once_per_envelope() {
     let store = CursorStore::open_in_memory("org").unwrap();
     let mut orch = syncing_orchestrator();
     let mut mint = counter();
-    let mut a = message_unit("/a.jsonl", "claude-opus-4-7");
-    let mut b = message_unit("/b.jsonl", "claude-opus-4-7");
-    a.ctx.vendor_session_id = "shared".to_string();
-    b.ctx.vendor_session_id = "shared".to_string();
+    let a = shared("/a.jsonl", "claude-opus-4-7");
+    let b = shared("/b.jsonl", "claude-opus-4-7");
 
     let (report, _) = run_sync_cycle(
         &client,
@@ -318,9 +316,7 @@ impl IngestClient for OrderClient {
 }
 
 fn shared(path: &str, model: &str) -> SyncUnit {
-    let mut unit = message_unit(path, model);
-    unit.ctx.vendor_session_id = "shared".to_string();
-    unit
+    shared_messages(path, &[("msg_1", model)])
 }
 
 const IN_ORDER: [&str; 4] = [
@@ -412,15 +408,14 @@ async fn held_batches_launch_oldest_unit_first_when_a_retry_defers_a_unit() {
     let mut mint = counter();
     // r carries the shared message plus one of its own; q's copy of the shared message is already
     // current, so it rides along empty until the poisoned upload moves that state.
-    let mut r = shared("/r.jsonl", "claude-opus-4-7");
-    let mut second = r.records[0].clone();
-    second["message"]["id"] = json!("msg_2");
-    r.records.push(second);
+    let r = shared_messages(
+        "/r.jsonl",
+        &[("msg_1", "claude-opus-4-7"), ("msg_2", "claude-opus-4-7")],
+    );
     let q = shared("/q.jsonl", "claude-opus-4-9");
     let b = shared("/b.jsonl", "claude-opus-4-8");
     let first_message = |unit: &SyncUnit| {
-        let facts = session_facts(AgentSource::Claude, &unit.records, &unit.ctx);
-        crate::cursor::message_cursor(AgentSource::Claude, &facts.messages[0]).unwrap()
+        crate::cursor::message_cursor(AgentSource::Claude, &unit.facts.messages[0]).unwrap()
     };
     store
         .advance_facts(AgentSource::Claude, &[first_message(&q)])
@@ -449,18 +444,45 @@ async fn held_batches_launch_oldest_unit_first_when_a_retry_defers_a_unit() {
 
 /// A unit of the shared session whose records are the given `(message id, model)` pairs.
 fn shared_messages(path: &str, messages: &[(&str, &str)]) -> SyncUnit {
-    let mut unit = shared(path, "unused");
-    let template = unit.records[0].clone();
-    unit.records = messages
+    let mut ctx = SessionContext {
+        parent_vendor_session_id: String::new(),
+        vendor_session_id: "shared".to_string(),
+        vendor_started_at: Some(1_778_964_000_000),
+        ..SessionContext::default()
+    };
+    ctx.normalized_git_remote = "github.com/acme/app".to_string();
+    let records: Vec<Value> = messages
         .iter()
         .map(|(id, model)| {
-            let mut record = template.clone();
-            record["message"]["id"] = json!(id);
-            record["message"]["model"] = json!(model);
-            record
+            json!({
+                "type": "assistant",
+                "timestamp": "2026-05-25T23:37:23.355Z",
+                "message": {
+                    "id": id,
+                    "model": model,
+                    "role": "assistant",
+                    "content": [{ "type": "text", "text": "hello" }],
+                    "usage": {
+                        "input_tokens": 10,
+                        "output_tokens": 20,
+                        "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 0
+                    }
+                }
+            })
         })
         .collect();
-    unit
+    SyncUnit::from_records(
+        AgentSource::Claude,
+        &records,
+        ctx,
+        UnitCursor::File(FileCursor {
+            file_path: path.to_string(),
+            mtime_ms: 1.0,
+            byte_offset: 10,
+            content_hash_head: "h".to_string(),
+        }),
+    )
 }
 
 #[tokio::test]
@@ -472,7 +494,7 @@ async fn a_retry_closes_at_its_first_conflict_and_keeps_the_rest_in_order() {
     let b = shared_messages("/b.jsonl", &[("msg_1", "x-b"), ("msg_3", "z-b")]);
     let c = shared_messages("/c.jsonl", &[("msg_3", "z-c")]);
     let cursors = |unit: &SyncUnit| -> Vec<crate::cursor::FactCursor> {
-        session_facts(AgentSource::Claude, &unit.records, &unit.ctx)
+        unit.facts
             .messages
             .iter()
             .map(|m| crate::cursor::message_cursor(AgentSource::Claude, m).unwrap())

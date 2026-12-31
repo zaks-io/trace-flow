@@ -30,6 +30,7 @@ pub mod antigravity_session;
 pub mod assemble_units;
 mod batches;
 pub mod claude_session;
+#[cfg(test)]
 mod codex_archive;
 pub mod codex_lineage;
 pub mod codex_session;

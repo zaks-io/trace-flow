@@ -4,11 +4,11 @@ use super::*;
 use collector_contracts::AgentIngestFacts;
 
 fn mixed_unit() -> SyncUnit {
-    let mut unit = unit("/mixed.jsonl");
-    unit.ctx.vendor_session_id = "mixed-session".to_string();
-    unit.ctx.normalized_git_remote = "github.com/acme/app".to_string();
-    unit.ctx.repo_root = "/repo".to_string();
-    unit.records = vec![
+    let mut base = unit("/mixed.jsonl");
+    base.ctx.vendor_session_id = "mixed-session".to_string();
+    base.ctx.normalized_git_remote = "github.com/acme/app".to_string();
+    base.ctx.repo_root = "/repo".to_string();
+    let records = vec![
         json!({
             "type": "session_meta",
             "payload": {
@@ -39,7 +39,7 @@ fn mixed_unit() -> SyncUnit {
             }
         }),
     ];
-    unit
+    SyncUnit::from_records(AgentSource::Codex, &records, base.ctx, base.next_cursor)
 }
 
 fn remove_accepted(pending: &mut AgentIngestFacts, accepted: &AgentIngestFacts) {
@@ -67,7 +67,7 @@ async fn every_failure_kind_commits_exactly_the_accepted_prefix_in_every_fact_ca
         source: AgentSource::Codex,
         ..meta()
     };
-    let original = session_facts(meta.source, &unit.records, &unit.ctx);
+    let original = unit.facts.clone();
     assert_eq!(original.messages.len(), 2);
     assert_eq!(original.tool_events.len(), 1);
     assert_eq!(original.file_events.len(), 1);
@@ -149,7 +149,7 @@ async fn every_failure_kind_commits_exactly_the_accepted_prefix_in_every_fact_ca
 #[tokio::test]
 async fn oversized_session_converges_under_a_per_cycle_admission_cap() {
     let unit = multi_message_unit("/large.jsonl", 41, &"m".repeat(1_000));
-    let original = session_facts(AgentSource::Claude, &unit.records, &unit.ctx);
+    let original = unit.facts.clone();
     let mut sizing = original.clone();
     sizing.messages.truncate(3);
     let tuning = SyncTuning {
