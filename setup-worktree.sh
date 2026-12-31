@@ -40,6 +40,15 @@ def fail(code, message):
 
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
+setup_pid = os.getppid()
+
+
+def pause():
+    # A canceled setup script can't signal this process, so notice that it's gone.
+    if os.getppid() != setup_pid:
+        sys.exit(143)
+    time.sleep(0.1)
+
 
 lock = open(sys.argv[1], "a")
 deadline = time.monotonic() + lock_seconds
@@ -58,24 +67,29 @@ while True:
         if not waiting:
             print("Waiting for another worktree setup to finish...", flush=True)
             waiting = True
-        time.sleep(0.2)
+        pause()
 
 install = subprocess.Popen(
     ["bun", "install", "--frozen-lockfile"], stdin=subprocess.DEVNULL, start_new_session=True
 )
+deadline = time.monotonic() + install_seconds
 try:
-    code = install.wait(timeout=install_seconds)
-except subprocess.TimeoutExpired:
-    fail(
-        124,
-        f"bun install did not finish within {install_seconds:g}s and was stopped. "
-        "If a package.json changed without bun.lock, update and commit both, "
-        "then rerun setup-worktree.sh.",
-    )
+    while (code := install.poll()) is None:
+        if time.monotonic() >= deadline:
+            fail(
+                124,
+                f"bun install did not finish within {install_seconds:g}s and was stopped. "
+                "If a package.json changed without bun.lock, update and commit both, "
+                "then rerun setup-worktree.sh.",
+            )
+        pause()
 finally:
-    if install.poll() is None:
+    # Also stops children that outlive the install. macOS reports a finished group as EPERM.
+    try:
         os.killpg(install.pid, signal.SIGKILL)
-        install.wait()
+    except (ProcessLookupError, PermissionError):
+        pass
+    install.wait()
 sys.exit(code if code >= 0 else 128 - code)
 PY
 

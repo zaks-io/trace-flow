@@ -99,23 +99,56 @@ test('failed installs stop setup and release the lock for the next run', async (
   assert.equal(retry.code, 0, retry.output);
 });
 
+const heartbeat = '(while :; do echo beat >> "$FIXTURE_ROOT/beats"; sleep 0.05; done) &';
+
+async function assertHeartbeatStopped(root) {
+  const beats = () => readFileSync(path.join(root, 'beats'), 'utf8').length;
+  const before = beats();
+  assert.ok(before > 0);
+  await setTimeout(500);
+  assert.equal(beats(), before);
+}
+
+async function waitForFile(file, stopped) {
+  const deadline = Date.now() + 10_000;
+  while (!existsSync(file)) {
+    assert.ok(!stopped() && Date.now() < deadline, `${file} was never written`);
+    await setTimeout(20);
+  }
+}
+
+function replaceInstall(root, install) {
+  writeFileSync(path.join(root, 'bin/bun'), `#!/bin/bash\n${install}\n`, { mode: 0o755 });
+}
+
 test('stops a hung install with a clear error and releases the lock', async (t) => {
-  const { root, worktree, env } = fixture(
-    t,
-    `
-sleep 30 &
-echo $! > "$FIXTURE_ROOT/child-pid"
-wait`,
-  );
+  const { root, worktree, env } = fixture(t, `${heartbeat}\nwait`);
   const hung = await run(worktree, { ...env, SETUP_INSTALL_TIMEOUT_SECONDS: '1' });
   assert.equal(hung.code, 124, hung.output);
   assert.match(hung.output, /bun install did not finish within 1s/);
   assert.doesNotMatch(hung.output, /setup complete|copied/);
-  const child = Number(readFileSync(path.join(root, 'child-pid'), 'utf8'));
-  assert.throws(() => process.kill(child, 0), { code: 'ESRCH' });
-  writeFileSync(path.join(root, 'bin/bun'), '#!/bin/bash\nexit 0\n', { mode: 0o755 });
+  await assertHeartbeatStopped(root);
+  replaceInstall(root, 'exit 0');
   const retry = await run(worktree, { ...env, SETUP_LOCK_TIMEOUT_SECONDS: '1' });
   assert.equal(retry.code, 0, retry.output);
+});
+
+test('stops children that outlive a failed install', async (t) => {
+  const { root, worktree, env } = fixture(t, `${heartbeat}\nsleep 0.3\nexit 42`);
+  const failed = await run(worktree, env);
+  assert.equal(failed.code, 42, failed.output);
+  await assertHeartbeatStopped(root);
+});
+
+test('canceling setup stops the install and releases the lock', async (t) => {
+  const { root, worktree, env } = fixture(t, `${heartbeat}\nwait`);
+  const canceled = spawn('bash', [setup], { cwd: worktree, env, stdio: 'ignore' });
+  await waitForFile(path.join(root, 'beats'), () => canceled.exitCode !== null);
+  canceled.kill('SIGTERM');
+  replaceInstall(root, 'exit 0');
+  const next = await run(worktree, { ...env, SETUP_LOCK_TIMEOUT_SECONDS: '5' });
+  assert.equal(next.code, 0, next.output);
+  await assertHeartbeatStopped(root);
 });
 
 test('stops waiting for a held lock with a clear error', async (t) => {
@@ -123,8 +156,9 @@ test('stops waiting for a held lock with a clear error', async (t) => {
     t,
     'touch "$FIXTURE_ROOT/started"; while [ ! -e "$FIXTURE_ROOT/finish" ]; do sleep 0.05; done',
   );
-  const holder = run(main, env);
-  while (!existsSync(path.join(root, 'started'))) await setTimeout(20);
+  let holderDone = false;
+  const holder = run(main, env).finally(() => (holderDone = true));
+  await waitForFile(path.join(root, 'started'), () => holderDone);
   const blocked = await run(worktree, { ...env, SETUP_LOCK_TIMEOUT_SECONDS: '0.5' });
   writeFileSync(path.join(root, 'finish'), '');
   assert.equal(blocked.code, 75, blocked.output);
@@ -132,16 +166,21 @@ test('stops waiting for a held lock with a clear error', async (t) => {
   assert.equal((await holder).code, 0);
 });
 
-test('a process left behind by an install does not keep the lock', async (t) => {
+test('a detached process left by an install does not keep the lock', async (t) => {
   const { root, worktree, env } = fixture(
     t,
-    'setsid sleep 30 >/dev/null 2>&1 & echo $! > "$FIXTURE_ROOT/stray-pid"',
+    `python3 - > "$FIXTURE_ROOT/stray-pid" <<'PY'
+import subprocess
+null = subprocess.DEVNULL
+print(subprocess.Popen(["sleep", "30"], stdout=null, stderr=null, start_new_session=True).pid)
+PY`,
   );
   const first = await run(worktree, env);
   const stray = Number(readFileSync(path.join(root, 'stray-pid'), 'utf8'));
   t.after(() => process.kill(stray));
   assert.equal(first.code, 0, first.output);
   assert.doesNotThrow(() => process.kill(stray, 0));
+  replaceInstall(root, 'exit 0');
   const next = await run(worktree, { ...env, SETUP_LOCK_TIMEOUT_SECONDS: '1' });
   assert.equal(next.code, 0, next.output);
 });
