@@ -559,6 +559,8 @@ esac
   test('runs the macOS dry-run build with signing secrets and the non-macOS build without them', () => {
     const signingEnv = Object.fromEntries(signingSecrets.map((name) => [name, 'fixture']));
     expect(runStep(macBuild, { ...signingEnv, RELEASE_TAG: '' }).status).toBe(0);
+    // This runs on newer Bash. The macOS runner's Bash 3.2 fails on empty arrays under `set -u`.
+    expect(macBuild.run).not.toContain('[@]');
     expect(runStep(otherBuild).status).toBe(0);
   });
 

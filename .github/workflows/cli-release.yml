@@ -162,11 +162,8 @@ jobs:
           : "${CODESIGN_CERTIFICATE:?CODESIGN_CERTIFICATE is required}"
           : "${CODESIGN_CERTIFICATE_PASSWORD:?CODESIGN_CERTIFICATE_PASSWORD is required}"
           : "${CODESIGN_IDENTITY:?CODESIGN_IDENTITY is required}"
-          tag_args=()
-          if [ -n "${RELEASE_TAG:-}" ]; then
-            tag_args+=(--tag="$RELEASE_TAG")
-          fi
-          dist build "${tag_args[@]}" --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+          # No array here: macOS ships Bash 3.2, where `set -u` rejects expanding an empty one.
+          dist build ${RELEASE_TAG:+--tag="$RELEASE_TAG"} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
 
       - name: Build artifacts
         if: runner.os != 'macOS'
