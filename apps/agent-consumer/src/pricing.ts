@@ -3,6 +3,7 @@ import {
   calculateCost,
   getPricingWithFallbacks,
   microdollarsToDollars,
+  openRouterPricingReader,
   type ModelPricing,
 } from '@trace-flow/pricing';
 
@@ -22,14 +23,25 @@ const SOURCE_PROVIDER: Record<AgentSource, string> = {
 };
 
 /**
+ * Providers whose own list price OpenRouter repeats. Its Gemini listings carry discounts Google
+ * does not offer, so a new Gemini model stays unpriced until models.dev lists it (ADR 0012).
+ */
+const OPENROUTER_LIST_PRICE_PROVIDERS = ['anthropic', 'openai', 'meta'];
+
+/**
  * Resolves model pricing once per `(provider, model)` for the lifetime of one queue batch. A
  * backfill of thousands of messages across a handful of models makes O(distinct models) KV reads,
  * never one read per message. A resolved `null` is cached too, so unpriced models are not re-fetched.
+ * A model without a record of its own is looked up in the published OpenRouter catalog. Either read
+ * failing fails the delivery, because its retry can still price the message and a stored null cannot.
  */
 export class PriceCache {
   private readonly cache = new Map<string, ModelPricing | null>();
+  private readonly fallback: ReturnType<typeof openRouterPricingReader>;
 
-  constructor(private readonly kv: KVNamespace) {}
+  constructor(private readonly kv: KVNamespace) {
+    this.fallback = openRouterPricingReader(kv, OPENROUTER_LIST_PRICE_PROVIDERS);
+  }
 
   async resolve(provider: string, model: string): Promise<ModelPricing | null> {
     const key = `${provider}:${model}`;
@@ -37,7 +49,9 @@ export class PriceCache {
     if (cached !== undefined) {
       return cached;
     }
-    const pricing = await getPricingWithFallbacks(this.kv, provider, model);
+    const pricing =
+      (await getPricingWithFallbacks(this.kv, provider, model)) ??
+      (await this.fallback(provider, model));
     this.cache.set(key, pricing);
     return pricing;
   }

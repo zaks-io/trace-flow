@@ -666,7 +666,7 @@ model {
   traceflow.agentConsumer.delivery -> traceflow.agentDeliveries 'reads envelopes and stores priced rows' {
     navigateTo agentSnapshotPublish
   }
-  traceflow.agentConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
+  traceflow.agentConsumer.pricing -> traceflow.modelPricing 'reads model prices, then the OpenRouter catalog on a miss'
   traceflow.agentConsumer.factWriter -> traceflow.tinybird.agentFacts 'inserts versioned facts' {
     #agent-analytics
     technology 'Tinybird Events API'

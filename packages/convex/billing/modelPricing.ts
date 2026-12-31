@@ -444,7 +444,7 @@ export const syncDefaults = action({
 
 const MODELS_DEV_API_URL = 'https://models.dev/api.json';
 
-// Bound the fetch so a hung models.dev never wedges the hourly cron action.
+// Bound the fetch so a hung models.dev never wedges the five-minute cron action.
 const MODELS_DEV_FETCH_TIMEOUT_MS = 15_000;
 
 /** models.dev re-lists ~25 gateway providers; pin only the first parties (ADR + ROADMAP watch-item). */
@@ -533,7 +533,7 @@ export function convertModelsDevModel(
 }
 
 /**
- * Hourly import: refresh first-party `anthropic`/`openai`/`google`/`meta` pricing from
+ * Five-minute import: refresh first-party `anthropic`/`openai`/`google`/`meta` pricing from
  * models.dev. Each model is stored verbatim by its models.dev key (which publishes both dated and
  * undated family keys, so `getPricing`'s exact-then-date-stripped lookup resolves either form),
  * then pushed to the worker-facing KV catalog so the proxy and agent consumers price against the

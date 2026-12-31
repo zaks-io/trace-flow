@@ -1,5 +1,10 @@
-import { describe, it, expect } from 'vitest';
-import { microdollarsToDollars, type ModelPricing } from '@trace-flow/pricing';
+import { describe, it, expect, vi } from 'vitest';
+import {
+  buildOpenRouterCatalog,
+  microdollarsToDollars,
+  OPENROUTER_CATALOG_KEY,
+  type ModelPricing,
+} from '@trace-flow/pricing';
 import { PriceCache, priceMessage } from '../pricing';
 import { makeKv } from './harness';
 import { messageFact } from './factories';
@@ -154,6 +159,71 @@ describe('priceMessage', () => {
   });
 });
 
+describe('models without their own price record', () => {
+  const catalog = buildOpenRouterCatalog(
+    [
+      {
+        id: 'openai/gpt-7',
+        pricing: {
+          prompt: '0.000005',
+          completion: '0.00003',
+          overrides: [{ min_prompt_tokens: 272_000, prompt: '0.00001', completion: '0.000045' }],
+        },
+      },
+      { id: 'anthropic/claude-opus-6.1', pricing: { prompt: '0.000004', completion: '0.00002' } },
+      { id: 'google/gemini-5-flash', pricing: { prompt: '0.00000075', completion: '0.000003' } },
+    ],
+    123,
+  );
+  const price = (
+    model: string,
+    source: 'claude' | 'codex' | 'antigravity',
+    input_tokens = 100_000,
+    entries: Record<string, ModelPricing> = {},
+  ) => {
+    const get = vi.fn(async (key: string) =>
+      key === OPENROUTER_CATALOG_KEY ? catalog : (entries[key] ?? null),
+    );
+    const cache = new PriceCache({ get } as unknown as KVNamespace);
+    return priceMessage(messageFact({ model, input_tokens }), source, cache);
+  };
+
+  it('prices a new Codex model from the OpenRouter catalog', async () => {
+    expect(await price('gpt-7', 'codex')).toBe(0.5);
+  });
+
+  it('charges the long-context rate above the threshold', async () => {
+    expect(await price('gpt-7', 'codex', 300_000)).toBe(3);
+  });
+
+  it('prices a new Claude model listed under a dotted version', async () => {
+    expect(await price('claude-opus-6-1', 'claude')).toBe(0.4);
+    expect(await price('claude-opus-6-1-20270105', 'antigravity')).toBe(0.4);
+  });
+
+  it('prefers the first-party record once models.dev lists the model', async () => {
+    const firstParty = { ...PRICING, promptCostPerMillion: 6_000_000 };
+    expect(await price('gpt-7', 'codex', 100_000, { 'pricing:openai:gpt-7': firstParty })).toBe(
+      0.6,
+    );
+  });
+
+  it('leaves a new Gemini model unpriced, because OpenRouter discounts Gemini', async () => {
+    expect(await price('gemini-5-flash', 'antigravity')).toBeNull();
+  });
+
+  it('fails the delivery when the catalog cannot be read, so a retry can price it', async () => {
+    const get = vi.fn(async (key: string) => {
+      if (key === OPENROUTER_CATALOG_KEY) throw new Error('KV unavailable');
+      return null;
+    });
+    const cache = new PriceCache({ get } as unknown as KVNamespace);
+    await expect(priceMessage(messageFact({ model: 'gpt-7' }), 'codex', cache)).rejects.toThrow(
+      'KV unavailable',
+    );
+  });
+});
+
 describe('PriceCache', () => {
   it('reads the catalog once per distinct (provider, model)', async () => {
     const { kv, get } = makeKv({ 'pricing:anthropic:claude-opus-4-7': PRICING });
@@ -171,17 +241,21 @@ describe('PriceCache', () => {
 
     expect(await cache.resolve('anthropic', 'mystery-model')).toBeNull();
     expect(await cache.resolve('anthropic', 'mystery-model')).toBeNull();
+    expect(get).toHaveBeenCalledTimes(2);
 
-    expect(get).toHaveBeenCalledTimes(1);
+    // Another unknown model reads its own record, then shares the catalog already in hand.
+    expect(await cache.resolve('anthropic', 'other-model')).toBeNull();
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(get.mock.calls.filter(([key]) => key === OPENROUTER_CATALOG_KEY)).toHaveLength(1);
   });
 
   it('keeps distinct models in separate cache slots', async () => {
     const { kv, get } = makeKv({ 'pricing:anthropic:claude-opus-4-7': PRICING });
     const cache = new PriceCache(kv);
 
-    await cache.resolve('anthropic', 'claude-opus-4-7');
-    await cache.resolve('anthropic', 'claude-haiku-4-5');
+    expect(await cache.resolve('anthropic', 'claude-opus-4-7')).toEqual(PRICING);
+    expect(await cache.resolve('anthropic', 'claude-haiku-4-5')).toBeNull();
 
-    expect(get).toHaveBeenCalledTimes(2);
+    expect(get).toHaveBeenCalledWith('pricing:anthropic:claude-haiku-4-5', 'json');
   });
 });

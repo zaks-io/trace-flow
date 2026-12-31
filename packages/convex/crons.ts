@@ -34,9 +34,10 @@ crons.hourly(
   internal.costAlerts.recoverStaleMonitors,
 );
 
-crons.hourly(
+// A message is priced once, so a new model's price has to reach KV soon after models.dev lists it.
+crons.interval(
   'import model pricing from models.dev',
-  { minuteUTC: 30 },
+  { minutes: 5 },
   internal.billing.modelPricing.importFromModelsDevInternal,
 );
 

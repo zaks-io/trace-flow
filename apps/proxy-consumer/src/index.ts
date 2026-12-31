@@ -52,7 +52,7 @@ import {
   TYPESAFE_JEV_PRICING,
   type ModelPricing,
 } from '@trace-flow/pricing';
-import { openRouterPricingReader } from './openrouter-pricing';
+import { captureFallbackPricing } from './openrouter-pricing';
 import {
   ByteBudget,
   ENVELOPE_BYTES_IN_FLIGHT,
@@ -200,7 +200,7 @@ function writeTraceBatcherHealthMetric(
 async function getPricingForMessage(
   data: QueueMessage,
   kv: KVNamespace,
-  fallback: ReturnType<typeof openRouterPricingReader>,
+  fallback: ReturnType<typeof captureFallbackPricing>,
 ): Promise<ModelPricing | null> {
   // Never price a failed call from a fallback requested model when provider metadata omitted one.
   if ((data.error !== undefined || data.response.status >= 400) && !data.responseMetadata?.model) {
@@ -219,8 +219,7 @@ async function getPricingForMessage(
     return model === TYPESAFE_JEV_PRICING.model ? TYPESAFE_JEV_PRICING : null;
   }
 
-  const catalogModel = provider === 'openrouter' ? model : `${provider}/${model}`;
-  return fallback(catalogModel);
+  return fallback(provider, model);
 }
 
 interface ResolvedQueueItem {
@@ -291,7 +290,7 @@ function isQueueMessageUnion(value: unknown): value is QueueMessageUnion {
 async function buildDeliveryTraces(
   payload: TraceDeliveryPayload,
   env: Env,
-  fallback = openRouterPricingReader(env.MODEL_PRICING),
+  fallback = captureFallbackPricing(env.MODEL_PRICING),
 ): Promise<TinybirdTrace[]> {
   const apiKey = await normalizeAnalyticsKey(payload.apiKey);
   if (payload.type === 'otlp') {
@@ -412,7 +411,7 @@ async function preserveDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): 
 }
 
 async function processQueueBatch(batch: MessageBatch<QueueMessageUnion>, env: Env): Promise<void> {
-  const fallback = openRouterPricingReader(env.MODEL_PRICING);
+  const fallback = captureFallbackPricing(env.MODEL_PRICING);
   const numShards = getNumShards(env);
   const logger = createLogger({
     service: 'proxy-consumer',
