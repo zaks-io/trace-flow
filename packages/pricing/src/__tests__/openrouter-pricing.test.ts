@@ -17,6 +17,17 @@ const catalog = buildOpenRouterCatalog(
     { id: 'anthropic/claude-opus-5.6', pricing: { prompt: '0.000004', completion: '0.00002' } },
     { id: 'anthropic/claude-opus-5', pricing: { prompt: '0.000005', completion: '0.000025' } },
     { id: 'anthropic/claude-3.5-haiku', pricing: { prompt: '0.0000008', completion: '0.000004' } },
+    { id: 'deepseek/flash', pricing: { prompt: '0.00000005', completion: '0.0000002' } },
+    {
+      id: 'deepseek/flash-1017',
+      canonical_slug: 'deepseek/flash-20261017',
+      pricing: { prompt: '0.00000004', completion: '0.0000002' },
+    },
+    {
+      id: 'deepseek/flash-1017:batch',
+      canonical_slug: 'deepseek/flash-20261017',
+      pricing: { prompt: '0.00000003', completion: '0.0000001' },
+    },
     { id: 'openai/gpt-6-1', pricing: { prompt: '0.000001', completion: '0.000002' } },
     { id: 'openai/gpt-7.1', pricing: { prompt: '0.000003', completion: '0.000006' } },
     { id: 'google/gemini-5-flash', pricing: { prompt: '0.00000075', completion: '0.000003' } },
@@ -68,6 +79,7 @@ describe('published OpenRouter prices', () => {
     ['openai', 'gpt-7-1'],
     ['cursor', 'gpt-6-1'],
     ['openai', ''],
+    ['openrouter', 'deepseek/flash-20261017'],
   ])('does not borrow a price for %s %s', async (provider, model) => {
     await expect(openRouterPricingReader(published())(provider, model)).resolves.toBeNull();
   });

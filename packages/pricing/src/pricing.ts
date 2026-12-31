@@ -58,12 +58,16 @@ function withFamily({ provider, model }: CatalogCandidate): CatalogCandidate[] {
     : [{ provider, model }];
 }
 
+// Workers KV rejects longer keys, and the importer never publishes one, so no price can exist there.
+const MAX_KV_KEY_BYTES = 512;
+
 async function firstPriced(
   kv: PricingStore,
   candidates: CatalogCandidate[],
 ): Promise<ResolvedPricing | null> {
   for (const { provider, model } of candidates) {
     const key = `pricing:${provider}:${model}`;
+    if (new TextEncoder().encode(key).length > MAX_KV_KEY_BYTES) continue;
     const pricing = await kv.get<ModelPricing>(key, 'json');
     if (pricing) return { key, pricing };
   }

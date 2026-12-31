@@ -206,6 +206,7 @@ describe('OpenRouter catalog refresh', () => {
       completionCostPerMillion: 0,
       source: 'manual',
     });
+    vi.setSystemTime(Date.now() + 30 * 60_000);
     await t.action(internal.billing.modelPricing.importFromOpenRouterInternal, {});
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     const manualRow = await t.query(internal.billing.modelPricing.getInternal, {

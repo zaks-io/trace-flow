@@ -91,6 +91,7 @@ describe('pricing KV reconciliation races', () => {
       return bulkOk(entries.length);
     });
     vi.stubGlobal('fetch', repair);
+    vi.setSystemTime(Date.now() + 30 * 60_000);
     await t.mutation(internal.billing.modelPricing.upsertBatchInternal, { prices: [current] });
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(repair).toHaveBeenCalledOnce();
