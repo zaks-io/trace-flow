@@ -1,5 +1,5 @@
 import type { SVGProps } from 'react';
-import { defineCustomComponents } from 'likec4/react';
+import { createCustomization } from 'likec4/react';
 
 // The lockup from the Web landing page header (apps/web/src/components/landing/HeroSection.tsx):
 // a terracotta tile with the trace pulse, then the name in the monospace face.
@@ -34,8 +34,8 @@ function Mark() {
   );
 }
 
-export default defineCustomComponents({
-  LogoIconSvg: (props: SVGProps<SVGSVGElement>) => (
+const components = {
+  LogoIcon: (props: SVGProps<SVGSVGElement>) => (
     <svg
       viewBox={`0 0 ${TILE} ${TILE}`}
       width={20}
@@ -47,7 +47,7 @@ export default defineCustomComponents({
       <Mark />
     </svg>
   ),
-  LogoSvg: (props: SVGProps<SVGSVGElement>) => (
+  Logo: (props: SVGProps<SVGSVGElement>) => (
     <svg
       viewBox={`0 0 ${NAME_X + NAME_WIDTH} ${TILE}`}
       height={22}
@@ -70,4 +70,6 @@ export default defineCustomComponents({
       </text>
     </svg>
   ),
-});
+};
+
+export default createCustomization({ components });
