@@ -25,7 +25,8 @@ Messages stream. The provider returns HTTP 200, reports 120 input tokens, then s
 `overloaded_error`. Trace Flow marks the transaction as failed while preserving the HTTP
 status, model and token count. Counting HTTP errors alone would miss it.
 
-Run the tests from the root of a Git clone with **Node.js 24** and **Bun 1.3.5**.
+Run the tests from the root of a Git clone with **Node.js 24** and the **Bun** version
+pinned in `package.json`.
 They use the local Workers runtime and synthetic data. No API keys, Docker or live model calls
 are required.
 
