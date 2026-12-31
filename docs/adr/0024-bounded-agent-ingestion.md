@@ -51,6 +51,12 @@ User prompts carry no provider id, so each needs a copied response from the same
 request. A failed check completes as an empty delivery so that it cannot hold the organization's queue
 until the delivery expires.
 
+An operator can also price messages that were stored without a cost. Each delivery takes one page of
+live unpriced messages for one date, source and model, and rewrites them with rates from the request.
+It uses the same revision, write permit and dirty-date path, waits for the same 15 minutes after an
+upload, and refuses a page that names a recently removed message, so it cannot bring one back. Stored
+costs are otherwise never recalculated.
+
 Nine snapshot targets are rebuilt from canonical facts with scoped `FINAL` reads. Snapshot jobs
 filter the organization and captured dates before aggregation and use `max_threads = 1`. Canonical
 facts and snapshots use monthly physical partitions to avoid the Copy partition limit across a full

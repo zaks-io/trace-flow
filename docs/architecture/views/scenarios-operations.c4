@@ -167,6 +167,34 @@ views 'Scenarios' {
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'finishes and marks the day for a new snapshot'
   }
 
+  dynamic view messageRepricing {
+    title 'Operations / Price messages stored without a cost'
+    description '''
+      An operator prices agent messages whose model had no price when they arrived. The request names
+      one day, source and model with explicit rates, and covers up to 200 messages. Messages that
+      already have a cost are never selected.
+    '''
+    link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/runbook.md 'Ingestion and snapshot runbook'
+    link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/message-repricing.ts 'Repricing contract'
+    order 7
+    variant sequence
+
+    operator -> traceflow.agentConsumer.recoveryRpc 'checkMessageRepricing, then repriceMessages for each page'
+    traceflow.agentConsumer.recoveryRpc -> traceflow.tinybird.deliveryPipes 'reads the unpriced messages'
+    traceflow.agentConsumer.recoveryRpc -> traceflow.agentConsumer.delivery 'registers the page under a key derived from its content'
+    traceflow.agentConsumer.recoveryRpc -> traceflow.agentQueue 'queues the delivery reference'
+    traceflow.agentQueue -> traceflow.agentConsumer.queueRouter 'delivers the reference'
+    traceflow.agentConsumer.queueRouter -> traceflow.agentConsumer.delivery 'processes the repricing'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'takes the organization write permit'
+    traceflow.agentConsumer.delivery -> traceflow.tinybird.deliveryPipes 'reads the page again and prices it'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'claims the page, refused after a recent upload to the day or if a message was removed' {
+      notes 'A refused delivery completes without writing anything, so later uploads continue.'
+    }
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.factWriter 'writes the same rows with a cost and a new revision'
+    traceflow.agentConsumer.factWriter -> traceflow.tinybird.agentFacts 'inserts the new versions'
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'finishes and marks the day for a new snapshot'
+  }
+
   dynamic view traceCorrelation {
     title 'Operations / Follow an LLM Request in Sentry'
     description '''

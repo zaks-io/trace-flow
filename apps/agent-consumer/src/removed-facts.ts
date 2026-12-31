@@ -13,12 +13,14 @@ export interface FactRemovalRefusal {
 
 /** How long a day must go without an upload before facts can be removed from it. */
 const UPLOAD_SETTLE_MS = 15 * 60 * 1000;
-const REMOVAL_DELIVERY_KEY = 'fact_removal_delivery_id';
+/** The operator delivery that holds the write permit. The stored name predates repricing. */
+const OPERATOR_DELIVERY_KEY = 'fact_removal_delivery_id';
 
 /**
  * Tinybird can confirm an insert before queries see it, so a lookup right after a write may show old
  * rows. `removed_facts` stops a removal from relying on a deleted fact as an original.
- * `day_uploads` stops one from deleting a fact that a recent upload changed.
+ * `day_uploads` stops one from deleting a fact that a recent upload changed. Repricing uses both, so
+ * it cannot bring back a deleted message or overwrite a newer upload.
  */
 export function initializeRemovedFacts(storage: DurableObjectStorage): void {
   storage.sql.exec(`CREATE TABLE IF NOT EXISTS removed_facts (
@@ -49,8 +51,28 @@ export function claimFactRemoval(
   if (refused.length > 0) return refused;
   for (const { removed } of input.claims)
     storage.sql.exec('INSERT OR REPLACE INTO removed_facts VALUES (?, ?)', removed, now);
-  storage.kv.put(REMOVAL_DELIVERY_KEY, input.deliveryId);
+  storage.kv.put(OPERATOR_DELIVERY_KEY, input.deliveryId);
   return [];
+}
+
+/** Returns why these messages cannot be repriced now, or null once the delivery may write them. */
+export function claimMessageRepricing(
+  storage: DurableObjectStorage,
+  input: { deliveryId: string; day: string; messageKeys: string[] },
+  now: number,
+): string | null {
+  const [recent] = recentUploadRefusal(storage, input.day, now);
+  if (recent) return recent.reason;
+  for (const key of input.messageKeys) {
+    if (
+      storage.sql
+        .exec('SELECT 1 FROM removed_facts WHERE fact_key = ?', `messages\x1f${key}`)
+        .toArray().length
+    )
+      return 'a message on this page was removed';
+  }
+  storage.kv.put(OPERATOR_DELIVERY_KEY, input.deliveryId);
+  return null;
 }
 
 export function recentUploadRefusal(
@@ -70,7 +92,10 @@ export function recentUploadRefusal(
     : [];
 }
 
-/** Removals are skipped because `removed_facts` already covers them, so batches can follow closely. */
+/**
+ * Operator deliveries are skipped so that batches can follow closely. `removed_facts` covers a
+ * removal, and a repricing changes only the cost.
+ */
 export function recordDayUploads(
   storage: DurableObjectStorage,
   deliveryId: string,
@@ -78,7 +103,7 @@ export function recordDayUploads(
   now: number,
 ): void {
   storage.sql.exec('DELETE FROM day_uploads WHERE written_at_ms <= ?', now - UPLOAD_SETTLE_MS);
-  if (storage.kv.get(REMOVAL_DELIVERY_KEY) === deliveryId) return;
+  if (storage.kv.get(OPERATOR_DELIVERY_KEY) === deliveryId) return;
   for (const day of days)
     storage.sql.exec('INSERT OR REPLACE INTO day_uploads VALUES (?, ?)', day, now);
 }
@@ -86,5 +111,5 @@ export function recordDayUploads(
 export function clearRemovedFacts(storage: DurableObjectStorage): void {
   storage.sql.exec('DELETE FROM removed_facts');
   storage.sql.exec('DELETE FROM day_uploads');
-  storage.kv.delete(REMOVAL_DELIVERY_KEY);
+  storage.kv.delete(OPERATOR_DELIVERY_KEY);
 }

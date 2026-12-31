@@ -15,6 +15,17 @@ per working session or task hand-off. Copy the template.
 
 ---
 
+## 2026-12-31 Operator pricing of messages stored without a cost feat/reprice-unpriced-agent-messages
+
+**Status:** in review
+**Changed:** Added `checkMessageRepricing` and `repriceMessages` to the Agent Consumer's `TraceRecovery`
+entrypoint and the localhost recovery bridge, and `scripts/ingest-recovery/reprice.mjs` to run a plan of
+days, sources, models and rates. Each page runs as a normal delivery, rewrites only live messages whose
+cost is null, and marks its day for a new snapshot. The new `agent_unpriced_message_rows` pipe supplies
+the rows. Removal and repricing now share request validation and registration.
+**Verified:** Agent Consumer tests, recovery bridge and driver tests, and the Tinybird contract checks.
+**Next / blockers:** a production run needs approval of its groups, rates and totals.
+
 ## 2026-12-21 Operator removal of copied facts feat/remove-copied-agent-facts
 
 **Status:** in review

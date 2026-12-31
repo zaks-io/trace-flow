@@ -1,0 +1,28 @@
+DESCRIPTION >
+    One page of live assistant messages stored without a cost, for one organization, event day, source
+    and model, read before an operator prices them. Messages without token data are left out, because
+    they can never be priced. Pass the last row's session_pk and message_pk to read the next page.
+    PREWHERE uses only sorting-key columns, which every version of an identity shares, so FINAL picks
+    the latest version before the cost is checked.
+
+NODE endpoint
+SQL >
+    %
+    SELECT *
+    FROM agent_message_fact_versions FINAL
+    PREWHERE OrgId = {{ String(org_id) }}
+      AND toDate(EventAt) = {{ Date(day) }}
+      AND (session_pk, message_pk) > ({{ String(after_session_pk, '') }}, {{ String(after_message_pk, '') }})
+    WHERE IsDeleted = 0
+      AND role = 'assistant'
+      AND source = {{ String(source) }}
+      AND model = {{ String(model) }}
+      AND cost_usd IS NULL
+      AND token_coverage != 'missing'
+    ORDER BY session_pk, message_pk
+    LIMIT 200
+
+TYPE ENDPOINT
+
+TOKEN agent_consumer_versions_append READ
+TOKEN trace_flow_agent_delivery_read READ

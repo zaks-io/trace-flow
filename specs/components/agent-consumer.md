@@ -31,6 +31,11 @@ has a live matching original, and the coordinator confirms that no recent remova
 and that the day received no upload in the last 15 minutes. It then writes only tombstones. A failed
 check deletes nothing and completes, so it cannot block uploads.
 
+`TraceRecovery.repriceMessages` lets an operator price messages that were stored without a cost, using
+rates in the request. Each delivery covers up to 200 live messages of one day, source and model, and
+rewrites only those whose cost is still null. The coordinator refuses it after a recent upload to the
+day, or when it names a recently removed message.
+
 The separate snapshot queue runs bounded Copy jobs. A manifest publishes captured dates only after
 all nine snapshot targets succeed. Product endpoints read the latest published generation per date.
 
@@ -50,23 +55,23 @@ all its storage; no legacy records are carried into the new dead-letter store.
 
 ## Bindings
 
-| Binding                              | Type           | Purpose                                        |
-| ------------------------------------ | -------------- | ---------------------------------------------- |
-| `AGENT_QUEUE`                        | Queue          | Agent delivery references                      |
-| `AGENT_SNAPSHOT_QUEUE`               | Queue          | Snapshot work                                  |
-| `AGENT_DELIVERIES`                   | R2             | Encrypted delivery buffers and row plans       |
-| `MODEL_PRICING`                      | KV             | Shared model pricing catalog                   |
-| `AGENT_DELIVERY`                     | Durable Object | Delivery receipts and retry progress           |
-| `AGENT_DELIVERY_COORDINATOR`         | Durable Object | Organization revisions and snapshots           |
-| `AGENT_SNAPSHOT_CAPACITY`            | Durable Object | Global snapshot admission                      |
-| `AGENT_DEAD_LETTERS`                 | Durable Object | Shared dead-letter preservation and recovery   |
-| `TINYBIRD_TOKEN`                     | Secret         | Tinybird Events API append token               |
-| `TINYBIRD_AGENT_DELIVERY_READ_TOKEN` | Secret         | Identity, receipt and removal lookups          |
-| `TINYBIRD_AGENT_SNAPSHOT_TOKEN`      | Secret         | Snapshot Copy starts, discovery, and manifests |
-| `TINYBIRD_AGENT_SNAPSHOT_JOBS_TOKEN` | Secret         | Copy job status reads                          |
-| `TINYBIRD_HOST`                      | Variable       | Tinybird regional API host                     |
-| `BODY_ENCRYPTION_ROOT_KEY`           | Secret         | Delivery encryption                            |
-| `SENTRY_DSN`                         | Secret         | Error monitoring                               |
+| Binding                              | Type           | Purpose                                          |
+| ------------------------------------ | -------------- | ------------------------------------------------ |
+| `AGENT_QUEUE`                        | Queue          | Agent delivery references                        |
+| `AGENT_SNAPSHOT_QUEUE`               | Queue          | Snapshot work                                    |
+| `AGENT_DELIVERIES`                   | R2             | Encrypted delivery buffers and row plans         |
+| `MODEL_PRICING`                      | KV             | Shared model pricing catalog                     |
+| `AGENT_DELIVERY`                     | Durable Object | Delivery receipts and retry progress             |
+| `AGENT_DELIVERY_COORDINATOR`         | Durable Object | Organization revisions and snapshots             |
+| `AGENT_SNAPSHOT_CAPACITY`            | Durable Object | Global snapshot admission                        |
+| `AGENT_DEAD_LETTERS`                 | Durable Object | Shared dead-letter preservation and recovery     |
+| `TINYBIRD_TOKEN`                     | Secret         | Tinybird Events API append token                 |
+| `TINYBIRD_AGENT_DELIVERY_READ_TOKEN` | Secret         | Identity, receipt, removal and repricing lookups |
+| `TINYBIRD_AGENT_SNAPSHOT_TOKEN`      | Secret         | Snapshot Copy starts, discovery, and manifests   |
+| `TINYBIRD_AGENT_SNAPSHOT_JOBS_TOKEN` | Secret         | Copy job status reads                            |
+| `TINYBIRD_HOST`                      | Variable       | Tinybird regional API host                       |
+| `BODY_ENCRYPTION_ROOT_KEY`           | Secret         | Delivery encryption                              |
+| `SENTRY_DSN`                         | Secret         | Error monitoring                                 |
 
 ## Failure semantics
 
@@ -89,6 +94,8 @@ all its storage; no legacy records are carried into the new dead-letter store.
 - `apps/agent-consumer/src/delivery-rows.ts`: Immutable priced row plans
 - `apps/agent-consumer/src/fact-removal.ts`: Operator removal of copied facts
 - `apps/agent-consumer/src/fact-copy-match.ts`: Proof that two facts are the same event
+- `apps/agent-consumer/src/message-repricing.ts`: Operator pricing of messages stored without a cost
+- `apps/agent-consumer/src/operator-request.ts`: Validation and identity shared by operator requests
 - `apps/agent-consumer/src/pricing.ts`: Model-cost lookup and calculation
 - `packages/pricing/src/openrouter-pricing.ts`: OpenRouter catalog lookup shared with the Proxy Consumer
 - `apps/agent-consumer/src/rows.ts`: Tinybird row mapping

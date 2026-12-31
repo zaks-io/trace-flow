@@ -21,6 +21,7 @@ import {
 } from './snapshot-failure';
 import {
   claimFactRemoval,
+  claimMessageRepricing,
   clearRemovedFacts,
   initializeRemovedFacts,
   recentUploadRefusal,
@@ -252,17 +253,40 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
   }): FactRemovalRefusal[] {
     assertExactKeys(input, ['claims', 'day', 'deliveryId', 'payloadSha256'], 'claim fact removal');
     const { deliveryId, payloadSha256, day, claims } = input;
-    if (!this.acquireWrite({ deliveryId, payloadSha256 })) {
-      throw new AgentDeliveryCoordinatorRetryableError(
-        'active delivery does not hold write permit',
-      );
-    }
+    this.requireWritePermit({ deliveryId, payloadSha256 });
     // Erasure clears the removal records and deletes these facts anyway.
     if (agentIngestionErasureStarted(this.ctx.storage))
       return [{ index: null, reason: 'the organization is being erased' }];
     return this.ctx.storage.transactionSync(() =>
       claimFactRemoval(this.ctx.storage, { deliveryId, day, claims }, Date.now()),
     );
+  }
+
+  /** Returns why the repricing is refused, or null when the delivery may write its rows. */
+  claimMessageRepricing(input: {
+    deliveryId: string;
+    payloadSha256: string;
+    day: string;
+    messageKeys: string[];
+  }): string | null {
+    assertExactKeys(
+      input,
+      ['day', 'deliveryId', 'messageKeys', 'payloadSha256'],
+      'claim message repricing',
+    );
+    const { deliveryId, payloadSha256, day, messageKeys } = input;
+    this.requireWritePermit({ deliveryId, payloadSha256 });
+    if (agentIngestionErasureStarted(this.ctx.storage)) return 'the organization is being erased';
+    return this.ctx.storage.transactionSync(() =>
+      claimMessageRepricing(this.ctx.storage, { deliveryId, day, messageKeys }, Date.now()),
+    );
+  }
+
+  private requireWritePermit(delivery: { deliveryId: string; payloadSha256: string }): void {
+    if (!this.acquireWrite(delivery))
+      throw new AgentDeliveryCoordinatorRetryableError(
+        'active delivery does not hold write permit',
+      );
   }
 
   linkDirtyDays(input: { deliveryId: string; payloadSha256: string; links: AgentDirtyDayLink[] }): {

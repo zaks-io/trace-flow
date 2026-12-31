@@ -39,6 +39,14 @@ import {
   verifyFactRemoval,
   type FactRemoval,
 } from './fact-removal';
+import {
+  messageKey,
+  messageRepricingDelivery,
+  priceUnpricedMessages,
+  repricingSizeRefusal,
+  type MessageRepricing,
+  type MessageRepricingTotals,
+} from './message-repricing';
 import type { FactRemovalRefusal } from './removed-facts';
 
 export interface AgentDeliveryEnv {
@@ -69,13 +77,30 @@ interface DeliveryState {
   phase: 'registered' | 'committing' | 'complete' | 'expired';
   /** A removal that failed its check under the write permit and deleted nothing. */
   removalRefused?: FactRemovalRefusal[];
+  /** What a repricing planned to write, or why it wrote nothing. */
+  repricing?: MessageRepricingOutcome;
 }
+
+/** An operator's change to stored facts. The receipt keeps it instead of an encrypted R2 body. */
+type OperatorRequest = { removal: FactRemoval } | { repricing: MessageRepricing };
+
+type MessageRepricingOutcome =
+  { refused: string; totals: null } | { refused: null; totals: MessageRepricingTotals };
 
 export interface FactRemovalStatus {
   reference: AgentDeliveryStagedReference;
   phase: DeliveryState['phase'] | 'refused';
   revision: number | null;
   refused: FactRemovalRefusal[] | null;
+}
+
+export interface MessageRepricingStatus {
+  reference: AgentDeliveryStagedReference;
+  phase: DeliveryState['phase'] | 'refused';
+  revision: number | null;
+  refused: string | null;
+  /** Known once the delivery has planned its rows. */
+  totals: MessageRepricingTotals | null;
 }
 
 /** One bounded receipt per delivery. Fact bodies exist only in encrypted, expiring R2 objects. */
@@ -107,22 +132,52 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
 
   removalStatus(orgId: string): Promise<FactRemovalStatus | null> {
     return this.exclusive(async () => {
-      const state = await this.ctx.storage.get<DeliveryState>('receipt');
-      if (!state) return null;
-      if (state.reference.org_id !== orgId) throw new Error('Delivery receipt tenant mismatch');
-      return {
-        reference: state.reference,
-        phase: state.removalRefused ? 'refused' : state.phase,
-        revision: state.revision ?? null,
-        refused: state.removalRefused ?? null,
-      };
+      const state = await this.tenantReceipt(orgId);
+      return (
+        state && {
+          reference: state.reference,
+          phase: state.removalRefused ? 'refused' : state.phase,
+          revision: state.revision ?? null,
+          refused: state.removalRefused ?? null,
+        }
+      );
     });
   }
 
-  /** The list holds only fact keys, so it stays in this receipt instead of an encrypted R2 body. */
-  registerRemoval(
+  repricingStatus(orgId: string): Promise<MessageRepricingStatus | null> {
+    return this.exclusive(async () => {
+      const state = await this.tenantReceipt(orgId);
+      return (
+        state && {
+          reference: state.reference,
+          phase: state.repricing?.refused ? 'refused' : state.phase,
+          revision: state.revision ?? null,
+          refused: state.repricing?.refused ?? null,
+          totals: state.repricing?.totals ?? null,
+        }
+      );
+    });
+  }
+
+  private async tenantReceipt(orgId: string): Promise<DeliveryState | null> {
+    const state = await this.ctx.storage.get<DeliveryState>('receipt');
+    if (!state) return null;
+    if (state.reference.org_id !== orgId) throw new Error('Delivery receipt tenant mismatch');
+    return state;
+  }
+
+  registerRemoval(reference: AgentDeliveryStagedReference, removal: FactRemoval) {
+    return this.registerOperatorRequest(reference, removal.day, { removal });
+  }
+
+  registerRepricing(reference: AgentDeliveryStagedReference, repricing: MessageRepricing) {
+    return this.registerOperatorRequest(reference, repricing.day, { repricing });
+  }
+
+  private registerOperatorRequest(
     reference: AgentDeliveryStagedReference,
-    removal: FactRemoval,
+    day: string,
+    request: OperatorRequest,
   ): Promise<{ reference: AgentDeliveryStagedReference; revision: number | null }> {
     return this.exclusive(async () => {
       // An identical request can arrive first with an earlier creation time. Continue that one.
@@ -131,18 +186,18 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
       if (!existing) {
         const receipt: DeliveryState = {
           reference,
-          days: [removal.day],
+          days: [day],
           categories: {},
           phase: 'registered',
           sentryTraceHeader: null,
         };
         // The alarm finishes a registration that is interrupted from here on.
         await this.ctx.storage.transaction(async (transaction) => {
-          await transaction.put({ receipt, removal });
+          await transaction.put<unknown>({ receipt, ...request });
           await transaction.setAlarm(Date.now() + 60_000);
         });
       }
-      const revision = await this.registerInner(registered, [removal.day]);
+      const revision = await this.registerInner(registered, [day]);
       return { reference: registered, revision };
     });
   }
@@ -333,11 +388,9 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
     const rowsKey = this.rowsKey(reference.key);
     let delivery: DeliveryRows;
     if (!state.rowsSha256) {
-      const removal = await this.ctx.storage.get<FactRemoval>('removal');
-      const priced = removal
-        ? await this.planRemoval(state, reference, removal)
-        : await this.priceQueueDelivery(reference, source);
-      if (!removal) await prepareDeliveryPartitions(this.env, priced);
+      const priced =
+        (await this.planOperatorRequest(state, reference)) ??
+        (await this.planUpload(reference, source));
       state.rowsSha256 = await storeDeliveryRows(this.env, rowsKey, priced);
       await this.ctx.storage.put('receipt', state);
       delivery = priced;
@@ -517,17 +570,54 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
     });
   }
 
-  private async priceQueueDelivery(
+  private async planUpload(
     reference: AgentDeliveryReference,
     source?: AgentIngestQueueMessage,
-  ) {
+  ): Promise<DeliveryRows> {
     const message = source ?? (await this.loadQueueDelivery(reference));
-    return priceDelivery(
+    const priced = await priceDelivery(
       message,
       reference.delivery_revision,
       reference.expires_at,
       this.env.MODEL_PRICING,
     );
+    await prepareDeliveryPartitions(this.env, priced);
+    return priced;
+  }
+
+  /** The rows of an operator's request, or null when this delivery is an upload. */
+  private async planOperatorRequest(
+    state: DeliveryState,
+    reference: AgentDeliveryReference,
+  ): Promise<DeliveryRows | null> {
+    const removal = await this.ctx.storage.get<FactRemoval>('removal');
+    if (removal) return this.planRemoval(state, reference, removal);
+    const repricing = await this.ctx.storage.get<MessageRepricing>('repricing');
+    return repricing ? this.planRepricing(state, reference, repricing) : null;
+  }
+
+  /** A refusal completes as an empty delivery, because an error would hold up every later upload. */
+  private async planRepricing(
+    state: DeliveryState,
+    reference: AgentDeliveryReference,
+    repricing: MessageRepricing,
+  ): Promise<DeliveryRows> {
+    const { rows, totals } = await priceUnpricedMessages(this.env, reference.org_id, repricing);
+    const refused =
+      repricingSizeRefusal(rows) ??
+      (await this.coordinator(reference.org_id).claimMessageRepricing({
+        deliveryId: reference.key,
+        payloadSha256: reference.sha256,
+        day: repricing.day,
+        messageKeys: rows.map(messageKey),
+      }));
+    state.repricing = refused === null ? { refused, totals } : { refused, totals: null };
+    return messageRepricingDelivery(refused === null ? rows : [], {
+      orgId: reference.org_id,
+      revision: reference.delivery_revision,
+      expiresAt: reference.expires_at,
+      createdAt: reference.created_at,
+    });
   }
 
   /** A refusal completes as an empty delivery, because an error would hold up every later upload. */
