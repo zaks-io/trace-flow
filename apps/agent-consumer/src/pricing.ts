@@ -57,8 +57,21 @@ export class PriceCache {
   }
 }
 
+export const TOKEN_FIELDS = [
+  'input_tokens',
+  'output_tokens',
+  'cache_read_tokens',
+  'cache_creation_tokens',
+  'cache_creation_5m_tokens',
+  'cache_creation_1h_tokens',
+  'reasoning_tokens',
+] as const;
+
+/** A queued fact or a stored row. Both use the same names for token counts. */
+export type MessageTokens = Pick<AgentMessageQueueFact, (typeof TOKEN_FIELDS)[number]>;
+
 /** Agent Message token fields → the shared {@link LLMTokenUsage} pricing input. */
-function toTokenUsage(fact: AgentMessageQueueFact): LLMTokenUsage {
+function toTokenUsage(fact: MessageTokens): LLMTokenUsage {
   return {
     // Full input context drives the context-tier threshold (e.g. gpt-5.5 above 200k); the billed
     // input is the explicit uncached + cache components below, so this never double-counts.
@@ -71,6 +84,10 @@ function toTokenUsage(fact: AgentMessageQueueFact): LLMTokenUsage {
     cacheCreation1hTokens: fact.cache_creation_1h_tokens,
     reasoningTokens: fact.reasoning_tokens,
   };
+}
+
+export function messageCostUsd(tokens: MessageTokens, pricing: ModelPricing): number {
+  return microdollarsToDollars(calculateCost(toTokenUsage(tokens), pricing).totalCostMicrodollars);
 }
 
 /**
@@ -88,9 +105,5 @@ export async function priceMessage(
   }
   const provider = SOURCE_PROVIDER[source];
   const pricing = await cache.resolve(provider, fact.model);
-  if (!pricing) {
-    return null;
-  }
-  const { totalCostMicrodollars } = calculateCost(toTokenUsage(fact), pricing);
-  return microdollarsToDollars(totalCostMicrodollars);
+  return pricing && messageCostUsd(fact, pricing);
 }

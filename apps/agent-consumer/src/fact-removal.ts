@@ -1,9 +1,15 @@
 import type { AgentDeliveryStagedReference } from '@trace-flow/types';
-import { MAX_AGENT_DELIVERY_AGE_MS, agentDeliveryIdentityId, sha256Hex } from '@trace-flow/utils';
+import { sha256Hex } from '@trace-flow/utils';
 import { fetchPipe } from '@trace-flow/tinybird-client/read';
 import { MAX_PRICED_DELIVERY_BYTES, type DeliveryRows } from './delivery-rows';
 import { ROW_IDENTITY_FIELDS, emptyAccumulator, factPartitionKey } from './facts';
-import { retainedDayBounds } from './agent-delivery-coordinator-validation';
+import {
+  FACT_PK_PATTERN,
+  exactRecord,
+  operatorDeliveryReference,
+  validateOperatorDay,
+  validateOperatorReason,
+} from './operator-request';
 import type { FactRemovalClaim, FactRemovalRefusal } from './removed-facts';
 import { factCopyMismatch, type RemovableCategory } from './fact-copy-match';
 import { toClickhouseDateTime64 } from './rows';
@@ -37,30 +43,13 @@ interface FactRemovalEnv {
 export const MAX_COPIES_PER_REMOVAL = 200;
 const CATEGORIES: readonly RemovableCategory[] = ['messages', 'tool_events', 'file_events'];
 const COPY_FIELDS = ['factPk', 'keptFactPk', 'keptSessionPk', 'sessionPk'];
-const FACT_PK_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 
 export function validateFactRemoval(value: unknown, now: number): FactRemoval {
   const input = exactRecord(value, ['category', 'copies', 'day', 'reason'], 'fact removal');
   if (!CATEGORIES.includes(input.category as RemovableCategory))
     throw new Error('Fact removal category must be messages, tool_events or file_events');
-  const day = input.day;
-  if (
-    typeof day !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
-    !Number.isFinite(Date.parse(`${day}T00:00:00.000Z`)) ||
-    new Date(`${day}T00:00:00.000Z`).toISOString().slice(0, 10) !== day
-  )
-    throw new Error('Fact removal day must use YYYY-MM-DD');
-  // A removal can wait until its delivery expires. A day that leaves retention first would hold up
-  // every later upload, because its write plan could never be accepted.
-  if (
-    day < retainedDayBounds(now + MAX_AGENT_DELIVERY_AGE_MS).oldestDirtyDay ||
-    day > retainedDayBounds(now).todayDirtyDay
-  )
-    throw new Error('Fact removal day is outside the retained window or about to leave it');
-  const reason = input.reason;
-  if (typeof reason !== 'string' || reason.trim().length < 8 || reason.length > 512)
-    throw new Error('Fact removal requires a reason');
+  const day = validateOperatorDay(input.day, 'Fact removal', now);
+  const reason = validateOperatorReason(input.reason, 'Fact removal');
   if (
     !Array.isArray(input.copies) ||
     input.copies.length === 0 ||
@@ -88,23 +77,12 @@ export function validateFactRemoval(value: unknown, now: number): FactRemoval {
   return { category: input.category as RemovableCategory, day, reason, copies };
 }
 
-/** The same request always maps to the same delivery, so a repeated call cannot run it twice. */
-export async function factRemovalReference(
+export function factRemovalReference(
   orgId: string,
   removal: FactRemoval,
   now: number,
 ): Promise<AgentDeliveryStagedReference> {
-  const sha256 = await sha256Hex(JSON.stringify(removal));
-  const id = await agentDeliveryIdentityId(['agent-fact-removal-v1', orgId, sha256]);
-  return {
-    type: 'agent-delivery',
-    version: 1,
-    key: `agent-deliveries/${orgId}/${id}`,
-    org_id: orgId,
-    sha256,
-    created_at: now,
-    expires_at: now + MAX_AGENT_DELIVERY_AGE_MS,
-  };
+  return operatorDeliveryReference('agent-fact-removal-v1', orgId, removal, now);
 }
 
 /**
@@ -224,17 +202,6 @@ async function readLiveFacts(
     live.set(key, row);
   }
   return live;
-}
-
-function exactRecord(value: unknown, keys: string[], label: string): Record<string, unknown> {
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    Array.isArray(value) ||
-    JSON.stringify(Object.keys(value).sort()) !== JSON.stringify(keys)
-  )
-    throw new Error(`Invalid ${label}`);
-  return value as Record<string, unknown>;
 }
 
 function factKey(sessionPk: string, factPk: string): string {

@@ -348,6 +348,73 @@ Days within four days of leaving retention are rejected, because a waiting remov
 A removal waits its turn like an upload and marks its day for a new snapshot. Dashboards show the
 change after that snapshot is published.
 
+## Pricing Messages Stored Without a Cost
+
+A message is priced once, when its delivery runs. A model with no price at that moment leaves
+`cost_usd` null, and a later catalog entry does not change it. `repriceMessages` gives those messages
+a cost from rates in the request. It only selects live assistant messages that have token data and no
+cost, and it changes no other fact column.
+
+The rates are explicit because today's catalog can differ from the price when the messages were sent.
+Before any production run:
+
+1. List the unpriced groups by day, source and model, and find the provider's published price on those
+   days. Leave out models without one, such as internal or synthetic models.
+2. Run the check below and get explicit approval for the groups, rates and totals. There is no command
+   that clears a stored cost again.
+
+Put the groups in a private plan file. Rates are microdollars per million tokens, as in the pricing
+catalog:
+
+```json
+{
+  "orgId": "<org-id>",
+  "reason": "No price at launch",
+  "groups": [
+    {
+      "day": "2026-07-09",
+      "source": "codex",
+      "model": "<model as stored>",
+      "pricing": {
+        "promptCostPerMillion": 5000000,
+        "completionCostPerMillion": 30000000,
+        "cacheReadCostPerMillion": 500000,
+        "source": "manual",
+        "updatedAt": 0
+      }
+    }
+  ]
+}
+```
+
+With the localhost [recovery bridge](../trace-delivery-recovery.md#operator-access) running, check the
+plan, then apply it:
+
+```sh
+node scripts/ingest-recovery/reprice.mjs --plan plan.json
+node scripts/ingest-recovery/reprice.mjs --plan plan.json --apply
+```
+
+The check calls `/checkMessageRepricing` and writes nothing. Both print the messages and cost of each
+group. Applying sends one delivery of at most 200 messages at a time and waits for it. If a run stops,
+run the same command again: finished pages return their totals and are not written twice.
+
+After applying, wait 15 minutes and run the check again. It reads the stored messages, so it must report
+0 messages. If a Collector uploaded a page again in between, the check lists what is left. Change the
+plan's `reason` and apply it again.
+
+Like a removal, a page is refused while its day has received an upload in the last 15 minutes, when it
+contains a recently removed message, or once organization erasure starts. It is also refused when another
+request priced one of its messages in the last 15 minutes. A refused page writes nothing and does not
+hold up uploads. When the refusal came from the delivery itself, it is final for that exact
+request, so change the plan's `reason` before running it again.
+
+If a Collector uploads one of these messages again, the current catalog prices it again and replaces
+this cost. A model that still has no catalog entry then goes back to having no cost.
+
+Each repriced day gets a new snapshot, and dashboards show the cost after it is published. A year recap
+that was already built keeps its old totals.
+
 ## Release Gate
 
 A production release is valid only if all checks pass:
