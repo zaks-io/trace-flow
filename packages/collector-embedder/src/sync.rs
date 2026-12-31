@@ -271,6 +271,8 @@ async fn run_with_cursor_db(cfg: RunConfig<'_>, db: Option<&Path>) -> Result<Syn
                         &mut unconfirmed,
                     )
                     .await?;
+                    drop(units);
+                    crate::memory::reclaim_memory();
                     // A retry skips accepted composers. Persist their evidence for quarantine
                     // before another batch read or the final database check can fail.
                     if report.advanced > 0 && !unconfirmed.is_empty() {
@@ -315,6 +317,8 @@ async fn run_with_cursor_db(cfg: RunConfig<'_>, db: Option<&Path>) -> Result<Syn
                     )
                     .await?;
                 }
+                drop(units);
+                crate::memory::reclaim_memory();
                 if report.aborted_early {
                     break;
                 }
@@ -348,6 +352,10 @@ async fn run_with_cursor_db(cfg: RunConfig<'_>, db: Option<&Path>) -> Result<Syn
             .mark_replay_backfill_complete()
             .context("mark replay backfill complete")?;
     }
+    drop(cache);
+    drop(store);
+    drop(client);
+    crate::memory::reclaim_memory();
     Ok(SyncRunOutcome {
         reports,
         discovery_passes,

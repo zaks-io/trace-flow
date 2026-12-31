@@ -187,6 +187,9 @@ fn walk_transcripts_filtered(root: &Path, source: Option<AgentSource>) -> Discov
 /// While Codex is compressing a rollout, `<name>.jsonl` and `<name>.jsonl.zst` both exist. The plain
 /// file is complete and the compressed one may still be partial, so the walk keeps only the plain one.
 fn drop_compressed_duplicates(files: &mut Vec<DiscoveredFile>) {
+    if !files.iter().any(|file| is_compressed(&file.path)) {
+        return;
+    }
     let plain: HashSet<String> = files
         .iter()
         .filter(|file| !is_compressed(&file.path))

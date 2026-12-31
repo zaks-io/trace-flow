@@ -59,7 +59,7 @@ async fn real_http_client_resumes_a_partially_accepted_session() {
     let client = CollectorApiClient::new(config).unwrap();
     let store = CursorStore::open_in_memory("org").unwrap();
     let unit = multi_message_unit("/http.jsonl", 7, &"m".repeat(1_000));
-    let original = session_facts(AgentSource::Claude, &unit.records, &unit.ctx);
+    let original = unit.facts.clone();
     let mut sizing = original.clone();
     sizing.messages.truncate(2);
     let tuning = SyncTuning {

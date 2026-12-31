@@ -99,10 +99,7 @@ fn connect_then<R: Runtime>(app: &AppHandle<R>, cmd: EngineCommand) {
 }
 
 fn show_window<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    crate::show_or_create_main_window(app);
 }
 
 fn dispatch<R: Runtime>(app: &AppHandle<R>, cmd: EngineCommand) {

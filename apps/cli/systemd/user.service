@@ -12,6 +12,9 @@ RestartSec=30s
 # 78 (EX_CONFIG) means the config or login needs a person; restarting would only repeat the error.
 RestartPreventExitStatus=78
 NoNewPrivileges=yes
+# Keep the background collector lightweight even on multi-GB transcripts.
+MemoryHigh=128M
+MemoryMax=256M
 
 [Install]
 WantedBy=default.target

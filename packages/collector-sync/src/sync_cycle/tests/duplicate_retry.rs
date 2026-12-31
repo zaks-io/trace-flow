@@ -13,10 +13,8 @@ fn call(id: &str, command: &str) -> Value {
     })
 }
 
-fn duplicate_unit() -> SyncUnit {
-    let mut unit = unit("/duplicate.jsonl");
-    unit.ctx.vendor_session_id = "duplicate".into();
-    unit.records = vec![
+fn duplicate_records() -> Vec<Value> {
+    vec![
         json!({
             "type": "response_item",
             "payload": {
@@ -27,8 +25,17 @@ fn duplicate_unit() -> SyncUnit {
         call("same-call", "echo first"),
         call("same-call", "echo later"),
         call("tail", "echo tail"),
-    ];
-    unit
+    ]
+}
+
+fn duplicate_unit_with(records: &[Value]) -> SyncUnit {
+    let mut base = unit("/duplicate.jsonl");
+    base.ctx.vendor_session_id = "duplicate".into();
+    SyncUnit::from_records(AgentSource::Codex, records, base.ctx, base.next_cursor)
+}
+
+fn duplicate_unit() -> SyncUnit {
+    duplicate_unit_with(&duplicate_records())
 }
 
 fn tools(envelopes: &[AgentIngestEnvelope]) -> Vec<AgentToolEventFact> {
@@ -45,7 +52,7 @@ async fn partial_retry_keeps_the_same_first_duplicate_as_an_uninterrupted_upload
         source: AgentSource::Codex,
         ..meta()
     };
-    let original = session_facts(meta.source, &unit.records, &unit.ctx);
+    let original = unit.facts.clone();
     assert_eq!(original.tool_events.len(), 3);
     assert_eq!(
         original.tool_events[0].tool_use_id,
@@ -132,7 +139,8 @@ async fn partial_retry_keeps_the_same_first_duplicate_as_an_uninterrupted_upload
 
 #[tokio::test]
 async fn growing_session_does_not_resurrect_a_dropped_duplicate() {
-    let mut unit = duplicate_unit();
+    let mut records = duplicate_records();
+    let unit = duplicate_unit_with(&records);
     let meta = BatchMeta {
         source: AgentSource::Codex,
         ..meta()
@@ -154,8 +162,9 @@ async fn growing_session_does_not_resurrect_a_dropped_duplicate() {
     .unwrap();
     assert_eq!(tools(&first.envelopes.borrow()).len(), 2);
 
-    unit.records.push(call("new-call", "echo new"));
-    let original = session_facts(meta.source, &unit.records, &unit.ctx);
+    records.push(call("new-call", "echo new"));
+    let unit = duplicate_unit_with(&records);
+    let original = unit.facts.clone();
     let retry = MockClient::new([ok()]);
     let (report, _) = run_sync_cycle_tuned(
         &retry,

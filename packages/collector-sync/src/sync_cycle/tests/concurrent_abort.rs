@@ -42,7 +42,7 @@ async fn assert_concurrent_abort_keeps_accepted_facts(cancel_cycle: bool) {
         multi_message_unit("/a.jsonl", 5, "claude-opus-4-7"),
         message_unit("/b.jsonl", "claude-opus-4-7"),
     ];
-    let original = session_facts(AgentSource::Claude, &units[0].records, &units[0].ctx);
+    let original = units[0].facts.clone();
     let mut sizing = original.clone();
     sizing.messages.truncate(2);
     let tuning = SyncTuning {

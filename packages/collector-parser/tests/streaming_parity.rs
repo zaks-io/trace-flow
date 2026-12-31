@@ -1,0 +1,540 @@
+// SPDX-License-Identifier: Apache-2.0
+// Parity tests verifying streaming JSONL parsers emit identical `AgentIngestFacts` to the
+// reference `serde_json::Value` pipeline (`assemble::session_facts`).
+
+use std::io::BufReader;
+
+use collector_contracts::enums::AgentSource;
+use collector_parser::assemble::session_facts;
+use collector_parser::lenient_de::read_jsonl_lines;
+use collector_parser::session_context::SessionContext;
+use collector_parser::stream_antigravity::{AntigravityLine, AntigravitySessionStream};
+use collector_parser::stream_claude::{ClaudeLine, ClaudeSessionStream};
+use collector_parser::stream_codex::{CodexLine, CodexSessionStream};
+use collector_parser::stream_muse::{MuseLine, MuseSessionStream};
+use serde_json::{json, Value};
+
+fn ctx(session_id: &str) -> SessionContext {
+    SessionContext {
+        parent_vendor_session_id: String::new(),
+        vendor_session_id: session_id.to_string(),
+        agent_id: "agent-test".to_string(),
+        normalized_git_remote: "github.com/acme/trace-flow".to_string(),
+        repo_path_fallback: "trace-flow".to_string(),
+        git_branch: "main".to_string(),
+        git_head_sha: "deadbeef".to_string(),
+        vendor_started_at: Some(1_778_964_000_000),
+        agent_depth: 0,
+        repo_root: "/work/trace-flow".to_string(),
+    }
+}
+
+fn to_jsonl(records: &[Value]) -> String {
+    let mut out = String::new();
+    for rec in records {
+        out.push_str(&serde_json::to_string(rec).unwrap());
+        out.push('\n');
+    }
+    out
+}
+
+fn assert_claude_parity(jsonl: &str, ctx: &SessionContext) {
+    let mut ref_records = Vec::new();
+    let mut ref_skipped = 0u32;
+    for line in jsonl.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<Value>(line) {
+            Ok(v) => ref_records.push(v),
+            Err(_) => ref_skipped += 1,
+        }
+    }
+    let expected = session_facts(AgentSource::Claude, &ref_records, ctx);
+
+    let mut stream = ClaudeSessionStream::new();
+    let stats = read_jsonl_lines(BufReader::new(jsonl.as_bytes()), |line: ClaudeLine| {
+        stream.push_line(line);
+    })
+    .unwrap();
+    assert_eq!(stats.skipped_lines, ref_skipped);
+    let actual = stream.finish(ctx);
+    assert_eq!(actual, expected);
+}
+
+fn assert_codex_parity(jsonl: &str, ctx: &SessionContext) {
+    let mut ref_records = Vec::new();
+    let mut ref_skipped = 0u32;
+    for line in jsonl.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<Value>(line) {
+            Ok(v) => ref_records.push(v),
+            Err(_) => ref_skipped += 1,
+        }
+    }
+    let expected = session_facts(AgentSource::Codex, &ref_records, ctx);
+
+    let mut stream = CodexSessionStream::new();
+    let stats = read_jsonl_lines(BufReader::new(jsonl.as_bytes()), |line: CodexLine| {
+        stream.push_line(line);
+    })
+    .unwrap();
+    assert_eq!(stats.skipped_lines, ref_skipped);
+    let actual = stream.finish(ctx);
+    assert_eq!(actual, expected);
+}
+
+fn assert_antigravity_parity(jsonl: &str, ctx: &SessionContext) {
+    let mut ref_records = Vec::new();
+    let mut ref_skipped = 0u32;
+    for line in jsonl.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<Value>(line) {
+            Ok(v) => ref_records.push(v),
+            Err(_) => ref_skipped += 1,
+        }
+    }
+    let expected = session_facts(AgentSource::Antigravity, &ref_records, ctx);
+
+    let mut stream = AntigravitySessionStream::new();
+    let stats = read_jsonl_lines(BufReader::new(jsonl.as_bytes()), |line: AntigravityLine| {
+        stream.push_line(line);
+    })
+    .unwrap();
+    assert_eq!(stats.skipped_lines, ref_skipped);
+    let actual = stream.finish(ctx);
+    assert_eq!(actual, expected);
+}
+
+fn assert_muse_parity(jsonl: &str, ctx: &SessionContext) {
+    let mut ref_records = Vec::new();
+    let mut ref_skipped = 0u32;
+    for line in jsonl.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<Value>(line) {
+            Ok(v) => ref_records.push(v),
+            Err(_) => ref_skipped += 1,
+        }
+    }
+    let expected = session_facts(AgentSource::Muse, &ref_records, ctx);
+
+    let mut stream = MuseSessionStream::new();
+    let stats = read_jsonl_lines(BufReader::new(jsonl.as_bytes()), |line: MuseLine| {
+        stream.push_line(line);
+    })
+    .unwrap();
+    assert_eq!(stats.skipped_lines, ref_skipped);
+    let actual = stream.finish(ctx);
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn claude_streaming_matches_reference_across_forks_reappends_tools_and_oversized_lines() {
+    let huge_stdout = "x".repeat(320 * 1024);
+    let records = vec![
+        // Copied from parent session (should be dropped by fork filter).
+        json!({
+            "type": "user",
+            "sessionId": "parent-sess",
+            "forkedFrom": { "sessionId": "parent-sess" },
+            "uuid": "parent-u1",
+            "timestamp": "2026-05-16T20:50:00Z",
+            "message": { "role": "user", "content": "parent prompt https://github.com/acme/trace-flow/pull/1" }
+        }),
+        // Real session begins.
+        json!({
+            "type": "user",
+            "sessionId": "child-sess",
+            "cwd": "/work/trace-flow",
+            "gitBranch": "feat/stream",
+            "uuid": "u1",
+            "timestamp": "2026-05-16T20:53:00Z",
+            "message": { "role": "user", "content": "check https://github.com/acme/trace-flow/pull/42" }
+        }),
+        // Streaming assistant message split across two chunks (same message.id), plus tools and subagent spawn.
+        json!({
+            "type": "assistant",
+            "sessionId": "child-sess",
+            "uuid": "a1",
+            "timestamp": "2026-05-16T20:53:01Z",
+            "message": {
+                "id": "msg_1",
+                "model": "claude-opus-4-7",
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 10,
+                    "cache_read_input_tokens": 500,
+                    "cache_creation_input_tokens": 200,
+                    "cache_creation": { "ephemeral_5m_input_tokens": 150, "ephemeral_1h_input_tokens": 50 }
+                },
+                "content": [
+                    { "type": "thinking", "thinking": "long private reasoning" },
+                    { "type": "text", "text": "Opening https://github.com/acme/trace-flow/pull/99" },
+                    { "type": "tool_use", "id": "tu_bash", "name": "Bash", "input": { "command": "rg -n foo src/main.rs" } },
+                    { "type": "tool_use", "id": "tu_edit", "name": "Edit", "input": { "file_path": "/work/trace-flow/src/lib.rs", "old_string": "a", "new_string": "b" } },
+                    { "type": "tool_use", "id": "tu_sub", "name": "Agent", "input": { "prompt": "explore" } }
+                ]
+            }
+        }),
+        json!({
+            "type": "assistant",
+            "sessionId": "child-sess",
+            "uuid": "a2",
+            "timestamp": "2026-05-16T20:53:02Z",
+            "message": {
+                "id": "msg_1",
+                "model": "claude-opus-4-7",
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 45,
+                    "cache_read_input_tokens": 500,
+                    "cache_creation_input_tokens": 200,
+                    "cache_creation": { "ephemeral_5m_input_tokens": 150, "ephemeral_1h_input_tokens": 50 }
+                },
+                "content": [
+                    { "type": "text", "text": "Done checking." }
+                ]
+            }
+        }),
+        // Oversized (> 256 KiB) tool_result line with sidecar duration & error.
+        json!({
+            "type": "user",
+            "sessionId": "child-sess",
+            "uuid": "u2",
+            "timestamp": "2026-05-16T20:53:05Z",
+            "toolUseResult": {
+                "stdout": huge_stdout,
+                "stderr": "fatal: /Users/alice/repo/file not found",
+                "interrupted": false,
+                "durationMs": 420
+            },
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "tu_bash",
+                        "is_error": true,
+                        "content": format!("prefix {} https://github.com/acme/trace-flow/pull/101", "y".repeat(64 * 1024))
+                    },
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "tu_edit",
+                        "is_error": false,
+                        "content": [{ "type": "text", "text": "ok" }]
+                    }
+                ]
+            }
+        }),
+        // Compact boundary re-append duplicating u1 & a1 (must be ignored).
+        json!({
+            "type": "user",
+            "sessionId": "child-sess",
+            "uuid": "u1",
+            "timestamp": "2026-05-16T20:53:00Z",
+            "message": { "role": "user", "content": "reappended u1" }
+        }),
+        // Non-object JSON line + malformed line test handled below.
+        json!(12345),
+    ];
+
+    let mut jsonl = to_jsonl(&records);
+    jsonl.push_str("{broken json\n   \n");
+    assert_claude_parity(&jsonl, &ctx("child-sess"));
+}
+
+#[test]
+fn codex_streaming_matches_reference_across_continuation_rollback_custom_exec_and_patches() {
+    let huge_output = format!(
+        "Chunk ID: 1\nProcess exited with code 1\nOutput:\n{}\nhttps://github.com/acme/trace-flow/pull/55\n",
+        "z".repeat(300 * 1024)
+    );
+    let patch = "*** Begin Patch\n*** Add File: src/new.rs\n+fn f() {}\n*** Update File: src/lib.rs\n*** Delete File: ../outside.rs\n*** End Patch\n";
+    let records = vec![
+        json!({
+            "type": "session_meta",
+            "timestamp": "2026-05-16T20:52:00.000Z",
+            "payload": {
+                "id": "codex-1",
+                "cwd": "/work/trace-flow",
+                "timestamp": "2026-05-16T20:52:00.000Z",
+                "git": { "branch": "main", "commit_hash": "deadbeef" }
+            }
+        }),
+        json!({
+            "type": "turn_context",
+            "timestamp": "2026-05-16T20:52:01.000Z",
+            "payload": {
+                "model": "gpt-5.4",
+                "cwd": "/work/trace-flow",
+                "approval_policy": "on-request",
+                "sandbox_policy": { "type": "workspace-write" },
+                "effort": "high"
+            }
+        }),
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-05-16T20:52:02.000Z",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{ "type": "input_text", "text": "Fix https://github.com/acme/trace-flow/pull/10" }]
+            }
+        }),
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-05-16T20:52:03.000Z",
+            "payload": {
+                "type": "function_call",
+                "name": "exec_command",
+                "call_id": "c1",
+                "arguments": serde_json::to_string(&json!({ "cmd": "cargo test --workspace" })).unwrap()
+            }
+        }),
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-05-16T20:52:05.500Z",
+            "payload": {
+                "type": "function_call_output",
+                "call_id": "c1",
+                "output": huge_output
+            }
+        }),
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-05-16T20:52:06.000Z",
+            "payload": {
+                "type": "function_call",
+                "name": "apply_patch",
+                "call_id": "c2",
+                "arguments": serde_json::to_string(&json!({ "input": patch })).unwrap()
+            }
+        }),
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-05-16T20:52:07.000Z",
+            "payload": {
+                "type": "custom_tool_call",
+                "name": "exec",
+                "call_id": "cust1",
+                "input": "await tools.exec_command({cmd: \"pwd\"});"
+            }
+        }),
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-05-16T20:52:08.250Z",
+            "payload": {
+                "type": "custom_tool_call_output",
+                "call_id": "cust1",
+                "output": [
+                    { "type": "input_image", "image_url": "data:image/png;base64,AA==" },
+                    { "type": "input_text", "text": "Script failed\nOutput:\ncannot open /Users/bob/secret" }
+                ]
+            }
+        }),
+        json!({
+            "type": "event_msg",
+            "timestamp": "2026-05-16T20:52:09.000Z",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": 1200,
+                        "cached_input_tokens": 800,
+                        "output_tokens": 300,
+                        "reasoning_output_tokens": 100,
+                        "total_tokens": 1500
+                    },
+                    "last_token_usage": {
+                        "input_tokens": 1200,
+                        "cached_input_tokens": 800,
+                        "output_tokens": 300,
+                        "reasoning_output_tokens": 100,
+                        "total_tokens": 1500
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-05-16T20:52:10.000Z",
+            "payload": {
+                "type": "message",
+                "role": "assistant",
+                "content": [{ "type": "output_text", "text": "Updated https://github.com/acme/trace-flow/pull/55" }]
+            }
+        }),
+        // Simulated rollback: total_token_usage drops below previous cumulative.
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-05-16T20:52:11.000Z",
+            "payload": { "type": "message", "role": "user", "content": "second prompt" }
+        }),
+        json!({
+            "type": "event_msg",
+            "timestamp": "2026-05-16T20:52:12.000Z",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": 500,
+                        "cached_input_tokens": 100,
+                        "output_tokens": 50,
+                        "reasoning_output_tokens": 10,
+                        "total_tokens": 550
+                    },
+                    "last_token_usage": {
+                        "input_tokens": 200,
+                        "cached_input_tokens": 50,
+                        "output_tokens": 25,
+                        "reasoning_output_tokens": 5,
+                        "total_tokens": 225
+                    }
+                }
+            }
+        }),
+    ];
+
+    let jsonl = to_jsonl(&records);
+    assert_codex_parity(&jsonl, &ctx("codex-1"));
+}
+
+#[test]
+fn antigravity_streaming_matches_reference_with_interleaved_system_messages_and_large_outputs() {
+    let huge_tool_body = format!(
+        "Exit code: 1\nDuration: 0.25s\nstdout:\n{}\nhttps://github.com/acme/trace-flow/pull/77\n",
+        "a".repeat(280 * 1024)
+    );
+    let records = vec![
+        json!({
+            "step_index": 0,
+            "type": "USER_INPUT",
+            "created_at": "2026-05-16T20:53:00Z",
+            "content": "review https://github.com/acme/trace-flow/pull/12"
+        }),
+        json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-05-16T20:53:01Z",
+            "model": "gemini-3-pro",
+            "content": "Let me run a check on https://github.com/acme/trace-flow/pull/12",
+            "tool_calls": [
+                { "name": "run_command", "args": { "CommandLine": "rg pattern src/", "Cwd": "/work/trace-flow" } },
+                { "name": "edit_file", "args": { "Path": "/work/trace-flow/src/app.rs" } }
+            ]
+        }),
+        // Interleaved SYSTEM_MESSAGE should NOT consume a queued tool call.
+        json!({
+            "step_index": 2,
+            "type": "SYSTEM_MESSAGE",
+            "created_at": "2026-05-16T20:53:02Z",
+            "content": "system note"
+        }),
+        json!({
+            "step_index": 3,
+            "type": "GENERIC",
+            "created_at": "2026-05-16T20:53:03Z",
+            "content": huge_tool_body
+        }),
+        json!({
+            "step_index": 4,
+            "type": "GENERIC",
+            "created_at": "2026-05-16T20:53:04Z",
+            "content": "Edited successfully"
+        }),
+    ];
+    let jsonl = to_jsonl(&records);
+    assert_antigravity_parity(&jsonl, &ctx("ag-1"));
+}
+
+#[test]
+fn muse_streaming_matches_reference_across_backfill_anthropic_and_key_order() {
+    let records = vec![
+        json!({
+            "seq": 1,
+            "recorded_at": 1_796_863_843_358_805i64,
+            "stream": { "kind": "session", "id": "muse-1" },
+            "payload_type": "runtime.session.metadata",
+            "payload": {
+                "record": {
+                    "workspace_root": "/work/trace-flow",
+                    "provider_id": "anthropic",
+                    "model_id": "claude-opus-4-7"
+                }
+            }
+        }),
+        json!({
+            "seq": 2,
+            "recorded_at": 1_796_863_844_000_000i64,
+            "payload_type": "runtime.user_intent.accepted",
+            "payload": {
+                "text": "check https://github.com/acme/trace-flow/pull/300"
+            }
+        }),
+        json!({
+            "seq": 3,
+            "recorded_at": 1_796_863_845_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "model_completed",
+                    "usage": {
+                        "input_tokens": 500,
+                        "cache_read_tokens": 2000,
+                        "cache_write_tokens": 100,
+                        "output_tokens": 250
+                    },
+                    "text": "Opening https://github.com/acme/trace-flow/pull/301",
+                    "tool_calls": [
+                        { "id": "tc-1", "name": "bash", "args": {} },
+                        { "id": "tc-2", "name": "apply_patch", "input": "{\"patch\":\"*** Update File: src/main.rs\\n\"}" },
+                        { "id": "tc-3", "name": "spawn_agent", "args": { "prompt": "check" } }
+                    ]
+                }
+            }
+        }),
+        // Completion backfills args & sets failure with mixed output vs explicit error.
+        json!({
+            "seq": 4,
+            "recorded_at": 1_796_863_847_500_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "tool_completed",
+                    "call_id": "tc-1",
+                    "exit_code": 2,
+                    "input": { "command": "git status" },
+                    "args": { "command": "cargo test" },
+                    "output": "https://github.com/acme/trace-flow/pull/302\nsome mixed stdout"
+                }
+            }
+        }),
+    ];
+    let jsonl = to_jsonl(&records);
+    assert_muse_parity(&jsonl, &ctx("muse-1"));
+}
+
+#[test]
+fn read_jsonl_lines_handles_multibyte_utf8_straddling_256kib_boundary() {
+    // Place a 4-byte emoji right across byte 262_144 (256 KiB) inside an oversized JSON line.
+    let prefix = r#"{"type":"user","sessionId":"s1","uuid":"u1","timestamp":"2026-05-16T20:53:00Z","message":{"role":"user","content":""#;
+    let pad_len = (256 * 1024) - prefix.len() - 2;
+    let mut line = String::with_capacity(260 * 1024);
+    line.push_str(prefix);
+    for _ in 0..pad_len {
+        line.push('a');
+    }
+    line.push('🦀'); // 4 bytes: spans bytes 262142..262146
+    line.push_str(r#" https://github.com/acme/trace-flow/pull/888"}}"#);
+    line.push('\n');
+
+    assert_claude_parity(&line, &ctx("s1"));
+}

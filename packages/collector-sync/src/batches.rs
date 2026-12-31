@@ -27,7 +27,6 @@
 use std::collections::{HashSet, VecDeque};
 
 use collector_contracts::{AgentIngestEnvelope, AgentIngestFacts, AgentSource};
-use collector_parser::assemble::session_facts;
 
 use crate::cursor::{
     capability_snapshot_cursor, file_event_cursor, message_cursor, pull_request_link_cursor,
@@ -203,7 +202,7 @@ impl<'a, M: FnMut() -> String> BatchPreparer<'a, M> {
         store: &CursorStore,
         unit: &SyncUnit,
     ) -> Result<AssembledUnit, CursorStoreError> {
-        let mut facts = session_facts(self.meta.source, &unit.records, &unit.ctx);
+        let mut facts = unit.facts.clone();
         // Choose the same copy on every read, even when the winning copy was already accepted.
         EnvelopeIdentities::default().dedupe(self.meta.source, &mut facts, &mut Vec::new())?;
         let context = SessionFactContext::capture(&facts);

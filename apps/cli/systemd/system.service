@@ -44,6 +44,11 @@ SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 UMask=0077
 
+# Keep the background collector lightweight even on multi-GB transcripts: streaming parsing stays
+# well under MemoryHigh; MemoryMax prevents a runaway regression from starving the host.
+MemoryHigh=128M
+MemoryMax=256M
+
 # Repo attribution runs read-only git commands in each session's working directory. Git refuses
 # repositories owned by another user unless they are marked safe. Those repositories' own config is
 # untrusted, so the fsmonitor hook stays off even if a repository sets it.

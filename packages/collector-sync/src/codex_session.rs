@@ -15,6 +15,7 @@
 
 use serde_json::Value;
 
+use collector_parser::stream_codex::CodexStreamMeta;
 use collector_parser::timestamp::rfc3339_to_epoch_ms;
 
 use crate::claude_session::ClaudeSessionFields;
@@ -35,6 +36,33 @@ pub struct CodexSessionFields {
     /// Exact nesting depth from `payload.source.subagent.thread_spawn.depth`. A parent id can exist
     /// without this field, so callers must not invent a depth when this is `None`.
     pub agent_depth: Option<i64>,
+}
+
+/// Convert streamed Codex session metadata into [`CodexSessionFields`].
+pub fn codex_session_fields_from_meta(meta: &CodexStreamMeta) -> CodexSessionFields {
+    let embedded_git = if meta.git_remote_url.is_some() || meta.git_branch.is_some() {
+        Some(GitMetadata {
+            git_root: meta.cwd.clone().unwrap_or_default(),
+            git_remote_url: meta.git_remote_url.clone(),
+            git_branch: meta.git_branch.clone(),
+        })
+    } else {
+        None
+    };
+
+    CodexSessionFields {
+        fields: ClaudeSessionFields {
+            vendor_session_id: meta.vendor_session_id.clone(),
+            agent_id: String::new(),
+            vendor_started_at: meta.vendor_started_at,
+            cwd: meta.cwd.clone(),
+            git_branch: meta.git_branch.clone(),
+        },
+        embedded_git,
+        git_head_sha: meta.git_head_sha.clone(),
+        parent_thread_id: meta.parent_thread_id.clone(),
+        agent_depth: meta.agent_depth,
+    }
 }
 
 /// Extract Codex session identity + embedded git from a parsed transcript's `records`. Reads the first
