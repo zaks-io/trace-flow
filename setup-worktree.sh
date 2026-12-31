@@ -11,19 +11,6 @@ fi
 REPO_ROOT=$(git rev-parse --path-format=absolute --show-toplevel)
 cd "$REPO_ROOT"
 
-# Worktrees share Git configuration; keep installs and their prepare hooks serialized.
-# The shell retains this descriptor, so the OS releases the lock when setup exits.
-exec 9>>"$(git rev-parse --path-format=absolute --git-common-dir)/setup-worktree.lock"
-python3 - <<'PY'
-import fcntl
-
-try:
-    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    print("Waiting for another worktree setup to finish...", flush=True)
-    fcntl.flock(9, fcntl.LOCK_EX)
-PY
-
 # Get the main worktree location (git-common-dir returns /path/to/main/.git)
 MAIN_WORKTREE=$(git rev-parse --path-format=absolute --git-common-dir | sed 's|/.git$||')
 
@@ -32,7 +19,79 @@ echo "Main worktree: $MAIN_WORKTREE"
 
 # Install dependencies
 echo "Installing dependencies with bun..."
-bun install --frozen-lockfile
+# Worktrees share Git configuration, so installs and their prepare hooks run one at a time.
+# Python holds the lock and never passes it to the install, so a stray child can't keep it.
+python3 - "$(git rev-parse --path-format=absolute --git-common-dir)/setup-worktree.lock" <<'PY'
+import fcntl
+import os
+import signal
+import subprocess
+import sys
+import time
+
+lock_seconds = float(os.environ.get("SETUP_LOCK_TIMEOUT_SECONDS", "240"))
+install_seconds = float(os.environ.get("SETUP_INSTALL_TIMEOUT_SECONDS", "180"))
+
+
+def fail(code, message):
+    print(f"Error: {message}", file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
+setup_pid = os.getppid()
+
+
+def pause():
+    # A canceled setup script can't signal this process, so notice that it's gone.
+    if os.getppid() != setup_pid:
+        sys.exit(143)
+    time.sleep(0.1)
+
+
+lock = open(sys.argv[1], "a")
+deadline = time.monotonic() + lock_seconds
+waiting = False
+while True:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.monotonic() >= deadline:
+            fail(
+                75,
+                f"another worktree setup still holds {sys.argv[1]} after {lock_seconds:g}s. "
+                "Dependencies were not installed. Stop that setup, then rerun setup-worktree.sh.",
+            )
+        if not waiting:
+            print("Waiting for another worktree setup to finish...", flush=True)
+            waiting = True
+        pause()
+
+install = subprocess.Popen(
+    ["bun", "install", "--frozen-lockfile"], stdin=subprocess.DEVNULL, start_new_session=True
+)
+deadline = time.monotonic() + install_seconds
+try:
+    while (code := install.poll()) is None:
+        if time.monotonic() >= deadline:
+            fail(
+                124,
+                f"bun install did not finish within {install_seconds:g}s and was stopped. "
+                "If a package.json changed without bun.lock, update and commit both, "
+                "then rerun setup-worktree.sh.",
+            )
+        pause()
+finally:
+    # Also stops children that outlive the install. macOS reports a finished group as EPERM.
+    try:
+        os.killpg(install.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    install.wait()
+sys.exit(code if code >= 0 else 128 - code)
+PY
 
 # Copy a gitignored local-secret/env file from the main worktree into this one. These hold dev
 # secrets that are never committed, so a fresh worktree starts without them.
