@@ -19,14 +19,14 @@ Raw transcripts do not leave the machine through the fact-ingest path.
 
 Prebuilt binaries and a shell installer for macOS (Apple Silicon and Intel) and Linux (x86_64 and
 ARM64, glibc 2.39+) are published on
-[GitHub Releases](https://github.com/zaks-io/trace-flow/releases). CLI 0.3.0 includes Antigravity
+[GitHub Releases](https://github.com/zaks-io/trace-flow/releases). CLI 0.3.1 includes Antigravity
 and Muse Code support. Use the release installer below or build from source. The old `/install.sh`
 web route is unavailable. For a desktop menu-bar installer, see
 [`apps/desktop/README.md`](../desktop/README.md).
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/zaks-io/trace-flow/releases/download/trace-flow-cli-v0.3.0/trace-flow-cli-installer.sh | sh
+  https://github.com/zaks-io/trace-flow/releases/download/trace-flow-cli-v0.3.1/trace-flow-cli-installer.sh | sh
 ```
 
 ### Build from source
@@ -248,9 +248,9 @@ The same Cargo checks are required by `.github/workflows/ci.yml` and the product
 When publishing a new release, tag a commit reachable from `main`, push the tag, then dispatch the workflow from `main`:
 
 ```sh
-git tag trace-flow-cli-v0.3.0 origin/main
-git push origin trace-flow-cli-v0.3.0
-gh workflow run cli-release.yml --ref main -f tag=trace-flow-cli-v0.3.0
+git tag trace-flow-cli-v0.3.1 origin/main
+git push origin trace-flow-cli-v0.3.1
+gh workflow run cli-release.yml --ref main -f tag=trace-flow-cli-v0.3.1
 ```
 
 The `build-local-artifacts` and `host` jobs run in the [GitHub `Production` environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#deployment-branches-and-tags),
