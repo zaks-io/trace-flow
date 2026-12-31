@@ -663,3 +663,82 @@ fn streaming_rejects_lone_surrogates_in_ignored_fields_across_fast_and_oversized
     );
     assert_codex_parity(&jsonl, &ctx("codex-surrogates"));
 }
+
+#[test]
+fn streaming_rejects_out_of_range_numbers_and_non_json_unicode_prefixes() {
+    // Out-of-range numbers in ignored fields (both short scientific notation and >308-digit int).
+    let bad_sci = r#"{"type":"response_item","timestamp":"2026-05-16T20:53:01Z","unused":1e400,"payload":{"type":"message","role":"user","content":"dropped"}}"#;
+    let huge_digits = "9".repeat(310);
+    let bad_int = format!(
+        r#"{{"type":"response_item","timestamp":"2026-05-16T20:53:02Z","unused":{huge_digits},"payload":{{"type":"message","role":"user","content":"dropped2"}}}}"#
+    );
+    // Finite edge floats (`1e-400` underflows to 0.0, `1.7976931348623157e308` is f64::MAX).
+    let good_floats = r#"{"type":"response_item","timestamp":"2026-05-16T20:53:03Z","unused":[1e-400,1.7976931348623157e308],"payload":{"type":"message","role":"user","content":"kept"}}"#;
+    // 256 KiB prefix of U+00A0 (2 bytes each in UTF-8 = 131,072 chars) before `{}` must fail.
+    let nbsp_prefix = "\u{00A0}".repeat(131_072);
+    let bad_nbsp_line = format!(
+        r#"{nbsp_prefix}{{"type":"response_item","timestamp":"2026-05-16T20:53:04Z","payload":{{"type":"message","role":"user","content":"dropped3"}}}}"#
+    );
+
+    let jsonl = format!("{bad_sci}\n{bad_int}\n{good_floats}\n{bad_nbsp_line}\n");
+    assert_codex_parity(&jsonl, &ctx("codex-numbers-nbsp"));
+}
+
+#[test]
+fn codex_default_and_new_both_detect_collapsed_archive() {
+    let line = r#"{"type":"session_meta","timestamp":"2026-05-16T20:53:00Z","payload":{"id":"s1","subagent_history_start_ordinal":1}}"#;
+    let mut from_new = CodexSessionStream::new();
+    let mut from_default = CodexSessionStream::default();
+    read_jsonl_lines(BufReader::new(line.as_bytes()), |l: CodexLine| {
+        from_new.push_line(l);
+    })
+    .unwrap();
+    read_jsonl_lines(BufReader::new(line.as_bytes()), |l: CodexLine| {
+        from_default.push_line(l);
+    })
+    .unwrap();
+    assert!(from_new.is_collapsed_archive());
+    assert!(from_default.is_collapsed_archive());
+}
+
+#[test]
+fn claude_multipart_tool_error_preserves_leading_part_before_oversized_part() {
+    let large_body = format!("{} no such file or directory", "x".repeat(70 * 1024));
+    let records = vec![
+        json!({
+            "type": "assistant",
+            "sessionId": "s-multi",
+            "uuid": "a1",
+            "timestamp": "2026-05-16T20:53:01Z",
+            "message": {
+                "id": "msg_1",
+                "model": "claude-opus-4-7",
+                "content": [
+                    { "type": "tool_use", "id": "tu_1", "name": "Bash", "input": { "command": "cat missing" } }
+                ]
+            }
+        }),
+        json!({
+            "type": "user",
+            "sessionId": "s-multi",
+            "uuid": "u1",
+            "timestamp": "2026-05-16T20:53:02Z",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "tu_1",
+                        "is_error": true,
+                        "content": [
+                            { "type": "text", "text": "permission denied" },
+                            { "type": "text", "text": large_body }
+                        ]
+                    }
+                ]
+            }
+        }),
+    ];
+    let jsonl = to_jsonl(&records);
+    assert_claude_parity(&jsonl, &ctx("s-multi"));
+}

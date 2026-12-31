@@ -20,7 +20,9 @@ use crate::command::{classify_redacted_command, CommandClassification};
 use crate::emit_pr_links::{parse_pr_links, PrLink};
 use crate::redaction::redact_field;
 use crate::session_context::SessionContext;
-use crate::tool_signals::{classify_navigation, classify_tool_error, ToolErrorClassification};
+use crate::tool_signals::{
+    classify_navigation, classify_tool_error, merge_error_categories, ToolErrorClassification,
+};
 
 pub(crate) const COMMAND_EXCERPT_CAP_BYTES: usize = 1024;
 pub(crate) const ERROR_EXCERPT_CAP_BYTES: usize = 4096;
@@ -185,6 +187,39 @@ impl PreparedError {
             coverage: AgentToolErrorCoverage::NotApplicable,
             excerpt: String::new(),
             dropped: 0,
+        }
+    }
+
+    /// Combines two sequentially joined (`\n`-separated) failure parts while preserving leading
+    /// excerpt bytes (up to `ERROR_EXCERPT_CAP_BYTES`), total `dropped` redactions, and
+    /// highest-precedence error category.
+    pub(crate) fn join_failure(self, next: Self) -> Self {
+        let excerpt = if self.excerpt.is_empty() {
+            next.excerpt
+        } else if next.excerpt.is_empty() || self.excerpt.len() >= ERROR_EXCERPT_CAP_BYTES {
+            self.excerpt
+        } else {
+            let mut combined = String::with_capacity(
+                (self.excerpt.len() + 1 + next.excerpt.len()).min(ERROR_EXCERPT_CAP_BYTES + 4),
+            );
+            combined.push_str(&self.excerpt);
+            combined.push('\n');
+            combined.push_str(&next.excerpt);
+            cap_bytes(&combined, ERROR_EXCERPT_CAP_BYTES)
+        };
+        let category = merge_error_categories(self.category, next.category);
+        let coverage = if self.coverage == AgentToolErrorCoverage::Classified
+            || next.coverage == AgentToolErrorCoverage::Classified
+        {
+            AgentToolErrorCoverage::Classified
+        } else {
+            self.coverage
+        };
+        Self {
+            category,
+            coverage,
+            excerpt,
+            dropped: self.dropped + next.dropped,
         }
     }
 }

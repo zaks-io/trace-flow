@@ -652,9 +652,10 @@ pub(super) struct ProjectedBubble {
 }
 
 /// Parse one raw `bubbleId:` JSON blob into a compact projected bubble + raw SHA-256 digest.
-/// Returns `None` for NULL, malformed JSON, lone UTF-16 surrogates, or non-object JSON values.
+/// Returns `None` for NULL, malformed JSON, lone UTF-16 surrogates, out-of-range numbers, or
+/// non-object JSON values.
 pub(super) fn project_bubble(bytes: &[u8], composer: &ComposerRow) -> Option<ProjectedBubble> {
-    if collector_parser::lenient_de::json_has_lone_surrogate(bytes) {
+    if collector_parser::lenient_de::json_has_value_parity_error(bytes) {
         return None;
     }
     let mut map = serde_json::from_slice::<ProjectedBubbleJson>(bytes)

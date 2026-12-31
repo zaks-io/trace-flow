@@ -29,8 +29,10 @@ pub fn configure_allocator() {
         unsafe extern "C" {
             fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
         }
-        // SAFETY: `mallopt` is a thread-safe glibc allocator tuning call that takes integer option
-        // codes and returns 1 on success or 0 on failure; ignoring an unsupported option is safe.
+        // SAFETY: `mallopt` is documented by glibc as MT-Unsafe and must only be invoked once
+        // during single-threaded process startup (before spawning worker threads or concurrent
+        // allocations). Option codes are valid glibc `<malloc.h>` constants; unsupported options
+        // return 0 and are safely ignored.
         unsafe {
             let _ = mallopt(M_ARENA_MAX, 2);
             let _ = mallopt(M_MMAP_THRESHOLD, THRESHOLD_BYTES);
@@ -74,8 +76,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn allocator_hooks_run_without_panicking() {
-        configure_allocator();
+    fn reclaim_memory_runs_without_panicking() {
+        // Note: `configure_allocator()` is intentionally not called inside the parallel libtest
+        // harness because glibc documents `mallopt` as MT-Unsafe (startup-only before threads).
         let scratch = vec![42u8; 512 * 1024];
         drop(scratch);
         reclaim_memory();

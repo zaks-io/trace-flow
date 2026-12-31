@@ -124,12 +124,12 @@ fn invalid_utf8() -> io::Error {
 /// Streams the remainder of a single `\n`-terminated line from `inner`, validating UTF-8 and
 /// capturing leading head chars in 16 KiB chunks so `serde_json::Deserializer::from_reader`'s
 /// 1-byte `read()` calls stay fast without buffering the whole line. Also runs the zero-alloc
-/// surrogate-pair validator so ignored fields match `serde_json::Value`'s rejection of lone
-/// UTF-16 surrogates.
+/// value-parity validator so ignored fields match `serde_json::Value`'s rejection of lone UTF-16
+/// surrogates and out-of-range numbers.
 struct SingleLineTail<'a, R: BufRead> {
     inner: &'a mut R,
     tracker: &'a mut Utf8HeadTracker,
-    surrogates: JsonSurrogateValidator,
+    parity: JsonValueParityValidator,
     buf: [u8; 16 * 1024],
     pos: usize,
     len: usize,
@@ -139,12 +139,12 @@ struct SingleLineTail<'a, R: BufRead> {
 
 impl<'a, R: BufRead> SingleLineTail<'a, R> {
     fn new(inner: &'a mut R, tracker: &'a mut Utf8HeadTracker, prefix: &[u8]) -> Self {
-        let mut surrogates = JsonSurrogateValidator::new();
-        surrogates.push_bytes(prefix);
+        let mut parity = JsonValueParityValidator::new();
+        parity.push_bytes(prefix);
         Self {
             inner,
             tracker,
-            surrogates,
+            parity,
             buf: [0; 16 * 1024],
             pos: 0,
             len: 0,
@@ -186,7 +186,7 @@ impl<'a, R: BufRead> SingleLineTail<'a, R> {
             self.io_error = Some(err);
             return Err(io::Error::new(kind, msg));
         }
-        self.surrogates.push_bytes(&slice[..take]);
+        self.parity.push_bytes(&slice[..take]);
         self.buf[..take].copy_from_slice(&slice[..take]);
         self.inner.consume(take);
         self.pos = 0;
@@ -213,7 +213,7 @@ impl<'a, R: BufRead> SingleLineTail<'a, R> {
                 None => (avail.len(), false),
             };
             self.tracker.push_bytes(&avail[..take])?;
-            self.surrogates.push_bytes(&avail[..take]);
+            self.parity.push_bytes(&avail[..take]);
             self.inner.consume(take);
             if hit_nl {
                 self.eof_of_line = true;
@@ -224,8 +224,145 @@ impl<'a, R: BufRead> SingleLineTail<'a, R> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum StrEscState {
+struct NumberAcc {
+    buf: [u8; 96],
+    len: u8,
+    overflowed_buf: bool,
+    has_exp: bool,
+    in_frac: bool,
+    in_exp: bool,
+    exp_neg: bool,
+    has_nonzero: bool,
+    sig_before_dot: i64,
+    leading_zeros_after_dot: i64,
+    sig_digits: [u8; 20],
+    sig_len: u8,
+    exp_val: i64,
+}
+
+impl NumberAcc {
+    fn start(first: u8) -> Self {
+        let mut acc = Self {
+            buf: [0; 96],
+            len: 0,
+            overflowed_buf: false,
+            has_exp: false,
+            in_frac: false,
+            in_exp: false,
+            exp_neg: false,
+            has_nonzero: false,
+            sig_before_dot: 0,
+            leading_zeros_after_dot: 0,
+            sig_digits: [0; 20],
+            sig_len: 0,
+            exp_val: 0,
+        };
+        acc.push(first);
+        acc
+    }
+
+    fn push(&mut self, b: u8) {
+        if !self.overflowed_buf {
+            let idx = self.len as usize;
+            if idx < self.buf.len() {
+                self.buf[idx] = b;
+                self.len += 1;
+            } else {
+                self.overflowed_buf = true;
+            }
+        }
+        match b {
+            b'.' => self.in_frac = true,
+            b'e' | b'E' => {
+                self.has_exp = true;
+                self.in_exp = true;
+            }
+            b'-' if self.in_exp => self.exp_neg = true,
+            b'+' | b'-' => {}
+            b'0'..=b'9' => {
+                if self.in_exp {
+                    self.exp_val = self
+                        .exp_val
+                        .saturating_mul(10)
+                        .saturating_add(i64::from(b - b'0'));
+                } else {
+                    if b != b'0' {
+                        self.has_nonzero = true;
+                    }
+                    if self.has_nonzero {
+                        if (self.sig_len as usize) < self.sig_digits.len() {
+                            self.sig_digits[self.sig_len as usize] = b;
+                            self.sig_len += 1;
+                        }
+                        if !self.in_frac {
+                            self.sig_before_dot = self.sig_before_dot.saturating_add(1);
+                        }
+                    } else if self.in_frac {
+                        self.leading_zeros_after_dot =
+                            self.leading_zeros_after_dot.saturating_add(1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn is_finite_json_number(&self) -> bool {
+        if !self.overflowed_buf {
+            if !self.has_exp {
+                // At most 96 digits without an exponent: strictly `< 10^96 << f64::MAX`.
+                return true;
+            }
+            return std::str::from_utf8(&self.buf[..self.len as usize])
+                .ok()
+                .and_then(|s| s.parse::<f64>().ok())
+                .is_some_and(f64::is_finite);
+        }
+        if !self.has_nonzero {
+            return true;
+        }
+        let mantissa_exp = if self.sig_before_dot > 0 {
+            self.sig_before_dot - 1
+        } else {
+            -(self.leading_zeros_after_dot.saturating_add(1))
+        };
+        let signed_exp = if self.exp_neg {
+            self.exp_val.saturating_neg()
+        } else {
+            self.exp_val
+        };
+        let total_exp = mantissa_exp.saturating_add(signed_exp);
+        if total_exp > 308 {
+            return false;
+        }
+        if total_exp < 308 {
+            return true;
+        }
+        // Boundary `total_exp == 308`: format normalized `d.ddd...e308` on stack.
+        let mut norm = [0u8; 32];
+        let mut n = 0usize;
+        norm[n] = self.sig_digits[0];
+        n += 1;
+        if self.sig_len > 1 {
+            norm[n] = b'.';
+            n += 1;
+            let rest = (self.sig_len as usize) - 1;
+            norm[n..n + rest].copy_from_slice(&self.sig_digits[1..self.sig_len as usize]);
+            n += rest;
+        }
+        norm[n..n + 4].copy_from_slice(b"e308");
+        n += 4;
+        std::str::from_utf8(&norm[..n])
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+            .is_some_and(f64::is_finite)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParityScanState {
     Outside,
+    InNumber(NumberAcc),
     InString,
     Backslash,
     UHex {
@@ -237,19 +374,19 @@ enum StrEscState {
     AfterHighBackslash,
 }
 
-/// Zero-allocation streaming detector for unpaired UTF-16 surrogate escapes (`\uD800`..`\uDFFF`)
-/// inside JSON string literals. `serde_json::de::IgnoredAny` consumes `\uXXXX` hex escapes
-/// without validating surrogate pairs, whereas `serde_json::Value` rejects lone surrogates;
-/// checking each accepted line here preserves exact malformed-record parity at zero heap cost.
-struct JsonSurrogateValidator {
-    state: StrEscState,
+/// Zero-allocation streaming validator restoring exact `serde_json::Value` rejection parity on
+/// fields consumed via `serde::de::IgnoredAny`:
+/// 1. Rejects unpaired UTF-16 surrogate escapes (`\uD800`..`\uDFFF`) inside JSON strings.
+/// 2. Rejects out-of-range JSON numbers (`f64::is_infinite()`, e.g. `1e400`) outside strings.
+struct JsonValueParityValidator {
+    state: ParityScanState,
     invalid: bool,
 }
 
-impl JsonSurrogateValidator {
+impl JsonValueParityValidator {
     fn new() -> Self {
         Self {
-            state: StrEscState::Outside,
+            state: ParityScanState::Outside,
             invalid: false,
         }
     }
@@ -261,41 +398,70 @@ impl JsonSurrogateValidator {
         let mut i = 0;
         while i < bytes.len() {
             match self.state {
-                StrEscState::Outside => match bytes[i..].iter().position(|&b| b == b'"') {
-                    Some(rel) => {
-                        i += rel + 1;
-                        self.state = StrEscState::InString;
-                    }
-                    None => return,
-                },
-                StrEscState::InString => {
-                    match bytes[i..].iter().position(|&b| b == b'"' || b == b'\\') {
+                ParityScanState::Outside => {
+                    match bytes[i..]
+                        .iter()
+                        .position(|&b| b == b'"' || b == b'-' || b.is_ascii_digit())
+                    {
                         Some(rel) => {
                             let b = bytes[i + rel];
                             i += rel + 1;
                             self.state = if b == b'"' {
-                                StrEscState::Outside
+                                ParityScanState::InString
                             } else {
-                                StrEscState::Backslash
+                                ParityScanState::InNumber(NumberAcc::start(b))
                             };
                         }
                         None => return,
                     }
                 }
-                StrEscState::Backslash => {
+                ParityScanState::InNumber(mut acc) => {
+                    while i < bytes.len() {
+                        let b = bytes[i];
+                        if b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-') {
+                            acc.push(b);
+                            i += 1;
+                        } else {
+                            if !acc.is_finite_json_number() {
+                                self.invalid = true;
+                                return;
+                            }
+                            self.state = ParityScanState::Outside;
+                            break;
+                        }
+                    }
+                    if matches!(self.state, ParityScanState::InNumber(_)) {
+                        self.state = ParityScanState::InNumber(acc);
+                    }
+                }
+                ParityScanState::InString => {
+                    match bytes[i..].iter().position(|&b| b == b'"' || b == b'\\') {
+                        Some(rel) => {
+                            let b = bytes[i + rel];
+                            i += rel + 1;
+                            self.state = if b == b'"' {
+                                ParityScanState::Outside
+                            } else {
+                                ParityScanState::Backslash
+                            };
+                        }
+                        None => return,
+                    }
+                }
+                ParityScanState::Backslash => {
                     let b = bytes[i];
                     i += 1;
                     self.state = if b == b'u' {
-                        StrEscState::UHex {
+                        ParityScanState::UHex {
                             val: 0,
                             count: 0,
                             after_high: false,
                         }
                     } else {
-                        StrEscState::InString
+                        ParityScanState::InString
                     };
                 }
-                StrEscState::UHex {
+                ParityScanState::UHex {
                     val,
                     count,
                     after_high,
@@ -308,42 +474,42 @@ impl JsonSurrogateValidator {
                     let next_val = (val << 4) | u16::from(nibble);
                     let next_count = count + 1;
                     if next_count < 4 {
-                        self.state = StrEscState::UHex {
+                        self.state = ParityScanState::UHex {
                             val: next_val,
                             count: next_count,
                             after_high,
                         };
                     } else if after_high {
                         if (0xDC00..=0xDFFF).contains(&next_val) {
-                            self.state = StrEscState::InString;
+                            self.state = ParityScanState::InString;
                         } else {
                             self.invalid = true;
                             return;
                         }
                     } else if (0xD800..=0xDBFF).contains(&next_val) {
-                        self.state = StrEscState::AfterHigh;
+                        self.state = ParityScanState::AfterHigh;
                     } else if (0xDC00..=0xDFFF).contains(&next_val) {
                         self.invalid = true;
                         return;
                     } else {
-                        self.state = StrEscState::InString;
+                        self.state = ParityScanState::InString;
                     }
                 }
-                StrEscState::AfterHigh => {
+                ParityScanState::AfterHigh => {
                     let b = bytes[i];
                     i += 1;
                     if b == b'\\' {
-                        self.state = StrEscState::AfterHighBackslash;
+                        self.state = ParityScanState::AfterHighBackslash;
                     } else {
                         self.invalid = true;
                         return;
                     }
                 }
-                StrEscState::AfterHighBackslash => {
+                ParityScanState::AfterHighBackslash => {
                     let b = bytes[i];
                     i += 1;
                     if b == b'u' {
-                        self.state = StrEscState::UHex {
+                        self.state = ParityScanState::UHex {
                             val: 0,
                             count: 0,
                             after_high: true,
@@ -358,17 +524,24 @@ impl JsonSurrogateValidator {
     }
 
     fn is_valid(&self) -> bool {
-        !self.invalid && self.state == StrEscState::Outside
+        if self.invalid {
+            return false;
+        }
+        match self.state {
+            ParityScanState::Outside => true,
+            ParityScanState::InNumber(acc) => acc.is_finite_json_number(),
+            _ => false,
+        }
     }
 }
 
 /// Returns `true` when JSON `bytes` contain an unpaired UTF-16 surrogate escape (`\uD800`..`\uDFFF`)
-/// inside any JSON string literal.
-pub fn json_has_lone_surrogate(bytes: &[u8]) -> bool {
-    if !bytes.contains(&b'\\') {
+/// or an out-of-range JSON number (`f64::is_infinite()`) that `serde_json::Value` would reject.
+pub fn json_has_value_parity_error(bytes: &[u8]) -> bool {
+    if bytes.len() <= 308 && !bytes.iter().any(|&b| b == b'\\' || b == b'e' || b == b'E') {
         return false;
     }
-    let mut validator = JsonSurrogateValidator::new();
+    let mut validator = JsonValueParityValidator::new();
     validator.push_bytes(bytes);
     !validator.is_valid()
 }
@@ -461,7 +634,7 @@ where
                 continue;
             }
             match serde_json::from_str::<T>(text) {
-                Ok(record) if !json_has_lone_surrogate(&line_buf) => on_record(record),
+                Ok(record) if !json_has_value_parity_error(&line_buf) => on_record(record),
                 _ => skipped_lines = skipped_lines.saturating_add(1),
             }
             if hit_eof {
@@ -469,11 +642,11 @@ where
             }
         } else {
             // Oversized line (> 256 KiB): stream without growing `line_buf` any further.
-            let prefix_blank = is_prefix_whitespace(&line_buf);
+            let prefix_blank = is_prefix_json_whitespace(&line_buf);
             let mut tail = SingleLineTail::new(&mut reader, &mut tracker, &line_buf);
             if prefix_blank {
-                // Rare: 256 KiB of leading whitespace. Find the first non-whitespace byte; if the
-                // rest of the line is also blank, skip without counting a malformed line.
+                // Rare: 256 KiB of leading JSON whitespace. Find the first non-whitespace byte;
+                // if the rest of the line is also blank, skip without counting a malformed line.
                 let mut probe = [0u8; 4096];
                 let mut first_slice: Option<(usize, usize)> = None;
                 while !tail.is_finished() {
@@ -501,7 +674,7 @@ where
                     }
                     tail.drain()?;
                     match parsed {
-                        Ok(record) if tail.surrogates.is_valid() => on_record(record),
+                        Ok(record) if tail.parity.is_valid() => on_record(record),
                         _ => skipped_lines = skipped_lines.saturating_add(1),
                     }
                 }
@@ -520,7 +693,7 @@ where
             }
             tail.drain()?;
             match parsed {
-                Ok(record) if tail.surrogates.is_valid() => on_record(record),
+                Ok(record) if tail.parity.is_valid() => on_record(record),
                 _ => skipped_lines = skipped_lines.saturating_add(1),
             }
         }
@@ -533,14 +706,10 @@ where
     })
 }
 
-fn is_prefix_whitespace(bytes: &[u8]) -> bool {
-    match std::str::from_utf8(bytes) {
-        Ok(s) => s.trim().is_empty(),
-        Err(err) => {
-            let valid = std::str::from_utf8(&bytes[..err.valid_up_to()]).unwrap_or("");
-            valid.trim().is_empty() && bytes[err.valid_up_to()..].iter().all(|b| *b >= 0x80)
-        }
-    }
+fn is_prefix_json_whitespace(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
 /// Stack-allocated JSON object key for `MapAccess::next_key`.

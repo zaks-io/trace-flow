@@ -889,9 +889,15 @@ struct ClaudeResultContent {
     error: ErrorTextOrPrepared,
 }
 
+enum TextPartError {
+    Empty,
+    Small(String),
+    Large(PreparedError),
+}
+
 struct TextPart {
     pr_links: Vec<PrLink>,
-    error: ErrorTextOrPrepared,
+    error: TextPartError,
 }
 
 struct LenientTextPartStr(Option<TextPart>);
@@ -905,9 +911,22 @@ impl<'de> Deserialize<'de> for LenientTextPartStr {
                 f.write_str("text part string")
             }
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                let error = if v.len() <= INLINE_ERROR_TEXT_CAP {
+                    if v.is_empty() {
+                        TextPartError::Empty
+                    } else {
+                        TextPartError::Small(v.to_string())
+                    }
+                } else {
+                    match ErrorTextOrPrepared::from_trimmed_str(v) {
+                        ErrorTextOrPrepared::None => TextPartError::Empty,
+                        ErrorTextOrPrepared::Raw(s) => TextPartError::Small(s),
+                        ErrorTextOrPrepared::Prepared(p) => TextPartError::Large(p),
+                    }
+                };
                 Ok(LenientTextPartStr(Some(TextPart {
                     pr_links: parse_pr_links(v),
-                    error: ErrorTextOrPrepared::from_trimmed_str(v),
+                    error,
                 })))
             }
             fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
@@ -972,39 +991,62 @@ impl<'de> Deserialize<'de> for ClaudeResultContent {
                 let mut pr_links = Vec::new();
                 let mut raw_parts: Vec<String> = Vec::new();
                 let mut raw_len = 0usize;
-                let mut prepared_fallback: Option<PreparedError> = None;
+                let mut folded: Option<PreparedError> = None;
+
+                let fold_part = |acc: &mut Option<PreparedError>, next: PreparedError| {
+                    *acc = Some(match acc.take() {
+                        Some(prev) => prev.join_failure(next),
+                        None => next,
+                    });
+                };
+
                 while let Some(part) = seq.next_element::<LenientObj<TextPartObj>>()? {
                     if let Some(TextPartObj(Some(tp))) = part.0 {
                         pr_links.extend(tp.pr_links);
                         match tp.error {
-                            ErrorTextOrPrepared::None => {}
-                            ErrorTextOrPrepared::Raw(s) => {
-                                if prepared_fallback.is_none()
+                            TextPartError::Empty => {}
+                            TextPartError::Small(s) => {
+                                if folded.is_none()
                                     && raw_len.saturating_add(s.len()) <= INLINE_ERROR_TEXT_CAP
                                 {
                                     raw_len = raw_len.saturating_add(s.len());
                                     raw_parts.push(s);
-                                } else if prepared_fallback.is_none() {
-                                    let mut joined = raw_parts.join("\n");
-                                    if !joined.is_empty() {
-                                        joined.push('\n');
+                                } else {
+                                    if !raw_parts.is_empty() {
+                                        let joined = raw_parts.join("\n");
+                                        raw_parts.clear();
+                                        if let Some(trimmed) = trim_nonempty(&joined) {
+                                            fold_part(
+                                                &mut folded,
+                                                PreparedError::from_failure(Some(&trimmed)),
+                                            );
+                                        }
                                     }
-                                    joined.push_str(&s);
-                                    raw_parts.clear();
-                                    prepared_fallback =
-                                        Some(PreparedError::from_failure(Some(&joined)));
+                                    if let Some(trimmed) = trim_nonempty(&s) {
+                                        fold_part(
+                                            &mut folded,
+                                            PreparedError::from_failure(Some(&trimmed)),
+                                        );
+                                    }
                                 }
                             }
-                            ErrorTextOrPrepared::Prepared(p) => {
-                                if prepared_fallback.is_none() {
+                            TextPartError::Large(p) => {
+                                if !raw_parts.is_empty() {
+                                    let joined = raw_parts.join("\n");
                                     raw_parts.clear();
-                                    prepared_fallback = Some(p);
+                                    if let Some(trimmed) = trim_nonempty(&joined) {
+                                        fold_part(
+                                            &mut folded,
+                                            PreparedError::from_failure(Some(&trimmed)),
+                                        );
+                                    }
                                 }
+                                fold_part(&mut folded, p);
                             }
                         }
                     }
                 }
-                let error = if let Some(p) = prepared_fallback {
+                let error = if let Some(p) = folded {
                     ErrorTextOrPrepared::Prepared(p)
                 } else if raw_parts.is_empty() {
                     ErrorTextOrPrepared::None

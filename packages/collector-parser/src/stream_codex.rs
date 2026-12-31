@@ -68,7 +68,7 @@ pub struct CodexSessionStream {
     collapsed_start_ordinal: Option<u64>,
     total_valid_records: u64,
     first_record_ts: Option<RawTimestamp>,
-    all_timestamps_match_first: bool,
+    saw_differing_timestamp: bool,
 
     // Continuation page state.
     continuation_scope: Option<String>,
@@ -155,17 +155,14 @@ struct PendingCodexCap {
 
 impl CodexSessionStream {
     pub fn new() -> Self {
-        Self {
-            all_timestamps_match_first: true,
-            ..Self::default()
-        }
+        Self::default()
     }
 
     pub fn is_collapsed_archive(&self) -> bool {
         self.collapsed_start_ordinal.is_some_and(|start| {
             self.first_record_ts.is_some()
                 && start >= self.total_valid_records
-                && self.all_timestamps_match_first
+                && !self.saw_differing_timestamp
         })
     }
 
@@ -182,7 +179,7 @@ impl CodexSessionStream {
             if self.total_valid_records == 1 {
                 self.first_record_ts = None;
             } else if self.first_record_ts.is_some() {
-                self.all_timestamps_match_first = false;
+                self.saw_differing_timestamp = true;
             }
             return;
         };
@@ -191,7 +188,7 @@ impl CodexSessionStream {
         if self.total_valid_records == 1 {
             self.first_record_ts = rec.timestamp.clone();
         } else if rec.timestamp != self.first_record_ts {
-            self.all_timestamps_match_first = false;
+            self.saw_differing_timestamp = true;
         }
 
         let timestamp_ms = rec
@@ -1469,12 +1466,22 @@ impl<'de> Deserialize<'de> for CodexOutputSummary {
                             (!joined.is_empty()).then_some(joined.as_str()),
                         ))
                     } else {
-                        parts.into_iter().find_map(|p| match p {
-                            InputTextPart::Large { error, .. } => Some(error),
-                            InputTextPart::Small(s) => {
-                                (!s.is_empty()).then(|| PreparedError::from_failure(Some(&s)))
+                        let mut acc: Option<PreparedError> = None;
+                        for part in parts {
+                            let next = match part {
+                                InputTextPart::Large { error, .. } => Some(error),
+                                InputTextPart::Small(s) => {
+                                    (!s.is_empty()).then(|| PreparedError::from_failure(Some(&s)))
+                                }
+                            };
+                            if let Some(next) = next {
+                                acc = Some(match acc.take() {
+                                    Some(prev) => prev.join_failure(next),
+                                    None => next,
+                                });
                             }
-                        })
+                        }
+                        acc
                     }
                 } else {
                     None
