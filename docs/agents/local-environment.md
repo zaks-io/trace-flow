@@ -25,7 +25,8 @@ failure if a prerequisite is missing. The script never installs host tools or st
 `local-stack.sh install` is an alias for `bun install --frozen-lockfile`.
 
 `bash setup-worktree.sh` installs dependencies and preserves existing environment files. It does
-not start the stack. Cursor editor worktrees use the same command in `.cursor/worktrees.json`.
+not start the stack. Setups run one at a time. Each waits up to 240 seconds for its turn and gives
+the install 180 seconds, then stops with an error. Cursor editor worktrees use the same command in `.cursor/worktrees.json`.
 The former Cursor background image lacked Docker and Compose, so its environment bootstrap and
 Dockerfile were removed. Background agents need a host with these prerequisites for a local run.
 
