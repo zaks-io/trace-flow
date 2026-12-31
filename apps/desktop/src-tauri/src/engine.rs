@@ -82,7 +82,7 @@ async fn run_loop(
     settings_file: SettingsFile,
     app_version: String,
 ) {
-    let worker = SyncWorker::spawn();
+    let mut worker = SyncWorker::new();
     let mut settings = load_settings(&settings_file);
     if let Some(home) = dirs_home() {
         settings.source_homes.merge(&SourceHomes::resolve(&home));
@@ -106,7 +106,7 @@ async fn run_loop(
 
     if settings.syncing {
         tracing::info!("sync authorized before relaunch; resuming");
-        backoff_until = run_authorized_cycle(&worker, &bus, &mut settings, &app_version).await;
+        backoff_until = run_authorized_cycle(&mut worker, &bus, &mut settings, &app_version).await;
         persist(&settings_file, &settings);
     }
 
@@ -128,7 +128,7 @@ async fn run_loop(
                         // Persist the authorization before the (possibly long) pass so a quit
                         // mid-backfill still comes back syncing.
                         persist(&settings_file, &settings);
-                        backoff_until = run_authorized_cycle(&worker, &bus, &mut settings, &app_version).await;
+                        backoff_until = run_authorized_cycle(&mut worker, &bus, &mut settings, &app_version).await;
                     }
                 }
                 persist(&settings_file, &settings);
@@ -140,7 +140,7 @@ async fn run_loop(
                 }
                 if settings.syncing {
                     let before = settings.clone();
-                    backoff_until = run_authorized_cycle(&worker, &bus, &mut settings, &app_version).await;
+                    backoff_until = run_authorized_cycle(&mut worker, &bus, &mut settings, &app_version).await;
                     if settings != before {
                         persist(&settings_file, &settings);
                     }
@@ -153,7 +153,7 @@ async fn run_loop(
 /// One authorized pass, in the window [`cycle::authorized_window`] picks. Returns when periodic
 /// passes may resume if the ingest Worker shed load.
 async fn run_authorized_cycle(
-    worker: &SyncWorker,
+    worker: &mut SyncWorker,
     bus: &AppStateBus,
     settings: &mut Settings,
     app_version: &str,
@@ -230,7 +230,7 @@ fn persist(file: &SettingsFile, settings: &Settings) {
 /// Returns the cycle outcome when a pass ran. `None` means the engine skipped (not connected,
 /// missing credential) or the blocking task panicked — those must not retire the backfill window.
 async fn run_cycle(
-    worker: &SyncWorker,
+    worker: &mut SyncWorker,
     bus: &AppStateBus,
     window: Window,
     source_homes: SourceHomes,
@@ -356,42 +356,93 @@ async fn run_cycle(
     outcome
 }
 
+type WorkerJob = Box<dyn FnOnce(&tokio::runtime::Runtime) -> CycleOutcome + Send>;
+
 /// One dedicated long-lived OS thread owning a single `current_thread` Tokio runtime for sync
 /// passes. Running every pass on the same thread keeps `regex` thread-local DFA caches pinned to
 /// one slot instead of multiplying across Tokio's blocking pool, and calls `reclaim_memory()` at
-/// the end of each pass.
+/// the end of each pass. Respawns transparently if a transient thread-creation error, runtime
+/// build failure, or panic disconnects the worker.
 struct SyncWorker {
-    tx: std_mpsc::Sender<(BlockingPass, oneshot::Sender<CycleOutcome>)>,
+    tx: Option<std_mpsc::Sender<(WorkerJob, oneshot::Sender<CycleOutcome>)>>,
 }
 
 impl SyncWorker {
-    fn spawn() -> Self {
-        let (tx, rx) = std_mpsc::channel::<(BlockingPass, oneshot::Sender<CycleOutcome>)>();
-        let spawn_result = std::thread::Builder::new()
+    fn new() -> Self {
+        Self { tx: None }
+    }
+
+    fn spawn_thread() -> Option<std_mpsc::Sender<(WorkerJob, oneshot::Sender<CycleOutcome>)>> {
+        let (tx, rx) = std_mpsc::channel::<(WorkerJob, oneshot::Sender<CycleOutcome>)>();
+        match std::thread::Builder::new()
             .name("trace-flow-sync".to_string())
             .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build();
-                while let Ok((pass, reply)) = rx.recv() {
-                    let outcome = match &runtime {
-                        Ok(rt) => pass.run_on(rt),
-                        Err(err) => CycleOutcome::setup_failure(format!("build runtime: {err}")),
+                let mut runtime: Option<tokio::runtime::Runtime> = None;
+                while let Ok((job, reply)) = rx.recv() {
+                    let outcome = match runtime.as_ref() {
+                        Some(rt) => job(rt),
+                        None => match tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                        {
+                            Ok(rt) => {
+                                let out = job(&rt);
+                                runtime = Some(rt);
+                                out
+                            }
+                            Err(err) => {
+                                CycleOutcome::setup_failure(format!("build runtime: {err}"))
+                            }
+                        },
                     };
                     collector_embedder::memory::reclaim_memory();
                     let _ = reply.send(outcome);
                 }
-            });
-        if let Err(err) = spawn_result {
-            tracing::error!(error = %err, "failed to spawn sync worker thread");
+            }) {
+            Ok(_) => Some(tx),
+            Err(err) => {
+                tracing::error!(error = %err, "failed to spawn sync worker thread");
+                None
+            }
         }
-        Self { tx }
     }
 
-    async fn run(&self, pass: BlockingPass) -> Option<CycleOutcome> {
+    async fn run(&mut self, pass: BlockingPass) -> Option<CycleOutcome> {
+        self.run_job(Box::new(move |rt| pass.run_on(rt))).await
+    }
+
+    async fn run_job(&mut self, job: WorkerJob) -> Option<CycleOutcome> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx.send((pass, reply_tx)).ok()?;
-        reply_rx.await.ok()
+        let mut msg = (job, reply_tx);
+        if let Some(tx) = self.tx.as_ref() {
+            match tx.send(msg) {
+                Ok(()) => {
+                    return match reply_rx.await {
+                        Ok(outcome) => Some(outcome),
+                        Err(_) => {
+                            self.tx = None;
+                            None
+                        }
+                    };
+                }
+                Err(std_mpsc::SendError(unsent)) => {
+                    self.tx = None;
+                    msg = unsent;
+                }
+            }
+        }
+        let tx = Self::spawn_thread()?;
+        if tx.send(msg).is_err() {
+            return None;
+        }
+        self.tx = Some(tx);
+        match reply_rx.await {
+            Ok(outcome) => Some(outcome),
+            Err(_) => {
+                self.tx = None;
+                None
+            }
+        }
     }
 }
 
@@ -536,4 +587,45 @@ pub(crate) fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sync_worker_respawns_after_disconnected_channel_and_panic() {
+        // 1. Disconnected sender recovers transparently on the same call.
+        let (dead_tx, dead_rx) = std_mpsc::channel();
+        drop(dead_rx);
+        let mut worker = SyncWorker { tx: Some(dead_tx) };
+        let ok = worker
+            .run_job(Box::new(|_| {
+                CycleOutcome::setup_failure("ok-1".to_string())
+            }))
+            .await;
+        assert_eq!(
+            ok.as_ref().and_then(|o| o.setup_error.as_deref()),
+            Some("ok-1")
+        );
+        assert!(worker.tx.is_some());
+
+        // 2. Worker panic returns None for that pass and clears tx, then the next pass respawns.
+        let crashed = worker
+            .run_job(Box::new(|_| panic!("simulated crash")))
+            .await;
+        assert!(crashed.is_none());
+        assert!(worker.tx.is_none());
+
+        let recovered = worker
+            .run_job(Box::new(|_| {
+                CycleOutcome::setup_failure("ok-2".to_string())
+            }))
+            .await;
+        assert_eq!(
+            recovered.as_ref().and_then(|o| o.setup_error.as_deref()),
+            Some("ok-2")
+        );
+        assert!(worker.tx.is_some());
+    }
 }

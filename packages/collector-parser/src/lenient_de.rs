@@ -123,10 +123,13 @@ fn invalid_utf8() -> io::Error {
 
 /// Streams the remainder of a single `\n`-terminated line from `inner`, validating UTF-8 and
 /// capturing leading head chars in 16 KiB chunks so `serde_json::Deserializer::from_reader`'s
-/// 1-byte `read()` calls stay fast without buffering the whole line.
+/// 1-byte `read()` calls stay fast without buffering the whole line. Also runs the zero-alloc
+/// surrogate-pair validator so ignored fields match `serde_json::Value`'s rejection of lone
+/// UTF-16 surrogates.
 struct SingleLineTail<'a, R: BufRead> {
     inner: &'a mut R,
     tracker: &'a mut Utf8HeadTracker,
+    surrogates: JsonSurrogateValidator,
     buf: [u8; 16 * 1024],
     pos: usize,
     len: usize,
@@ -135,10 +138,13 @@ struct SingleLineTail<'a, R: BufRead> {
 }
 
 impl<'a, R: BufRead> SingleLineTail<'a, R> {
-    fn new(inner: &'a mut R, tracker: &'a mut Utf8HeadTracker) -> Self {
+    fn new(inner: &'a mut R, tracker: &'a mut Utf8HeadTracker, prefix: &[u8]) -> Self {
+        let mut surrogates = JsonSurrogateValidator::new();
+        surrogates.push_bytes(prefix);
         Self {
             inner,
             tracker,
+            surrogates,
             buf: [0; 16 * 1024],
             pos: 0,
             len: 0,
@@ -180,6 +186,7 @@ impl<'a, R: BufRead> SingleLineTail<'a, R> {
             self.io_error = Some(err);
             return Err(io::Error::new(kind, msg));
         }
+        self.surrogates.push_bytes(&slice[..take]);
         self.buf[..take].copy_from_slice(&slice[..take]);
         self.inner.consume(take);
         self.pos = 0;
@@ -206,12 +213,172 @@ impl<'a, R: BufRead> SingleLineTail<'a, R> {
                 None => (avail.len(), false),
             };
             self.tracker.push_bytes(&avail[..take])?;
+            self.surrogates.push_bytes(&avail[..take]);
             self.inner.consume(take);
             if hit_nl {
                 self.eof_of_line = true;
             }
         }
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StrEscState {
+    Outside,
+    InString,
+    Backslash,
+    UHex {
+        val: u16,
+        count: u8,
+        after_high: bool,
+    },
+    AfterHigh,
+    AfterHighBackslash,
+}
+
+/// Zero-allocation streaming detector for unpaired UTF-16 surrogate escapes (`\uD800`..`\uDFFF`)
+/// inside JSON string literals. `serde_json::de::IgnoredAny` consumes `\uXXXX` hex escapes
+/// without validating surrogate pairs, whereas `serde_json::Value` rejects lone surrogates;
+/// checking each accepted line here preserves exact malformed-record parity at zero heap cost.
+struct JsonSurrogateValidator {
+    state: StrEscState,
+    invalid: bool,
+}
+
+impl JsonSurrogateValidator {
+    fn new() -> Self {
+        Self {
+            state: StrEscState::Outside,
+            invalid: false,
+        }
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        if self.invalid {
+            return;
+        }
+        let mut i = 0;
+        while i < bytes.len() {
+            match self.state {
+                StrEscState::Outside => match bytes[i..].iter().position(|&b| b == b'"') {
+                    Some(rel) => {
+                        i += rel + 1;
+                        self.state = StrEscState::InString;
+                    }
+                    None => return,
+                },
+                StrEscState::InString => {
+                    match bytes[i..].iter().position(|&b| b == b'"' || b == b'\\') {
+                        Some(rel) => {
+                            let b = bytes[i + rel];
+                            i += rel + 1;
+                            self.state = if b == b'"' {
+                                StrEscState::Outside
+                            } else {
+                                StrEscState::Backslash
+                            };
+                        }
+                        None => return,
+                    }
+                }
+                StrEscState::Backslash => {
+                    let b = bytes[i];
+                    i += 1;
+                    self.state = if b == b'u' {
+                        StrEscState::UHex {
+                            val: 0,
+                            count: 0,
+                            after_high: false,
+                        }
+                    } else {
+                        StrEscState::InString
+                    };
+                }
+                StrEscState::UHex {
+                    val,
+                    count,
+                    after_high,
+                } => {
+                    let Some(nibble) = hex_nibble(bytes[i]) else {
+                        self.invalid = true;
+                        return;
+                    };
+                    i += 1;
+                    let next_val = (val << 4) | u16::from(nibble);
+                    let next_count = count + 1;
+                    if next_count < 4 {
+                        self.state = StrEscState::UHex {
+                            val: next_val,
+                            count: next_count,
+                            after_high,
+                        };
+                    } else if after_high {
+                        if (0xDC00..=0xDFFF).contains(&next_val) {
+                            self.state = StrEscState::InString;
+                        } else {
+                            self.invalid = true;
+                            return;
+                        }
+                    } else if (0xD800..=0xDBFF).contains(&next_val) {
+                        self.state = StrEscState::AfterHigh;
+                    } else if (0xDC00..=0xDFFF).contains(&next_val) {
+                        self.invalid = true;
+                        return;
+                    } else {
+                        self.state = StrEscState::InString;
+                    }
+                }
+                StrEscState::AfterHigh => {
+                    let b = bytes[i];
+                    i += 1;
+                    if b == b'\\' {
+                        self.state = StrEscState::AfterHighBackslash;
+                    } else {
+                        self.invalid = true;
+                        return;
+                    }
+                }
+                StrEscState::AfterHighBackslash => {
+                    let b = bytes[i];
+                    i += 1;
+                    if b == b'u' {
+                        self.state = StrEscState::UHex {
+                            val: 0,
+                            count: 0,
+                            after_high: true,
+                        };
+                    } else {
+                        self.invalid = true;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        !self.invalid && self.state == StrEscState::Outside
+    }
+}
+
+/// Returns `true` when JSON `bytes` contain an unpaired UTF-16 surrogate escape (`\uD800`..`\uDFFF`)
+/// inside any JSON string literal.
+pub fn json_has_lone_surrogate(bytes: &[u8]) -> bool {
+    if !bytes.contains(&b'\\') {
+        return false;
+    }
+    let mut validator = JsonSurrogateValidator::new();
+    validator.push_bytes(bytes);
+    !validator.is_valid()
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -294,8 +461,8 @@ where
                 continue;
             }
             match serde_json::from_str::<T>(text) {
-                Ok(record) => on_record(record),
-                Err(_) => skipped_lines = skipped_lines.saturating_add(1),
+                Ok(record) if !json_has_lone_surrogate(&line_buf) => on_record(record),
+                _ => skipped_lines = skipped_lines.saturating_add(1),
             }
             if hit_eof {
                 break;
@@ -303,7 +470,7 @@ where
         } else {
             // Oversized line (> 256 KiB): stream without growing `line_buf` any further.
             let prefix_blank = is_prefix_whitespace(&line_buf);
-            let mut tail = SingleLineTail::new(&mut reader, &mut tracker);
+            let mut tail = SingleLineTail::new(&mut reader, &mut tracker, &line_buf);
             if prefix_blank {
                 // Rare: 256 KiB of leading whitespace. Find the first non-whitespace byte; if the
                 // rest of the line is also blank, skip without counting a malformed line.
@@ -334,8 +501,8 @@ where
                     }
                     tail.drain()?;
                     match parsed {
-                        Ok(record) => on_record(record),
-                        Err(_) => skipped_lines = skipped_lines.saturating_add(1),
+                        Ok(record) if tail.surrogates.is_valid() => on_record(record),
+                        _ => skipped_lines = skipped_lines.saturating_add(1),
                     }
                 }
                 continue;
@@ -353,8 +520,8 @@ where
             }
             tail.drain()?;
             match parsed {
-                Ok(record) => on_record(record),
-                Err(_) => skipped_lines = skipped_lines.saturating_add(1),
+                Ok(record) if tail.surrogates.is_valid() => on_record(record),
+                _ => skipped_lines = skipped_lines.saturating_add(1),
             }
         }
     }

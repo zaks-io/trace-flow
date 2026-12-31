@@ -6,15 +6,18 @@
 //! slice-based emitters so streaming and slice paths produce bit-for-bit identical facts.
 
 use std::collections::HashSet;
+use std::fmt;
 
 use collector_contracts::enums::{
     AgentEventStatus, AgentNavigationHintCoverage, AgentNavigationKind, AgentToolErrorCategory,
     AgentToolErrorCoverage, PullRequestLinkConfidence, PullRequestLinkEvidence,
 };
 use collector_contracts::facts::AgentPullRequestLinkFact;
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
 use crate::command::{classify_redacted_command, CommandClassification};
-use crate::emit_pr_links::parse_pr_links;
+use crate::emit_pr_links::{parse_pr_links, PrLink};
 use crate::redaction::redact_field;
 use crate::session_context::SessionContext;
 use crate::tool_signals::{classify_navigation, classify_tool_error, ToolErrorClassification};
@@ -23,6 +26,10 @@ pub(crate) const COMMAND_EXCERPT_CAP_BYTES: usize = 1024;
 pub(crate) const ERROR_EXCERPT_CAP_BYTES: usize = 4096;
 pub(crate) const NAVIGATION_HINT_CAP_BYTES: usize = 256;
 pub(crate) const TOOL_EXCERPT_TOTAL_CAP_BYTES: usize = 5 * 1024;
+/// Threshold above which error/tool-output text is pre-classified and redacted inline during
+/// deserialization instead of cloning a multi-megabyte `String` alongside `serde_json`'s scratch
+/// buffer.
+pub(crate) const INLINE_ERROR_TEXT_CAP: usize = 64 * 1024;
 
 /// Truncates `text` to at most `max_bytes` bytes on a UTF-8 char boundary.
 pub(crate) fn cap_bytes(text: &str, max_bytes: usize) -> String {
@@ -182,6 +189,177 @@ impl PreparedError {
     }
 }
 
+/// Holds a short trimmed error string (`<= INLINE_ERROR_TEXT_CAP`) lazily or a precomputed
+/// [`PreparedError`] for oversized strings, avoiding cloning multi-megabyte error/output bodies.
+#[derive(Debug, Default)]
+pub(crate) enum ErrorTextOrPrepared {
+    #[default]
+    None,
+    Raw(String),
+    Prepared(PreparedError),
+}
+
+impl ErrorTextOrPrepared {
+    pub(crate) fn from_trimmed_str(v: &str) -> Self {
+        let trimmed = v.trim();
+        if trimmed.is_empty() {
+            Self::None
+        } else if trimmed.len() <= INLINE_ERROR_TEXT_CAP {
+            Self::Raw(trimmed.to_string())
+        } else {
+            Self::Prepared(PreparedError::from_failure(Some(trimmed)))
+        }
+    }
+
+    pub(crate) fn is_some(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub(crate) fn into_prepared_failure(self) -> Option<PreparedError> {
+        match self {
+            Self::None => None,
+            Self::Raw(s) => Some(PreparedError::from_failure(Some(&s))),
+            Self::Prepared(p) => Some(p),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ErrorTextOrPrepared {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ErrorTextOrPrepared;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any json value")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(ErrorTextOrPrepared::from_trimmed_str(v))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(ErrorTextOrPrepared::None)
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(ErrorTextOrPrepared::None)
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(ErrorTextOrPrepared::None)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(ErrorTextOrPrepared::None)
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(ErrorTextOrPrepared::None)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(ErrorTextOrPrepared::None)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(ErrorTextOrPrepared::None)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Zero-clone string visitor that extracts only canonical PR links directly inside `visit_str`.
+#[derive(Default)]
+pub(crate) struct PrLinksOnly(pub(crate) Option<Vec<PrLink>>);
+
+impl<'de> Deserialize<'de> for PrLinksOnly {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = PrLinksOnly;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any json value")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(PrLinksOnly(Some(parse_pr_links(v))))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(PrLinksOnly(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(PrLinksOnly(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(PrLinksOnly(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(PrLinksOnly(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(PrLinksOnly(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(PrLinksOnly(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(PrLinksOnly(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Zero-clone string visitor that extracts canonical PR links and emptiness flags directly inside
+/// `visit_str`.
+#[derive(Default)]
+pub(crate) struct PrLinksAndNonEmpty {
+    pub(crate) present: bool,
+    pub(crate) nonempty_len: bool,
+    pub(crate) nonempty_trimmed: bool,
+    pub(crate) links: Vec<PrLink>,
+}
+
+impl<'de> Deserialize<'de> for PrLinksAndNonEmpty {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = PrLinksAndNonEmpty;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any json value")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(PrLinksAndNonEmpty {
+                    present: true,
+                    nonempty_len: !v.is_empty(),
+                    nonempty_trimmed: !v.trim().is_empty(),
+                    links: parse_pr_links(v),
+                })
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(PrLinksAndNonEmpty::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(PrLinksAndNonEmpty::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(PrLinksAndNonEmpty::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(PrLinksAndNonEmpty::default())
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(PrLinksAndNonEmpty::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(PrLinksAndNonEmpty::default())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(PrLinksAndNonEmpty::default())
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
 fn redact_and_cap_opt(raw: Option<&str>, cap: usize) -> (String, i64) {
     match raw {
         Some(text) => {
@@ -213,14 +391,14 @@ pub(crate) struct StreamingPrLinks {
 }
 
 impl StreamingPrLinks {
-    pub(crate) fn scan(
+    pub(crate) fn push_links(
         &mut self,
-        text: &str,
+        links: Vec<PrLink>,
         source_event_id: Option<&str>,
         event_at: Option<i64>,
         evidence: PullRequestLinkEvidence,
     ) {
-        for link in parse_pr_links(text) {
+        for link in links {
             let key = (source_event_id.map(str::to_string), link.url.clone());
             if !self.seen.insert(key) {
                 continue;

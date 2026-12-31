@@ -40,9 +40,17 @@ fn refresh_autostart<R: Runtime>(app: &tauri::AppHandle<R>, bus: &AppStateBus) {
     }
 }
 
-/// Surface the settings/first-run window, creating it lazily so background menu-bar operation
-/// carries no idle WebView memory. Closing the window destroys the WebView and reclaims memory.
-pub(crate) fn show_or_create_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
+/// Serializes lazy creation/focus of the `"main"` WebView so rapid tray clicks or concurrent
+/// single-instance launches cannot race two `WebviewWindowBuilder::build()` calls.
+static MAIN_WINDOW_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Synchronously surface or create the settings/first-run window. Safe inside `.setup()` and from
+/// a background thread; callers inside tray or single-instance callbacks must use
+/// [`show_or_create_main_window`] to avoid Tauri's documented Windows WebView2 deadlock.
+fn open_or_focus_main_window_sync<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let _guard = MAIN_WINDOW_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -63,6 +71,19 @@ pub(crate) fn show_or_create_main_window<R: Runtime>(app: &tauri::AppHandle<R>) 
         Err(err) => {
             tracing::error!(error = %err, "failed to create settings window");
         }
+    }
+}
+
+/// Surface the settings/first-run window, creating it lazily on a background thread so background
+/// menu-bar operation carries no idle WebView memory and event handlers never deadlock WebView2 on
+/// Windows. Closing the window destroys the WebView and reclaims memory.
+pub(crate) fn show_or_create_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let handle = app.clone();
+    if let Err(err) = std::thread::Builder::new()
+        .name("trace-flow-window".to_string())
+        .spawn(move || open_or_focus_main_window_sync(&handle))
+    {
+        tracing::error!(error = %err, "failed to spawn settings window thread");
     }
 }
 
@@ -141,7 +162,7 @@ pub fn run() {
             // Show the window on first run (no connection yet); otherwise stay in the tray with
             // no WebView allocated until the user opens it.
             if !commands::is_connected() {
-                show_or_create_main_window(app.handle());
+                open_or_focus_main_window_sync(app.handle());
             }
 
             tracing::info!("trace flow desktop tray initialised");

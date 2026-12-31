@@ -538,3 +538,128 @@ fn read_jsonl_lines_handles_multibyte_utf8_straddling_256kib_boundary() {
 
     assert_claude_parity(&line, &ctx("s1"));
 }
+
+#[test]
+fn muse_streaming_handles_missing_intent_payload_alias_merge_precedence_and_recovery_status() {
+    let records = vec![
+        json!({
+            "seq": 1,
+            "recorded_at": 1_796_863_843_000_000i64,
+            "payload_type": "runtime.user_intent.accepted"
+        }),
+        json!({
+            "seq": 2,
+            "recorded_at": 1_796_863_844_000_000i64,
+            "payload_type": "runtime.user_intent.accepted",
+            "payload": null
+        }),
+        json!({
+            "seq": 3,
+            "recorded_at": 1_796_863_845_000_000i64,
+            "payload_type": "runtime.user_intent.accepted",
+            "payload": "non-object"
+        }),
+        // Model calls read_file with lower-precedence `path` and bash with `cmd`, plus non-string
+        // `file_path` blocking later overwrite on tc-block.
+        json!({
+            "seq": 4,
+            "recorded_at": 1_796_863_846_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "model_completed",
+                    "tool_calls": [
+                        { "id": "tc-file", "name": "read_file", "args": { "path": "old.rs" } },
+                        { "id": "tc-cmd", "name": "bash", "args": { "cmd": "echo old" } },
+                        { "id": "tc-block", "name": "read_file", "args": { "file_path": 123, "path": "fallback.rs" } }
+                    ]
+                }
+            }
+        }),
+        // Execution supplies higher-precedence `file_path` and `command`, and tries to overwrite
+        // non-string `file_path` on tc-block.
+        json!({
+            "seq": 5,
+            "recorded_at": 1_796_863_847_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "tool_completed",
+                    "call_id": "tc-file",
+                    "args": { "file_path": "new.rs" }
+                }
+            }
+        }),
+        json!({
+            "seq": 6,
+            "recorded_at": 1_796_863_848_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "tool_completed",
+                    "call_id": "tc-block",
+                    "args": { "file_path": "should_not_win.rs" }
+                }
+            }
+        }),
+        // tc-cmd first fails with an explicit error, then later completes successfully.
+        json!({
+            "seq": 7,
+            "recorded_at": 1_796_863_849_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "tool_failed",
+                    "call_id": "tc-cmd",
+                    "error": "file not found",
+                    "args": { "command": "cargo test" }
+                }
+            }
+        }),
+        json!({
+            "seq": 8,
+            "recorded_at": 1_796_863_850_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "tool_completed",
+                    "call_id": "tc-cmd",
+                    "status": "completed"
+                }
+            }
+        }),
+    ];
+    let jsonl = to_jsonl(&records);
+    assert_muse_parity(&jsonl, &ctx("muse-edge"));
+}
+
+#[test]
+fn streaming_rejects_lone_surrogates_in_ignored_fields_across_fast_and_oversized_paths() {
+    // 1. Short line with lone high surrogate inside an ignored field -> must be rejected like Value.
+    let bad_short_high = r#"{"type":"response_item","timestamp":"2026-05-16T20:53:01Z","unused":"\ud800","payload":{"type":"message","role":"user","content":"dropped"}}"#;
+    // 2. Short line with lone low surrogate inside an ignored field -> must be rejected like Value.
+    let bad_short_low = r#"{"type":"response_item","timestamp":"2026-05-16T20:53:02Z","unused":"\udc00","payload":{"type":"message","role":"user","content":"dropped2"}}"#;
+    // 3. Valid escaped literal backslash before `ud800` and valid surrogate pair -> must be accepted!
+    let good_short = r#"{"type":"response_item","timestamp":"2026-05-16T20:53:03Z","unused":"\\ud800 \ud83d\ude00","payload":{"type":"message","role":"user","content":"kept"}}"#;
+    // 4. Oversized (> 256 KiB) line with lone high surrogate in ignored tail -> must be rejected.
+    let pad = "a".repeat(260 * 1024);
+    let bad_oversized = format!(
+        r#"{{"type":"response_item","timestamp":"2026-05-16T20:53:04Z","unused":"{pad}\ud800","payload":{{"type":"message","role":"user","content":"dropped3"}}}}"#
+    );
+    // 5. Oversized (> 256 KiB) line with valid surrogate pair split across the 256 KiB boundary -> accepted!
+    let prefix = r#"{"type":"response_item","timestamp":"2026-05-16T20:53:05Z","unused":""#;
+    let boundary_pad = "b".repeat((256 * 1024) - prefix.len() - 5);
+    let good_boundary_pair = format!(
+        r#"{prefix}{boundary_pad}\ud83d\ude00","payload":{{"type":"message","role":"user","content":"kept2"}}}}"#
+    );
+
+    let jsonl = format!(
+        "{bad_short_high}\n{bad_short_low}\n{good_short}\n{bad_oversized}\n{good_boundary_pair}\n"
+    );
+    assert_codex_parity(&jsonl, &ctx("codex-surrogates"));
+}

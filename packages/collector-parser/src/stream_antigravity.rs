@@ -8,6 +8,7 @@
 //! tool `Content`/`ReplacementContent` arguments are reduced or skipped on the single line where
 //! they appear, while producing facts identical to [`crate::assemble::session_facts`].
 
+use std::fmt;
 use std::path::Path;
 
 use collector_contracts::enums::{
@@ -16,11 +17,12 @@ use collector_contracts::enums::{
 };
 use collector_contracts::envelope::AgentIngestFacts;
 use collector_contracts::facts::{AgentFileEventFact, AgentMessageFact, AgentToolEventFact};
-use serde::de::{Deserialize, Deserializer, MapAccess};
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::antigravity_records::{
     is_shell_tool, parse_exit_code, parse_header_created_at_ms, parse_header_duration_ms,
 };
+use crate::emit_pr_links::{parse_pr_links, PrLink};
 use crate::lenient_de::{
     skip_value, trim_nonempty, FieldKey, FromJsonMap, LenientI64, LenientObj, LenientString,
     LenientVec,
@@ -28,7 +30,9 @@ use crate::lenient_de::{
 use crate::paths::relativize_repo_path;
 use crate::redaction::redact_field;
 use crate::session_context::SessionContext;
-use crate::stream_common::{PreparedCommand, PreparedError, StreamingPrLinks};
+use crate::stream_common::{
+    ErrorTextOrPrepared, PrLinksOnly, PreparedCommand, PreparedError, StreamingPrLinks,
+};
 use crate::timestamp::rfc3339_to_epoch_ms;
 
 /// Session metadata extracted from an Antigravity transcript stream.
@@ -149,20 +153,22 @@ impl AntigravitySessionStream {
         // Tool pairing state machine (mirrors `antigravity_records::paired_tool_calls`).
         match kind {
             Some("GENERIC") => {
-                if let Some(content) = rec.content.as_deref() {
-                    self.pr_links.scan(
-                        content,
+                if let Some(mut content) = rec.content {
+                    self.pr_links.push_links(
+                        std::mem::take(&mut content.pr_links),
                         Some(&event_id),
                         created_at_ms,
                         PullRequestLinkEvidence::ToolOutput,
                     );
+                    self.pair_generic_result(
+                        created_at_ms,
+                        rec.status.as_deref(),
+                        rec.error,
+                        Some(&content),
+                    );
+                } else {
+                    self.pair_generic_result(created_at_ms, rec.status.as_deref(), rec.error, None);
                 }
-                self.pair_generic_result(
-                    created_at_ms,
-                    rec.status.as_deref(),
-                    rec.error.as_deref(),
-                    rec.content.as_deref(),
-                );
                 return;
             }
             Some("SYSTEM_MESSAGE") => {
@@ -176,9 +182,9 @@ impl AntigravitySessionStream {
 
         match kind {
             Some("USER_INPUT") => {
-                if let Some(content) = rec.content.as_deref() {
-                    self.pr_links.scan(
-                        content,
+                if let Some(content) = rec.content {
+                    self.pr_links.push_links(
+                        content.pr_links,
                         Some(&event_id),
                         created_at_ms,
                         PullRequestLinkEvidence::TranscriptRecord,
@@ -199,16 +205,25 @@ impl AntigravitySessionStream {
                 self.next_turn_index += 1;
             }
             Some("PLANNER_RESPONSE") => {
-                for text in [
-                    rec.content.as_deref(),
-                    rec.response.as_deref(),
-                    rec.text.as_deref(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    self.pr_links.scan(
-                        text,
+                if let Some(content) = rec.content {
+                    self.pr_links.push_links(
+                        content.pr_links,
+                        Some(&event_id),
+                        created_at_ms,
+                        PullRequestLinkEvidence::AssistantText,
+                    );
+                }
+                if let Some(links) = rec.response_pr_links {
+                    self.pr_links.push_links(
+                        links,
+                        Some(&event_id),
+                        created_at_ms,
+                        PullRequestLinkEvidence::AssistantText,
+                    );
+                }
+                if let Some(links) = rec.text_pr_links {
+                    self.pr_links.push_links(
+                        links,
                         Some(&event_id),
                         created_at_ms,
                         PullRequestLinkEvidence::AssistantText,
@@ -296,8 +311,8 @@ impl AntigravitySessionStream {
         &mut self,
         result_ts: Option<i64>,
         raw_status: Option<&str>,
-        raw_error: Option<&str>,
-        result_content: Option<&str>,
+        raw_error: ErrorTextOrPrepared,
+        result_content: Option<&AgyContentSummary>,
     ) {
         let Some(batch) = self.pending_batch.as_mut() else {
             return;
@@ -319,27 +334,26 @@ impl AntigravitySessionStream {
             return;
         };
 
-        let result_error = raw_error.map(str::trim).filter(|s| !s.is_empty());
+        let has_result_error = raw_error.is_some();
         let exit_code = if call.is_shell {
-            result_content.and_then(parse_exit_code)
+            result_content.and_then(|c| c.exit_code)
         } else {
             None
         };
-        let duration_ms = result_content.and_then(parse_header_duration_ms);
-        let status = classify_agy_status(raw_status, result_error, exit_code);
-        let error_text = (status == AgentEventStatus::Failure)
-            .then_some(result_error)
-            .flatten();
+        let duration_ms = result_content.and_then(|c| c.duration_ms);
+        let status = classify_agy_status(raw_status, has_result_error, exit_code);
         let dropped_mixed_output = status == AgentEventStatus::Failure
             && call.is_shell
-            && result_error.is_none()
-            && result_content.is_some_and(|c| !c.trim().is_empty());
+            && !has_result_error
+            && result_content.is_some_and(|c| c.nonempty_trimmed);
         let event_at = result_ts
-            .or_else(|| result_content.and_then(parse_header_created_at_ms))
+            .or_else(|| result_content.and_then(|c| c.header_created_at_ms))
             .or(planner_ts);
 
         let error = if status == AgentEventStatus::Failure {
-            PreparedError::from_failure(error_text)
+            raw_error
+                .into_prepared_failure()
+                .unwrap_or_else(|| PreparedError::from_failure(None))
         } else {
             PreparedError::non_failure()
         };
@@ -605,10 +619,10 @@ fn agy_file_operation(tool_name: &str) -> Option<AgentFileOperation> {
 
 fn classify_agy_status(
     raw_status: Option<&str>,
-    result_error: Option<&str>,
+    has_result_error: bool,
     exit_code: Option<i64>,
 ) -> AgentEventStatus {
-    if result_error.is_some() {
+    if has_result_error {
         return AgentEventStatus::Failure;
     }
     match raw_status.unwrap_or("").to_ascii_uppercase().as_str() {
@@ -642,6 +656,63 @@ impl<'de> Deserialize<'de> for AntigravityLine {
     }
 }
 
+/// Compact summary extracted directly inside `visit_str` from Antigravity `content` strings
+/// so multi-MB tool output / prompt bodies are never cloned.
+struct AgyContentSummary {
+    pr_links: Vec<PrLink>,
+    nonempty_trimmed: bool,
+    exit_code: Option<i64>,
+    duration_ms: Option<i64>,
+    header_created_at_ms: Option<i64>,
+}
+
+struct LenientAgyContent(Option<AgyContentSummary>);
+
+impl<'de> Deserialize<'de> for LenientAgyContent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LenientAgyContent;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("antigravity content string")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(LenientAgyContent(Some(AgyContentSummary {
+                    pr_links: parse_pr_links(v),
+                    nonempty_trimmed: !v.trim().is_empty(),
+                    exit_code: parse_exit_code(v),
+                    duration_ms: parse_header_duration_ms(v),
+                    header_created_at_ms: parse_header_created_at_ms(v),
+                })))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientAgyContent(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(LenientAgyContent(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(LenientAgyContent(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientAgyContent(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientAgyContent(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientAgyContent(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(LenientAgyContent(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
 #[derive(Default)]
 struct AntigravityRecord {
     record_type: Option<String>,
@@ -656,10 +727,10 @@ struct AntigravityRecord {
     cache_read_tokens: Option<i64>,
     reasoning_tokens: Option<i64>,
     status: Option<String>,
-    error: Option<String>,
-    content: Option<String>,
-    response: Option<String>,
-    text: Option<String>,
+    error: ErrorTextOrPrepared,
+    content: Option<AgyContentSummary>,
+    response_pr_links: Option<Vec<PrLink>>,
+    text_pr_links: Option<Vec<PrLink>>,
     tool_calls: Option<Vec<LenientObj<AgyToolCall>>>,
 }
 
@@ -680,10 +751,10 @@ impl FromJsonMap for AntigravityRecord {
                 "cache_read_tokens" => r.cache_read_tokens = map.next_value::<LenientI64>()?.0,
                 "reasoning_tokens" => r.reasoning_tokens = map.next_value::<LenientI64>()?.0,
                 "status" => r.status = map.next_value::<LenientString>()?.0,
-                "error" => r.error = map.next_value::<LenientString>()?.0,
-                "content" => r.content = map.next_value::<LenientString>()?.0,
-                "response" => r.response = map.next_value::<LenientString>()?.0,
-                "text" => r.text = map.next_value::<LenientString>()?.0,
+                "error" => r.error = map.next_value::<ErrorTextOrPrepared>()?,
+                "content" => r.content = map.next_value::<LenientAgyContent>()?.0,
+                "response" => r.response_pr_links = map.next_value::<PrLinksOnly>()?.0,
+                "text" => r.text_pr_links = map.next_value::<PrLinksOnly>()?.0,
                 "tool_calls" => {
                     r.tool_calls = map.next_value::<LenientVec<LenientObj<AgyToolCall>>>()?.0
                 }

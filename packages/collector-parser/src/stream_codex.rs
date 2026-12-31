@@ -30,13 +30,16 @@ use crate::codex_turns::CodexTurnRole;
 use crate::codex_usage::{CodexTurnUsage, CumulativeUsage};
 use crate::emit_codex_files::patch_files;
 use crate::emit_codex_tools::exit_code_from_output;
+use crate::emit_pr_links::{parse_pr_links, PrLink};
 use crate::lenient_de::{
     skip_value, trim_nonempty, FieldKey, FromJsonMap, LenientI64, LenientObj, LenientString,
     LenientU64, LenientVec, RawTimestamp,
 };
 use crate::paths::relativize_repo_path;
 use crate::session_context::SessionContext;
-use crate::stream_common::{PreparedCommand, PreparedError, StreamingPrLinks};
+use crate::stream_common::{
+    PrLinksOnly, PreparedCommand, PreparedError, StreamingPrLinks, INLINE_ERROR_TEXT_CAP,
+};
 use crate::timestamp::rfc3339_to_epoch_ms;
 
 const MAX_DURATION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
@@ -237,7 +240,7 @@ impl CodexSessionStream {
             return;
         }
 
-        let Some(p) = payload else {
+        let Some(mut p) = payload else {
             // `response_item` with no payload object is still `AssistantActivity` in `codex_turns`.
             if rtype == Some("response_item") {
                 self.pending_activity = Some((timestamp_ms, self.current_model.clone()));
@@ -292,19 +295,20 @@ impl CodexSessionStream {
                         Some("assistant") => PullRequestLinkEvidence::AssistantText,
                         _ => PullRequestLinkEvidence::TranscriptRecord,
                     };
-                    for text in &p.message_texts {
-                        self.pr_links.scan(text, None, timestamp_ms, evidence);
-                    }
+                    self.pr_links.push_links(
+                        std::mem::take(&mut p.message_pr_links),
+                        None,
+                        timestamp_ms,
+                        evidence,
+                    );
                 }
                 Some("function_call_output") => {
-                    if let Some(text) = p.output.pr_link_text() {
-                        self.pr_links.scan(
-                            text,
-                            None,
-                            timestamp_ms,
-                            PullRequestLinkEvidence::ToolOutput,
-                        );
-                    }
+                    self.pr_links.push_links(
+                        std::mem::take(&mut p.output.pr_links),
+                        None,
+                        timestamp_ms,
+                        PullRequestLinkEvidence::ToolOutput,
+                    );
                 }
                 _ => {}
             }
@@ -314,15 +318,17 @@ impl CodexSessionStream {
         match ptype {
             Some("function_call_output") => {
                 if let Some(call_id) = p.call_id {
-                    let out_text = p.output.into_function_text();
-                    let exit_code = exit_code_from_output(out_text.as_deref());
+                    let exit_code = p.output.exit_code;
                     let status = match exit_code {
                         Some(0) => AgentEventStatus::Success,
                         Some(_) => AgentEventStatus::Failure,
                         None => AgentEventStatus::Unknown,
                     };
-                    let error = (status == AgentEventStatus::Failure)
-                        .then(|| PreparedError::from_failure(out_text.as_deref()));
+                    let error = (status == AgentEventStatus::Failure).then(|| {
+                        p.output
+                            .failure_error
+                            .unwrap_or_else(|| PreparedError::from_failure(None))
+                    });
                     self.tool_outputs.insert(
                         (CodexCallKind::Function, call_id),
                         PendingCodexOutput {
@@ -336,13 +342,12 @@ impl CodexSessionStream {
             }
             Some("custom_tool_call_output") => {
                 if let Some(call_id) = p.call_id {
-                    let status = p.output.custom_status();
-                    let error = if status == AgentEventStatus::Failure {
-                        let out_text = p.output.into_function_text();
-                        Some(PreparedError::from_failure(out_text.as_deref()))
-                    } else {
-                        None
-                    };
+                    let status = p.output.custom_status;
+                    let error = (status == AgentEventStatus::Failure).then(|| {
+                        p.output
+                            .failure_error
+                            .unwrap_or_else(|| PreparedError::from_failure(None))
+                    });
                     self.tool_outputs.insert(
                         (CodexCallKind::Custom, call_id),
                         PendingCodexOutput {
@@ -848,8 +853,8 @@ struct CodexPayload {
     name: Option<String>,
     arguments: Option<String>,
     input: Option<String>,
-    message_texts: Vec<String>,
-    output: CodexOutputValue,
+    message_pr_links: Vec<PrLink>,
+    output: CodexOutputSummary,
 }
 
 impl FromJsonMap for CodexPayload {
@@ -890,10 +895,10 @@ impl FromJsonMap for CodexPayload {
                     if p.payload_type.as_deref() == Some("reasoning") {
                         skip_value(&mut map)?;
                     } else {
-                        p.message_texts = map.next_value::<CodexMessageTexts>()?.0;
+                        p.message_pr_links = map.next_value::<CodexMessagePrLinks>()?.0;
                     }
                 }
-                "output" => p.output = map.next_value::<CodexOutputValue>()?,
+                "output" => p.output = map.next_value::<CodexOutputSummary>()?,
                 // Deliberately skips `encrypted_content`, `guardian_history`, `item`, `summary`, etc.
                 _ => skip_value(&mut map)?,
             }
@@ -1166,116 +1171,232 @@ impl FromJsonMap for RawUsageObj {
     }
 }
 
-struct CodexMessageTexts(Vec<String>);
+struct CodexMessagePrLinks(Vec<PrLink>);
 
-impl<'de> Deserialize<'de> for CodexMessageTexts {
+impl<'de> Deserialize<'de> for CodexMessagePrLinks {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Block(Option<String>);
+        struct Block(Vec<PrLink>);
         impl FromJsonMap for Block {
             fn from_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
-                let mut text = None;
+                let mut links = Vec::new();
                 while let Some(key) = map.next_key::<FieldKey>()? {
                     if key.as_str() == "text" {
-                        text = map.next_value::<LenientString>()?.0;
+                        if let Some(found) = map.next_value::<PrLinksOnly>()?.0 {
+                            links = found;
+                        }
                     } else {
                         skip_value(&mut map)?;
                     }
                 }
-                Ok(Self(text))
+                Ok(Self(links))
             }
         }
         struct V;
         impl<'de> Visitor<'de> for V {
-            type Value = CodexMessageTexts;
+            type Value = CodexMessagePrLinks;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("message content")
             }
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
-                Ok(CodexMessageTexts(vec![v.to_string()]))
-            }
-            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
-                Ok(CodexMessageTexts(vec![v]))
+                Ok(CodexMessagePrLinks(parse_pr_links(v)))
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                let mut texts = Vec::new();
+                let mut links = Vec::new();
                 while let Some(block) = seq.next_element::<LenientObj<Block>>()? {
-                    if let Some(Block(Some(text))) = block.0 {
-                        texts.push(text);
+                    if let Some(Block(found)) = block.0 {
+                        links.extend(found);
                     }
                 }
-                Ok(CodexMessageTexts(texts))
+                Ok(CodexMessagePrLinks(links))
             }
             fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(CodexMessageTexts(Vec::new()))
+                Ok(CodexMessagePrLinks(Vec::new()))
             }
             fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(CodexMessageTexts(Vec::new()))
+                Ok(CodexMessagePrLinks(Vec::new()))
             }
             fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(CodexMessageTexts(Vec::new()))
+                Ok(CodexMessagePrLinks(Vec::new()))
             }
             fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(CodexMessageTexts(Vec::new()))
+                Ok(CodexMessagePrLinks(Vec::new()))
             }
             fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(CodexMessageTexts(Vec::new()))
+                Ok(CodexMessagePrLinks(Vec::new()))
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-                Ok(CodexMessageTexts(Vec::new()))
+                Ok(CodexMessagePrLinks(Vec::new()))
             }
         }
         deserializer.deserialize_any(V)
     }
 }
 
-#[derive(Default)]
-enum CodexOutputValue {
-    #[default]
-    None,
-    Str(String),
-    Wrapped(String),
-    InputTexts(Vec<String>),
+fn custom_status_from_str(s: &str) -> AgentEventStatus {
+    match s.lines().next().map(str::trim) {
+        Some("Script failed") => AgentEventStatus::Failure,
+        Some("Script completed") => AgentEventStatus::Success,
+        _ => AgentEventStatus::Unknown,
+    }
 }
 
-impl CodexOutputValue {
-    fn pr_link_text(&self) -> Option<&str> {
-        match self {
-            Self::Str(s) | Self::Wrapped(s) => Some(s.as_str()),
-            Self::InputTexts(_) | Self::None => None,
+/// Compact summary extracted directly inside `visit_str` so giant tool outputs (e.g., 130 MiB
+/// stdout) are never cloned alongside `serde_json`'s reader scratch buffer.
+struct CodexOutputSummary {
+    pr_links: Vec<PrLink>,
+    exit_code: Option<i64>,
+    custom_status: AgentEventStatus,
+    failure_error: Option<PreparedError>,
+}
+
+impl Default for CodexOutputSummary {
+    fn default() -> Self {
+        Self {
+            pr_links: Vec::new(),
+            exit_code: None,
+            custom_status: AgentEventStatus::Unknown,
+            failure_error: None,
         }
     }
+}
 
-    fn custom_status(&self) -> AgentEventStatus {
-        let first = match self {
-            Self::Str(s) => Some(s.as_str()),
-            Self::InputTexts(parts) => parts.first().map(String::as_str),
-            Self::Wrapped(_) | Self::None => None,
+impl CodexOutputSummary {
+    fn from_str_output(v: &str, allow_custom_status: bool) -> Self {
+        let pr_links = parse_pr_links(v);
+        let exit_code = exit_code_from_output(Some(v));
+        let custom_status = if allow_custom_status {
+            custom_status_from_str(v)
+        } else {
+            AgentEventStatus::Unknown
         };
-        match first.and_then(|s| s.lines().next()).map(str::trim) {
-            Some("Script failed") => AgentEventStatus::Failure,
-            Some("Script completed") => AgentEventStatus::Success,
-            _ => AgentEventStatus::Unknown,
-        }
-    }
-
-    fn into_function_text(self) -> Option<String> {
-        match self {
-            Self::Str(s) | Self::Wrapped(s) => Some(s),
-            Self::InputTexts(parts) => {
-                let text = parts.join("\n");
-                (!text.is_empty()).then_some(text)
-            }
-            Self::None => None,
+        let failure_error = (exit_code.is_some_and(|c| c != 0)
+            || custom_status == AgentEventStatus::Failure)
+            .then(|| PreparedError::from_failure(Some(v)));
+        Self {
+            pr_links,
+            exit_code,
+            custom_status,
+            failure_error,
         }
     }
 }
 
-impl<'de> Deserialize<'de> for CodexOutputValue {
+impl<'de> Deserialize<'de> for CodexOutputSummary {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct WrappedStr(Option<CodexOutputSummary>);
+        impl<'de> Deserialize<'de> for WrappedStr {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl<'de> Visitor<'de> for V {
+                    type Value = WrappedStr;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("wrapped output string")
+                    }
+                    fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(WrappedStr(Some(CodexOutputSummary::from_str_output(
+                            v, false,
+                        ))))
+                    }
+                    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                        Ok(WrappedStr(None))
+                    }
+                    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                        Ok(WrappedStr(None))
+                    }
+                    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                        Ok(WrappedStr(None))
+                    }
+                    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                        Ok(WrappedStr(None))
+                    }
+                    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                        Ok(WrappedStr(None))
+                    }
+                    fn visit_seq<A: SeqAccess<'de>>(
+                        self,
+                        mut seq: A,
+                    ) -> Result<Self::Value, A::Error> {
+                        while seq.next_element::<IgnoredAny>()?.is_some() {}
+                        Ok(WrappedStr(None))
+                    }
+                    fn visit_map<A: MapAccess<'de>>(
+                        self,
+                        mut map: A,
+                    ) -> Result<Self::Value, A::Error> {
+                        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                        Ok(WrappedStr(None))
+                    }
+                }
+                d.deserialize_any(V)
+            }
+        }
+
+        enum InputTextPart {
+            Small(String),
+            Large {
+                custom_status: AgentEventStatus,
+                exit_code: Option<i64>,
+                error: PreparedError,
+            },
+        }
+        struct LenientInputText(Option<InputTextPart>);
+        impl<'de> Deserialize<'de> for LenientInputText {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl<'de> Visitor<'de> for V {
+                    type Value = LenientInputText;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("input_text string")
+                    }
+                    fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                        if v.len() <= INLINE_ERROR_TEXT_CAP {
+                            Ok(LenientInputText(Some(InputTextPart::Small(v.to_string()))))
+                        } else {
+                            Ok(LenientInputText(Some(InputTextPart::Large {
+                                custom_status: custom_status_from_str(v),
+                                exit_code: exit_code_from_output(Some(v)),
+                                error: PreparedError::from_failure(Some(v)),
+                            })))
+                        }
+                    }
+                    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                        Ok(LenientInputText(None))
+                    }
+                    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                        Ok(LenientInputText(None))
+                    }
+                    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                        Ok(LenientInputText(None))
+                    }
+                    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                        Ok(LenientInputText(None))
+                    }
+                    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                        Ok(LenientInputText(None))
+                    }
+                    fn visit_seq<A: SeqAccess<'de>>(
+                        self,
+                        mut seq: A,
+                    ) -> Result<Self::Value, A::Error> {
+                        while seq.next_element::<IgnoredAny>()?.is_some() {}
+                        Ok(LenientInputText(None))
+                    }
+                    fn visit_map<A: MapAccess<'de>>(
+                        self,
+                        mut map: A,
+                    ) -> Result<Self::Value, A::Error> {
+                        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                        Ok(LenientInputText(None))
+                    }
+                }
+                d.deserialize_any(V)
+            }
+        }
+
         struct Block {
             btype: Option<String>,
-            text: Option<String>,
+            text: Option<InputTextPart>,
         }
         impl FromJsonMap for Block {
             fn from_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
@@ -1284,7 +1405,7 @@ impl<'de> Deserialize<'de> for CodexOutputValue {
                 while let Some(key) = map.next_key::<FieldKey>()? {
                     match key.as_str() {
                         "type" => btype = map.next_value::<LenientString>()?.0,
-                        "text" => text = map.next_value::<LenientString>()?.0,
+                        "text" => text = map.next_value::<LenientInputText>()?.0,
                         // Deliberately skips `image_url` (multi-MB base64 screenshots!) with zero alloc.
                         _ => skip_value(&mut map)?,
                     }
@@ -1294,32 +1415,26 @@ impl<'de> Deserialize<'de> for CodexOutputValue {
         }
         struct V;
         impl<'de> Visitor<'de> for V {
-            type Value = CodexOutputValue;
+            type Value = CodexOutputSummary;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("codex tool output")
             }
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
-                Ok(CodexOutputValue::Str(v.to_string()))
-            }
-            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
-                Ok(CodexOutputValue::Str(v))
+                Ok(CodexOutputSummary::from_str_output(v, true))
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut inner = None;
                 while let Some(key) = map.next_key::<FieldKey>()? {
                     if key.as_str() == "output" {
-                        inner = map.next_value::<LenientString>()?.0;
+                        inner = map.next_value::<WrappedStr>()?.0;
                     } else {
                         skip_value(&mut map)?;
                     }
                 }
-                Ok(match inner {
-                    Some(s) => CodexOutputValue::Wrapped(s),
-                    None => CodexOutputValue::None,
-                })
+                Ok(inner.unwrap_or_default())
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                let mut parts = Vec::new();
+                let mut parts: Vec<InputTextPart> = Vec::new();
                 while let Some(block) = seq.next_element::<LenientObj<Block>>()? {
                     if let Some(b) = block.0 {
                         if b.btype.as_deref() == Some("input_text") {
@@ -1329,22 +1444,62 @@ impl<'de> Deserialize<'de> for CodexOutputValue {
                         }
                     }
                 }
-                Ok(CodexOutputValue::InputTexts(parts))
+                let custom_status = match parts.first() {
+                    Some(InputTextPart::Small(s)) => custom_status_from_str(s),
+                    Some(InputTextPart::Large { custom_status, .. }) => *custom_status,
+                    None => AgentEventStatus::Unknown,
+                };
+                let exit_code = parts.iter().find_map(|p| match p {
+                    InputTextPart::Small(s) => exit_code_from_output(Some(s)),
+                    InputTextPart::Large { exit_code, .. } => *exit_code,
+                });
+                let is_failure =
+                    exit_code.is_some_and(|c| c != 0) || custom_status == AgentEventStatus::Failure;
+                let failure_error = if is_failure && !parts.is_empty() {
+                    if parts.iter().all(|p| matches!(p, InputTextPart::Small(_))) {
+                        let joined = parts
+                            .into_iter()
+                            .filter_map(|p| match p {
+                                InputTextPart::Small(s) => Some(s),
+                                InputTextPart::Large { .. } => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        Some(PreparedError::from_failure(
+                            (!joined.is_empty()).then_some(joined.as_str()),
+                        ))
+                    } else {
+                        parts.into_iter().find_map(|p| match p {
+                            InputTextPart::Large { error, .. } => Some(error),
+                            InputTextPart::Small(s) => {
+                                (!s.is_empty()).then(|| PreparedError::from_failure(Some(&s)))
+                            }
+                        })
+                    }
+                } else {
+                    None
+                };
+                Ok(CodexOutputSummary {
+                    pr_links: Vec::new(),
+                    exit_code,
+                    custom_status,
+                    failure_error,
+                })
             }
             fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(CodexOutputValue::None)
+                Ok(CodexOutputSummary::default())
             }
             fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(CodexOutputValue::None)
+                Ok(CodexOutputSummary::default())
             }
             fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(CodexOutputValue::None)
+                Ok(CodexOutputSummary::default())
             }
             fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(CodexOutputValue::None)
+                Ok(CodexOutputSummary::default())
             }
             fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(CodexOutputValue::None)
+                Ok(CodexOutputSummary::default())
             }
         }
         deserializer.deserialize_any(V)

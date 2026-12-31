@@ -22,13 +22,17 @@ use collector_contracts::facts::{AgentFileEventFact, AgentMessageFact, AgentTool
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::claude_usage::ClaudeMessageUsage;
+use crate::emit_pr_links::{parse_pr_links, PrLink};
 use crate::lenient_de::{
     skip_value, trim_nonempty, FieldKey, FromJsonMap, IsObject, LenientBool, LenientI64,
     LenientObj, LenientString,
 };
 use crate::paths::relativize_repo_path;
 use crate::session_context::SessionContext;
-use crate::stream_common::{PreparedCommand, PreparedError, StreamingPrLinks};
+use crate::stream_common::{
+    ErrorTextOrPrepared, PrLinksOnly, PreparedCommand, PreparedError, StreamingPrLinks,
+    INLINE_ERROR_TEXT_CAP,
+};
 use crate::timestamp::rfc3339_to_epoch_ms;
 
 const SUBAGENT_SPAWN_TOOL_NAMES: [&str; 2] = ["Task", "Agent"];
@@ -198,10 +202,10 @@ impl ClaudeSessionStream {
 
             // Process content blocks (tool_use, tool_result, file events, spawns, PR links).
             match msg.content {
-                ClaudeContent::String(text) => {
+                ClaudeContent::TextPrLinks(links) => {
                     if record_type == Some("user") {
-                        self.pr_links.scan(
-                            &text,
+                        self.pr_links.push_links(
+                            links,
                             source_event_id,
                             timestamp_ms,
                             PullRequestLinkEvidence::TranscriptRecord,
@@ -214,9 +218,7 @@ impl ClaudeSessionStream {
                     let sidecar_duration = rec.tool_use_result.as_ref().and_then(|s| s.duration_ms);
                     let sidecar_stderr = rec
                         .tool_use_result
-                        .as_ref()
-                        .and_then(|s| s.stderr.as_deref())
-                        .and_then(trim_nonempty);
+                        .and_then(|s| s.stderr.into_prepared_failure());
 
                     // Compute block cursor once if this record has a `message.id`.
                     let mut block_cursor = msg
@@ -244,9 +246,9 @@ impl ClaudeSessionStream {
                         // PR links on assistant text, user text, and user tool_result.
                         match (record_type, btype) {
                             (Some("assistant"), Some("text")) => {
-                                if let Some(text) = block.text.as_deref() {
-                                    self.pr_links.scan(
-                                        text,
+                                if let Some(links) = block.text_pr_links {
+                                    self.pr_links.push_links(
+                                        links,
                                         source_event_id,
                                         timestamp_ms,
                                         PullRequestLinkEvidence::AssistantText,
@@ -254,9 +256,9 @@ impl ClaudeSessionStream {
                                 }
                             }
                             (Some("user"), Some("text")) => {
-                                if let Some(text) = block.text.as_deref() {
-                                    self.pr_links.scan(
-                                        text,
+                                if let Some(links) = block.text_pr_links {
+                                    self.pr_links.push_links(
+                                        links,
                                         source_event_id,
                                         timestamp_ms,
                                         PullRequestLinkEvidence::TranscriptRecord,
@@ -264,14 +266,12 @@ impl ClaudeSessionStream {
                                 }
                             }
                             (Some("user"), Some("tool_result")) => {
-                                block.result_content.for_each_text(|text| {
-                                    self.pr_links.scan(
-                                        text,
-                                        source_event_id,
-                                        timestamp_ms,
-                                        PullRequestLinkEvidence::ToolOutput,
-                                    );
-                                });
+                                self.pr_links.push_links(
+                                    block.result_content.pr_links,
+                                    source_event_id,
+                                    timestamp_ms,
+                                    PullRequestLinkEvidence::ToolOutput,
+                                );
                             }
                             _ => {}
                         }
@@ -287,10 +287,14 @@ impl ClaudeSessionStream {
                                     AgentEventStatus::Success
                                 };
                                 let error = if status == AgentEventStatus::Failure {
-                                    let raw_err = sidecar_stderr
-                                        .clone()
-                                        .or_else(|| block.result_content.joined_trimmed());
-                                    Some(PreparedError::from_failure(raw_err.as_deref()))
+                                    Some(
+                                        sidecar_stderr
+                                            .clone()
+                                            .or_else(|| {
+                                                block.result_content.error.into_prepared_failure()
+                                            })
+                                            .unwrap_or_else(|| PreparedError::from_failure(None)),
+                                    )
                                 } else {
                                     None
                                 };
@@ -730,7 +734,7 @@ impl FromJsonMap for ClaudeRawUsage {
 struct ClaudeToolUseResult {
     interrupted: bool,
     duration_ms: Option<i64>,
-    stderr: Option<String>,
+    stderr: ErrorTextOrPrepared,
 }
 
 impl FromJsonMap for ClaudeToolUseResult {
@@ -738,7 +742,7 @@ impl FromJsonMap for ClaudeToolUseResult {
         let mut out = Self {
             interrupted: false,
             duration_ms: None,
-            stderr: None,
+            stderr: ErrorTextOrPrepared::None,
         };
         while let Some(key) = map.next_key::<FieldKey>()? {
             match key.as_str() {
@@ -746,7 +750,7 @@ impl FromJsonMap for ClaudeToolUseResult {
                     out.interrupted = map.next_value::<LenientBool>()?.0.unwrap_or(false)
                 }
                 "durationMs" => out.duration_ms = map.next_value::<LenientI64>()?.0,
-                "stderr" => out.stderr = map.next_value::<LenientString>()?.0,
+                "stderr" => out.stderr = map.next_value::<ErrorTextOrPrepared>()?,
                 // Deliberately skips `stdout`, `file`, `content`, etc. without allocating.
                 _ => skip_value(&mut map)?,
             }
@@ -757,14 +761,14 @@ impl FromJsonMap for ClaudeToolUseResult {
 
 enum ClaudeContent {
     None,
-    String(String),
+    TextPrLinks(Vec<PrLink>),
     Blocks(Vec<ClaudeBlock>),
 }
 
 impl ClaudeContent {
     fn is_text_bearing_user(&self) -> bool {
         match self {
-            Self::String(_) => true,
+            Self::TextPrLinks(_) => true,
             Self::Blocks(blocks) => blocks
                 .iter()
                 .any(|b| b.block_type.as_deref() == Some("text")),
@@ -782,10 +786,7 @@ impl<'de> Deserialize<'de> for ClaudeContent {
                 f.write_str("string, array, or other json")
             }
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
-                Ok(ClaudeContent::String(v.to_string()))
-            }
-            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
-                Ok(ClaudeContent::String(v))
+                Ok(ClaudeContent::TextPrLinks(parse_pr_links(v)))
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 let mut blocks = Vec::new();
@@ -823,7 +824,7 @@ struct ClaudeBlock {
     block_type: Option<String>,
     id: Option<String>,
     name: Option<String>,
-    text: Option<String>,
+    text_pr_links: Option<Vec<PrLink>>,
     tool_use_id: Option<String>,
     is_error: bool,
     input: Option<ClaudeToolInput>,
@@ -838,7 +839,7 @@ impl FromJsonMap for ClaudeBlock {
                 "type" => block.block_type = map.next_value::<LenientString>()?.0,
                 "id" => block.id = map.next_value::<LenientString>()?.0,
                 "name" => block.name = map.next_value::<LenientString>()?.0,
-                "text" => block.text = map.next_value::<LenientString>()?.0,
+                "text" => block.text_pr_links = map.next_value::<PrLinksOnly>()?.0,
                 "tool_use_id" => block.tool_use_id = map.next_value::<LenientString>()?.0,
                 "is_error" => block.is_error = map.next_value::<LenientBool>()?.0.unwrap_or(false),
                 "input" => block.input = map.next_value::<LenientObj<ClaudeToolInput>>()?.0,
@@ -883,51 +884,73 @@ impl FromJsonMap for ClaudeToolInput {
 }
 
 #[derive(Default)]
-enum ClaudeResultContent {
-    #[default]
-    None,
-    String(String),
-    Parts(Vec<String>),
+struct ClaudeResultContent {
+    pr_links: Vec<PrLink>,
+    error: ErrorTextOrPrepared,
 }
 
-impl ClaudeResultContent {
-    fn for_each_text(&self, mut f: impl FnMut(&str)) {
-        match self {
-            Self::String(s) => f(s),
-            Self::Parts(parts) => {
-                for p in parts {
-                    f(p);
-                }
-            }
-            Self::None => {}
-        }
-    }
+struct TextPart {
+    pr_links: Vec<PrLink>,
+    error: ErrorTextOrPrepared,
+}
 
-    fn joined_trimmed(&self) -> Option<String> {
-        match self {
-            Self::String(s) => trim_nonempty(s),
-            Self::Parts(parts) => {
-                let joined = parts.join("\n");
-                trim_nonempty(&joined)
+struct LenientTextPartStr(Option<TextPart>);
+
+impl<'de> Deserialize<'de> for LenientTextPartStr {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LenientTextPartStr;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("text part string")
             }
-            Self::None => None,
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(LenientTextPartStr(Some(TextPart {
+                    pr_links: parse_pr_links(v),
+                    error: ErrorTextOrPrepared::from_trimmed_str(v),
+                })))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientTextPartStr(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(LenientTextPartStr(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(LenientTextPartStr(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientTextPartStr(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientTextPartStr(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientTextPartStr(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(LenientTextPartStr(None))
+            }
         }
+        deserializer.deserialize_any(V)
     }
 }
 
-struct TextPart(Option<String>);
+struct TextPartObj(Option<TextPart>);
 
-impl FromJsonMap for TextPart {
+impl FromJsonMap for TextPartObj {
     fn from_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
-        let mut text = None;
+        let mut part = None;
         while let Some(key) = map.next_key::<FieldKey>()? {
             if key.as_str() == "text" {
-                text = map.next_value::<LenientString>()?.0;
+                part = map.next_value::<LenientTextPartStr>()?.0;
             } else {
                 skip_value(&mut map)?;
             }
         }
-        Ok(Self(text))
+        Ok(Self(part))
     }
 }
 
@@ -940,38 +963,78 @@ impl<'de> Deserialize<'de> for ClaudeResultContent {
                 f.write_str("string, array, or other json")
             }
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
-                Ok(ClaudeResultContent::String(v.to_string()))
-            }
-            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
-                Ok(ClaudeResultContent::String(v))
+                Ok(ClaudeResultContent {
+                    pr_links: parse_pr_links(v),
+                    error: ErrorTextOrPrepared::from_trimmed_str(v),
+                })
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                let mut parts = Vec::new();
-                while let Some(part) = seq.next_element::<LenientObj<TextPart>>()? {
-                    if let Some(TextPart(Some(text))) = part.0 {
-                        parts.push(text);
+                let mut pr_links = Vec::new();
+                let mut raw_parts: Vec<String> = Vec::new();
+                let mut raw_len = 0usize;
+                let mut prepared_fallback: Option<PreparedError> = None;
+                while let Some(part) = seq.next_element::<LenientObj<TextPartObj>>()? {
+                    if let Some(TextPartObj(Some(tp))) = part.0 {
+                        pr_links.extend(tp.pr_links);
+                        match tp.error {
+                            ErrorTextOrPrepared::None => {}
+                            ErrorTextOrPrepared::Raw(s) => {
+                                if prepared_fallback.is_none()
+                                    && raw_len.saturating_add(s.len()) <= INLINE_ERROR_TEXT_CAP
+                                {
+                                    raw_len = raw_len.saturating_add(s.len());
+                                    raw_parts.push(s);
+                                } else if prepared_fallback.is_none() {
+                                    let mut joined = raw_parts.join("\n");
+                                    if !joined.is_empty() {
+                                        joined.push('\n');
+                                    }
+                                    joined.push_str(&s);
+                                    raw_parts.clear();
+                                    prepared_fallback =
+                                        Some(PreparedError::from_failure(Some(&joined)));
+                                }
+                            }
+                            ErrorTextOrPrepared::Prepared(p) => {
+                                if prepared_fallback.is_none() {
+                                    raw_parts.clear();
+                                    prepared_fallback = Some(p);
+                                }
+                            }
+                        }
                     }
                 }
-                Ok(ClaudeResultContent::Parts(parts))
+                let error = if let Some(p) = prepared_fallback {
+                    ErrorTextOrPrepared::Prepared(p)
+                } else if raw_parts.is_empty() {
+                    ErrorTextOrPrepared::None
+                } else {
+                    let joined = raw_parts.join("\n");
+                    match trim_nonempty(&joined) {
+                        Some(trimmed) => ErrorTextOrPrepared::Raw(trimmed),
+                        None => ErrorTextOrPrepared::None,
+                    }
+                };
+                Ok(ClaudeResultContent { pr_links, error })
             }
             fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(ClaudeResultContent::None)
+                Ok(ClaudeResultContent::default())
             }
             fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(ClaudeResultContent::None)
+                Ok(ClaudeResultContent::default())
             }
             fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(ClaudeResultContent::None)
+                Ok(ClaudeResultContent::default())
             }
             fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(ClaudeResultContent::None)
+                Ok(ClaudeResultContent::default())
             }
             fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(ClaudeResultContent::None)
+                Ok(ClaudeResultContent::default())
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-                Ok(ClaudeResultContent::None)
+                Ok(ClaudeResultContent::default())
             }
         }
         deserializer.deserialize_any(V)

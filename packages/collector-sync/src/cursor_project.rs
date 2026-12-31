@@ -417,7 +417,17 @@ fn compact_tool_params(raw: &str) -> Option<String> {
                     let mut out = Map::new();
                     while let Some(key) = map.next_key::<FieldKey>()? {
                         match key.as_str() {
-                            "targetFile" | "effectiveUri" | "relativeWorkspacePath" | "command" => {
+                            "targetFile" => {
+                                // Preserve non-string presence as `Value::Null` because the
+                                // reference parser chains `.get("targetFile").or_else(||
+                                // .get("effectiveUri"))` before `.and_then(Value::as_str)`.
+                                let val = match map.next_value::<LenientStr>()?.0 {
+                                    Some(s) => Value::String(s),
+                                    None => Value::Null,
+                                };
+                                out.insert("targetFile".to_owned(), val);
+                            }
+                            "effectiveUri" | "relativeWorkspacePath" | "command" => {
                                 if let Some(s) = map.next_value::<LenientStr>()?.0 {
                                     out.insert(key.as_str().to_owned(), Value::String(s));
                                 }
@@ -642,8 +652,11 @@ pub(super) struct ProjectedBubble {
 }
 
 /// Parse one raw `bubbleId:` JSON blob into a compact projected bubble + raw SHA-256 digest.
-/// Returns `None` for NULL, malformed JSON, or non-object JSON values.
+/// Returns `None` for NULL, malformed JSON, lone UTF-16 surrogates, or non-object JSON values.
 pub(super) fn project_bubble(bytes: &[u8], composer: &ComposerRow) -> Option<ProjectedBubble> {
+    if collector_parser::lenient_de::json_has_lone_surrogate(bytes) {
+        return None;
+    }
     let mut map = serde_json::from_slice::<ProjectedBubbleJson>(bytes)
         .ok()?
         .0?;
@@ -731,4 +744,70 @@ impl<'de> Deserialize<'de> for ComposerHeaderJson {
 
 pub(super) fn parse_composer_header(bytes: &[u8]) -> ComposerHeaderJson {
     serde_json::from_slice::<ComposerHeaderJson>(bytes).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use collector_contracts::AgentSource;
+    use collector_parser::assemble::session_facts;
+    use collector_parser::session_context::SessionContext;
+    use serde_json::json;
+
+    #[test]
+    fn non_string_target_file_preserves_relative_workspace_fallback_parity() {
+        let composer = ComposerRow {
+            composer_id: "comp-1".to_string(),
+            model_name: Some("claude-sonnet-4".to_string()),
+            created_at_ms: Some(1_700_000_000_000),
+        };
+        let raw_bubble = json!({
+            "bubbleId": "b1",
+            "type": 2,
+            "createdAt": 1_700_000_001_000i64,
+            "toolFormerData": {
+                "name": "read_file_v2",
+                "toolCallId": "tc1",
+                "status": "completed",
+                "params": "{\"targetFile\":null,\"effectiveUri\":\"/repo/a.rs\",\"relativeWorkspacePath\":\"src/a.rs\"}"
+            }
+        });
+        let raw_bytes = serde_json::to_vec(&raw_bubble).unwrap();
+
+        let mut reference_record = raw_bubble.as_object().unwrap().clone();
+        reference_record.insert("__composer_id".into(), Value::String("comp-1".into()));
+        reference_record.insert("__model".into(), Value::String("claude-sonnet-4".into()));
+        reference_record.insert("__started_at".into(), Value::from(1_700_000_000_000i64));
+
+        let projected = project_bubble(&raw_bytes, &composer).expect("projected bubble");
+        let ctx = SessionContext {
+            vendor_session_id: "comp-1".to_string(),
+            repo_root: "/repo".to_string(),
+            vendor_started_at: Some(1_700_000_000_000),
+            ..SessionContext::default()
+        };
+
+        let expected = session_facts(
+            AgentSource::Cursor,
+            &[Value::Object(reference_record)],
+            &ctx,
+        );
+        let actual = session_facts(AgentSource::Cursor, &[projected.record], &ctx);
+        assert_eq!(actual, expected);
+        assert_eq!(actual.file_events.len(), 1);
+        assert_eq!(actual.file_events[0].normalized_repo_path, "src/a.rs");
+        assert_eq!(actual.file_events[0].source_block_index, 0);
+    }
+
+    #[test]
+    fn bubble_with_lone_surrogate_in_ignored_field_is_rejected() {
+        let composer = ComposerRow {
+            composer_id: "comp-1".to_string(),
+            model_name: None,
+            created_at_ms: None,
+        };
+        let raw = br#"{"bubbleId":"b1","type":1,"codeBlocks":["\ud800"]}"#;
+        assert!(serde_json::from_slice::<Value>(raw).is_err());
+        assert!(project_bubble(raw, &composer).is_none());
+    }
 }

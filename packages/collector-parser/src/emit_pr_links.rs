@@ -59,6 +59,7 @@ static REVIEW_URL_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A parsed canonical hosted-review link, normalized to its `https://` form. Only public repo
 /// coordinates (host/owner/repo/number) are kept — the surrounding text is never carried onto a fact.
+#[derive(Clone)]
 pub(crate) struct PrLink {
     pub(crate) host: String,
     pub(crate) owner: String,

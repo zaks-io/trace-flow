@@ -13,13 +13,14 @@ use std::fmt;
 use std::path::Path;
 
 use collector_contracts::enums::{
-    AgentEventStatus, AgentFileOperation, AgentMessageRole, CacheCoverage, PullRequestLinkEvidence,
-    TokenCoverage,
+    AgentEventStatus, AgentFileOperation, AgentMessageRole, AgentToolErrorCategory,
+    AgentToolErrorCoverage, CacheCoverage, PullRequestLinkEvidence, TokenCoverage,
 };
 use collector_contracts::envelope::AgentIngestFacts;
 use collector_contracts::facts::{AgentFileEventFact, AgentMessageFact, AgentToolEventFact};
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
+use crate::emit_pr_links::{parse_pr_links, PrLink};
 use crate::lenient_de::{
     skip_value, trim_nonempty, FieldKey, FromJsonMap, LenientBool, LenientI64, LenientObj,
     LenientString, LenientVec,
@@ -28,7 +29,9 @@ use crate::muse_records::is_shell_tool;
 use crate::paths::relativize_repo_path;
 use crate::redaction::redact_field;
 use crate::session_context::SessionContext;
-use crate::stream_common::{PreparedCommand, PreparedError, StreamingPrLinks};
+use crate::stream_common::{
+    ErrorTextOrPrepared, PrLinksAndNonEmpty, PreparedCommand, PreparedError, StreamingPrLinks,
+};
 use crate::timestamp::rfc3339_to_epoch_ms;
 
 const PATCH_BLOCK_STRIDE: i64 = 10_000;
@@ -89,24 +92,71 @@ impl RawMuseUsage {
     }
 }
 
+/// Per-key state preserving exact `muse_records::merge_tool_args` + `arg_string` semantics:
+/// missing/null/blank slots accept later values, non-string non-null values block overwrites
+/// without producing a string, and canonical alias precedence runs after all merges complete.
+#[derive(Debug, Default, Clone)]
+enum ArgSlot<T> {
+    #[default]
+    MissingOrEmpty,
+    NonString,
+    Present(T),
+}
+
+impl<T> ArgSlot<T> {
+    fn merge_from(&mut self, incoming: Self) {
+        if matches!(self, Self::MissingOrEmpty) {
+            *self = incoming;
+        }
+    }
+
+    fn as_ref(&self) -> Option<&T> {
+        match self {
+            Self::Present(v) => Some(v),
+            Self::MissingOrEmpty | Self::NonString => None,
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 struct CompactMuseArgs {
-    command: Option<String>,
-    file_path: Option<String>,
-    patch_ops: Option<Vec<(AgentFileOperation, String)>>,
+    /// `["command", "cmd", "command_line", "commandLine", "commandText"]`
+    commands: [ArgSlot<String>; 5],
+    /// `["file_path", "filePath", "path", "target_file", "targetFile"]`
+    file_paths: [ArgSlot<String>; 5],
+    /// `["patch", "input", "diff"]`
+    patches: [ArgSlot<Vec<(AgentFileOperation, String)>>; 3],
 }
 
 impl CompactMuseArgs {
     fn merge_from(&mut self, incoming: CompactMuseArgs) {
-        if self.command.is_none() {
-            self.command = incoming.command;
+        for (dst, src) in self.commands.iter_mut().zip(incoming.commands) {
+            dst.merge_from(src);
         }
-        if self.file_path.is_none() {
-            self.file_path = incoming.file_path;
+        for (dst, src) in self.file_paths.iter_mut().zip(incoming.file_paths) {
+            dst.merge_from(src);
         }
-        if self.patch_ops.is_none() {
-            self.patch_ops = incoming.patch_ops;
+        for (dst, src) in self.patches.iter_mut().zip(incoming.patches) {
+            dst.merge_from(src);
         }
+    }
+
+    fn command(&self) -> Option<&str> {
+        self.commands
+            .iter()
+            .find_map(|s| s.as_ref().map(String::as_str))
+    }
+
+    fn file_path(&self) -> Option<&str> {
+        self.file_paths
+            .iter()
+            .find_map(|s| s.as_ref().map(String::as_str))
+    }
+
+    fn patch_ops(&self) -> Option<&[(AgentFileOperation, String)]> {
+        self.patches
+            .iter()
+            .find_map(|s| s.as_ref().map(Vec::as_slice))
     }
 }
 
@@ -167,6 +217,30 @@ impl MuseSessionStream {
             None => format!("pos:{pos}"),
         };
 
+        // Emit `runtime.user_intent.accepted` turns based on `payload_type` alone (matching
+        // `emit_muse::muse_message_facts`), even when `payload` is missing, null, or non-object.
+        if pt == "runtime.user_intent.accepted" {
+            if let Some(payload) = rec.payload {
+                self.pr_links.push_links(
+                    payload.user_intent_pr_links,
+                    Some(&event_id),
+                    timestamp_ms,
+                    PullRequestLinkEvidence::TranscriptRecord,
+                );
+            }
+            self.messages.push(PendingMuseMessage {
+                role: AgentMessageRole::User,
+                vendor_message_id: event_id,
+                turn_index: self.next_turn_index,
+                timestamp_ms,
+                model: String::new(),
+                usage: None,
+                is_subagent_spawn: false,
+            });
+            self.next_turn_index += 1;
+            return;
+        }
+
         let Some(payload) = rec.payload else {
             return;
         };
@@ -192,30 +266,8 @@ impl MuseSessionStream {
             return;
         }
 
-        if pt == "runtime.user_intent.accepted" {
-            for text in &payload.user_intent_texts {
-                self.pr_links.scan(
-                    text,
-                    Some(&event_id),
-                    timestamp_ms,
-                    PullRequestLinkEvidence::TranscriptRecord,
-                );
-            }
-            self.messages.push(PendingMuseMessage {
-                role: AgentMessageRole::User,
-                vendor_message_id: event_id,
-                turn_index: self.next_turn_index,
-                timestamp_ms,
-                model: String::new(),
-                usage: None,
-                is_subagent_spawn: false,
-            });
-            self.next_turn_index += 1;
-            return;
-        }
-
         let direct_model = payload.model_update().map(str::to_string);
-        let event = if pt == "runtime.session" {
+        let mut event = if pt == "runtime.session" {
             if let Some(ev) = payload.event {
                 ev
             } else if payload.direct_event.kind.is_some() {
@@ -233,14 +285,12 @@ impl MuseSessionStream {
         let is_model_done = kind == "model_completed" || pt == "runtime.model.completed";
 
         if is_model_done {
-            for text in &event.assistant_texts {
-                self.pr_links.scan(
-                    text,
-                    Some(&event_id),
-                    timestamp_ms,
-                    PullRequestLinkEvidence::AssistantText,
-                );
-            }
+            self.pr_links.push_links(
+                std::mem::take(&mut event.assistant_pr_links),
+                Some(&event_id),
+                timestamp_ms,
+                PullRequestLinkEvidence::AssistantText,
+            );
             let mut spawns = false;
             let prompt_tokens = event.prompt_tokens();
             if let Some(batch) = event.tool_calls {
@@ -304,9 +354,9 @@ impl MuseSessionStream {
             kind.as_str(),
             "tool_completed" | "tool_call_completed" | "tool_finished" | "tool_result"
         ) {
-            for text in event.output_texts_in_order() {
-                self.pr_links.scan(
-                    text,
+            for links in event.take_output_pr_links_in_order() {
+                self.pr_links.push_links(
+                    links,
                     Some(&event_id),
                     timestamp_ms,
                     PullRequestLinkEvidence::ToolOutput,
@@ -365,22 +415,20 @@ impl MuseSessionStream {
             let duration_ms = event.duration_ms();
             let status =
                 status_from_muse_fields(event.is_error(), &kind, event.status_str(), exit_code);
-            let has_nonempty_output = event
-                .first_output_text()
-                .is_some_and(|s| !s.trim().is_empty());
-            let explicit_error = event.error_text();
+            let has_nonempty_output = event.has_nonempty_first_output();
             let fallback_tool_name = event.tool_name();
-            let parsed_args = event.args.unwrap_or_default();
+            let parsed_args = event.args.take().unwrap_or_default();
+            let explicit_error = event.take_first_error();
 
             if let Some(ref cid) = tool_call_id {
                 if let Some(&existing_idx) = self.index_by_call_id.get(cid) {
                     let entry = &mut self.tool_calls[existing_idx];
-                    let error_str = (status == AgentEventStatus::Failure)
-                        .then_some(explicit_error.as_deref())
+                    let prepared_err = (status == AgentEventStatus::Failure)
+                        .then(|| explicit_error.into_prepared_failure())
                         .flatten();
                     let dropped_mixed = status == AgentEventStatus::Failure
                         && is_shell_tool(&entry.tool_name)
-                        && error_str.is_none()
+                        && prepared_err.is_none()
                         && has_nonempty_output;
                     entry.status = status;
                     if exit_code.is_some() {
@@ -393,8 +441,8 @@ impl MuseSessionStream {
                         entry.fallback_completion_ts = Some(timestamp_ms);
                     }
                     entry.args.merge_from(parsed_args);
-                    if error_str.is_some() {
-                        entry.error = Some(PreparedError::from_failure(error_str));
+                    if let Some(err) = prepared_err {
+                        entry.error = Some(err);
                     }
                     if dropped_mixed {
                         entry.dropped_mixed_output = true;
@@ -406,14 +454,13 @@ impl MuseSessionStream {
             let Some(tool_name) = fallback_tool_name else {
                 return;
             };
-            let error_str = (status == AgentEventStatus::Failure)
-                .then_some(explicit_error.as_deref())
+            let error = (status == AgentEventStatus::Failure)
+                .then(|| explicit_error.into_prepared_failure())
                 .flatten();
             let dropped_mixed = status == AgentEventStatus::Failure
                 && is_shell_tool(&tool_name)
-                && error_str.is_none()
+                && error.is_none()
                 && has_nonempty_output;
-            let error = error_str.map(|s| PreparedError::from_failure(Some(s)));
             let idx = self.tool_calls.len();
             if let Some(ref cid) = tool_call_id {
                 self.index_by_call_id.insert(cid.clone(), idx);
@@ -539,7 +586,7 @@ impl MuseSessionStream {
             // File facts (mirrors `emit_muse_files::muse_file_facts`).
             let lower_name = call.tool_name.to_ascii_lowercase();
             if lower_name == "apply_patch" || lower_name == "patch" {
-                if let Some(ops) = call.args.patch_ops.as_ref() {
+                if let Some(ops) = call.args.patch_ops() {
                     for (patch_idx, (operation, raw_path)) in ops.iter().enumerate() {
                         let normalized = relativize_repo_path(repo_root, raw_path);
                         let redacted = redact_field(&normalized);
@@ -558,7 +605,7 @@ impl MuseSessionStream {
                     }
                 }
             } else if let Some(operation) = muse_file_operation(&lower_name) {
-                if let Some(raw_path) = call.args.file_path.as_deref() {
+                if let Some(raw_path) = call.args.file_path() {
                     let normalized = relativize_repo_path(repo_root, raw_path);
                     let redacted = redact_field(&normalized);
                     file_events.push(AgentFileEventFact {
@@ -575,18 +622,25 @@ impl MuseSessionStream {
 
             // Tool fact (mirrors `emit_muse_tools::muse_tool_facts`).
             let cmd = if is_shell_tool(&call.tool_name) {
-                call.args.command.as_deref()
+                call.args.command()
             } else {
                 None
             };
             let prepared_cmd = PreparedCommand::from_shell(cmd);
-            let err = match call.error {
+            let mut err = match call.error {
                 Some(e) => e,
                 None if call.status == AgentEventStatus::Failure => {
                     PreparedError::from_failure(None)
                 }
                 None => PreparedError::non_failure(),
             };
+            // Reference `classify_tool_error` classifies against final status (returning
+            // `Unknown/NotApplicable` for non-failures) while still redacting/capping any
+            // previously retained `error_text`.
+            if call.status != AgentEventStatus::Failure {
+                err.category = AgentToolErrorCategory::Unknown;
+                err.coverage = AgentToolErrorCoverage::NotApplicable;
+            }
             let is_navigation = prepared_cmd.is_navigation;
             let navigation_kind = prepared_cmd.navigation_kind;
             let navigation_hint_coverage = prepared_cmd.navigation_hint_coverage;
@@ -922,7 +976,7 @@ struct MusePayload {
     record: Option<MuseMetaRecord>,
     event: Option<MuseEvent>,
     direct_event: MuseEvent,
-    user_intent_texts: Vec<String>,
+    user_intent_pr_links: Vec<PrLink>,
 }
 
 impl MusePayload {
@@ -948,26 +1002,24 @@ impl FromJsonMap for MusePayload {
             match key.as_str() {
                 "record" => p.record = map.next_value::<LenientObj<MuseMetaRecord>>()?.0,
                 "event" => p.event = map.next_value::<LenientObj<MuseEvent>>()?.0,
-                "prompt" => intent_prompt = map.next_value::<MuseTextFragments>()?.texts,
+                "prompt" => intent_prompt = map.next_value::<MuseTextFragments>()?.links,
                 "model_messages" => {
-                    intent_model_msgs = map.next_value::<MuseTextFragments>()?.texts
+                    intent_model_msgs = map.next_value::<MuseTextFragments>()?.links
                 }
-                "refill_blocks" => intent_refill = map.next_value::<MuseTextFragments>()?.texts,
+                "refill_blocks" => intent_refill = map.next_value::<MuseTextFragments>()?.links,
                 "text" => {
                     let frags = map.next_value::<MuseTextFragments>()?;
-                    if let Some(s) = frags.raw_top_string.as_ref() {
-                        direct_event.out_text = Some(s.clone());
-                    }
-                    intent_text = frags.texts.clone();
-                    direct_event.assistant_text = frags.texts;
+                    direct_event.out_text = frags.top_str;
+                    intent_text = frags.links.clone();
+                    direct_event.assistant_text = frags.links;
                 }
                 other => direct_event.accept_field(other, &mut map)?,
             }
         }
-        p.user_intent_texts.extend(intent_text);
-        p.user_intent_texts.extend(intent_prompt);
-        p.user_intent_texts.extend(intent_model_msgs);
-        p.user_intent_texts.extend(intent_refill);
+        p.user_intent_pr_links.extend(intent_text);
+        p.user_intent_pr_links.extend(intent_prompt);
+        p.user_intent_pr_links.extend(intent_model_msgs);
+        p.user_intent_pr_links.extend(intent_refill);
         direct_event.finalize();
         p.direct_event = direct_event;
         Ok(p)
@@ -1098,23 +1150,23 @@ struct MuseEvent {
     args_slots: [Option<CompactMuseArgs>; 5],
     args: Option<CompactMuseArgs>,
     // Ordered output text slots for `output`, `stdout`, `result`, `content`, `text`.
-    out_output: Option<String>,
-    out_stdout: Option<String>,
-    out_result: Option<String>,
-    out_content: Option<String>,
-    out_text: Option<String>,
+    out_output: PrLinksAndNonEmpty,
+    out_stdout: PrLinksAndNonEmpty,
+    out_result: PrLinksAndNonEmpty,
+    out_content: PrLinksAndNonEmpty,
+    out_text: PrLinksAndNonEmpty,
     // Ordered error text slots for `error`, `error_message`, `errorMessage`, `stderr`, `message`.
-    err_error: Option<String>,
-    err_error_message: Option<String>,
-    err_error_message_camel: Option<String>,
-    err_stderr: Option<String>,
-    err_message: Option<String>,
+    err_error: ErrorTextOrPrepared,
+    err_error_message: ErrorTextOrPrepared,
+    err_error_message_camel: ErrorTextOrPrepared,
+    err_stderr: ErrorTextOrPrepared,
+    err_message: ErrorTextOrPrepared,
     // Ordered assistant text slots for `text`, `content`, `output_text`, `message`.
-    assistant_text: Vec<String>,
-    assistant_content: Vec<String>,
-    assistant_output_text: Vec<String>,
-    assistant_message: Vec<String>,
-    assistant_texts: Vec<String>,
+    assistant_text: Vec<PrLink>,
+    assistant_content: Vec<PrLink>,
+    assistant_output_text: Vec<PrLink>,
+    assistant_message: Vec<PrLink>,
+    assistant_pr_links: Vec<PrLink>,
 }
 
 impl MuseEvent {
@@ -1168,42 +1220,52 @@ impl MuseEvent {
         self.status.as_deref().or(self.outcome.as_deref())
     }
 
-    fn output_texts_in_order(&self) -> impl Iterator<Item = &str> {
+    fn take_output_pr_links_in_order(&mut self) -> [Vec<PrLink>; 5] {
         [
-            self.out_output.as_deref(),
-            self.out_stdout.as_deref(),
-            self.out_result.as_deref(),
-            self.out_content.as_deref(),
-            self.out_text.as_deref(),
+            std::mem::take(&mut self.out_output.links),
+            std::mem::take(&mut self.out_stdout.links),
+            std::mem::take(&mut self.out_result.links),
+            std::mem::take(&mut self.out_content.links),
+            std::mem::take(&mut self.out_text.links),
         ]
-        .into_iter()
-        .flatten()
     }
 
-    fn first_output_text(&self) -> Option<&str> {
-        self.output_texts_in_order().find(|s| !s.is_empty())
-    }
-
-    fn error_text(&self) -> Option<String> {
+    fn has_nonempty_first_output(&self) -> bool {
         [
-            self.err_error.as_deref(),
-            self.err_error_message.as_deref(),
-            self.err_error_message_camel.as_deref(),
-            self.err_stderr.as_deref(),
-            self.err_message.as_deref(),
+            &self.out_output,
+            &self.out_stdout,
+            &self.out_result,
+            &self.out_content,
+            &self.out_text,
         ]
         .into_iter()
-        .flatten()
-        .find_map(trim_nonempty)
+        .find(|slot| slot.nonempty_len)
+        .is_some_and(|slot| slot.nonempty_trimmed)
+    }
+
+    fn take_first_error(&mut self) -> ErrorTextOrPrepared {
+        for slot in [
+            &mut self.err_error,
+            &mut self.err_error_message,
+            &mut self.err_error_message_camel,
+            &mut self.err_stderr,
+            &mut self.err_message,
+        ] {
+            if slot.is_some() {
+                return std::mem::take(slot);
+            }
+        }
+        ErrorTextOrPrepared::None
     }
 
     fn finalize(&mut self) {
         self.args = self.args_slots.iter_mut().find_map(Option::take);
-        self.assistant_texts.clear();
-        self.assistant_texts.append(&mut self.assistant_text);
-        self.assistant_texts.append(&mut self.assistant_content);
-        self.assistant_texts.append(&mut self.assistant_output_text);
-        self.assistant_texts.append(&mut self.assistant_message);
+        self.assistant_pr_links.clear();
+        self.assistant_pr_links.append(&mut self.assistant_text);
+        self.assistant_pr_links.append(&mut self.assistant_content);
+        self.assistant_pr_links
+            .append(&mut self.assistant_output_text);
+        self.assistant_pr_links.append(&mut self.assistant_message);
     }
 
     fn accept_field<'de, A: MapAccess<'de>>(
@@ -1249,12 +1311,12 @@ impl MuseEvent {
             "raw_args" => self.args_slots[2] = map.next_value::<MuseArgsValue>()?.0,
             "rawArgs" => self.args_slots[3] = map.next_value::<MuseArgsValue>()?.0,
             "input" => self.args_slots[4] = map.next_value::<MuseArgsValue>()?.0,
-            "output" => self.out_output = map.next_value::<LenientString>()?.0,
-            "stdout" => self.out_stdout = map.next_value::<LenientString>()?.0,
+            "output" => self.out_output = map.next_value::<PrLinksAndNonEmpty>()?,
+            "stdout" => self.out_stdout = map.next_value::<PrLinksAndNonEmpty>()?,
             "result" => {
                 let r = map.next_value::<MuseResultField>()?;
-                if r.text.is_some() {
-                    self.out_result = r.text;
+                if r.output.present {
+                    self.out_result = r.output;
                 }
                 if r.exit_code.is_some() {
                     self.result_exit_code = r.exit_code;
@@ -1262,16 +1324,16 @@ impl MuseEvent {
             }
             "content" => {
                 let frags = map.next_value::<MuseTextFragments>()?;
-                self.out_content = frags.raw_top_string;
-                self.assistant_content = frags.texts;
+                self.out_content = frags.top_str;
+                self.assistant_content = frags.links;
             }
             "text" => {
                 let frags = map.next_value::<MuseTextFragments>()?;
-                self.out_text = frags.raw_top_string;
-                self.assistant_text = frags.texts;
+                self.out_text = frags.top_str;
+                self.assistant_text = frags.links;
             }
             "output_text" => {
-                self.assistant_output_text = map.next_value::<MuseTextFragments>()?.texts;
+                self.assistant_output_text = map.next_value::<MuseTextFragments>()?.links;
             }
             "error" => self.err_error = map.next_value::<MuseErrorField>()?.0,
             "error_message" => self.err_error_message = map.next_value::<MuseErrorField>()?.0,
@@ -1279,8 +1341,8 @@ impl MuseEvent {
             "stderr" => self.err_stderr = map.next_value::<MuseErrorField>()?.0,
             "message" => {
                 let m = map.next_value::<MuseMessageField>()?;
-                self.err_message = m.error_str;
-                self.assistant_message = m.fragments;
+                self.err_message = m.error;
+                self.assistant_message = m.links;
             }
             _ => skip_value(map)?,
         }
@@ -1436,119 +1498,120 @@ struct MuseArgsValue(Option<CompactMuseArgs>);
 
 struct NonEmptyCompactMuseArgs(Option<CompactMuseArgs>);
 
+struct ArgStringSlot(ArgSlot<String>);
+
+impl<'de> Deserialize<'de> for ArgStringSlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ArgStringSlot;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("muse arg value")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(ArgStringSlot(match trim_nonempty(v) {
+                    Some(s) => ArgSlot::Present(s),
+                    None => ArgSlot::MissingOrEmpty,
+                }))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(ArgStringSlot(ArgSlot::MissingOrEmpty))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(ArgStringSlot(ArgSlot::NonString))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(ArgStringSlot(ArgSlot::NonString))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(ArgStringSlot(ArgSlot::NonString))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(ArgStringSlot(ArgSlot::NonString))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(ArgStringSlot(ArgSlot::NonString))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(ArgStringSlot(ArgSlot::NonString))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+struct ArgPatchSlot(ArgSlot<Vec<(AgentFileOperation, String)>>);
+
+impl<'de> Deserialize<'de> for ArgPatchSlot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ArgPatchSlot;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("muse patch arg value")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                let trimmed = v.trim();
+                Ok(ArgPatchSlot(if trimmed.is_empty() {
+                    ArgSlot::MissingOrEmpty
+                } else {
+                    ArgSlot::Present(muse_patch_operations(trimmed))
+                }))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(ArgPatchSlot(ArgSlot::MissingOrEmpty))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(ArgPatchSlot(ArgSlot::NonString))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(ArgPatchSlot(ArgSlot::NonString))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(ArgPatchSlot(ArgSlot::NonString))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(ArgPatchSlot(ArgSlot::NonString))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(ArgPatchSlot(ArgSlot::NonString))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(ArgPatchSlot(ArgSlot::NonString))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
 impl FromJsonMap for NonEmptyCompactMuseArgs {
     fn from_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
         let mut has_any_key = false;
-        let (mut c1, mut c2, mut c3, mut c4, mut c5) = (None, None, None, None, None);
-        let (mut f1, mut f2, mut f3, mut f4, mut f5) = (None, None, None, None, None);
-        let (mut p1, mut p2, mut p3) = (None, None, None);
+        let mut args = CompactMuseArgs::default();
         while let Some(key) = map.next_key::<FieldKey>()? {
             has_any_key = true;
             match key.as_str() {
-                "command" => {
-                    c1 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                }
-                "cmd" => {
-                    c2 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                }
-                "command_line" => {
-                    c3 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                }
-                "commandLine" => {
-                    c4 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                }
-                "commandText" => {
-                    c5 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                }
-                "file_path" => {
-                    f1 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                }
-                "filePath" => {
-                    f2 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                }
-                "path" => {
-                    f3 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                }
-                "target_file" => {
-                    f4 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                }
-                "targetFile" => {
-                    f5 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                }
-                "patch" => {
-                    p1 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                        .map(|s| muse_patch_operations(&s))
-                }
-                "input" => {
-                    p2 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                        .map(|s| muse_patch_operations(&s))
-                }
-                "diff" => {
-                    p3 = map
-                        .next_value::<LenientString>()?
-                        .0
-                        .as_deref()
-                        .and_then(trim_nonempty)
-                        .map(|s| muse_patch_operations(&s))
-                }
+                "command" => args.commands[0] = map.next_value::<ArgStringSlot>()?.0,
+                "cmd" => args.commands[1] = map.next_value::<ArgStringSlot>()?.0,
+                "command_line" => args.commands[2] = map.next_value::<ArgStringSlot>()?.0,
+                "commandLine" => args.commands[3] = map.next_value::<ArgStringSlot>()?.0,
+                "commandText" => args.commands[4] = map.next_value::<ArgStringSlot>()?.0,
+                "file_path" => args.file_paths[0] = map.next_value::<ArgStringSlot>()?.0,
+                "filePath" => args.file_paths[1] = map.next_value::<ArgStringSlot>()?.0,
+                "path" => args.file_paths[2] = map.next_value::<ArgStringSlot>()?.0,
+                "target_file" => args.file_paths[3] = map.next_value::<ArgStringSlot>()?.0,
+                "targetFile" => args.file_paths[4] = map.next_value::<ArgStringSlot>()?.0,
+                "patch" => args.patches[0] = map.next_value::<ArgPatchSlot>()?.0,
+                "input" => args.patches[1] = map.next_value::<ArgPatchSlot>()?.0,
+                "diff" => args.patches[2] = map.next_value::<ArgPatchSlot>()?.0,
                 _ => skip_value(&mut map)?,
             }
         }
-        Ok(NonEmptyCompactMuseArgs(has_any_key.then_some(
-            CompactMuseArgs {
-                command: c1.or(c2).or(c3).or(c4).or(c5),
-                file_path: f1.or(f2).or(f3).or(f4).or(f5),
-                patch_ops: p1.or(p2).or(p3),
-            },
-        )))
+        Ok(NonEmptyCompactMuseArgs(has_any_key.then_some(args)))
     }
 }
 
@@ -1594,8 +1657,9 @@ impl<'de> Deserialize<'de> for MuseArgsValue {
     }
 }
 
+#[derive(Default)]
 struct MuseResultField {
-    text: Option<String>,
+    output: PrLinksAndNonEmpty,
     exit_code: Option<i64>,
 }
 
@@ -1609,13 +1673,12 @@ impl<'de> Deserialize<'de> for MuseResultField {
             }
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
                 Ok(MuseResultField {
-                    text: Some(v.to_string()),
-                    exit_code: None,
-                })
-            }
-            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
-                Ok(MuseResultField {
-                    text: Some(v),
+                    output: PrLinksAndNonEmpty {
+                        present: true,
+                        nonempty_len: !v.is_empty(),
+                        nonempty_trimmed: !v.trim().is_empty(),
+                        links: parse_pr_links(v),
+                    },
                     exit_code: None,
                 })
             }
@@ -1630,53 +1693,35 @@ impl<'de> Deserialize<'de> for MuseResultField {
                     }
                 }
                 Ok(MuseResultField {
-                    text: None,
+                    output: PrLinksAndNonEmpty::default(),
                     exit_code: ec1.or(ec2),
                 })
             }
             fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(MuseResultField {
-                    text: None,
-                    exit_code: None,
-                })
+                Ok(MuseResultField::default())
             }
             fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(MuseResultField {
-                    text: None,
-                    exit_code: None,
-                })
+                Ok(MuseResultField::default())
             }
             fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(MuseResultField {
-                    text: None,
-                    exit_code: None,
-                })
+                Ok(MuseResultField::default())
             }
             fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(MuseResultField {
-                    text: None,
-                    exit_code: None,
-                })
+                Ok(MuseResultField::default())
             }
             fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(MuseResultField {
-                    text: None,
-                    exit_code: None,
-                })
+                Ok(MuseResultField::default())
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(MuseResultField {
-                    text: None,
-                    exit_code: None,
-                })
+                Ok(MuseResultField::default())
             }
         }
         deserializer.deserialize_any(V)
     }
 }
 
-struct MuseErrorField(Option<String>);
+struct MuseErrorField(ErrorTextOrPrepared);
 
 impl<'de> Deserialize<'de> for MuseErrorField {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -1687,16 +1732,13 @@ impl<'de> Deserialize<'de> for MuseErrorField {
                 f.write_str("error string or {message}")
             }
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
-                Ok(MuseErrorField(Some(v.to_string())))
-            }
-            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
-                Ok(MuseErrorField(Some(v)))
+                Ok(MuseErrorField(ErrorTextOrPrepared::from_trimmed_str(v)))
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut msg = None;
+                let mut msg = ErrorTextOrPrepared::None;
                 while let Some(key) = map.next_key::<FieldKey>()? {
                     if key.as_str() == "message" {
-                        msg = map.next_value::<LenientString>()?.0;
+                        msg = map.next_value::<ErrorTextOrPrepared>()?;
                     } else {
                         skip_value(&mut map)?;
                     }
@@ -1704,32 +1746,33 @@ impl<'de> Deserialize<'de> for MuseErrorField {
                 Ok(MuseErrorField(msg))
             }
             fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(MuseErrorField(None))
+                Ok(MuseErrorField(ErrorTextOrPrepared::None))
             }
             fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(MuseErrorField(None))
+                Ok(MuseErrorField(ErrorTextOrPrepared::None))
             }
             fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(MuseErrorField(None))
+                Ok(MuseErrorField(ErrorTextOrPrepared::None))
             }
             fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(MuseErrorField(None))
+                Ok(MuseErrorField(ErrorTextOrPrepared::None))
             }
             fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(MuseErrorField(None))
+                Ok(MuseErrorField(ErrorTextOrPrepared::None))
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(MuseErrorField(None))
+                Ok(MuseErrorField(ErrorTextOrPrepared::None))
             }
         }
         deserializer.deserialize_any(V)
     }
 }
 
+#[derive(Default)]
 struct MuseMessageField {
-    error_str: Option<String>,
-    fragments: Vec<String>,
+    error: ErrorTextOrPrepared,
+    links: Vec<PrLink>,
 }
 
 impl<'de> Deserialize<'de> for MuseMessageField {
@@ -1742,87 +1785,65 @@ impl<'de> Deserialize<'de> for MuseMessageField {
             }
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
                 Ok(MuseMessageField {
-                    error_str: Some(v.to_string()),
-                    fragments: vec![v.to_string()],
-                })
-            }
-            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
-                Ok(MuseMessageField {
-                    error_str: Some(v.clone()),
-                    fragments: vec![v],
+                    error: ErrorTextOrPrepared::from_trimmed_str(v),
+                    links: parse_pr_links(v),
                 })
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 let mut out = Vec::new();
                 while let Some(part) = seq.next_element::<MuseTextFragments>()? {
-                    out.extend(part.texts);
+                    out.extend(part.links);
                 }
                 Ok(MuseMessageField {
-                    error_str: None,
-                    fragments: out,
+                    error: ErrorTextOrPrepared::None,
+                    links: out,
                 })
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut error_str = None;
+                let mut error = ErrorTextOrPrepared::None;
                 let (mut t, mut c, mut o, mut i) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
                 while let Some(key) = map.next_key::<FieldKey>()? {
                     match key.as_str() {
-                        "message" => error_str = map.next_value::<LenientString>()?.0,
-                        "text" => t = map.next_value::<MuseTextFragments>()?.texts,
-                        "content" => c = map.next_value::<MuseTextFragments>()?.texts,
-                        "output_text" => o = map.next_value::<MuseTextFragments>()?.texts,
-                        "input_text" => i = map.next_value::<MuseTextFragments>()?.texts,
+                        "message" => error = map.next_value::<ErrorTextOrPrepared>()?,
+                        "text" => t = map.next_value::<MuseTextFragments>()?.links,
+                        "content" => c = map.next_value::<MuseTextFragments>()?.links,
+                        "output_text" => o = map.next_value::<MuseTextFragments>()?.links,
+                        "input_text" => i = map.next_value::<MuseTextFragments>()?.links,
                         _ => skip_value(&mut map)?,
                     }
                 }
-                let mut fragments = t;
-                fragments.extend(c);
-                fragments.extend(o);
-                fragments.extend(i);
-                Ok(MuseMessageField {
-                    error_str,
-                    fragments,
-                })
+                let mut links = t;
+                links.extend(c);
+                links.extend(o);
+                links.extend(i);
+                Ok(MuseMessageField { error, links })
             }
             fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(MuseMessageField {
-                    error_str: None,
-                    fragments: Vec::new(),
-                })
+                Ok(MuseMessageField::default())
             }
             fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(MuseMessageField {
-                    error_str: None,
-                    fragments: Vec::new(),
-                })
+                Ok(MuseMessageField::default())
             }
             fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(MuseMessageField {
-                    error_str: None,
-                    fragments: Vec::new(),
-                })
+                Ok(MuseMessageField::default())
             }
             fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(MuseMessageField {
-                    error_str: None,
-                    fragments: Vec::new(),
-                })
+                Ok(MuseMessageField::default())
             }
             fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(MuseMessageField {
-                    error_str: None,
-                    fragments: Vec::new(),
-                })
+                Ok(MuseMessageField::default())
             }
         }
         deserializer.deserialize_any(V)
     }
 }
 
-/// Collects nested string text fragments matching `emit_pr_links::collect_muse_text_fragments`.
+/// Zero-clone extractor matching `emit_pr_links::collect_muse_text_fragments`, extracting PR links
+/// directly inside `visit_str` without retaining multi-MB text bodies.
+#[derive(Default)]
 struct MuseTextFragments {
-    texts: Vec<String>,
-    raw_top_string: Option<String>,
+    links: Vec<PrLink>,
+    top_str: PrLinksAndNonEmpty,
 }
 
 impl<'de> Deserialize<'de> for MuseTextFragments {
@@ -1834,35 +1855,35 @@ impl<'de> Deserialize<'de> for MuseTextFragments {
                 f.write_str("muse text fragments")
             }
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                let links = parse_pr_links(v);
                 Ok(MuseTextFragments {
-                    texts: vec![v.to_string()],
-                    raw_top_string: Some(v.to_string()),
-                })
-            }
-            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
-                Ok(MuseTextFragments {
-                    texts: vec![v.clone()],
-                    raw_top_string: Some(v),
+                    top_str: PrLinksAndNonEmpty {
+                        present: true,
+                        nonempty_len: !v.is_empty(),
+                        nonempty_trimmed: !v.trim().is_empty(),
+                        links: links.clone(),
+                    },
+                    links,
                 })
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 let mut out = Vec::new();
                 while let Some(item) = seq.next_element::<MuseTextFragments>()? {
-                    out.extend(item.texts);
+                    out.extend(item.links);
                 }
                 Ok(MuseTextFragments {
-                    texts: out,
-                    raw_top_string: None,
+                    links: out,
+                    top_str: PrLinksAndNonEmpty::default(),
                 })
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let (mut t, mut c, mut o, mut i) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
                 while let Some(key) = map.next_key::<FieldKey>()? {
                     match key.as_str() {
-                        "text" => t = map.next_value::<MuseTextFragments>()?.texts,
-                        "content" => c = map.next_value::<MuseTextFragments>()?.texts,
-                        "output_text" => o = map.next_value::<MuseTextFragments>()?.texts,
-                        "input_text" => i = map.next_value::<MuseTextFragments>()?.texts,
+                        "text" => t = map.next_value::<MuseTextFragments>()?.links,
+                        "content" => c = map.next_value::<MuseTextFragments>()?.links,
+                        "output_text" => o = map.next_value::<MuseTextFragments>()?.links,
+                        "input_text" => i = map.next_value::<MuseTextFragments>()?.links,
                         _ => skip_value(&mut map)?,
                     }
                 }
@@ -1871,39 +1892,24 @@ impl<'de> Deserialize<'de> for MuseTextFragments {
                 out.extend(o);
                 out.extend(i);
                 Ok(MuseTextFragments {
-                    texts: out,
-                    raw_top_string: None,
+                    links: out,
+                    top_str: PrLinksAndNonEmpty::default(),
                 })
             }
             fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(MuseTextFragments {
-                    texts: Vec::new(),
-                    raw_top_string: None,
-                })
+                Ok(MuseTextFragments::default())
             }
             fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(MuseTextFragments {
-                    texts: Vec::new(),
-                    raw_top_string: None,
-                })
+                Ok(MuseTextFragments::default())
             }
             fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(MuseTextFragments {
-                    texts: Vec::new(),
-                    raw_top_string: None,
-                })
+                Ok(MuseTextFragments::default())
             }
             fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(MuseTextFragments {
-                    texts: Vec::new(),
-                    raw_top_string: None,
-                })
+                Ok(MuseTextFragments::default())
             }
             fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(MuseTextFragments {
-                    texts: Vec::new(),
-                    raw_top_string: None,
-                })
+                Ok(MuseTextFragments::default())
             }
         }
         deserializer.deserialize_any(V)
