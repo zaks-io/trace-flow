@@ -1,7 +1,7 @@
 {
   "$schema": "https://likec4.dev/schemas/config.json",
   "name": "trace-flow",
-  "title": "Trace Flow architecture",
+  "title": "Architecture",
   "exclude": ["**/node_modules/**", "dist/**"],
   "landingPage": {
     "redirect": true
