@@ -214,9 +214,7 @@ export const reconcileKvSyncInternal = internalMutation({
       const matches =
         written === null
           ? current === null
-          : current !== null &&
-            current._id === written.id &&
-            current.updatedAt === written.updatedAt;
+          : current?._id === written.id && current.updatedAt === written.updatedAt;
 
       if (matches) {
         if (
