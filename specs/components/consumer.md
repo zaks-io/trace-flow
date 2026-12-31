@@ -85,10 +85,12 @@ Costs are stored in microdollars (1/1,000,000 of a dollar) for precision, then c
 
 Convex publishes the validated OpenRouter catalog to `catalog:openrouter:v1` every five minutes.
 The Proxy Consumer reads the catalog on an exact and family price miss. Qualified IDs, canonical slugs
-and unique bare names resolve on the first request after publication. Unknown or ambiguous names
-remain unpriced. If the catalog read fails, the batch still stages its spans with unknown fallback
+and unique bare names resolve on the first request after publication. Anthropic's dashed versions
+(`claude-opus-5-6`) match OpenRouter's dotted ones (`claude-opus-5.6`). Prices include OpenRouter's
+long-context rates. Unknown or ambiguous names remain unpriced. If the catalog read fails, the batch still stages its spans with unknown fallback
 prices. The next batch reads KV again. The last successful publication expires after 24 hours. Direct TypeSafe requests
-use the official TypeSafe rate. Agent Consumer uses first-party model rates for agent authoring cost.
+use the official TypeSafe rate. The Agent Consumer uses the same catalog on a miss, but only for
+Anthropic, OpenAI and Meta models, whose OpenRouter prices follow the provider's own.
 
 ## Tinybird Integration
 
@@ -131,6 +133,7 @@ Common failure scenarios:
 - [SQLite staging, batching and recovery](../../apps/proxy-consumer/src/batcher.ts)
 - [OpenTelemetry span construction](../../apps/proxy-consumer/src/spans.ts)
 - [Shard selection](../../apps/proxy-consumer/src/sharding.ts)
-- [OpenRouter catalog lookup](../../apps/proxy-consumer/src/openrouter-pricing.ts)
+- [OpenRouter catalog lookup](../../packages/pricing/src/openrouter-pricing.ts)
+- [Capture during a catalog outage](../../apps/proxy-consumer/src/openrouter-pricing.ts)
 - [Tinybird writes](../../apps/proxy-consumer/src/tinybird.ts)
 - [Cost calculation](../../packages/pricing/src/pricing.ts)

@@ -241,6 +241,7 @@ model {
       pricing = component 'Pricing resolver' {
         summary 'Exact then dated-model lookup in MODEL_PRICING; on a miss, reads the published OpenRouter catalog'
         link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy-consumer/src/openrouter-pricing.ts 'Source'
+        link https://github.com/zaks-io/trace-flow/blob/main/packages/pricing/src/openrouter-pricing.ts 'Catalog lookup'
         link https://github.com/zaks-io/trace-flow/blob/main/packages/pricing/src/pricing.ts 'Source'
       }
 

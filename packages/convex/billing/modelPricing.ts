@@ -53,22 +53,22 @@ function findPricing(ctx: QueryCtx, { provider, model }: PricingKey) {
 // whenever an import runs after a short 5-minute dedup window (handles off-schedule manual imports).
 const OPENROUTER_RENEWAL_AGE_MS = 5 * 60 * 1_000;
 
-async function writeModelPricing(
-  ctx: MutationCtx,
-  args: ModelPricingWrite,
-  preserveManual = false,
-) {
-  const existing = await findPricing(ctx, args);
+// A failed KV write retries for up to 22 minutes (RETRY_DELAYS_MS plus jitter). Within that window an
+// import leaves an unconfirmed price to those retries, so it cannot write during their backoff.
+const KV_RETRY_WINDOW_MS = 30 * 60 * 1_000;
 
-  if (preserveManual && existing?.source === 'manual' && args.source !== 'manual') {
-    return {
-      id: existing._id,
-      written: false,
-      syncKv: existing.kvPublishedUpdatedAt !== existing.updatedAt,
-    };
+async function writeModelPricing(ctx: MutationCtx, args: ModelPricingWrite, importing = false) {
+  const existing = await findPricing(ctx, args);
+  const now = Date.now();
+  const needsKvRepair =
+    existing !== null &&
+    existing.kvPublishedUpdatedAt !== existing.updatedAt &&
+    (!importing || now - existing.updatedAt >= KV_RETRY_WINDOW_MS);
+
+  if (importing && existing?.source === 'manual' && args.source !== 'manual') {
+    return { id: existing._id, written: false, syncKv: needsKvRepair };
   }
   const { provider, model, ...rates } = args;
-  const now = Date.now();
   // Ensure every write advances updatedAt so concurrent KV confirmations cannot match a newer edit.
   const nextUpdatedAt = existing ? Math.max(now, existing.updatedAt + 1) : now;
   const data: Omit<
@@ -88,7 +88,7 @@ async function writeModelPricing(
     const {
       _id,
       _creationTime,
-      kvPublishedUpdatedAt,
+      kvPublishedUpdatedAt: _published,
       kvPublicationGeneration: _generation,
       ...current
     } = existing;
@@ -104,7 +104,7 @@ async function writeModelPricing(
         await ctx.db.patch(_id, { updatedAt: nextUpdatedAt });
         return { id: _id, written: false, syncKv: true };
       }
-      return { id: _id, written: false, syncKv: kvPublishedUpdatedAt !== current.updatedAt };
+      return { id: _id, written: false, syncKv: needsKvRepair };
     }
     await ctx.db.replace(_id, data);
     return { id: existing._id, written: true, syncKv: true };
@@ -444,7 +444,7 @@ export const syncDefaults = action({
 
 const MODELS_DEV_API_URL = 'https://models.dev/api.json';
 
-// Bound the fetch so a hung models.dev never wedges the hourly cron action.
+// Bound the fetch so a hung models.dev never wedges the five-minute cron action.
 const MODELS_DEV_FETCH_TIMEOUT_MS = 15_000;
 
 /** models.dev re-lists ~25 gateway providers; pin only the first parties (ADR + ROADMAP watch-item). */
@@ -533,7 +533,7 @@ export function convertModelsDevModel(
 }
 
 /**
- * Hourly import: refresh first-party `anthropic`/`openai`/`google`/`meta` pricing from
+ * Five-minute import: refresh first-party `anthropic`/`openai`/`google`/`meta` pricing from
  * models.dev. Each model is stored verbatim by its models.dev key (which publishes both dated and
  * undated family keys, so `getPricing`'s exact-then-date-stripped lookup resolves either form),
  * then pushed to the worker-facing KV catalog so the proxy and agent consumers price against the

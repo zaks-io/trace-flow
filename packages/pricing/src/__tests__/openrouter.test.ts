@@ -87,6 +87,53 @@ describe('OpenRouter pricing conversion', () => {
   });
 });
 
+describe('OpenRouter long-context rates', () => {
+  const longContext = {
+    min_prompt_tokens: 272_000,
+    prompt: '0.000006',
+    completion: '0.0000225',
+  };
+  const withOverrides = (overrides: object[]) =>
+    convertOpenRouterModelRates({
+      ...openRouterModel,
+      pricing: { ...openRouterModel.pricing, overrides },
+    }).contextTier;
+
+  it('applies strictly above the threshold and inherits the rates an entry omits', () => {
+    expect(withOverrides([longContext])).toEqual({
+      thresholdTokens: 272_001,
+      promptCostPerMillion: 6_000_000,
+      completionCostPerMillion: 22_500_000,
+      cacheReadCostPerMillion: 300_000,
+      cacheWriteCostPerMillion: 3_750_000,
+      cacheWrite1hCostPerMillion: 6_000_000,
+      reasoningCostPerMillion: 15_000_000,
+    });
+  });
+
+  it('keeps the lowest of several thresholds', () => {
+    const higher = { ...longContext, min_prompt_tokens: 500_000, prompt: '0.00001' };
+    expect(withOverrides([higher, longContext])).toMatchObject({
+      thresholdTokens: 272_001,
+      promptCostPerMillion: 6_000_000,
+    });
+  });
+
+  it.each([
+    ['time of day', { utc_start: '16:30', utc_end: '00:30', prompt: '0.000001' }],
+    ['time of day and size', { ...longContext, utc_days: [1] }],
+    ['a condition added later', { ...longContext, min_unit_index: 2 }],
+  ])('skips an entry conditioned on %s', (_condition, override) => {
+    expect(withOverrides([override])).toBeUndefined();
+  });
+
+  it.each([-1, 1.5, '272000'])('rejects threshold %j', (min_prompt_tokens) => {
+    expect(() => withOverrides([{ ...longContext, min_prompt_tokens }])).toThrow(
+      'context thresholds',
+    );
+  });
+});
+
 describe('OpenRouter model identities', () => {
   const jev = {
     id: 'typesafe/jev-1.13',

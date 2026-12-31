@@ -216,7 +216,7 @@ views 'Scenarios' {
       | [[traceflow.convex.providerQuota]] | Convex cron | Sundays at 04:45 UTC, prunes subscription limits older than 370 days |
       | [[traceflow.convex.snapshotCleanup]] | Convex cron | Hourly at :20; Sundays at 05:50 UTC for expired agent history |
       | [[traceflow.convex.yearRecap]] | Convex scheduler and cron | Once per person and organization after sign-in, again if they delete an API key while it runs; January 2 at 12:00, 15:00, 18:00 and 21:00 UTC, builds for everyone still without one; daily at 05:00 UTC, deletes recaps a year after they were requested |
-      | [[traceflow.convex.pricingCatalog]] | Convex cron | Hourly at :30 from models.dev and daily at 06:45 UTC from OpenRouter |
+      | [[traceflow.convex.pricingCatalog]] | Convex cron | Every 5 minutes from models.dev and daily at 06:45 UTC from OpenRouter |
       | [[traceflow.convex.billing]] | Convex cron | Sundays at 04:00 UTC, prunes processed Stripe events older than 90 days |
       | [[traceflow.convex.erasure]] | Convex scheduler | 30 days after Stripe deletes a subscription. See [[view:organizationDeletion]] |
       | [[traceflow.proxy.usageTracker]] | Durable Object alarm | 60 seconds after a charge, posts the usage outbox to Convex. See [[view:subscriptionChange]] |

@@ -554,6 +554,41 @@ describe('pricing import KV batches', () => {
     expect(await t.query(internal.billing.modelPricing.listAll, {})).toEqual(afterRecovery);
   });
 
+  it('leaves an unconfirmed price to its pending retry when the next import runs', async () => {
+    const t = initConvexTest();
+    let throttled = true;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === 'https://models.dev/api.json') {
+        return Response.json({
+          openai: { models: { 'new-model': { cost: { input: 2, output: 6 } } } },
+        });
+      }
+      if (throttled) {
+        return new Response(null, { status: 429, headers: { 'Retry-After': '600' } });
+      }
+      return result((JSON.parse(String(init?.body)) as unknown[]).length);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const writes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+
+    await t.action(internal.billing.modelPricing.importFromModelsDevInternal, {});
+    await vi.advanceTimersByTimeAsync(0);
+    await t.finishInProgressScheduledFunctions();
+    expect(writes()).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await t.action(internal.billing.modelPricing.importFromModelsDevInternal, {});
+    await vi.advanceTimersByTimeAsync(0);
+    await t.finishInProgressScheduledFunctions();
+    expect(writes()).toHaveLength(1);
+
+    throttled = false;
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(writes()).toHaveLength(2);
+    const [row] = await t.query(internal.billing.modelPricing.listAll, {});
+    expect(row?.kvPublishedUpdatedAt).toBe(row?.updatedAt);
+  });
+
   it('republishes existing manual content during catalog import if unconfirmed, and repairs unconfirmed manual rows on unchanged admin re-save', async () => {
     const t = initConvexTest();
     const tokenIdentifier = 'pricing-admin-resave';
@@ -611,6 +646,7 @@ describe('pricing import KV batches', () => {
 
     failKv = false;
     fetchMock.mockClear();
+    vi.setSystemTime(Date.now() + 30 * 60_000);
     await expect(
       t.action(internal.billing.modelPricing.importFromModelsDevInternal, {}),
     ).resolves.toEqual({ imported: 0, skipped: 1 });
@@ -726,7 +762,7 @@ describe('pricing import KV batches', () => {
 
   it('confirms legacy rows without kvPublishedUpdatedAt once on unchanged import and makes zero writes thereafter', async () => {
     const t = initConvexTest();
-    const legacyUpdatedAt = Date.now() - 60_000;
+    const legacyUpdatedAt = Date.now() - 60 * 60_000;
     await t.run((ctx) =>
       ctx.db.insert('modelPricing', {
         provider: 'openai',

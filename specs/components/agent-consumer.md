@@ -17,7 +17,8 @@ its own delivery. Reserved members can reach the queue while other members wait 
 
 1. Receives `AgentDeliveryReference` messages from `agent-ingest-{env}`.
 2. Loads and validates each tenant-bound encrypted R2 delivery.
-3. Prices Agent Message facts using the shared `MODEL_PRICING` KV catalog.
+3. Prices Agent Message facts using the shared `MODEL_PRICING` KV catalog. A model without its own
+   record is looked up in the published OpenRouter catalog, for Anthropic, OpenAI and Meta models only.
 4. Stores an immutable encrypted row plan for retries.
 5. Acquires an organization write permit and writes versioned facts to Tinybird.
 6. Reconciles uncertain writes through delivery receipts.
@@ -73,6 +74,7 @@ all its storage; no legacy records are carried into the new dead-letter store.
   Sentry error, and retries until it dead-letters. The consumer does not acknowledge it.
 - Invalid delivery references and dispatch failures retry.
 - Pricing misses leave `cost_usd` null when usage or pricing coverage is insufficient.
+- A failed pricing read fails the delivery, so its retry can still price the messages.
 - Ambiguous Tinybird outcomes require receipt reconciliation before another insert.
 - Expired uncertain deliveries leave affected dates incomplete, preventing partial publication.
 - DLQ payloads are preserved before acknowledgement. Preservation failures retry; erased-organization
@@ -88,5 +90,6 @@ all its storage; no legacy records are carried into the new dead-letter store.
 - `apps/agent-consumer/src/fact-removal.ts`: Operator removal of copied facts
 - `apps/agent-consumer/src/fact-copy-match.ts`: Proof that two facts are the same event
 - `apps/agent-consumer/src/pricing.ts`: Model-cost lookup and calculation
+- `packages/pricing/src/openrouter-pricing.ts`: OpenRouter catalog lookup shared with the Proxy Consumer
 - `apps/agent-consumer/src/rows.ts`: Tinybird row mapping
 - `apps/agent-consumer/src/dead-letters.ts`: Shared dead-letter preservation and recovery

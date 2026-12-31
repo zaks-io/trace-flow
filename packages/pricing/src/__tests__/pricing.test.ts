@@ -95,6 +95,17 @@ describe('pricing', () => {
       expect(result).toBeNull();
     });
 
+    it('treats a name too long for a KV key as unpriced instead of failing the read', async () => {
+      const name = (bytes: number) => 'é'.repeat(bytes / 2);
+      mockKV.get.mockResolvedValue(null);
+
+      expect(await getPricing(mockKV, 'openai', name(496))).toBeNull();
+      expect(mockKV.get).toHaveBeenCalledTimes(1);
+      expect(await getPricing(mockKV, 'openai', name(498))).toBeNull();
+      expect(await getPricingWithFallbacks(mockKV, 'codex', name(500))).toBeNull();
+      expect(mockKV.get).toHaveBeenCalledTimes(1);
+    });
+
     it('does not apply a Jev family price to an unknown dated release', async () => {
       mockKV.get.mockResolvedValueOnce(null).mockResolvedValueOnce(samplePricing);
       expect(await getPricing(mockKV, 'openrouter', 'typesafe/jev-1.13-20261005')).toBeNull();
