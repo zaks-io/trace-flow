@@ -15,6 +15,7 @@ import {
   type FactRemoval,
 } from './fact-removal';
 import {
+  messageKey,
   messageRepricingReference,
   priceUnpricedMessages,
   repricingSizeRefusal,
@@ -363,9 +364,13 @@ class TraceRecoveryEntrypoint extends WorkerEntrypoint<AgentConsumerEnv> {
 
   private async previewRepricing(orgId: string, repricing: MessageRepricing) {
     const { rows, totals } = await priceUnpricedMessages(this.env, orgId, repricing);
-    const coordinator = this.env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`);
-    const [recent] = await coordinator.checkRecentUpload({ day: repricing.day });
-    return { ...totals, refused: recent?.reason ?? repricingSizeRefusal(rows) };
+    const refused =
+      repricingSizeRefusal(rows) ??
+      (await this.env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`).checkMessageRepricing({
+        day: repricing.day,
+        messageKeys: rows.map(messageKey),
+      }));
+    return { ...totals, refused };
   }
 
   listRecovery(shardId: string, options: RecoveryPageOptions = {}): Promise<RecoveryPage> {

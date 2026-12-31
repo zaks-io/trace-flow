@@ -34,7 +34,7 @@ check deletes nothing and completes, so it cannot block uploads.
 `TraceRecovery.repriceMessages` lets an operator price messages that were stored without a cost, using
 rates in the request. Each delivery covers up to 200 live messages of one day, source and model, and
 rewrites only those whose cost is still null. The coordinator refuses it after a recent upload to the
-day, or when it names a recently removed message.
+day, or when it names a message that was recently removed or priced by another request.
 
 The separate snapshot queue runs bounded Copy jobs. A manifest publishes captured dates only after
 all nine snapshot targets succeed. Product endpoints read the latest published generation per date.
@@ -95,6 +95,7 @@ all its storage; no legacy records are carried into the new dead-letter store.
 - `apps/agent-consumer/src/fact-removal.ts`: Operator removal of copied facts
 - `apps/agent-consumer/src/fact-copy-match.ts`: Proof that two facts are the same event
 - `apps/agent-consumer/src/message-repricing.ts`: Operator pricing of messages stored without a cost
+- `apps/agent-consumer/src/repriced-messages.ts`: Messages that were just priced, or cannot be
 - `apps/agent-consumer/src/operator-request.ts`: Validation and identity shared by operator requests
 - `apps/agent-consumer/src/pricing.ts`: Model-cost lookup and calculation
 - `packages/pricing/src/openrouter-pricing.ts`: OpenRouter catalog lookup shared with the Proxy Consumer

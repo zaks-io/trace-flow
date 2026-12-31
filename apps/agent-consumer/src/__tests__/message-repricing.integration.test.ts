@@ -17,6 +17,8 @@ const pricing = {
   source: 'manual' as const,
 };
 let table: Row[] = [];
+/** Rows the lookup pipe shows, when a confirmed insert is not visible to queries yet. */
+let staleTable: Row[] | null = null;
 let writes: Row[][] = [];
 let sent: AgentDeliveryReference[] = [];
 let orgId = '';
@@ -48,9 +50,9 @@ function message(messagePk: string, overrides: Row = {}): Row {
   };
 }
 
-function latestRows(): Row[] {
+function latestRows(rows = table): Row[] {
   const latest = new Map<string, Row>();
-  for (const row of table) latest.set(`${String(row.session_pk)}/${String(row.message_pk)}`, row);
+  for (const row of rows) latest.set(`${String(row.session_pk)}/${String(row.message_pk)}`, row);
   return [...latest.values()];
 }
 
@@ -106,6 +108,7 @@ beforeEach(() => {
     message('priced', { cost_usd: 9 }),
     message('other-model', { model: 'gpt-other' }),
   ];
+  staleTable = null;
   writes = [];
   sent = [];
   vi.stubGlobal(
@@ -118,7 +121,7 @@ beforeEach(() => {
           `${String(session)}/${String(messagePk)}`;
         const after = key(body.get('after_session_pk'), body.get('after_message_pk'));
         return Response.json({
-          data: latestRows()
+          data: latestRows(staleTable ?? table)
             .filter(
               (row) =>
                 row.OrgId === body.get('org_id') &&
@@ -203,6 +206,41 @@ describe('message repricing', () => {
     expect(new Set(Object.values(costs()))).toEqual(new Set([6.2]));
   });
 
+  it('does not price a message again while its new cost is not visible yet', async () => {
+    const reason = 'a message on this page was repriced in the last 15 minutes';
+    const otherRates = request({ pricing: { ...pricing, promptCostPerMillion: 1_000_000 } });
+    staleTable = [...table];
+    await service().repriceMessages(orgId, request());
+    // Both pass the first check because neither has been written yet.
+    expect(await service().repriceMessages(orgId, otherRates)).toMatchObject({
+      phase: 'registered',
+    });
+    await processNext();
+    await expect(processNext()).resolves.toBe('complete');
+    expect(writes).toHaveLength(1);
+    expect(costs()).toMatchObject({ m1: 6.2, m2: 6.2 });
+    expect(await service().repriceMessages(orgId, otherRates)).toMatchObject({
+      phase: 'refused',
+      refused: reason,
+    });
+    expect(await service().checkMessageRepricing(orgId, otherRates)).toMatchObject({
+      refused: reason,
+    });
+  });
+
+  it('writes its rows when it is retried after its messages were recorded', async () => {
+    await service().repriceMessages(orgId, request());
+    const reference = sent.shift()!;
+    const { key: deliveryId, sha256: payloadSha256 } = reference;
+    await coordinator().beginWrite({ deliveryId, payloadSha256 });
+    const messageKeys = ['session\x1fm1', 'session\x1fm2'];
+    expect(
+      await coordinator().claimMessageRepricing({ deliveryId, payloadSha256, day, messageKeys }),
+    ).toBeNull();
+    await env.AGENT_DELIVERY.getByName(deliveryId).process(reference);
+    expect(costs()).toMatchObject({ m1: 6.2, m2: 6.2 });
+  });
+
   it('is complete without a delivery when nothing is left to price', async () => {
     table = [message('priced', { cost_usd: 9 })];
     expect(await service().repriceMessages(orgId, request())).toMatchObject({
@@ -266,6 +304,8 @@ describe('message repricing', () => {
     else await coordinator().beginErasure({});
     await expect(processNext()).resolves.toBe('complete');
     expect(writes).toHaveLength(0);
+    // The check reports it too, so an operator never approves totals that cannot be stored.
+    expect((await service().checkMessageRepricing(orgId, request())).refused).not.toBeNull();
   });
 
   it('continues from its alarm when registration is interrupted', async () => {

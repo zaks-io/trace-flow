@@ -11,8 +11,8 @@ export interface FactRemovalRefusal {
   reason: string;
 }
 
-/** How long a day must go without an upload before facts can be removed from it. */
-const UPLOAD_SETTLE_MS = 15 * 60 * 1000;
+/** How long a day must go without an upload before an operator can change its facts. */
+export const UPLOAD_SETTLE_MS = 15 * 60 * 1000;
 /** The operator delivery that holds the write permit. The stored name predates repricing. */
 const OPERATOR_DELIVERY_KEY = 'fact_removal_delivery_id';
 
@@ -45,34 +45,25 @@ export function claimFactRemoval(
   );
   const refused = recentUploadRefusal(storage, input.day, now);
   input.claims.forEach(({ kept }, index) => {
-    if (storage.sql.exec('SELECT 1 FROM removed_facts WHERE fact_key = ?', kept).toArray().length)
+    if (isFactRemoved(storage, kept))
       refused.push({ index, reason: 'the original was already removed' });
   });
   if (refused.length > 0) return refused;
   for (const { removed } of input.claims)
     storage.sql.exec('INSERT OR REPLACE INTO removed_facts VALUES (?, ?)', removed, now);
-  storage.kv.put(OPERATOR_DELIVERY_KEY, input.deliveryId);
+  recordOperatorDelivery(storage, input.deliveryId);
   return [];
 }
 
-/** Returns why these messages cannot be repriced now, or null once the delivery may write them. */
-export function claimMessageRepricing(
-  storage: DurableObjectStorage,
-  input: { deliveryId: string; day: string; messageKeys: string[] },
-  now: number,
-): string | null {
-  const [recent] = recentUploadRefusal(storage, input.day, now);
-  if (recent) return recent.reason;
-  for (const key of input.messageKeys) {
-    if (
-      storage.sql
-        .exec('SELECT 1 FROM removed_facts WHERE fact_key = ?', `messages\x1f${key}`)
-        .toArray().length
-    )
-      return 'a message on this page was removed';
-  }
-  storage.kv.put(OPERATOR_DELIVERY_KEY, input.deliveryId);
-  return null;
+export function isFactRemoved(storage: DurableObjectStorage, factKey: string): boolean {
+  return (
+    storage.sql.exec('SELECT 1 FROM removed_facts WHERE fact_key = ?', factKey).toArray().length > 0
+  );
+}
+
+/** `recordDayUploads` skips this delivery when it finishes. */
+export function recordOperatorDelivery(storage: DurableObjectStorage, deliveryId: string): void {
+  storage.kv.put(OPERATOR_DELIVERY_KEY, deliveryId);
 }
 
 export function recentUploadRefusal(
@@ -93,8 +84,8 @@ export function recentUploadRefusal(
 }
 
 /**
- * Operator deliveries are skipped so that batches can follow closely. `removed_facts` covers a
- * removal, and a repricing changes only the cost.
+ * Operator deliveries are skipped so that batches can follow closely. `removed_facts` and
+ * `repriced_messages` cover them.
  */
 export function recordDayUploads(
   storage: DurableObjectStorage,

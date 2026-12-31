@@ -187,7 +187,7 @@ views 'Scenarios' {
     traceflow.agentConsumer.queueRouter -> traceflow.agentConsumer.delivery 'processes the repricing'
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'takes the organization write permit'
     traceflow.agentConsumer.delivery -> traceflow.tinybird.deliveryPipes 'reads the page again and prices it'
-    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'claims the page, refused after a recent upload to the day or if a message was removed' {
+    traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'claims the page, refused after a recent upload to the day or if a message was just removed or priced' {
       notes 'A refused delivery completes without writing anything, so later uploads continue.'
     }
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.factWriter 'writes the same rows with a cost and a new revision'

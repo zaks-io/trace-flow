@@ -21,7 +21,6 @@ import {
 } from './snapshot-failure';
 import {
   claimFactRemoval,
-  claimMessageRepricing,
   clearRemovedFacts,
   initializeRemovedFacts,
   recentUploadRefusal,
@@ -29,6 +28,12 @@ import {
   type FactRemovalClaim,
   type FactRemovalRefusal,
 } from './removed-facts';
+import {
+  claimMessageRepricing,
+  clearRepricedMessages,
+  initializeRepricedMessages,
+  messageRepricingRefusal,
+} from './repriced-messages';
 import * as Sentry from '@sentry/cloudflare';
 import { recordSnapshotProducer, snapshotProducerHeaders } from './snapshot-tracing';
 import { TRACE_FLOW_PROPAGATION_TARGETS } from '@trace-flow/utils/sentry-tracing';
@@ -129,6 +134,8 @@ export interface AgentDeliveryCoordinatorEnv extends AxiomEnvLike {
 
 const HIGH_ACTIVE_DELIVERIES = 48;
 
+const ERASURE_REFUSAL = 'the organization is being erased';
+
 class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinatorEnv> {
   constructor(state: DurableObjectState, env: AgentDeliveryCoordinatorEnv) {
     super(state, env);
@@ -138,6 +145,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     initializeSnapshotChecks(this.ctx.storage);
     initializeSnapshotFailure(this.ctx.storage);
     initializeRemovedFacts(this.ctx.storage);
+    initializeRepricedMessages(this.ctx.storage);
     // Older versions could reopen a clean gate before the alarm cleared its dirty timestamp.
     if (
       this.ctx.storage.kv.get('snapshot_dirty_since_ms') !== undefined &&
@@ -256,13 +264,20 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     this.requireWritePermit({ deliveryId, payloadSha256 });
     // Erasure clears the removal records and deletes these facts anyway.
     if (agentIngestionErasureStarted(this.ctx.storage))
-      return [{ index: null, reason: 'the organization is being erased' }];
+      return [{ index: null, reason: ERASURE_REFUSAL }];
     return this.ctx.storage.transactionSync(() =>
       claimFactRemoval(this.ctx.storage, { deliveryId, day, claims }, Date.now()),
     );
   }
 
-  /** Returns why the repricing is refused, or null when the delivery may write its rows. */
+  /** Returns why these messages cannot be repriced now, or null. Records nothing. */
+  checkMessageRepricing(input: { day: string; messageKeys: string[] }): string | null {
+    assertExactKeys(input, ['day', 'messageKeys'], 'check message repricing');
+    if (agentIngestionErasureStarted(this.ctx.storage)) return ERASURE_REFUSAL;
+    return messageRepricingRefusal(this.ctx.storage, { ...input, deliveryId: null }, Date.now());
+  }
+
+  /** Returns why the repricing is refused, or null once its messages are recorded. */
   claimMessageRepricing(input: {
     deliveryId: string;
     payloadSha256: string;
@@ -276,7 +291,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     );
     const { deliveryId, payloadSha256, day, messageKeys } = input;
     this.requireWritePermit({ deliveryId, payloadSha256 });
-    if (agentIngestionErasureStarted(this.ctx.storage)) return 'the organization is being erased';
+    if (agentIngestionErasureStarted(this.ctx.storage)) return ERASURE_REFUSAL;
     return this.ctx.storage.transactionSync(() =>
       claimMessageRepricing(this.ctx.storage, { deliveryId, day, messageKeys }, Date.now()),
     );
@@ -719,6 +734,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
     this.recoverCoordinatorMetadata();
     const state = beginAgentIngestionErasure(this.ctx.storage, Date.now());
     clearRemovedFacts(this.ctx.storage);
+    clearRepricedMessages(this.ctx.storage);
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.delete('snapshot_org_id');
     return state;

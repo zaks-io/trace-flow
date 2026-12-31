@@ -399,9 +399,14 @@ The check calls `/checkMessageRepricing` and writes nothing. Both print the mess
 group. Applying sends one delivery of at most 200 messages at a time and waits for it. If a run stops,
 run the same command again: finished pages return their totals and are not written twice.
 
+After applying, wait 15 minutes and run the check again. It reads the stored messages, so it must report
+0 messages. If a Collector uploaded a page again in between, the check lists what is left. Change the
+plan's `reason` and apply it again.
+
 Like a removal, a page is refused while its day has received an upload in the last 15 minutes, when it
-contains a recently removed message, or once organization erasure starts. A refused page writes nothing
-and does not hold up uploads. When the refusal came from the delivery itself, it is final for that exact
+contains a recently removed message, or once organization erasure starts. It is also refused when another
+request priced one of its messages in the last 15 minutes. A refused page writes nothing and does not
+hold up uploads. When the refusal came from the delivery itself, it is final for that exact
 request, so change the plan's `reason` before running it again.
 
 If a Collector uploads one of these messages again, the current catalog prices it again and replaces
