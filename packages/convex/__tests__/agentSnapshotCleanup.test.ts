@@ -65,6 +65,41 @@ describe('superseded snapshot cleanup', () => {
     );
   });
 
+  it('cleans an active day through the latest generation outside the reader grace', async () => {
+    const { deletes, pipeParams } = transport([
+      // Tinybird applies the cutoff before grouping, so generation 48 is the safe pointer
+      // even though generations 49 and 50 were published during the ten-minute grace.
+      {
+        SnapshotDay: '2026-09-12',
+        SnapshotGeneration: 48,
+        PublishedAt: '2026-09-13 00:45:00.000',
+      },
+    ]);
+
+    await cleanupAgentSnapshots(env, 'org', undefined, undefined);
+
+    expect(pipeParams[0]!.get('cutoff_ms')).toBe(String(Date.parse('2026-09-13T00:50:00Z')));
+    expect(deletes).toHaveLength(10);
+    for (const { condition } of deletes) {
+      expect(condition.match(/SnapshotGeneration < [0-9]+/g)).toEqual(['SnapshotGeneration < 48']);
+    }
+    expect(deletes[0]!.condition).toContain(
+      "SnapshotDay = '2026-09-12' AND SnapshotGeneration < 48",
+    );
+    expect(deletes[9]!.condition).toContain(
+      "day = toDate('2026-09-12') AND SnapshotGeneration < 48",
+    );
+  });
+
+  it('skips a recent pointer if an older endpoint ignores the cutoff', async () => {
+    const { deletes } = transport([
+      { ...old, SnapshotGeneration: 50, PublishedAt: '2026-09-13 00:59:00.000' },
+    ]);
+
+    expect(await cleanupAgentSnapshots(env, 'org', undefined, undefined)).toBeNull();
+    expect(deletes).toHaveLength(0);
+  });
+
   it('skips unchanged pointers within a day and retries daily for late abandoned Copy writes', async () => {
     const { deletes } = transport([old]);
     const hash = await cleanupAgentSnapshots(env, 'org', undefined, undefined);

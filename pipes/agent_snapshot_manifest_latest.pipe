@@ -1,9 +1,11 @@
 DESCRIPTION >
-    Latest atomically published generation for each retained day of one organization.
+    Latest committed generation per retained day for one organization. A positive cutoff_ms
+    selects the latest publication at or before that instant for snapshot cleanup.
 
 NODE endpoint
 SQL >
     %
+    WITH {{ Int64(cutoff_ms, 0) }} AS cutoff_ms
     SELECT
         SnapshotDay,
         max(manifest_generation) AS SnapshotGeneration,
@@ -12,6 +14,7 @@ SQL >
         SELECT SnapshotDays, SnapshotGeneration AS manifest_generation, PublishedAt
         FROM agent_snapshot_manifest
         WHERE OrgId = {{ String(org_id) }}
+          AND (cutoff_ms <= 0 OR PublishedAt <= fromUnixTimestamp64Milli(cutoff_ms))
     )
     ARRAY JOIN SnapshotDays AS SnapshotDay
     WHERE SnapshotDay >= {{ Date(oldest_day) }}

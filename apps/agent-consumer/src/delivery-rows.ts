@@ -43,6 +43,17 @@ export async function priceDelivery(
   });
 }
 
+/** Hash the fact, including IsDeleted, independently of its delivery and column order. */
+export function factContentHash(row: Record<string, unknown>): Promise<string> {
+  const content: Record<string, unknown> = {};
+  for (const key of Object.keys(row).sort()) {
+    if (key !== 'DeliverySequence' && key !== 'IngestedAt' && key !== 'ContentHash') {
+      content[key] = row[key];
+    }
+  }
+  return sha256Hex(JSON.stringify(content));
+}
+
 export async function versionDeliveryRows(
   rows: Accumulator,
   contract: Omit<DeliveryRows, 'rows'>,
@@ -75,8 +86,7 @@ export async function versionDeliveryRows(
         DeliverySequence: contract.revision,
         IsDeleted: 0,
       };
-      delete versioned.ContentHash;
-      const hash = await sha256Hex(JSON.stringify(versioned));
+      const hash = await factContentHash(versioned);
       const previous = unique.get(identity);
       if (previous && previous.ContentHash !== hash) {
         throw new Error(`Conflicting ${category} identities in one delivery`);

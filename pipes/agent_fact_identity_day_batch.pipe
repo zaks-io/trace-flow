@@ -1,25 +1,29 @@
 DESCRIPTION >
     Bounded retained-day lookup for up to 512 fact identities across categories. categories[i]
-    names the category of identities[i]. PREWHERE uses only sorting-key columns, which every
-    version of an identity shares, so FINAL merges just the requested identities.
+    names the category of identities[i]. Constant PREWHERE arrays prune the sorting key, while
+    the pairwise has check preserves exact category and identity matching.
 
 NODE endpoint
 SQL >
     %
-    SELECT Category, FactIdentity, EventDay, DeliverySequence, ContentHash, IngestedAt
-    FROM agent_fact_identity_days FINAL
+    SELECT
+        Category,
+        FactIdentity,
+        argMax(f.EventDay, f.DeliverySequence) AS EventDay,
+        max(f.DeliverySequence) AS DeliverySequence,
+        argMax(f.ContentHash, f.DeliverySequence) AS ContentHash,
+        argMax(f.IngestedAt, f.DeliverySequence) AS IngestedAt
+    FROM agent_fact_identity_days AS f
     PREWHERE OrgId = {{ String(org_id) }}
-      AND (Category, FactIdentity) IN (
-          SELECT fact.1, fact.2
-          FROM (
-              SELECT arrayJoin(arrayZip(
-                  {{ Array(categories, 'String') }},
-                  {{ Array(identities, 'String') }}
-              )) AS fact
-          )
-      )
-    WHERE EventDay >= {{ Date(oldest_day) }}
-      AND EventDay <= {{ Date(today_day) }}
+      AND Category IN {{ Array(categories, 'String') }}
+      AND FactIdentity IN {{ Array(identities, 'String') }}
+    WHERE has(
+        arrayZip({{ Array(categories, 'String') }}, {{ Array(identities, 'String') }}),
+        (Category, FactIdentity)
+    )
+    GROUP BY Category, FactIdentity
+    HAVING EventDay >= {{ Date(oldest_day) }}
+       AND EventDay <= {{ Date(today_day) }}
     ORDER BY Category, FactIdentity
     LIMIT 512
 

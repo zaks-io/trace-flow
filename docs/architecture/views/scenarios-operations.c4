@@ -142,7 +142,12 @@ views 'Scenarios' {
     description '''
       An operator deletes facts that a forked Claude session reported twice. The request is an
       explicit list, and each entry names the original that must stay. One bad entry refuses the
-      whole list.
+      whole list. The identity index keeps only live versions so that a move and its tombstone
+      cannot tie. After removal, an identical same-day resend leaves the copy deleted when resend
+      skipping is enabled, recent-write history is complete, and the stored same-day hash matches
+      the canonical content hash. While the 15-minute recent-write window is uncertain or the
+      stored hash is a legacy pre-canonical hash, the identical resend writes again and can restore
+      the removed copy. Changed content restores it.
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/docs/guides/agent-conversation-analytics/runbook.md 'Ingestion and snapshot runbook'
     link https://github.com/zaks-io/trace-flow/blob/main/apps/agent-consumer/src/fact-removal.ts 'Removal contract'
@@ -222,7 +227,7 @@ views 'Scenarios' {
       | [[traceflow.proxy.usageTracker]] | Durable Object alarm | 60 seconds after a charge, posts the usage outbox to Convex. See [[view:subscriptionChange]] |
       | [[traceflow.proxyConsumer.batcher]] | Durable Object alarm | About 60 seconds after staging, flushes spans to Tinybird. See [[view:spanHandoff]] |
       | [[traceflow.agentConsumer.delivery]] | Durable Object alarm | Within 60 seconds, retries its delivery until the reference expires |
-      | [[traceflow.agentConsumer.coordinator]] | Durable Object alarm | 60 seconds after facts change, schedules snapshot publication. See [[view:agentSnapshotPublish]] |
+      | [[traceflow.agentConsumer.coordinator]] | Durable Object alarm | Five minutes after facts change, schedules snapshot publication. See [[view:agentSnapshotPublish]] |
     '''
     link https://github.com/zaks-io/trace-flow/blob/main/packages/convex/crons.ts 'Convex crons'
     link https://github.com/zaks-io/trace-flow/blob/main/apps/proxy/wrangler.toml 'Proxy cron trigger'

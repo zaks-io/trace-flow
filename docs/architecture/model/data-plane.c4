@@ -140,7 +140,7 @@ model {
       endpoints -> llmUsage 'reads proxy rollups for usage totals and request facts for user filters, per-user operation breakdowns and MCP trace analytics'
       endpoints -> agentFacts 'reads fact versions for priced usage, cost by depth, review unit costs and session identity'
       endpoints -> agentSnapshots 'reads the greatest committed generation per day through the manifest'
-      deliveryPipes -> agentReceipts 'reads receipts and identity days'
+      deliveryPipes -> agentReceipts 'reads receipts and the latest day and hash for each requested fact identity'
     }
   }
 
@@ -163,7 +163,7 @@ model {
   traceflow.convex.yearRecap -> traceflow.tinybird.endpoints 'reads one person\'s year from agent_recap_* and llm_recap_usage' {
     technology 'Tinybird Pipes API over HTTPS'
   }
-  traceflow.convex.snapshotCleanup -> traceflow.tinybird.endpoints 'reads published days from agent_snapshot_manifest_latest' {
+  traceflow.convex.snapshotCleanup -> traceflow.tinybird.endpoints 'reads the latest generation per day published at least ten minutes ago from agent_snapshot_manifest_latest' {
     technology 'Tinybird Pipes API, snapshot token'
   }
   traceflow.convex.snapshotCleanup -> traceflow.tinybird.agentSnapshots 'deletes superseded and expired generations and manifest rows' {

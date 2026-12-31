@@ -77,13 +77,15 @@ describe('durable snapshot runner', () => {
   it('schedules one Copy at a time and atomically publishes after all nine finish', async () => {
     const f = await makeSnapshotRunner();
     await f.coordinator.scheduleSnapshot({ orgId: f.orgId });
-    const started = Date.now();
+    const scheduledAt = Date.now();
     expect(await f.wake()).toMatchObject({ status: 'continued', nextCopyIndex: 0 });
+    const started = Date.now();
+    expect(started - scheduledAt).toBe(5 * 60_000);
     expect(startSnapshotCopy).toHaveBeenCalledOnce();
     expect(snapshotJobStatus).not.toHaveBeenCalled();
     expect(await runAgentSnapshot(f.env, f.orgId)).toEqual({ status: 'scheduled' });
     expect(await f.finish()).toMatchObject({ status: 'complete' });
-    expect(Date.now() - started).toBeLessThan(5 * 60_000);
+    expect(Date.now() - started).toBe(9 * 5_000);
     expect(startSnapshotCopy).toHaveBeenCalledTimes(9);
     expect(snapshotJobStatus).toHaveBeenCalledTimes(9);
     expect(discoverSnapshotCopy).not.toHaveBeenCalled();

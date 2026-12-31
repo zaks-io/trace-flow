@@ -72,7 +72,7 @@ describe('fact identity day lookup', () => {
       ),
     });
 
-    expect(batches).toEqual([512, 512, 1, 43, 43, 14]);
+    expect(batches).toEqual([512, 512, 1, 21, 21, 21, 21, 16]);
   });
 
   it('budgets query bytes in UTF-8, not characters', async () => {
@@ -89,7 +89,7 @@ describe('fact identity day lookup', () => {
       messages: Array.from({ length: 40 }, (_, index) => `org\x1f${'é'.repeat(1_000)}\x1f${index}`),
     });
 
-    expect(batches).toEqual([32, 8]);
+    expect(batches).toEqual([16, 16, 8]);
   });
 
   it('makes no request when there is nothing to look up', async () => {

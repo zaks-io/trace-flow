@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  factContentHash,
   loadDeliveryRows,
   priceDelivery,
   storeDeliveryRows,
@@ -93,15 +94,26 @@ describe('priced delivery persistence', () => {
     const contract = { orgId: source.orgId, revision: 27, expiresAt: source.expiresAt };
 
     const versioned = await versionDeliveryRows(
-      { ...source.rows, messages: [row, { ...row }] },
+      {
+        ...source.rows,
+        messages: [
+          row,
+          {
+            ...Object.fromEntries(Object.entries(row).reverse()),
+            ContentHash: 'f'.repeat(64),
+            IngestedAt: '2026-09-13 00:00:00.000',
+          },
+        ],
+      },
       contract,
     );
     expect(versioned.rows.messages).toHaveLength(1);
     expect(versioned.rows.messages[0]).toMatchObject({
       DeliverySequence: 27,
       IsDeleted: 0,
+      ContentHash: row.ContentHash,
     });
-    expect(versioned.rows.messages[0]).not.toEqual(row);
+    expect(await factContentHash({ ...row, IsDeleted: 1 })).not.toEqual(row.ContentHash);
 
     await expect(
       versionDeliveryRows(

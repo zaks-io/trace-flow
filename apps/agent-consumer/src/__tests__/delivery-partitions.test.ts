@@ -3,6 +3,7 @@ import { deliveryPartitionLinks, prepareDeliveryPartitions } from '../delivery-p
 import { CATEGORIES, ROW_IDENTITY_FIELDS, emptyAccumulator } from '../facts';
 import type { DeliveryRows } from '../delivery-rows';
 
+const noRecentWrites = async () => ({ rows: [], uncertainUntilMs: 0 });
 const env = {
   TINYBIRD_HOST: 'https://tinybird.test',
   TINYBIRD_AGENT_DELIVERY_READ_TOKEN: 'read-test',
@@ -73,12 +74,12 @@ describe('delivery partition corrections', () => {
       }));
     }
 
-    expect(await prepareDeliveryPartitions(env, plan)).toEqual(['2026-09-13']);
+    expect(await prepareDeliveryPartitions(env, plan, noRecentWrites)).toEqual(['2026-09-13']);
     expect(fetch).toHaveBeenCalledTimes(1);
     for (const category of CATEGORIES) expect(plan.rows[category]).toHaveLength(33);
   });
 
-  it('writes a tombstone in the old partition and dirties both days', async () => {
+  it('moves an identity with a matching hash across days and dirties both partitions', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -89,7 +90,7 @@ describe('delivery partition corrections', () => {
               FactIdentity: 'org\x1fs\x1fm',
               EventDay: '2026-09-12',
               DeliverySequence: 2,
-              ContentHash: 'b'.repeat(64),
+              ContentHash: 'a'.repeat(64),
               IngestedAt: '2026-09-13 00:00:00.000',
             },
           ],
@@ -97,7 +98,10 @@ describe('delivery partition corrections', () => {
       ),
     );
     const plan = delivery();
-    expect(await prepareDeliveryPartitions(env, plan)).toEqual(['2026-09-12', '2026-09-13']);
+    expect(await prepareDeliveryPartitions(env, plan, noRecentWrites)).toEqual([
+      '2026-09-12',
+      '2026-09-13',
+    ]);
     expect(plan.rows.messages).toHaveLength(2);
     expect(plan.rows.messages[0]).toMatchObject({
       EventAt: '2026-09-13 01:00:00.000',
@@ -116,13 +120,47 @@ describe('delivery partition corrections', () => {
     );
   });
 
+  it('writes through uncertainty, still tombstones moves and resumes skipping at the cutoff', async () => {
+    vi.useFakeTimers();
+    const cutoff = Date.parse('2026-09-14T00:00:00Z');
+    vi.setSystemTime(cutoff - 1);
+    const prior = {
+      Category: 'messages' as const,
+      FactIdentity: 'org\x1fs\x1fm',
+      EventDay: '2026-09-13',
+      DeliverySequence: 1,
+      ContentHash: 'a'.repeat(64),
+      IngestedAt: '2026-09-13 00:00:00.000',
+    };
+    vi.stubGlobal('fetch', async () => Response.json({ data: [prior] }));
+    const uncertain = async () => ({ rows: [], uncertainUntilMs: cutoff });
+    expect(await prepareDeliveryPartitions(env, delivery(), uncertain)).toEqual(['2026-09-13']);
+    const move = delivery();
+    expect(
+      await prepareDeliveryPartitions(env, move, async () => ({
+        rows: [{ ...prior, DeliverySequence: 2, EventDay: '2026-09-12' }],
+        uncertainUntilMs: cutoff,
+      })),
+    ).toEqual(['2026-09-12', '2026-09-13']);
+    expect(move.rows.messages[1]).toMatchObject({ IsDeleted: 1 });
+    vi.setSystemTime(cutoff);
+    expect(await prepareDeliveryPartitions(env, delivery(), uncertain)).toEqual([]);
+    // A newer version just outside retention must also hide the stale in-window match.
+    expect(
+      await prepareDeliveryPartitions(env, delivery(), async () => ({
+        rows: [{ ...prior, DeliverySequence: 2, EventDay: '2025-09-13' }],
+        uncertainUntilMs: 0,
+      })),
+    ).toEqual(['2026-09-13']);
+  });
+
   it('does not generate deletions for new identities or same-day corrections', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => Response.json({ data: [] })),
     );
     const fresh = delivery();
-    expect(await prepareDeliveryPartitions(env, fresh)).toEqual(['2026-09-13']);
+    expect(await prepareDeliveryPartitions(env, fresh, noRecentWrites)).toEqual(['2026-09-13']);
     expect(fresh.rows.messages).toHaveLength(1);
     vi.stubGlobal(
       'fetch',
@@ -142,7 +180,7 @@ describe('delivery partition corrections', () => {
       ),
     );
     const correction = delivery();
-    await prepareDeliveryPartitions(env, correction);
+    await prepareDeliveryPartitions(env, correction, noRecentWrites);
     expect(correction.rows.messages).toHaveLength(1);
   });
 
@@ -159,7 +197,7 @@ describe('delivery partition corrections', () => {
     });
     vi.stubGlobal('fetch', fetch);
     const plan = delivery();
-    expect(await prepareDeliveryPartitions(env, plan)).toEqual(['2026-09-13']);
+    expect(await prepareDeliveryPartitions(env, plan, noRecentWrites)).toEqual(['2026-09-13']);
     expect(plan.rows.messages).toHaveLength(1);
     expect(fetch).toHaveBeenCalled();
   });
@@ -188,7 +226,10 @@ describe('delivery partition corrections', () => {
       message_pk: `m-${index}`,
     }));
 
-    expect(await prepareDeliveryPartitions(env, plan)).toEqual(['2026-09-12', '2026-09-13']);
+    expect(await prepareDeliveryPartitions(env, plan, noRecentWrites)).toEqual([
+      '2026-09-12',
+      '2026-09-13',
+    ]);
     expect(fetch).toHaveBeenCalledTimes(1);
     const messages = plan.rows.messages as Record<string, unknown>[];
     expect(messages).toHaveLength(322);
@@ -216,7 +257,7 @@ describe('delivery partition corrections', () => {
     }));
     const before = [...plan.rows.messages];
 
-    await expect(prepareDeliveryPartitions(env, plan)).rejects.toThrow();
+    await expect(prepareDeliveryPartitions(env, plan, noRecentWrites)).rejects.toThrow();
     expect(plan.rows.messages).toEqual(before);
   });
 
@@ -244,7 +285,7 @@ describe('delivery partition corrections', () => {
         vi.fn(async () => Response.json({ data: [entry] })),
       );
       const plan = delivery();
-      await expect(prepareDeliveryPartitions(env, plan)).rejects.toThrow();
+      await expect(prepareDeliveryPartitions(env, plan, noRecentWrites)).rejects.toThrow();
       expect(plan.rows.messages).toHaveLength(1);
     }
   });

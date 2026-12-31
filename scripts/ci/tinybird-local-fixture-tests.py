@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tinybird.tb.modules import test_common
@@ -124,20 +124,91 @@ def seed_published_snapshots(client) -> None:
                 "SnapshotDays": days,
                 "PublishedAt": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
             })
-        publish_manifests(client, manifests)
+        insert_fixture_rows(client, "agent_snapshot_manifest", manifests)
         verify_published_groups(client, generation)
 
 
-def publish_manifests(client, manifests: list[dict]) -> None:
-    payload = "\n".join(json.dumps(row, separators=(",", ":")) for row in manifests)
+def insert_fixture_rows(client, datasource: str, rows: list[dict]) -> None:
+    payload = "\n".join(json.dumps(row, separators=(",", ":")) for row in rows)
     receipt = client._req(
-        "/v0/events?name=agent_snapshot_manifest&wait=true",
+        f"/v0/events?name={datasource}&wait=true",
         method="POST",
         data=payload.encode(),
         headers={"Content-Type": "application/json"},
     )
-    if receipt.get("successful_rows") != len(manifests) or receipt.get("quarantined_rows") != 0:
-        raise RuntimeError("Snapshot manifest fixture insert was not fully acknowledged")
+    if receipt.get("successful_rows") != len(rows) or receipt.get("quarantined_rows") != 0:
+        raise RuntimeError(f"{datasource} fixture insert was not fully acknowledged")
+
+
+def verify_identity_days(client) -> None:
+    # Span event-month partitions, keeping all versions physically inside the index TTL.
+    today = datetime.now(timezone.utc).date()
+    older, middle, newer = [(today - timedelta(days=age)).isoformat() for age in (80, 40, 0)]
+
+    def seed(table, pk, versions):
+        with (ROOT / "fixtures" / f"{table}.ndjson").open() as fixture:
+            template = json.loads(next(fixture))
+        insert_fixture_rows(client, table, [{
+            **template, "OrgId": "org_identity", "session_pk": "s", pk: identity,
+            "EventAt": f"{day} 00:00:00.000", "DeliverySequence": sequence,
+            "ContentHash": f"hash_{identity}_{sequence}",
+            "IngestedAt": f"{newer} 12:00:00.00{sequence}",
+        } for identity, day, sequence in versions])
+
+    seed("agent_message_fact_versions", "message_pk", [
+        ("a", older, 3), ("a", middle, 1), ("a", newer, 2), ("b", middle, 4),
+    ])
+    seed("agent_tool_event_fact_versions", "tool_use_pk", [
+        ("b", newer, 2), ("b", middle, 1), ("a", middle, 4),
+    ])
+    path = ("/v0/pipes/agent_fact_identity_day_batch.json?org_id=org_identity"
+            "&categories=messages,tool_events&identities=org_identity%1Fs%1Fa,org_identity%1Fs%1Fb")
+    rows = client._req(f"{path}&oldest_day={older}&today_day={newer}")["data"]
+    expected = [
+        {"Category": "messages", "FactIdentity": "org_identity\x1fs\x1fa", "EventDay": older,
+         "DeliverySequence": 3, "ContentHash": "hash_a_3", "IngestedAt": f"{newer} 12:00:00.003"},
+        {"Category": "tool_events", "FactIdentity": "org_identity\x1fs\x1fb", "EventDay": newer,
+         "DeliverySequence": 2, "ContentHash": "hash_b_2", "IngestedAt": f"{newer} 12:00:00.002"},
+    ]
+    if rows != expected:
+        raise RuntimeError(f"Unexpected paired identity versions: {rows}")
+    # Both latest versions moved outside this window, in opposite directions.
+    if client._req(f"{path}&oldest_day={middle}&today_day={middle}")["data"]:
+        raise RuntimeError("Identity lookup revived superseded in-window versions")
+
+
+def verify_cleanup_manifest(client) -> None:
+    org = "org_active_cleanup"
+    day = "2026-09-12"
+    now = datetime(2026, 9, 13, 1, tzinfo=timezone.utc)
+    manifests = []
+    for generation in range(1, 51):
+        minutes_ago = {48: 15, 49: 5, 50: 1}.get(generation, 65 - generation)
+        published = now - timedelta(minutes=minutes_ago)
+        manifests.append({
+            "OrgId": org,
+            "SnapshotGeneration": generation,
+            "SnapshotDays": [day],
+            "PublishedAt": published.strftime("%Y-%m-%d %H:%M:%S.000"),
+        })
+    insert_fixture_rows(client, "agent_snapshot_manifest", manifests)
+    cutoff_ms = int((now - timedelta(minutes=10)).timestamp() * 1000)
+    endpoint = f"/v0/pipes/agent_snapshot_manifest_latest.json?org_id={org}&oldest_day={day}&today_day={day}"
+    for suffix, expected in (
+        ("", 50),
+        ("&cutoff_ms=0", 50),
+        ("&cutoff_ms=-1", 50),
+        (f"&cutoff_ms={cutoff_ms}", 48),
+        (f"&cutoff_ms={cutoff_ms - 300_000}", 48),
+        (f"&cutoff_ms={cutoff_ms - 300_001}", 47),
+    ):
+        rows = client._req(endpoint + suffix)["data"]
+        if rows != [{
+            "SnapshotDay": day,
+            "SnapshotGeneration": expected,
+            "PublishedAt": manifests[expected - 1]["PublishedAt"],
+        }]:
+            raise RuntimeError(f"Unexpected active-day manifest for {suffix}: {rows}")
 
 
 def verify_model_groups(client, target: str, generation: int) -> None:
@@ -258,8 +329,10 @@ def main() -> None:
         if not error:
             # The official fixture runner has no setup hook between its isolated build and
             # assertions, so seed snapshots from directly loaded versioned fixtures at this exact boundary.
+            verify_cleanup_manifest(client)
             seed_llm_rollup_visibility(client)
             seed_published_snapshots(client)
+            verify_identity_days(client)
         return error
 
     request_ms: dict[str, float] = {}

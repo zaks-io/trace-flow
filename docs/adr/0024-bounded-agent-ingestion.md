@@ -36,8 +36,19 @@ completed Tinybird insert.
 Six versioned `ReplacingMergeTree` fact tables replace same-identity versions using the accepted
 revision. Natural replacement keys include the event date. Moving an identity between dates writes
 an old-date tombstone and a new-date live row under the same revision. A bounded identity lookup
-provides the previous date, revision, content hash, and source ingest time. Queue and DLQ messages
-accepted before migration keep that source ordering: older facts cannot replace newer canonical
+selects the highest revision per category and identity across months before applying retention.
+Tinybird can acknowledge an insert before all replicas see it. In parallel with the lookup, the
+consumer reads matching writes from the organization's coordinator and uses the higher revision.
+This prevents a fast return to an earlier value or date from matching a stale replica. The coordinator
+records only confirmed live writes in the transaction that releases the permit. It keeps the identity,
+date, revision and hash for 15 minutes, capped at 20,000 rows per organization. Evicting unexpired
+entries, expiring a pending write or completing without a recoverable plan disables skipping for
+15 minutes. Partition changes still generate tombstones. Organization erasure clears this history.
+
+When history is complete and the date and content hash match, the consumer omits the fact from the persisted write
+plan. The hash includes the deletion flag and excludes the revision, ingest time and hash itself.
+An empty plan releases the write permit without marking any dates dirty. Queue and DLQ messages
+accepted before migration still use the indexed ingest time for ordering. Older facts cannot replace newer canonical
 facts, and ambiguous equal-time conflicts fail for operator review. Receipt materializations permit
 uncertain inserts to be reconciled without blindly inserting again.
 
@@ -47,6 +58,13 @@ path as an upload, and the check runs again under the permit. Tinybird can confi
 queries see it, so the coordinator also records removed facts for four days and refuses a later list
 that names one of them as an original. It also records when each date last received an upload and
 refuses a removal for 15 minutes after that, so a lookup cannot miss a newer version of a listed fact.
+The identity index materializes only live rows (`WHERE IsDeleted = 0`) so a move's tombstone and
+replacement cannot tie in `argMax`. By the time removal is allowed, the coordinator's recent writes
+for the day have expired. The index retains the last live hash. An identical same-day resend with a
+matching canonical hash leaves the copy deleted, while changed content restores it. This is resend
+deduplication, not a permanent deletion rule. Legacy hashes and periods of uncertain history can
+also cause a resend to write again.
+
 User prompts carry no provider id, so each needs a copied response from the same two sessions in its
 request. A failed check completes as an empty delivery so that it cannot hold the organization's queue
 until the delivery expires.
@@ -63,8 +81,8 @@ publication. Copy start intents are durable before the HTTP request, and unknown
 unresolved until a matching terminal job is found. Copy job history is not assumed to prove that an
 unknown request never ran.
 
-Snapshot scheduling targets roughly five-minute dashboard freshness for ordinary batches. The
-coordinator batches dirty dates for one minute, then uses one durable alarm to dispatch each
+The coordinator batches dirty dates for five minutes from the first change to reduce repeated
+rebuilds of active dates. Later changes do not extend that window. One durable alarm dispatches each
 continuation. A Copy's first status check is after five seconds, followed by a ten-second delay
 to retain the previous 15-second observation for jobs that are still running. Later checks use
 30-second and then 60-second delays. This adds at most one status read before the old first check;
@@ -93,14 +111,16 @@ Each Copy permits 15 Jobs API checks. A missing start receipt or expired Jobs AP
 three bounded `jobs_log` discovery queries; normal successful execution makes none. Exhausting
 either budget stops scheduling, emits an error, and retains the gate and capacity reservation for
 operator recovery. The private recovery service exposes inspection and an explicit, reasoned resume
-of the same generation. Large linked corrections and provider delays can exceed five minutes;
+of the same generation. Copy execution and queue delivery add time after batching, so
 `agent_snapshot.published` records dirty age and gate duration rather than promising a hard deadline.
 For a verified non-submission, explicit operator recovery may retire an exhausted jobless intent
 and its unpublished generation, retain dirty days, and resume them in a new generation. The exact
 intent and expired claim must match; an empty job history alone never authorizes this action.
 
-Superseded snapshot generations are deleted by the existing privileged Convex backend after a grace
-period. Consumer Workers receive scoped append, Copy, and read permissions. Tinybird datasource
+Convex finds the highest generation per date published at least ten minutes ago and deletes
+only lower generations. Filtering publication times before grouping lets cleanup advance even
+when a date is republished throughout the reader grace period.
+Consumer Workers receive scoped append, Copy, and read permissions. Tinybird datasource
 deletion authority remains outside the data-plane Workers. The snapshot runner has a separate
 `TINYBIRD_AGENT_SNAPSHOT_JOBS_TOKEN` with `DATASOURCES:CREATE`: dev Copy job reads returned 403
 with target-scoped `APPEND` despite the Jobs API documentation. Isaac approved this permission on
@@ -226,8 +246,8 @@ The isolated branch produced these measurements on 2026-09-13:
   so asynchronous TTL cleanup cannot expose an expired prior day. A 32-identity lookup against the
   two-million-row fixture read 16,384 index rows and 2,533,522 bytes in 8.307 milliseconds.
 - Delivery and frozen-replay identity lookups pair each identity with its category in one POST
-  request, splitting only at 512 identities or 64 KiB of identity text; Tinybird rejects queries
-  above its maximum size. Production had issued one 200 to 450 millisecond request per 32 identities
+  request. The current limit is 512 pairs or 32 KiB of category and identity text because the
+  query renders both arrays twice under ClickHouse's 256 KiB query limit. Production had issued one 200 to 450 millisecond request per 32 identities
   per category ([TRACE-FLOW-2Y](https://zaksio.sentry.io/issues/TRACE-FLOW-2Y)). On a
   three-million-row Tinybird Local index with 13 monthly partitions, one 261-identity, six-category
   lookup read 1,140,219 rows in 23 to 28 milliseconds and peaked at 93 MiB or less. The same identities

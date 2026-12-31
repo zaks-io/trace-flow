@@ -30,8 +30,10 @@ SQL >
             s.model) AS model
     )
     FROM agent_usage_hourly_snapshots AS s FINAL
-    INNER JOIN (
-        SELECT SnapshotDay, max(SnapshotGeneration) AS SnapshotGeneration
+    PREWHERE s.OrgId = {{ String(org_id, '') }}
+      AND s.SnapshotDay BETWEEN first_snapshot_day AND last_snapshot_day
+    WHERE (s.SnapshotDay, s.SnapshotGeneration) IN (
+        SELECT SnapshotDay, max(SnapshotGeneration)
         FROM agent_snapshot_manifest
         ARRAY JOIN SnapshotDays AS SnapshotDay
         WHERE OrgId = {{ String(org_id, '') }}
@@ -47,8 +49,4 @@ SQL >
           AND SnapshotDay <= today()
           AND SnapshotDay BETWEEN first_snapshot_day AND last_snapshot_day
         GROUP BY SnapshotDay
-    ) AS m
-      ON s.SnapshotDay = m.SnapshotDay
-      AND s.SnapshotGeneration = m.SnapshotGeneration
-    PREWHERE s.OrgId = {{ String(org_id, '') }}
-      AND s.SnapshotDay BETWEEN first_snapshot_day AND last_snapshot_day
+    )

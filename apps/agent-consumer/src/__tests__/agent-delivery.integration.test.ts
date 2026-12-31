@@ -249,7 +249,7 @@ describe('bounded delivery durability', () => {
     });
   });
 
-  it('commits a delivery in three coordinator round trips', async () => {
+  it('reads the recent writes once between acquiring the permit and planning the write', async () => {
     mockTransport();
     const { host, reference } = await staged();
     await runInDurableObject(host, async (instance) => {
@@ -270,7 +270,7 @@ describe('bounded delivery durability', () => {
           }),
       );
       await expect(instance.process(reference)).resolves.toBe('complete');
-      expect(calls).toEqual(['beginWrite', 'planWrite', 'finishDelivery']);
+      expect(calls).toEqual(['beginWrite', 'recentFactWrites', 'planWrite', 'finishDelivery']);
     });
   });
 
@@ -564,6 +564,7 @@ describe('bounded delivery durability', () => {
         AGENT_DELIVERY_COORDINATOR: {
           getByName: vi.fn(() => ({
             beginWrite: vi.fn(async () => ({ reservation, writePermit: reservation !== null })),
+            recentFactWrites: vi.fn(async () => ({ rows: [], uncertainUntilMs: 0 })),
             planWrite: vi.fn(async ({ dirtyDays }) => ({ dirtyDays })),
             // Completion commits before scheduling, so an interrupted schedule loses the reservation.
             finishDelivery: vi.fn(async ({ hasReservation }) => {

@@ -25,8 +25,11 @@ SQL >
             s.model) AS model
     )
     FROM agent_context_call_buckets_hourly_snapshots AS s FINAL
-    INNER JOIN (
-        SELECT SnapshotDay, max(SnapshotGeneration) AS SnapshotGeneration
+    WHERE s.OrgId = {{ String(org_id, '') }}
+      AND s.SnapshotDay >= toDate(retained_start_dt)
+      AND s.SnapshotDay <= toDate(end_dt)
+      AND (s.SnapshotDay, s.SnapshotGeneration) IN (
+        SELECT SnapshotDay, max(SnapshotGeneration)
         FROM agent_snapshot_manifest
         ARRAY JOIN SnapshotDays AS SnapshotDay
         WHERE OrgId = {{ String(org_id, '') }}
@@ -41,9 +44,4 @@ SQL >
           )
           AND SnapshotDay <= today()
         GROUP BY SnapshotDay
-    ) AS m
-      ON s.SnapshotDay = m.SnapshotDay
-      AND s.SnapshotGeneration = m.SnapshotGeneration
-    WHERE s.OrgId = {{ String(org_id, '') }}
-      AND s.SnapshotDay >= toDate(retained_start_dt)
-      AND s.SnapshotDay <= toDate(end_dt)
+    )

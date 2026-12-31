@@ -1,7 +1,7 @@
 import type { AgentDeliveryStagedReference } from '@trace-flow/types';
 import { MAX_AGENT_DELIVERY_AGE_MS, agentDeliveryIdentityId, sha256Hex } from '@trace-flow/utils';
 import { fetchPipe } from '@trace-flow/tinybird-client/read';
-import { MAX_PRICED_DELIVERY_BYTES, type DeliveryRows } from './delivery-rows';
+import { factContentHash, MAX_PRICED_DELIVERY_BYTES, type DeliveryRows } from './delivery-rows';
 import { ROW_IDENTITY_FIELDS, emptyAccumulator, factPartitionKey } from './facts';
 import { retainedDayBounds } from './agent-delivery-coordinator-validation';
 import type { FactRemovalClaim, FactRemovalRefusal } from './removed-facts';
@@ -175,8 +175,7 @@ export async function factRemovalDelivery(
         IngestedAt: toClickhouseDateTime64(contract.createdAt),
         IsDeleted: 1,
       };
-      delete tombstone.ContentHash;
-      return { ...tombstone, ContentHash: await sha256Hex(JSON.stringify(tombstone)) };
+      return { ...tombstone, ContentHash: await factContentHash(tombstone) };
     }),
   );
   const { orgId, revision, expiresAt } = contract;

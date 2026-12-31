@@ -59,21 +59,24 @@ describe('snapshot recovery alarm', () => {
 
   it('debounces the first dispatch and retains a wake-up after a queue send', async () => {
     await withStorage((storage) => scheduleAgentSnapshot(storage, 'org-1'));
-    expect(await withStorage((storage) => storage.getAlarm())).toBe(START + 60_000);
+    expect(await withStorage((storage) => storage.getAlarm())).toBe(START + 300_000);
     expect(send).not.toHaveBeenCalled();
 
-    await withStorage((storage) =>
-      publishAgentSnapshot(storage, queue, stats({ gatePhase: 'open' })),
-    );
-    await withStorage((storage) => storage.deleteAlarm());
-    vi.setSystemTime(START + 59_999);
-    await withStorage((storage) =>
-      publishAgentSnapshot(storage, queue, stats({ gatePhase: 'open' })),
-    );
-    expect(send).not.toHaveBeenCalled();
-
-    await withStorage((storage) => storage.deleteAlarm());
     vi.setSystemTime(START + 60_000);
+    await withStorage((storage) => scheduleAgentSnapshot(storage, 'org-1'));
+    expect(await withStorage((storage) => storage.getAlarm())).toBe(START + 300_000);
+    await withStorage((storage) =>
+      publishAgentSnapshot(storage, queue, stats({ gatePhase: 'open' })),
+    );
+    await withStorage((storage) => storage.deleteAlarm());
+    vi.setSystemTime(START + 299_999);
+    await withStorage((storage) =>
+      publishAgentSnapshot(storage, queue, stats({ gatePhase: 'open' })),
+    );
+    expect(send).not.toHaveBeenCalled();
+
+    await withStorage((storage) => storage.deleteAlarm());
+    vi.setSystemTime(START + 300_000);
     await withStorage((storage) =>
       publishAgentSnapshot(storage, queue, stats({ gatePhase: 'open' })),
     );
@@ -111,7 +114,7 @@ describe('snapshot recovery alarm', () => {
   it('clears an idle alarm without dispatching', async () => {
     await withStorage((storage) => scheduleAgentSnapshot(storage, 'org-1'));
     await withStorage((storage) => storage.deleteAlarm());
-    vi.setSystemTime(START + 60_000);
+    vi.setSystemTime(START + 300_000);
     await withStorage((storage) =>
       publishAgentSnapshot(storage, queue, stats({ gatePhase: 'open', dirtyDays: 0 })),
     );
@@ -121,7 +124,7 @@ describe('snapshot recovery alarm', () => {
 
   it('publishes the dispatcher span context without baggage or an original delivery parent', async () => {
     await withStorage((storage) => scheduleAgentSnapshot(storage, 'org-1'));
-    vi.setSystemTime(START + 60_000);
+    vi.setSystemTime(START + 300_000);
     const traceId = '1'.repeat(32);
     let dispatcherSpanId: string | undefined;
     const ctx = createExecutionContext();

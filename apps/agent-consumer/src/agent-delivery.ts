@@ -32,7 +32,11 @@ import {
   type DeliveryRows,
 } from './delivery-rows';
 import { deliveryCategoryIsPresent, writeDeliveryCategory } from './delivery-write';
-import { deliveryPartitionLinks, prepareDeliveryPartitions } from './delivery-partitions';
+import {
+  deliveryPartitionLinks,
+  prepareDeliveryPartitions,
+  writtenFacts,
+} from './delivery-partitions';
 import {
   factRemovalClaims,
   factRemovalDelivery,
@@ -326,7 +330,7 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
       throw new Error('Agent delivery reservation is missing or inconsistent');
     }
     if (reservation && !writePermit) return 'waiting';
-    if (state.phase === 'committing') {
+    if (state.phase === 'committing' && (!reservation || !state.rowsSha256)) {
       await this.finishCommit(state, reference, coordinator, reservation !== null);
       return 'complete';
     }
@@ -337,7 +341,16 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
       const priced = removal
         ? await this.planRemoval(state, reference, removal)
         : await this.priceQueueDelivery(reference, source);
-      if (!removal) await prepareDeliveryPartitions(this.env, priced);
+      if (!removal) {
+        await prepareDeliveryPartitions(this.env, priced, (identities, lookupStartedMs) =>
+          coordinator.recentFactWrites({
+            deliveryId: reference.key,
+            payloadSha256: reference.sha256,
+            identities,
+            lookupStartedMs,
+          }),
+        );
+      }
       state.rowsSha256 = await storeDeliveryRows(this.env, rowsKey, priced);
       await this.ctx.storage.put('receipt', state);
       delivery = priced;
@@ -348,6 +361,10 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
         expiresAt: reference.expires_at,
         sha256: state.rowsSha256,
       });
+    if (state.phase === 'committing') {
+      await this.finishCommit(state, reference, coordinator, true, delivery);
+      return 'complete';
+    }
     const dirtyDays = [
       ...new Set(
         CATEGORIES.flatMap((category) =>
@@ -390,7 +407,7 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
     }
     state.phase = 'committing';
     await this.ctx.storage.put('receipt', state);
-    await this.finishCommit(state, reference, coordinator, reservation !== null);
+    await this.finishCommit(state, reference, coordinator, reservation !== null, delivery);
     return 'complete';
   }
 
@@ -474,6 +491,7 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
     reference: AgentDeliveryReference,
     coordinator: ReturnType<AgentDeliveryBase['coordinator']>,
     hasReservation: boolean,
+    delivery?: DeliveryRows,
   ): Promise<void> {
     if (state.plannedDirtyDays === undefined) {
       throw new Error('Committing delivery has no persisted dirty day plan');
@@ -484,6 +502,7 @@ class AgentDeliveryBase extends DurableObject<AgentDeliveryEnv> {
       orgId: reference.org_id,
       hasReservation,
       plannedDirtyDays: state.plannedDirtyDays,
+      ...(delivery ? { writes: writtenFacts(delivery) } : {}),
     });
     if (next) {
       const wake: AgentDeliveryReference = {
