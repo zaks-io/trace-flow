@@ -33,6 +33,7 @@ import {
   clearRepricedMessages,
   initializeRepricedMessages,
   messageRepricingRefusal,
+  settleRepricedMessages,
 } from './repriced-messages';
 import * as Sentry from '@sentry/cloudflare';
 import { recordSnapshotProducer, snapshotProducerHeaders } from './snapshot-tracing';
@@ -327,6 +328,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
       const dirtyDays = readDeliveryDays(this.ctx.storage, deliveryId);
       markDirtyDays(this.ctx.storage, dirtyDays, false);
       recordDayUploads(this.ctx.storage, deliveryId, dirtyDays, Date.now());
+      settleRepricedMessages(this.ctx.storage, deliveryId, Date.now());
       recordSnapshotProducer(this.ctx.storage, dirtyDays);
       deleteReservation(this.ctx.storage, deliveryId);
       const clearedAll = pruneRetainedDayMetadata(this.ctx.storage, Date.now());
@@ -409,6 +411,7 @@ class AgentDeliveryCoordinatorBase extends DurableObject<AgentDeliveryCoordinato
       const dirtyDays = readDeliveryDays(this.ctx.storage, deliveryId);
       markDirtyDays(this.ctx.storage, dirtyDays, true);
       recordDayUploads(this.ctx.storage, deliveryId, dirtyDays, Date.now());
+      settleRepricedMessages(this.ctx.storage, deliveryId, Date.now());
       deleteReservation(this.ctx.storage, deliveryId);
       pruneRetainedDayMetadata(this.ctx.storage, Date.now());
       return { deliverySequence: reservation.delivery_sequence, dirtyDays };

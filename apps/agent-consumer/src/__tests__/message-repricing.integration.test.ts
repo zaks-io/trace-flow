@@ -20,6 +20,7 @@ let table: Row[] = [];
 /** Rows the lookup pipe shows, when a confirmed insert is not visible to queries yet. */
 let staleTable: Row[] | null = null;
 let writes: Row[][] = [];
+let writesFail = false;
 let sent: AgentDeliveryReference[] = [];
 let orgId = '';
 
@@ -110,6 +111,7 @@ beforeEach(() => {
   ];
   staleTable = null;
   writes = [];
+  writesFail = false;
   sent = [];
   vi.stubGlobal(
     'fetch',
@@ -136,7 +138,10 @@ beforeEach(() => {
             .slice(0, MESSAGES_PER_REPRICING),
         });
       }
+      if (url.pathname === '/v0/pipes/agent_delivery_receipt.json')
+        return Response.json({ data: [] });
       if (url.pathname === '/v0/events') {
+        if (writesFail) return new Response('unavailable', { status: 503 });
         const rows = String(init?.body)
           .trim()
           .split('\n')
@@ -226,6 +231,29 @@ describe('message repricing', () => {
     expect(await service().checkMessageRepricing(orgId, otherRates)).toMatchObject({
       refused: reason,
     });
+  });
+
+  it('waits from when a delayed write finished, not from when it was planned', async () => {
+    const otherRates = request({ pricing: { ...pricing, promptCostPerMillion: 1_000_000 } });
+    staleTable = [...table];
+    writesFail = true;
+    await service().repriceMessages(orgId, request());
+    const reference = sent[0]!;
+    await runInDurableObject(env.AGENT_DELIVERY.getByName(reference.key), async (instance) => {
+      await expect(instance.process(reference)).rejects.toThrow('503');
+    });
+    await runInDurableObject(coordinator(), (_instance, state) => {
+      state.storage.sql.exec('UPDATE repriced_messages SET repriced_at_ms = 1');
+    });
+    writesFail = false;
+    await expect(processNext()).resolves.toBe('complete');
+
+    expect(writes).toHaveLength(1);
+    expect(await service().repriceMessages(orgId, otherRates)).toMatchObject({
+      phase: 'refused',
+      refused: 'a message on this page was repriced in the last 15 minutes',
+    });
+    expect(costs()).toMatchObject({ m1: 6.2, m2: 6.2 });
   });
 
   it('writes its rows when it is retried after its messages were recorded', async () => {

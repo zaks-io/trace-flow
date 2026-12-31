@@ -1,6 +1,7 @@
 import {
   UPLOAD_SETTLE_MS,
   isFactRemoved,
+  isOperatorDelivery,
   recentUploadRefusal,
   recordOperatorDelivery,
 } from './removed-facts';
@@ -63,6 +64,21 @@ export function claimMessageRepricing(
     );
   recordOperatorDelivery(storage, input.deliveryId);
   return null;
+}
+
+/** Restarts the 15 minutes when the delivery ends, because a failed write can be retried for days. */
+export function settleRepricedMessages(
+  storage: DurableObjectStorage,
+  deliveryId: string,
+  now: number,
+): void {
+  // Uploads finish constantly and never have records here, so they skip the scan.
+  if (!isOperatorDelivery(storage, deliveryId)) return;
+  storage.sql.exec(
+    'UPDATE repriced_messages SET repriced_at_ms = ? WHERE delivery_id = ?',
+    now,
+    deliveryId,
+  );
 }
 
 export function clearRepricedMessages(storage: DurableObjectStorage): void {

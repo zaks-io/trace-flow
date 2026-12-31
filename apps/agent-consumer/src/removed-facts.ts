@@ -66,6 +66,10 @@ export function recordOperatorDelivery(storage: DurableObjectStorage, deliveryId
   storage.kv.put(OPERATOR_DELIVERY_KEY, deliveryId);
 }
 
+export function isOperatorDelivery(storage: DurableObjectStorage, deliveryId: string): boolean {
+  return storage.kv.get(OPERATOR_DELIVERY_KEY) === deliveryId;
+}
+
 export function recentUploadRefusal(
   storage: DurableObjectStorage,
   day: string,
@@ -94,7 +98,7 @@ export function recordDayUploads(
   now: number,
 ): void {
   storage.sql.exec('DELETE FROM day_uploads WHERE written_at_ms <= ?', now - UPLOAD_SETTLE_MS);
-  if (storage.kv.get(OPERATOR_DELIVERY_KEY) === deliveryId) return;
+  if (isOperatorDelivery(storage, deliveryId)) return;
   for (const day of days)
     storage.sql.exec('INSERT OR REPLACE INTO day_uploads VALUES (?, ?)', day, now);
 }
