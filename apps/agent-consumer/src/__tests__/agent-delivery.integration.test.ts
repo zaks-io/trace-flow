@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildOpenRouterCatalog, OPENROUTER_CATALOG_KEY } from '@trace-flow/pricing';
 import { stageAgentDelivery } from '@trace-flow/utils';
 import type { AgentDeliveryReference } from '@trace-flow/types';
 import { AgentDelivery } from '../agent-delivery';
@@ -643,6 +644,41 @@ describe('bounded delivery durability', () => {
       expect(receipt).not.toContain('cost_usd');
       expect(receipt).not.toContain('msg_1');
     });
+  });
+
+  it('stores a cost for a model that only the published OpenRouter catalog lists', async () => {
+    const catalog = buildOpenRouterCatalog(
+      [
+        {
+          id: 'anthropic/claude-opus-6.1',
+          pricing: { prompt: '0.000004', completion: '0.00002' },
+        },
+      ],
+      Date.now(),
+    );
+    await env.MODEL_PRICING.put(OPENROUTER_CATALOG_KEY, JSON.stringify(catalog));
+    const facts = ['claude-opus-6-1', 'claude-opus-6-2'].map((model, index) =>
+      messageFact({
+        model,
+        message_pk: `message_${index}`,
+        event_at: Date.now(),
+        input_tokens: 100_000,
+      }),
+    );
+    const delivery = await staged({
+      message: queueMessage({ facts: { ...emptyQueueFacts(), messages: facts } }),
+    });
+    mockTransport();
+
+    await delivery.host.process(delivery.reference);
+
+    expect(writes.flat().map(({ model, cost_usd }) => ({ model, cost_usd }))).toEqual(
+      expect.arrayContaining([
+        { model: 'claude-opus-6-1', cost_usd: 0.4 },
+        { model: 'claude-opus-6-2', cost_usd: null },
+      ]),
+    );
+    expect(writes.flat()).toHaveLength(2);
   });
 
   it('reconciles an uncertain delivery write without repricing or changing its plan', async () => {
