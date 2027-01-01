@@ -1030,4 +1030,19 @@ fn muse_streaming_matches_reference_for_live_reminders_tool_batches_files_and_pr
     child_ctx.parent_vendor_session_id = "muse-root-1".to_string();
     child_ctx.agent_depth = 255;
     assert_muse_parity(&to_jsonl(&late_meta_records), &child_ctx);
+
+    // Direct `runtime.session` `goal_usage_attribution` on `payload`, truncated shell JSON
+    // wrapper with echoed command PR URL, duplicate `result` key overwritten by null, and
+    // repeated single-call result missing a timestamp after establishing elapsed duration.
+    let edge_jsonl = [
+        r#"{"sequence":1,"recorded_at":1796863843000000,"payload_type":"runtime.session.metadata","payload":{"record":{"provider_id":"meta","model_id":"muse-wonder-full-1.0"}}}"#,
+        r#"{"sequence":2,"recorded_at":1796863844000000,"payload_type":"runtime.session","payload":{"kind":"goal_usage_attribution","record":{"usage_id":"usage-direct-1","usage_family":"provider","quantity":{"reported":true,"input_tokens":3000,"cached_tokens":1000,"output_tokens":50,"main_llm_steps":0},"owner":{"requester_kind":"reminder","owner_type":"reminder_child","owner_id":"rem-direct"}}}}"#,
+        r#"{"sequence":3,"recorded_at":1796863845000000,"payload_type":"runtime.session","payload":{"kind":"run","event":{"kind":"assistant_tool_calls_committed","tool_calls":[{"id":"fc_dup","call_id":"call_dup","name":"bash","args":"{\"command\":\"git status\"}"}]}}}"#,
+        r#"{"sequence":4,"recorded_at":1796863847000000,"payload_type":"runtime.session","payload":{"kind":"run","event":{"kind":"tool_result_batch_committed","results":[{"tool_call_id":"call_dup","result":{"exit_code":9},"result":null,"text":"{\"chunk_id\":\"exec-2\",\"command\":\"gh pr view https://github.com/acme/trace-flow/pull/777\",\"output\":\"truncated..."}]}}}"#,
+        r#"{"sequence":5,"payload_type":"runtime.session","payload":{"kind":"run","event":{"kind":"tool_result_batch_committed","results":[{"tool_call_id":"call_dup","text":"{\"exit_code\":0,\"terminal_status\":\"completed\",\"output\":\"ok\"}"}]}}}"#,
+    ]
+    .join("\n");
+    let mut edge_ctx = ctx("muse-review-edges");
+    edge_ctx.vendor_started_at = Some(1_796_863_845_000);
+    assert_muse_parity(&edge_jsonl, &edge_ctx);
 }

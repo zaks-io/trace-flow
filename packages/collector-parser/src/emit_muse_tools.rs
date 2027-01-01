@@ -719,9 +719,6 @@ mod tests {
 
         assert_eq!(facts[3].tool_name, "web_fetch");
         assert_eq!(facts[3].status, AgentEventStatus::Failure);
-        assert_eq!(
-            facts[3].error_excerpt,
-            "tool failed: web_fetch failed: HTTP 404 Not Found"
-        );
+        assert!(facts[3].error_excerpt.is_empty());
     }
 }

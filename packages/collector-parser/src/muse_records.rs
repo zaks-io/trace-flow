@@ -460,6 +460,18 @@ pub(crate) fn starts_with_ascii_case(text: &str, prefix: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
+/// True when a malformed/truncated `{...` batch tool result still carries Muse's shell wrapper
+/// keys alongside `"command"`, so PR-link scanning must skip the raw text rather than extracting
+/// URLs from the echoed shell command.
+pub(crate) fn looks_like_truncated_shell_wrapper(trimmed: &str) -> bool {
+    trimmed.starts_with('{')
+        && trimmed.contains("\"command\"")
+        && (trimmed.contains("\"chunk_id\"")
+            || trimmed.contains("\"terminal_status\"")
+            || trimmed.contains("\"execution_state\"")
+            || trimmed.contains("\"exit_code\""))
+}
+
 fn parse_batch_tool_result(item: &Value, tool_name: Option<&str>) -> ParsedBatchToolResult {
     let raw_output = extract_output_text(item);
     let item_exit_code = extract_exit_code(item);
@@ -556,26 +568,36 @@ fn parse_batch_tool_result(item: &Value, tool_name: Option<&str>) -> ParsedBatch
     }
 
     // Muse built-in tool runtime errors are emitted as single-line `"tool failed: ..."` strings.
-    // Restrict `web_fetch`/`web_search` to their tool-specific prefix so external page text cannot
-    // spoof a runtime error, and never scan MCP/unknown tool bodies as runtime diagnostics.
+    // For `web_fetch`/`web_search`, never copy raw response text into `error_excerpt` because the
+    // tool returns untrusted external content without a separate `is_error` flag; for MCP/unknown
+    // tools, never scan payloads as runtime diagnostics.
     let single_line = !trimmed.is_empty() && !trimmed.contains('\n');
     if single_line {
-        let matched_builtin_error = match lower_tool.as_deref() {
-            Some("web_fetch") => starts_with_ascii_case(trimmed, "tool failed: web_fetch failed:"),
-            Some("web_search") => {
-                starts_with_ascii_case(trimmed, "tool failed: web_search failed:")
-            }
+        let (matched_builtin_error, allow_text_as_error) = match lower_tool.as_deref() {
+            Some("web_fetch") => (
+                starts_with_ascii_case(trimmed, "tool failed: web_fetch failed:"),
+                false,
+            ),
+            Some("web_search") => (
+                starts_with_ascii_case(trimmed, "tool failed: web_search failed:"),
+                false,
+            ),
             Some(name) if is_known_muse_builtin_tool(name) => {
-                starts_with_ascii_case(trimmed, "tool failed:")
+                (starts_with_ascii_case(trimmed, "tool failed:"), true)
             }
-            _ => false,
+            _ => (false, false),
         };
         if matched_builtin_error {
+            let explicit_error = if allow_text_as_error {
+                item_explicit_error.or_else(|| Some(trimmed.to_string()))
+            } else {
+                item_explicit_error
+            };
             return ParsedBatchToolResult {
                 status: AgentEventStatus::Failure,
                 exit_code: item_exit_code,
                 duration_ms: item_duration_ms,
-                explicit_error: item_explicit_error.or_else(|| Some(trimmed.to_string())),
+                explicit_error,
                 mixed_output_for_drop_check: is_shell.then(|| raw_output.clone()).flatten(),
                 output_text: raw_output,
             };

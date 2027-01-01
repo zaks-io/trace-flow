@@ -525,7 +525,10 @@ pub fn muse_pr_link_facts(
     records: &[Value],
     ctx: &SessionContext,
 ) -> Vec<AgentPullRequestLinkFact> {
-    use crate::muse_records::{payload_type, record_event_at, record_event_id, run_event};
+    use crate::muse_records::{
+        looks_like_truncated_shell_wrapper, payload_type, record_event_at, record_event_id,
+        run_event,
+    };
 
     let mut acc = LinkAccumulator::new();
     for (pos, record) in records.iter().enumerate() {
@@ -627,6 +630,8 @@ pub fn muse_pr_link_facts(
                                     }
                                     continue;
                                 }
+                            } else if looks_like_truncated_shell_wrapper(trimmed) {
+                                continue;
                             }
                         }
                         acc.scan(
