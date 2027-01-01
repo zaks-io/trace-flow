@@ -742,3 +742,292 @@ fn claude_multipart_tool_error_preserves_leading_part_before_oversized_part() {
     let jsonl = to_jsonl(&records);
     assert_claude_parity(&jsonl, &ctx("s-multi"));
 }
+
+#[test]
+fn muse_streaming_matches_reference_for_live_reminders_tool_batches_files_and_pr_links() {
+    let overlong_path = format!("src/{}/leaf.rs", "a".repeat(1_024));
+    let records = vec![
+        json!({
+            "sequence": 1,
+            "recorded_at": 1_796_863_843_358_805i64,
+            "stream": { "kind": "session", "id": "muse-live-1" },
+            "payload_type": "runtime.session.metadata",
+            "payload": {
+                "record": {
+                    "workspace_root": "/work/trace-flow",
+                    "provider_id": "meta",
+                    "model_id": "muse-wonder-full-1.0"
+                }
+            }
+        }),
+        json!({
+            "sequence": 2,
+            "recorded_at": 1_796_863_844_000_000i64,
+            "payload_type": "runtime.user_intent.accepted",
+            "payload": { "intent_id": "intent-1" }
+        }),
+        json!({
+            "sequence": 3,
+            "recorded_at": 1_796_863_845_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "model_completed",
+                    "model": "muse-wonder-full-1.0",
+                    "usage": {
+                        "input_tokens": 100_000,
+                        "cached_tokens": 90_000,
+                        "cache_read_tokens": 90_000,
+                        "output_tokens": 500,
+                        "reasoning_tokens": 120
+                    }
+                }
+            }
+        }),
+        // Main duplicate, unreported stub, missing main_llm_steps, missing owner, all-zero stub: skipped.
+        json!({
+            "sequence": 4,
+            "recorded_at": 1_796_863_845_100_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "goal_usage_attribution",
+                    "record": {
+                        "usage_id": "usage-main-1",
+                        "usage_family": "provider",
+                        "quantity": { "reported": true, "input_tokens": 100_000, "cached_tokens": 90_000, "output_tokens": 500, "main_llm_steps": 1 },
+                        "owner": { "requester_kind": "main", "owner_type": "main_root", "owner_id": "muse-live-1" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "sequence": 5,
+            "recorded_at": 1_796_863_845_200_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "goal_usage_attribution",
+                    "record": {
+                        "usage_id": "usage-missing-steps",
+                        "usage_family": "provider",
+                        "quantity": { "reported": true, "input_tokens": 4_000, "output_tokens": 20 },
+                        "owner": { "requester_kind": "reminder", "owner_type": "reminder_child", "owner_id": "rem-x" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "sequence": 6,
+            "recorded_at": 1_796_863_845_300_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "goal_usage_attribution",
+                    "record": {
+                        "usage_id": "usage-zero",
+                        "usage_family": "provider",
+                        "quantity": { "reported": true, "input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0, "main_llm_steps": 0 },
+                        "owner": { "requester_kind": "reminder", "owner_type": "reminder_child", "owner_id": "rem-zero" }
+                    }
+                }
+            }
+        }),
+        // Two real background reminders (one active_model, one explicit model override).
+        json!({
+            "sequence": 7,
+            "recorded_at": 1_796_863_846_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "goal_usage_attribution",
+                    "record": {
+                        "usage_id": "usage-rem-1",
+                        "usage_family": "provider",
+                        "quantity": { "reported": true, "input_tokens": 24_000, "cached_tokens": 20_000, "output_tokens": 220, "reasoning_tokens": 40, "main_llm_steps": 0 },
+                        "owner": { "requester_kind": "reminder", "owner_type": "reminder_child", "owner_id": "rem-1" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "sequence": 8,
+            "recorded_at": 1_796_863_846_500_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "goal_usage_attribution",
+                    "record": {
+                        "usage_id": "usage-rem-2",
+                        "usage_family": "provider",
+                        "model_id": "muse-spark-1.3",
+                        "quantity": { "reported": true, "input_tokens": 5_000, "cached_tokens": 0, "output_tokens": 100, "reasoning_tokens": 10, "main_llm_steps": 0 },
+                        "owner": { "requester_kind": "reminder", "owner_type": "reminder_child", "owner_id": "rem-2" }
+                    }
+                }
+            }
+        }),
+        // Live assistant reply carrying a valid PR link and an out-of-range uint32 PR link.
+        json!({
+            "sequence": 9,
+            "recorded_at": 1_796_863_847_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "assistant_message_committed",
+                    "text": "Opened https://github.com/acme/trace-flow/pull/401 and ignored https://github.com/acme/trace-flow/pull/4294967296"
+                }
+            }
+        }),
+        // Single-tool batch: computes elapsed duration and scans shell output (not command) for PR links.
+        json!({
+            "sequence": 10,
+            "recorded_at": 1_796_863_848_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "assistant_tool_calls_committed",
+                    "tool_calls": [
+                        {
+                            "id": "fc_solo",
+                            "call_id": "call_solo",
+                            "name": "bash",
+                            "args": "{\"command\":\"gh pr view https://github.com/acme/trace-flow/pull/999\"}"
+                        }
+                    ]
+                }
+            }
+        }),
+        json!({
+            "sequence": 11,
+            "recorded_at": 1_796_863_849_250_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "tool_result_batch_committed",
+                    "results": [
+                        {
+                            "tool_call_index": 0,
+                            "tool_call_id": "call_solo",
+                            "text": serde_json::to_string(&json!({
+                                "chunk_id": "exec-1",
+                                "command": "gh pr view https://github.com/acme/trace-flow/pull/999",
+                                "exit_code": 0,
+                                "terminal_status": "completed",
+                                "output": "created https://github.com/acme/trace-flow/pull/402"
+                            })).unwrap()
+                        }
+                    ]
+                }
+            }
+        }),
+        // Multi-tool batch covering shell failure (with & without terminal_reason), background_running,
+        // bash_input cancelled, write_todos failure, MCP JSON, web_fetch body vs failure, read_skill
+        // single-line XML error, and file events with one overlong path skipped.
+        json!({
+            "sequence": 12,
+            "recorded_at": 1_796_863_850_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "assistant_tool_calls_committed",
+                    "tool_calls": [
+                        { "id": "fc_1", "call_id": "c_bash_reason", "name": "bash", "args": "{\"command\":\"python3 probe.py\"}" },
+                        { "id": "fc_2", "call_id": "c_bash_mixed", "name": "bash", "args": "{\"command\":\"cat secret.txt && exit 1\"}" },
+                        { "id": "fc_3", "call_id": "c_bash_bg", "name": "bash", "args": "{\"command\":\"npm run dev\"}" },
+                        { "id": "fc_4", "call_id": "c_bash_in", "name": "bash_input", "args": "{\"session_id\":\"s1\",\"terminate\":true}" },
+                        { "id": "fc_5", "call_id": "c_todos", "name": "write_todos", "args": "{}" },
+                        { "id": "fc_6", "call_id": "c_mcp", "name": "mcp__crm__lookup", "args": "{}" },
+                        { "id": "fc_7", "call_id": "c_fetch_body", "name": "web_fetch", "args": "{\"url\":\"https://example.com\"}" },
+                        { "id": "fc_8", "call_id": "c_fetch_err", "name": "web_fetch", "args": "{\"url\":\"https://example.com/404\"}" },
+                        { "id": "fc_9", "call_id": "c_skill", "name": "read_skill", "args": "{\"name\":\"missing\"}" },
+                        { "id": "fc_10", "call_id": "c_edit", "name": "edit_file", "args": "{\"path\":\"src/lib.rs\"}" },
+                        { "id": "fc_11", "call_id": "c_long", "name": "read_file", "args": serde_json::to_string(&json!({ "path": overlong_path })).unwrap() }
+                    ]
+                }
+            }
+        }),
+        json!({
+            "sequence": 13,
+            "recorded_at": 1_796_863_855_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "tool_result_batch_committed",
+                    "results": [
+                        { "tool_call_index": 0, "tool_call_id": "c_bash_reason", "text": "{\"exit_code\":1,\"terminal_status\":\"failed\",\"terminal_reason\":\"process exited with status 1\",\"output\":\"CUSTOMER_STDOUT_1\"}" },
+                        { "tool_call_index": 1, "tool_call_id": "c_bash_mixed", "text": "{\"exit_code\":1,\"terminal_status\":\"failed\",\"output\":\"CUSTOMER_STDOUT_2\"}" },
+                        { "tool_call_index": 2, "tool_call_id": "c_bash_bg", "text": "{\"execution_state\":\"background_running\",\"output\":\"listening\"}" },
+                        { "tool_call_index": 3, "tool_call_id": "c_bash_in", "text": "{\"terminal_status\":\"cancelled\",\"terminal_reason\":\"terminated by bash_input\",\"output\":\"\"}" },
+                        { "tool_call_index": 4, "tool_call_id": "c_todos", "text": "{\"ok\":false,\"items\":[]}" },
+                        { "tool_call_index": 5, "tool_call_id": "c_mcp", "text": "{\"status\":\"error\",\"ok\":false,\"message\":\"PRIVATE_CUSTOMER_RECORD\"}" },
+                        { "tool_call_index": 6, "tool_call_id": "c_fetch_body", "text": "tool failed: PRIVATE_PAGE_CONTENT" },
+                        { "tool_call_index": 7, "tool_call_id": "c_fetch_err", "text": "tool failed: web_fetch failed: HTTP 404 Not Found" },
+                        { "tool_call_index": 8, "tool_call_id": "c_skill", "text": "<read-skill-result name=\"missing\" status=\"error\"/>" },
+                        { "tool_call_index": 9, "tool_call_id": "c_edit", "text": "tool failed: No such file or directory; resolved candidate \"/Users/alice/src/lib.rs\"" },
+                        { "tool_call_index": 10, "tool_call_id": "c_long", "text": "Read text file..." }
+                    ]
+                }
+            }
+        }),
+        // Second main model_completed: active_model must remain muse-wonder-full-1.0.
+        json!({
+            "sequence": 14,
+            "recorded_at": 1_796_863_856_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "model_completed",
+                    "usage": { "input_tokens": 110_000, "cached_tokens": 100_000, "output_tokens": 300, "reasoning_tokens": 50 }
+                }
+            }
+        }),
+    ];
+    let jsonl = to_jsonl(&records);
+    assert_muse_parity(&jsonl, &ctx("muse-live-1"));
+
+    // Also verify child-session depth clamping (255) + parent_vendor_session_id preservation
+    // and late session metadata arriving after a reminder.
+    let late_meta_records = vec![
+        json!({
+            "sequence": 1,
+            "recorded_at": 1_796_863_844_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "goal_usage_attribution",
+                    "record": {
+                        "usage_id": "usage-late-meta",
+                        "usage_family": "provider",
+                        "model": "claude-opus-4-7",
+                        "quantity": { "reported": true, "input_tokens": 500, "cache_read_tokens": 10_000, "output_tokens": 100, "main_llm_steps": 0 },
+                        "owner": { "requester_kind": "reminder", "owner_type": "reminder_child", "owner_id": "rem-child" }
+                    }
+                }
+            }
+        }),
+        json!({
+            "sequence": 2,
+            "recorded_at": 1_796_863_845_000_000i64,
+            "payload_type": "runtime.session.metadata",
+            "payload": { "record": { "provider_id": "anthropic", "model_id": "claude-opus-4-7" } }
+        }),
+    ];
+    let mut child_ctx = ctx("muse-child-255");
+    child_ctx.parent_vendor_session_id = "muse-root-1".to_string();
+    child_ctx.agent_depth = 255;
+    assert_muse_parity(&to_jsonl(&late_meta_records), &child_ctx);
+}

@@ -235,7 +235,7 @@ pub fn is_shell_tool(tool_name: &str) -> bool {
 
 /// True when `tool_name` is a known built-in Muse runtime tool whose single-line `"tool failed:"`
 /// error strings come from Muse itself rather than an arbitrary external MCP payload.
-fn is_known_muse_builtin_tool(tool_name: &str) -> bool {
+pub(crate) fn is_known_muse_builtin_tool(tool_name: &str) -> bool {
     is_shell_tool(tool_name)
         || matches!(
             tool_name.to_ascii_lowercase().as_str(),
@@ -381,14 +381,14 @@ fn extract_duration_ms(obj: &Value) -> Option<i64> {
         .and_then(|ms| u32::try_from(ms).ok().map(i64::from))
 }
 
-fn elapsed_duration_ms(start_ms: i64, end_ms: i64) -> Option<i64> {
+pub(crate) fn elapsed_duration_ms(start_ms: i64, end_ms: i64) -> Option<i64> {
     if start_ms <= 0 || end_ms <= start_ms {
         return None;
     }
     u32::try_from(end_ms - start_ms).ok().map(i64::from)
 }
 
-fn status_from_terminal_fields(
+pub(crate) fn status_from_terminal_fields(
     terminal_status: Option<&str>,
     execution_state: Option<&str>,
     exit_code: Option<i64>,
@@ -455,7 +455,7 @@ struct ParsedBatchToolResult {
     mixed_output_for_drop_check: Option<String>,
 }
 
-fn starts_with_ascii_case(text: &str, prefix: &str) -> bool {
+pub(crate) fn starts_with_ascii_case(text: &str, prefix: &str) -> bool {
     text.get(..prefix.len())
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
