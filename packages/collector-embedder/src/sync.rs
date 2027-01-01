@@ -49,7 +49,9 @@ use crate::sources::{cursor_db_path, ingestable_sources, SourceHomes};
 /// 0.3.0: Claude compact-boundary re-appends dropped; Codex continuation pages scoped and their
 /// inherited cumulative tokens no longer recounted.
 /// 0.4.0: history a Claude fork copied from its parent session dropped.
-pub const PARSER_VERSION: &str = "0.4.0";
+/// 0.5.0: Muse background provider calls (`goal_usage_attribution`), live tool batches, file
+/// events, and assistant/tool PR links captured.
+pub const PARSER_VERSION: &str = "0.5.0";
 
 /// How far back a sync reaches.
 #[derive(Debug, Clone, Copy)]

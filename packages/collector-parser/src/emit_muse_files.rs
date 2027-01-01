@@ -17,6 +17,8 @@ use crate::session_context::SessionContext;
 
 /// Stride separating patch headers across multiple `apply_patch` calls emitted in one batch record.
 const PATCH_BLOCK_STRIDE: i64 = 10_000;
+/// Matches `AGENT_INGEST_LIMITS.maxPathBytes` so an overlong path never fails an envelope upload.
+const MAX_PATH_BYTES: usize = 1_024;
 
 fn file_operation(tool_name: &str) -> Option<AgentFileOperation> {
     match tool_name.to_ascii_lowercase().as_str() {
@@ -61,6 +63,9 @@ pub fn muse_file_facts(records: &[Value], ctx: &SessionContext) -> Vec<AgentFile
                 {
                     let normalized = relativize_repo_path(repo_root, &raw_path);
                     let redacted = redact_field(&normalized);
+                    if redacted.value.len() > MAX_PATH_BYTES {
+                        continue;
+                    }
                     let source_block_index = call
                         .block_index
                         .saturating_mul(PATCH_BLOCK_STRIDE)
@@ -90,6 +95,9 @@ pub fn muse_file_facts(records: &[Value], ctx: &SessionContext) -> Vec<AgentFile
         };
         let normalized = relativize_repo_path(repo_root, &raw_path);
         let redacted = redact_field(&normalized);
+        if redacted.value.len() > MAX_PATH_BYTES {
+            continue;
+        }
         facts.push(AgentFileEventFact {
             vendor_session_id: ctx.vendor_session_id.clone(),
             vendor_message_id: Some(call.event_id),
@@ -254,5 +262,83 @@ mod tests {
         assert_ne!(after[2].source_block_index, after[3].source_block_index);
         assert_eq!(after[4].normalized_repo_path, "src/clean.rs");
         assert_ne!(after[3].source_block_index, after[4].source_block_index);
+    }
+
+    #[test]
+    fn emits_file_events_from_live_assistant_tool_calls_committed() {
+        let records = [json!({
+            "sequence": 14,
+            "recorded_at": 1_796_863_848_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "assistant_tool_calls_committed",
+                    "tool_calls": [
+                        {
+                            "id": "fc_1",
+                            "call_id": "call_1",
+                            "name": "read_file",
+                            "args": "{\"path\":\"/work/trace-flow/src/main.rs\"}"
+                        },
+                        {
+                            "id": "fc_2",
+                            "call_id": "call_2",
+                            "name": "edit_file",
+                            "args": "{\"path\":\"src/lib.rs\",\"find\":\"a\",\"replace\":\"b\"}"
+                        },
+                        {
+                            "id": "fc_3",
+                            "call_id": "call_3",
+                            "name": "write_file",
+                            "args": "{\"path\":\"src/new.rs\",\"content\":\"fn main() {}\"}"
+                        }
+                    ]
+                }
+            }
+        })];
+
+        let facts = muse_file_facts(&records, &ctx("/work/trace-flow"));
+        assert_eq!(facts.len(), 3);
+        assert_eq!(facts[0].operation, AgentFileOperation::Read);
+        assert_eq!(facts[0].normalized_repo_path, "src/main.rs");
+        assert_eq!(facts[1].operation, AgentFileOperation::Edit);
+        assert_eq!(facts[1].normalized_repo_path, "src/lib.rs");
+        assert_eq!(facts[2].operation, AgentFileOperation::Write);
+        assert_eq!(facts[2].normalized_repo_path, "src/new.rs");
+    }
+
+    #[test]
+    fn skips_file_events_whose_repo_relative_path_exceeds_ingest_limit() {
+        let overlong = format!("src/{}/leaf.rs", "a".repeat(MAX_PATH_BYTES));
+        let records = [json!({
+            "sequence": 15,
+            "recorded_at": 1_796_863_849_000_000i64,
+            "payload_type": "runtime.session",
+            "payload": {
+                "kind": "run",
+                "event": {
+                    "kind": "assistant_tool_calls_committed",
+                    "tool_calls": [
+                        {
+                            "id": "fc_1",
+                            "call_id": "call_long",
+                            "name": "read_file",
+                            "args": serde_json::to_string(&json!({ "path": overlong })).unwrap()
+                        },
+                        {
+                            "id": "fc_2",
+                            "call_id": "call_ok",
+                            "name": "read_file",
+                            "args": "{\"path\":\"src/ok.rs\"}"
+                        }
+                    ]
+                }
+            }
+        })];
+
+        let facts = muse_file_facts(&records, &ctx("/work/trace-flow"));
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].normalized_repo_path, "src/ok.rs");
     }
 }

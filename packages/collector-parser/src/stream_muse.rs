@@ -25,7 +25,10 @@ use crate::lenient_de::{
     skip_value, trim_nonempty, FieldKey, FromJsonMap, LenientBool, LenientI64, LenientObj,
     LenientString, LenientVec,
 };
-use crate::muse_records::is_shell_tool;
+use crate::muse_records::{
+    elapsed_duration_ms, is_known_muse_builtin_tool, is_shell_tool,
+    looks_like_truncated_shell_wrapper, starts_with_ascii_case, status_from_terminal_fields,
+};
 use crate::paths::relativize_repo_path;
 use crate::redaction::redact_field;
 use crate::session_context::SessionContext;
@@ -35,6 +38,10 @@ use crate::stream_common::{
 use crate::timestamp::rfc3339_to_epoch_ms;
 
 const PATCH_BLOCK_STRIDE: i64 = 10_000;
+/// Matches `AGENT_INGEST_LIMITS.maxIdentifierBytes`.
+const MAX_IDENTIFIER_BYTES: usize = 512;
+/// Matches `AGENT_INGEST_LIMITS.maxPathBytes` so an overlong path never fails an envelope upload.
+const MAX_PATH_BYTES: usize = 1_024;
 
 /// Session metadata extracted from a Muse `session.jsonl` stream.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -47,17 +54,35 @@ pub struct MuseStreamMeta {
     pub vendor_started_at: Option<i64>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MuseSessionStream {
     meta: MuseStreamMeta,
     provider_id: Option<String>,
     pos: usize,
     active_model: String,
     next_turn_index: i64,
+    next_sidechain_turn_index: i64,
     messages: Vec<PendingMuseMessage>,
     tool_calls: Vec<PendingMuseToolCall>,
     index_by_call_id: HashMap<String, usize>,
     pr_links: StreamingPrLinks,
+}
+
+impl Default for MuseSessionStream {
+    fn default() -> Self {
+        Self {
+            meta: MuseStreamMeta::default(),
+            provider_id: None,
+            pos: 0,
+            active_model: String::new(),
+            next_turn_index: 0,
+            next_sidechain_turn_index: 2,
+            messages: Vec::new(),
+            tool_calls: Vec::new(),
+            index_by_call_id: HashMap::new(),
+            pr_links: StreamingPrLinks::default(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -69,6 +94,9 @@ struct PendingMuseMessage {
     model: String,
     usage: Option<RawMuseUsage>,
     is_subagent_spawn: bool,
+    is_background_sidechain: bool,
+    agent_id_override: Option<String>,
+    provider_override_is_anthropic: Option<bool>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -174,6 +202,7 @@ struct PendingMuseToolCall {
     fallback_completion_ts: Option<Option<i64>>,
     error: Option<PreparedError>,
     dropped_mixed_output: bool,
+    in_multi_call_batch: bool,
 }
 
 impl MuseSessionStream {
@@ -203,9 +232,29 @@ impl MuseSessionStream {
             });
         }
 
-        if let Some(payload) = rec.payload.as_ref() {
-            if let Some(model) = payload.model_update() {
-                self.active_model = model.to_string();
+        let is_goal_usage_attr = rec.payload.as_ref().is_some_and(|payload| {
+            let pt = rec.payload_type.as_deref().unwrap_or("");
+            let ev = if pt == "runtime.session" {
+                payload.event.as_ref().or_else(|| {
+                    payload
+                        .direct_event
+                        .kind
+                        .as_ref()
+                        .map(|_| &payload.direct_event)
+                })
+            } else if pt.starts_with("runtime.model.") || pt.starts_with("runtime.tool.") {
+                Some(&payload.direct_event)
+            } else {
+                None
+            };
+            ev.and_then(|e| e.kind.as_deref())
+                .is_some_and(|k| k.eq_ignore_ascii_case("goal_usage_attribution"))
+        });
+        if !is_goal_usage_attr {
+            if let Some(payload) = rec.payload.as_ref() {
+                if let Some(model) = payload.model_update() {
+                    self.active_model = model.to_string();
+                }
             }
         }
 
@@ -236,6 +285,9 @@ impl MuseSessionStream {
                 model: String::new(),
                 usage: None,
                 is_subagent_spawn: false,
+                is_background_sidechain: false,
+                agent_id_override: None,
+                provider_override_is_anthropic: None,
             });
             self.next_turn_index += 1;
             return;
@@ -284,6 +336,21 @@ impl MuseSessionStream {
         let kind = event.kind.as_deref().unwrap_or("").to_ascii_lowercase();
         let is_model_done = kind == "model_completed" || pt == "runtime.model.completed";
 
+        if kind == "goal_usage_attribution" {
+            self.push_goal_usage_attribution(event.goal_record, &event_id, timestamp_ms);
+            return;
+        }
+
+        if kind == "assistant_message_committed" {
+            self.pr_links.push_links(
+                std::mem::take(&mut event.assistant_pr_links),
+                Some(&event_id),
+                timestamp_ms,
+                PullRequestLinkEvidence::AssistantText,
+            );
+            return;
+        }
+
         if is_model_done {
             self.pr_links.push_links(
                 std::mem::take(&mut event.assistant_pr_links),
@@ -294,43 +361,7 @@ impl MuseSessionStream {
             let mut spawns = false;
             let prompt_tokens = event.prompt_tokens();
             if let Some(batch) = event.tool_calls {
-                for (sub_idx, item) in batch.into_iter().enumerate() {
-                    let Some(item) = item.0 else {
-                        continue;
-                    };
-                    if item.spawn_name().is_some_and(is_muse_subagent_spawn_name) {
-                        spawns = true;
-                    }
-                    let Some(tool_name) = item.name().map(str::to_string) else {
-                        continue;
-                    };
-                    let tool_call_id = item.call_id();
-                    let parsed_args = item.args.unwrap_or_default();
-                    if let Some(ref cid) = tool_call_id {
-                        if let Some(&existing_idx) = self.index_by_call_id.get(cid) {
-                            self.tool_calls[existing_idx].args.merge_from(parsed_args);
-                            continue;
-                        }
-                    }
-                    let idx = self.tool_calls.len();
-                    if let Some(ref cid) = tool_call_id {
-                        self.index_by_call_id.insert(cid.clone(), idx);
-                    }
-                    self.tool_calls.push(PendingMuseToolCall {
-                        event_id: event_id.clone(),
-                        tool_call_id,
-                        block_index: sub_idx as i64,
-                        timestamp_ms,
-                        tool_name,
-                        args: parsed_args,
-                        status: AgentEventStatus::Unknown,
-                        exit_code: None,
-                        duration_ms: None,
-                        fallback_completion_ts: None,
-                        error: None,
-                        dropped_mixed_output: false,
-                    });
-                }
+                spawns = self.push_committed_tool_calls(batch, &event_id, timestamp_ms, true);
             }
             let mut usage = event.usage.unwrap_or_default();
             if let Some(prompt) = prompt_tokens {
@@ -345,8 +376,25 @@ impl MuseSessionStream {
                 model,
                 usage: (!usage.is_empty()).then_some(usage),
                 is_subagent_spawn: spawns,
+                is_background_sidechain: false,
+                agent_id_override: None,
+                provider_override_is_anthropic: None,
             });
             self.next_turn_index += 1;
+            return;
+        }
+
+        if kind == "assistant_tool_calls_committed" {
+            if let Some(batch) = event.tool_calls {
+                self.push_committed_tool_calls(batch, &event_id, timestamp_ms, false);
+            }
+            return;
+        }
+
+        if kind == "tool_result_batch_committed" {
+            if let Some(results) = event.results {
+                self.push_tool_result_batch(results, &event_id, timestamp_ms);
+            }
             return;
         }
 
@@ -396,6 +444,7 @@ impl MuseSessionStream {
                 fallback_completion_ts: None,
                 error: None,
                 dropped_mixed_output: false,
+                in_multi_call_batch: false,
             });
             return;
         }
@@ -478,6 +527,243 @@ impl MuseSessionStream {
                 fallback_completion_ts: None,
                 error,
                 dropped_mixed_output: dropped_mixed,
+                in_multi_call_batch: false,
+            });
+        }
+    }
+
+    fn push_goal_usage_attribution(
+        &mut self,
+        goal_record: Option<MuseGoalUsageRecord>,
+        fallback_event_id: &str,
+        timestamp_ms: Option<i64>,
+    ) {
+        let Some(rec) = goal_record else {
+            return;
+        };
+        if !rec
+            .usage_family()
+            .is_some_and(|f| f.eq_ignore_ascii_case("provider"))
+        {
+            return;
+        }
+        let Some(ref quantity) = rec.quantity else {
+            return;
+        };
+        if quantity.reported != Some(true) {
+            return;
+        }
+        if quantity.main_llm_steps() != Some(0) {
+            return;
+        }
+        let Some(ref owner) = rec.owner else {
+            return;
+        };
+        let Some(requester_kind) = owner.requester_kind() else {
+            return;
+        };
+        let Some(owner_type) = owner.owner_type() else {
+            return;
+        };
+        if requester_kind.eq_ignore_ascii_case("main")
+            || owner_type.eq_ignore_ascii_case("main_root")
+        {
+            return;
+        }
+        if quantity.usage.is_empty() {
+            return;
+        }
+        // Whether finalized tokens are all-zero is invariant to `provider_is_anthropic` (if any
+        // cache/output/reasoning token is nonzero, total is nonzero; if cache_read is 0, uncached
+        // input is identical under both conventions).
+        let (in_tok, out_tok, cr_tok, cc_tok, reas_tok, _, _) =
+            finalize_muse_usage(Some(quantity.usage), false);
+        if in_tok == 0 && out_tok == 0 && cr_tok == 0 && cc_tok == 0 && reas_tok == 0 {
+            return;
+        }
+
+        let provider_override_is_anthropic = rec
+            .provider()
+            .or_else(|| owner.provider())
+            .map(|p| p.to_ascii_lowercase().contains("anthropic"));
+
+        let vendor_message_id = rec
+            .usage_id()
+            .filter(|id| id.len() <= MAX_IDENTIFIER_BYTES)
+            .map(str::to_string)
+            .unwrap_or_else(|| fallback_event_id.to_string());
+
+        let model = rec
+            .models
+            .best()
+            .filter(|m| !m.eq_ignore_ascii_case("same-as-main"))
+            .map(str::to_string)
+            .unwrap_or_else(|| self.active_model.clone());
+
+        let agent_id_override = owner
+            .owner_id()
+            .filter(|id| id.len() <= MAX_IDENTIFIER_BYTES)
+            .or_else(|| (requester_kind.len() <= MAX_IDENTIFIER_BYTES).then_some(requester_kind))
+            .map(str::to_string);
+
+        let sidechain_turn_index = self.next_turn_index.max(self.next_sidechain_turn_index);
+        self.next_sidechain_turn_index = sidechain_turn_index.saturating_add(1);
+
+        self.messages.push(PendingMuseMessage {
+            role: AgentMessageRole::Assistant,
+            vendor_message_id,
+            turn_index: sidechain_turn_index,
+            timestamp_ms,
+            model,
+            usage: Some(quantity.usage),
+            is_subagent_spawn: false,
+            is_background_sidechain: true,
+            agent_id_override,
+            provider_override_is_anthropic,
+        });
+    }
+
+    fn push_committed_tool_calls(
+        &mut self,
+        batch: Vec<LenientObj<MuseToolCallItem>>,
+        event_id: &str,
+        timestamp_ms: Option<i64>,
+        track_subagent_spawn: bool,
+    ) -> bool {
+        let mut spawns = false;
+        let in_multi_call_batch = batch.len() > 1;
+        for (sub_idx, item) in batch.into_iter().enumerate() {
+            let Some(item) = item.0 else {
+                continue;
+            };
+            if track_subagent_spawn && item.spawn_name().is_some_and(is_muse_subagent_spawn_name) {
+                spawns = true;
+            }
+            let Some(tool_name) = item.name().map(str::to_string) else {
+                continue;
+            };
+            let tool_call_id = item.call_id();
+            let parsed_args = item.args.unwrap_or_default();
+            if let Some(ref cid) = tool_call_id {
+                if let Some(&existing_idx) = self.index_by_call_id.get(cid) {
+                    self.tool_calls[existing_idx].args.merge_from(parsed_args);
+                    continue;
+                }
+            }
+            let idx = self.tool_calls.len();
+            if let Some(ref cid) = tool_call_id {
+                self.index_by_call_id.insert(cid.clone(), idx);
+            }
+            self.tool_calls.push(PendingMuseToolCall {
+                event_id: event_id.to_string(),
+                tool_call_id,
+                block_index: sub_idx as i64,
+                timestamp_ms,
+                tool_name,
+                args: parsed_args,
+                status: AgentEventStatus::Unknown,
+                exit_code: None,
+                duration_ms: None,
+                fallback_completion_ts: None,
+                error: None,
+                dropped_mixed_output: false,
+                in_multi_call_batch,
+            });
+        }
+        spawns
+    }
+
+    fn push_tool_result_batch(
+        &mut self,
+        results: Vec<LenientObj<MuseBatchResultItem>>,
+        event_id: &str,
+        timestamp_ms: Option<i64>,
+    ) {
+        let single_result_batch = results.len() == 1;
+        for (sub_idx, item) in results.into_iter().enumerate() {
+            let Some(mut item) = item.0 else {
+                continue;
+            };
+            for links in item.take_pr_links_in_order() {
+                self.pr_links.push_links(
+                    links,
+                    Some(event_id),
+                    timestamp_ms,
+                    PullRequestLinkEvidence::ToolOutput,
+                );
+            }
+            let tool_call_id = item.tool_call_id();
+            let parsed_args = item.args.take().unwrap_or_default();
+
+            if let Some(ref cid) = tool_call_id {
+                if let Some(&existing_idx) = self.index_by_call_id.get(cid) {
+                    let tool_name = self.tool_calls[existing_idx].tool_name.clone();
+                    let parsed = item.resolve(&tool_name);
+                    let entry = &mut self.tool_calls[existing_idx];
+                    let prepared_err = (parsed.status == AgentEventStatus::Failure)
+                        .then(|| parsed.explicit_error.into_prepared_failure())
+                        .flatten();
+                    let dropped_mixed = parsed.status == AgentEventStatus::Failure
+                        && is_shell_tool(&entry.tool_name)
+                        && prepared_err.is_none()
+                        && parsed.has_nonempty_mixed_output;
+                    entry.status = parsed.status;
+                    if parsed.exit_code.is_some() {
+                        entry.exit_code = parsed.exit_code;
+                    }
+                    if parsed.duration_ms.is_some() {
+                        entry.duration_ms = parsed.duration_ms;
+                        entry.fallback_completion_ts = None;
+                    } else if single_result_batch && !entry.in_multi_call_batch {
+                        if let (Some(start), Some(end)) = (entry.timestamp_ms, timestamp_ms) {
+                            if let Some(elapsed) = elapsed_duration_ms(start, end) {
+                                entry.duration_ms = Some(elapsed);
+                                entry.fallback_completion_ts = None;
+                            }
+                        } else {
+                            entry.fallback_completion_ts = Some(timestamp_ms);
+                        }
+                    }
+                    entry.args.merge_from(parsed_args);
+                    if let Some(err) = prepared_err {
+                        entry.error = Some(err);
+                    }
+                    if dropped_mixed {
+                        entry.dropped_mixed_output = true;
+                    }
+                    continue;
+                }
+            }
+
+            let Some(tool_name) = item.tool_name() else {
+                continue;
+            };
+            let parsed = item.resolve(&tool_name);
+            let error = (parsed.status == AgentEventStatus::Failure)
+                .then(|| parsed.explicit_error.into_prepared_failure())
+                .flatten();
+            let dropped_mixed = parsed.status == AgentEventStatus::Failure
+                && is_shell_tool(&tool_name)
+                && error.is_none()
+                && parsed.has_nonempty_mixed_output;
+            let idx = self.tool_calls.len();
+            if let Some(ref cid) = tool_call_id {
+                self.index_by_call_id.insert(cid.clone(), idx);
+            }
+            self.tool_calls.push(PendingMuseToolCall {
+                event_id: event_id.to_string(),
+                tool_call_id,
+                block_index: sub_idx as i64,
+                timestamp_ms,
+                tool_name,
+                args: parsed_args,
+                status: parsed.status,
+                exit_code: parsed.exit_code,
+                duration_ms: parsed.duration_ms,
+                fallback_completion_ts: None,
+                error,
+                dropped_mixed_output: dropped_mixed,
+                in_multi_call_batch: !single_result_batch,
             });
         }
     }
@@ -530,6 +816,9 @@ impl MuseSessionStream {
                         dropped_sensitive: 0,
                     }
                 } else {
+                    let eff_provider_is_anthropic = m
+                        .provider_override_is_anthropic
+                        .unwrap_or(provider_is_anthropic);
                     let (
                         input_tokens,
                         output_tokens,
@@ -538,7 +827,16 @@ impl MuseSessionStream {
                         reasoning_tokens,
                         token_coverage,
                         cache_coverage,
-                    ) = finalize_muse_usage(m.usage, provider_is_anthropic);
+                    ) = finalize_muse_usage(m.usage, eff_provider_is_anthropic);
+                    let (msg_depth, msg_sidechain, msg_agent_id) = if m.is_background_sidechain {
+                        (
+                            ctx.agent_depth.saturating_add(1).min(255),
+                            true,
+                            m.agent_id_override.unwrap_or_else(|| ctx.agent_id.clone()),
+                        )
+                    } else {
+                        (ctx.agent_depth, is_sidechain, ctx.agent_id.clone())
+                    };
                     AgentMessageFact {
                         parent_vendor_session_id: parent_vendor_session_id.clone(),
                         vendor_session_id: ctx.vendor_session_id.clone(),
@@ -556,10 +854,10 @@ impl MuseSessionStream {
                         reasoning_tokens,
                         token_coverage,
                         cache_coverage,
-                        agent_depth: ctx.agent_depth,
+                        agent_depth: msg_depth,
                         is_subagent_spawn: m.is_subagent_spawn,
-                        is_sidechain,
-                        agent_id: ctx.agent_id.clone(),
+                        is_sidechain: msg_sidechain,
+                        agent_id: msg_agent_id,
                         normalized_git_remote: ctx.normalized_git_remote.clone(),
                         repo_path_fallback: ctx.repo_path_fallback.clone(),
                         git_branch: ctx.git_branch.clone(),
@@ -579,7 +877,7 @@ impl MuseSessionStream {
                 .fallback_completion_ts
                 .and_then(|comp| {
                     let comp_at = comp.or(ctx.vendor_started_at).unwrap_or(0);
-                    (comp_at > event_at && event_at > 0).then_some(comp_at - event_at)
+                    elapsed_duration_ms(event_at, comp_at)
                 })
                 .or(call.duration_ms);
 
@@ -590,6 +888,9 @@ impl MuseSessionStream {
                     for (patch_idx, (operation, raw_path)) in ops.iter().enumerate() {
                         let normalized = relativize_repo_path(repo_root, raw_path);
                         let redacted = redact_field(&normalized);
+                        if redacted.value.len() > MAX_PATH_BYTES {
+                            continue;
+                        }
                         file_events.push(AgentFileEventFact {
                             vendor_session_id: ctx.vendor_session_id.clone(),
                             vendor_message_id: Some(call.event_id.clone()),
@@ -608,15 +909,17 @@ impl MuseSessionStream {
                 if let Some(raw_path) = call.args.file_path() {
                     let normalized = relativize_repo_path(repo_root, raw_path);
                     let redacted = redact_field(&normalized);
-                    file_events.push(AgentFileEventFact {
-                        vendor_session_id: ctx.vendor_session_id.clone(),
-                        vendor_message_id: Some(call.event_id.clone()),
-                        source_block_index: call.block_index.saturating_mul(PATCH_BLOCK_STRIDE),
-                        normalized_repo_path: redacted.value,
-                        operation,
-                        event_at,
-                        dropped_sensitive: i64::from(redacted.dropped),
-                    });
+                    if redacted.value.len() <= MAX_PATH_BYTES {
+                        file_events.push(AgentFileEventFact {
+                            vendor_session_id: ctx.vendor_session_id.clone(),
+                            vendor_message_id: Some(call.event_id.clone()),
+                            source_block_index: call.block_index.saturating_mul(PATCH_BLOCK_STRIDE),
+                            normalized_repo_path: redacted.value,
+                            operation,
+                            event_at,
+                            dropped_sensitive: i64::from(redacted.dropped),
+                        });
+                    }
                 }
             }
 
@@ -1000,7 +1303,12 @@ impl FromJsonMap for MusePayload {
 
         while let Some(key) = map.next_key::<FieldKey>()? {
             match key.as_str() {
-                "record" => p.record = map.next_value::<LenientObj<MuseMetaRecord>>()?.0,
+                "record" => {
+                    if let Some(pr) = map.next_value::<LenientObj<MusePayloadRecord>>()?.0 {
+                        p.record = Some(pr.meta);
+                        direct_event.goal_record = Some(pr.goal);
+                    }
+                }
                 "event" => p.event = map.next_value::<LenientObj<MuseEvent>>()?.0,
                 "prompt" => intent_prompt = map.next_value::<MuseTextFragments>()?.links,
                 "model_messages" => {
@@ -1023,6 +1331,85 @@ impl FromJsonMap for MusePayload {
         direct_event.finalize();
         p.direct_event = direct_event;
         Ok(p)
+    }
+}
+
+#[derive(Default)]
+struct MusePayloadRecord {
+    meta: MuseMetaRecord,
+    goal: MuseGoalUsageRecord,
+}
+
+impl FromJsonMap for MusePayloadRecord {
+    fn from_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut out = Self::default();
+        while let Some(key) = map.next_key::<FieldKey>()? {
+            match key.as_str() {
+                "workspace_root" => out.meta.workspace_root = map.next_value::<LenientString>()?.0,
+                "workspaceRoot" => {
+                    out.meta.workspace_root_camel = map.next_value::<LenientString>()?.0
+                }
+                "cwd" => out.meta.cwd = map.next_value::<LenientString>()?.0,
+                "git_branch" => out.meta.git_branch = map.next_value::<LenientString>()?.0,
+                "gitBranch" => out.meta.git_branch_camel = map.next_value::<LenientString>()?.0,
+                "branch" => out.meta.branch = map.next_value::<LenientString>()?.0,
+                "parent_session_id" => {
+                    out.meta.parent_session_id = map.next_value::<LenientString>()?.0
+                }
+                "parentSessionId" => {
+                    out.meta.parent_session_id_camel = map.next_value::<LenientString>()?.0
+                }
+                "parent_thread_id" => {
+                    out.meta.parent_thread_id = map.next_value::<LenientString>()?.0
+                }
+                "parentThreadId" => {
+                    out.meta.parent_thread_id_camel = map.next_value::<LenientString>()?.0
+                }
+                "nesting_depth" => out.meta.nesting_depth = map.next_value::<LenientI64>()?.0,
+                "agent_depth" => out.meta.agent_depth = map.next_value::<LenientI64>()?.0,
+                "depth" => out.meta.depth = map.next_value::<LenientI64>()?.0,
+                "provider_id" => {
+                    let v = map.next_value::<LenientString>()?.0;
+                    out.goal.provider_id = v.clone();
+                    out.meta.provider_id = v;
+                }
+                "provider" => {
+                    let v = map.next_value::<LenientString>()?.0;
+                    out.goal.provider = v.clone();
+                    out.meta.provider = v;
+                }
+                "effective_model" => {
+                    let v = map.next_value::<LenientString>()?.0;
+                    out.goal.models.effective_model = v.clone();
+                    out.meta.models.effective_model = v;
+                }
+                "model_id" => {
+                    let v = map.next_value::<LenientString>()?.0;
+                    out.goal.models.model_id = v.clone();
+                    out.meta.models.model_id = v;
+                }
+                "modelId" => {
+                    let v = map.next_value::<LenientString>()?.0;
+                    out.goal.models.model_id_camel = v.clone();
+                    out.meta.models.model_id_camel = v;
+                }
+                "model" => {
+                    let v = map.next_value::<LenientString>()?.0;
+                    out.goal.models.model = v.clone();
+                    out.meta.models.model = v;
+                }
+                "usage_id" => out.goal.usage_id = map.next_value::<LenientString>()?.0,
+                "usageId" => out.goal.usage_id_camel = map.next_value::<LenientString>()?.0,
+                "usage_family" => out.goal.usage_family = map.next_value::<LenientString>()?.0,
+                "usageFamily" => out.goal.usage_family_camel = map.next_value::<LenientString>()?.0,
+                "quantity" => {
+                    out.goal.quantity = map.next_value::<LenientObj<MuseGoalQuantity>>()?.0
+                }
+                "owner" => out.goal.owner = map.next_value::<LenientObj<MuseGoalOwner>>()?.0,
+                _ => skip_value(&mut map)?,
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -1131,6 +1518,8 @@ struct MuseEvent {
     prompt_tokens_snake: Option<i64>,
     prompt_tokens_camel: Option<i64>,
     tool_calls: Option<Vec<LenientObj<MuseToolCallItem>>>,
+    results: Option<Vec<LenientObj<MuseBatchResultItem>>>,
+    goal_record: Option<MuseGoalUsageRecord>,
     tool_call_id: Option<String>,
     tool_call_id_camel: Option<String>,
     call_id: Option<String>,
@@ -1208,12 +1597,13 @@ impl MuseEvent {
         self.exit_code
             .or(self.exit_code_camel)
             .or(self.result_exit_code)
+            .and_then(|code| i32::try_from(code).ok().map(i64::from))
     }
 
     fn duration_ms(&self) -> Option<i64> {
         self.duration_ms
             .or(self.duration_ms_camel)
-            .filter(|&v| v >= 0)
+            .and_then(|ms| u32::try_from(ms).ok().map(i64::from))
     }
 
     fn status_str(&self) -> Option<&str> {
@@ -1290,6 +1680,14 @@ impl MuseEvent {
                 self.tool_calls = map
                     .next_value::<LenientVec<LenientObj<MuseToolCallItem>>>()?
                     .0
+            }
+            "results" => {
+                self.results = map
+                    .next_value::<LenientVec<LenientObj<MuseBatchResultItem>>>()?
+                    .0
+            }
+            "record" => {
+                self.goal_record = map.next_value::<LenientObj<MuseGoalUsageRecord>>()?.0;
             }
             "tool_call_id" => self.tool_call_id = map.next_value::<LenientString>()?.0,
             "toolCallId" => self.tool_call_id_camel = map.next_value::<LenientString>()?.0,
@@ -1913,5 +2311,970 @@ impl<'de> Deserialize<'de> for MuseTextFragments {
             }
         }
         deserializer.deserialize_any(V)
+    }
+}
+
+// --- Lenient `goal_usage_attribution` and `tool_result_batch_committed` deserialization ---
+
+#[derive(Default)]
+struct MuseGoalUsageRecord {
+    usage_id: Option<String>,
+    usage_id_camel: Option<String>,
+    usage_family: Option<String>,
+    usage_family_camel: Option<String>,
+    provider_id: Option<String>,
+    provider: Option<String>,
+    models: MuseModelSlots,
+    quantity: Option<MuseGoalQuantity>,
+    owner: Option<MuseGoalOwner>,
+}
+
+impl MuseGoalUsageRecord {
+    fn first_trimmed<'a>(opts: &[Option<&'a str>]) -> Option<&'a str> {
+        opts.iter()
+            .copied()
+            .flatten()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+    }
+
+    fn usage_id(&self) -> Option<&str> {
+        Self::first_trimmed(&[self.usage_id.as_deref(), self.usage_id_camel.as_deref()])
+    }
+
+    fn usage_family(&self) -> Option<&str> {
+        Self::first_trimmed(&[
+            self.usage_family.as_deref(),
+            self.usage_family_camel.as_deref(),
+        ])
+    }
+
+    fn provider(&self) -> Option<&str> {
+        Self::first_trimmed(&[self.provider_id.as_deref(), self.provider.as_deref()])
+    }
+}
+
+impl FromJsonMap for MuseGoalUsageRecord {
+    fn from_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut r = Self::default();
+        while let Some(key) = map.next_key::<FieldKey>()? {
+            match key.as_str() {
+                "usage_id" => r.usage_id = map.next_value::<LenientString>()?.0,
+                "usageId" => r.usage_id_camel = map.next_value::<LenientString>()?.0,
+                "usage_family" => r.usage_family = map.next_value::<LenientString>()?.0,
+                "usageFamily" => r.usage_family_camel = map.next_value::<LenientString>()?.0,
+                "provider_id" => r.provider_id = map.next_value::<LenientString>()?.0,
+                "provider" => r.provider = map.next_value::<LenientString>()?.0,
+                "effective_model" => {
+                    r.models.effective_model = map.next_value::<LenientString>()?.0
+                }
+                "model_id" => r.models.model_id = map.next_value::<LenientString>()?.0,
+                "modelId" => r.models.model_id_camel = map.next_value::<LenientString>()?.0,
+                "model" => r.models.model = map.next_value::<LenientString>()?.0,
+                "quantity" => r.quantity = map.next_value::<LenientObj<MuseGoalQuantity>>()?.0,
+                "owner" => r.owner = map.next_value::<LenientObj<MuseGoalOwner>>()?.0,
+                _ => skip_value(&mut map)?,
+            }
+        }
+        Ok(r)
+    }
+}
+
+#[derive(Default)]
+struct MuseGoalQuantity {
+    reported: Option<bool>,
+    main_llm_steps_snake: Option<Option<i64>>,
+    main_llm_steps_camel: Option<i64>,
+    usage: RawMuseUsage,
+}
+
+impl MuseGoalQuantity {
+    fn main_llm_steps(&self) -> Option<i64> {
+        match self.main_llm_steps_snake {
+            Some(v) => v,
+            None => self.main_llm_steps_camel,
+        }
+    }
+}
+
+impl FromJsonMap for MuseGoalQuantity {
+    fn from_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut q = Self::default();
+        let mut input_tokens = None;
+        let mut input_camel = None;
+        let mut output_tokens = None;
+        let mut output_camel = None;
+        let mut cr1 = None;
+        let mut cr2 = None;
+        let mut cr3 = None;
+        let mut cr4 = None;
+        let mut cw1 = None;
+        let mut cw2 = None;
+        let mut cw3 = None;
+        let mut cw4 = None;
+        let mut r1 = None;
+        let mut r2 = None;
+        let mut p1 = None;
+        let mut p2 = None;
+        while let Some(key) = map.next_key::<FieldKey>()? {
+            match key.as_str() {
+                "reported" => q.reported = map.next_value::<LenientBool>()?.0,
+                "main_llm_steps" => {
+                    q.main_llm_steps_snake = Some(map.next_value::<LenientI64>()?.0);
+                }
+                "mainLlmSteps" => q.main_llm_steps_camel = map.next_value::<LenientI64>()?.0,
+                "input_tokens" => {
+                    input_tokens = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "inputTokens" => {
+                    input_camel = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "output_tokens" => {
+                    output_tokens = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "outputTokens" => {
+                    output_camel = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "cache_read_tokens" => {
+                    cr1 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "cacheReadTokens" => {
+                    cr2 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "cached_tokens" => {
+                    cr3 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "cachedTokens" => {
+                    cr4 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "cache_write_tokens" => {
+                    cw1 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "cacheWriteTokens" => {
+                    cw2 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "cache_creation_tokens" => {
+                    cw3 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "cacheCreationTokens" => {
+                    cw4 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "reasoning_tokens" => {
+                    r1 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "reasoningTokens" => {
+                    r2 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "prompt_tokens" => {
+                    p1 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                "promptTokens" => {
+                    p2 = map.next_value::<LenientI64>()?.0.filter(|&x| x >= 0);
+                }
+                _ => skip_value(&mut map)?,
+            }
+        }
+        q.usage.input_tokens = input_tokens.or(input_camel);
+        q.usage.output_tokens = output_tokens.or(output_camel);
+        q.usage.cache_read = cr1.or(cr2).or(cr3).or(cr4);
+        q.usage.cache_creation = cw1.or(cw2).or(cw3).or(cw4);
+        q.usage.reasoning = r1.or(r2);
+        q.usage.prompt_tokens = p1.or(p2);
+        Ok(q)
+    }
+}
+
+#[derive(Default)]
+struct MuseGoalOwner {
+    requester_kind: Option<String>,
+    requester_kind_camel: Option<String>,
+    owner_type: Option<String>,
+    owner_type_camel: Option<String>,
+    owner_id: Option<String>,
+    owner_id_camel: Option<String>,
+    provider_id: Option<String>,
+    provider: Option<String>,
+}
+
+impl MuseGoalOwner {
+    fn requester_kind(&self) -> Option<&str> {
+        MuseGoalUsageRecord::first_trimmed(&[
+            self.requester_kind.as_deref(),
+            self.requester_kind_camel.as_deref(),
+        ])
+    }
+
+    fn owner_type(&self) -> Option<&str> {
+        MuseGoalUsageRecord::first_trimmed(&[
+            self.owner_type.as_deref(),
+            self.owner_type_camel.as_deref(),
+        ])
+    }
+
+    fn owner_id(&self) -> Option<&str> {
+        MuseGoalUsageRecord::first_trimmed(&[
+            self.owner_id.as_deref(),
+            self.owner_id_camel.as_deref(),
+        ])
+    }
+
+    fn provider(&self) -> Option<&str> {
+        MuseGoalUsageRecord::first_trimmed(&[self.provider_id.as_deref(), self.provider.as_deref()])
+    }
+}
+
+impl FromJsonMap for MuseGoalOwner {
+    fn from_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut o = Self::default();
+        while let Some(key) = map.next_key::<FieldKey>()? {
+            match key.as_str() {
+                "requester_kind" => o.requester_kind = map.next_value::<LenientString>()?.0,
+                "requesterKind" => o.requester_kind_camel = map.next_value::<LenientString>()?.0,
+                "owner_type" => o.owner_type = map.next_value::<LenientString>()?.0,
+                "ownerType" => o.owner_type_camel = map.next_value::<LenientString>()?.0,
+                "owner_id" => o.owner_id = map.next_value::<LenientString>()?.0,
+                "ownerId" => o.owner_id_camel = map.next_value::<LenientString>()?.0,
+                "provider_id" => o.provider_id = map.next_value::<LenientString>()?.0,
+                "provider" => o.provider = map.next_value::<LenientString>()?.0,
+                _ => skip_value(&mut map)?,
+            }
+        }
+        Ok(o)
+    }
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum BuiltinToolFailedKind {
+    #[default]
+    None,
+    WebFetchFailed,
+    WebSearchFailed,
+    GenericToolFailed,
+}
+
+/// Zero-allocation classifier for short JSON status/state tokens (`terminal_status`, `status`,
+/// `outcome`, `execution_state`), avoiding heap-allocating multi-MB external strings.
+struct LenientStatusWord(Option<&'static str>);
+
+impl<'de> Deserialize<'de> for LenientStatusWord {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LenientStatusWord;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("short status keyword")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                let trimmed = v.trim();
+                if trimmed.is_empty() {
+                    return Ok(LenientStatusWord(None));
+                }
+                let token = if trimmed.eq_ignore_ascii_case("completed") {
+                    "completed"
+                } else if trimmed.eq_ignore_ascii_case("succeeded") {
+                    "succeeded"
+                } else if trimmed.eq_ignore_ascii_case("success") {
+                    "success"
+                } else if trimmed.eq_ignore_ascii_case("ok") {
+                    "ok"
+                } else if trimmed.eq_ignore_ascii_case("done") {
+                    "done"
+                } else if trimmed.eq_ignore_ascii_case("failed") {
+                    "failed"
+                } else if trimmed.eq_ignore_ascii_case("error") {
+                    "error"
+                } else if trimmed.eq_ignore_ascii_case("rejected") {
+                    "rejected"
+                } else if trimmed.eq_ignore_ascii_case("denied") {
+                    "denied"
+                } else if trimmed.eq_ignore_ascii_case("timed_out") {
+                    "timed_out"
+                } else if trimmed.eq_ignore_ascii_case("timedout") {
+                    "timedout"
+                } else if trimmed.eq_ignore_ascii_case("cancelled") {
+                    "cancelled"
+                } else if trimmed.eq_ignore_ascii_case("canceled") {
+                    "canceled"
+                } else if trimmed.eq_ignore_ascii_case("in_progress") {
+                    "in_progress"
+                } else if trimmed.eq_ignore_ascii_case("inprogress") {
+                    "inprogress"
+                } else if trimmed.eq_ignore_ascii_case("running") {
+                    "running"
+                } else if trimmed.eq_ignore_ascii_case("background_running") {
+                    "background_running"
+                } else if trimmed.eq_ignore_ascii_case("pending") {
+                    "pending"
+                } else {
+                    "other"
+                };
+                Ok(LenientStatusWord(Some(token)))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientStatusWord(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(LenientStatusWord(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(LenientStatusWord(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(LenientStatusWord(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientStatusWord(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LenientStatusWord(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(LenientStatusWord(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Compact streaming probe of a JSON-object tool result string (e.g. Muse shell or `write_todos`
+/// JSON). Scans `output` in-place for PR links and non-emptiness without cloning multi-MB buffers
+/// or building a `serde_json::Value`.
+#[derive(Default)]
+struct BatchJsonProbe {
+    has_shell_pr_marker: bool,
+    has_shell_env_marker: bool,
+    exit_code_snake: Option<Option<i64>>,
+    exit_code_camel: Option<i64>,
+    result_exit_code: Option<i64>,
+    duration_ms_snake: Option<Option<i64>>,
+    duration_ms_camel: Option<i64>,
+    terminal_status: Option<&'static str>,
+    terminal_status_camel: Option<&'static str>,
+    status: Option<&'static str>,
+    outcome: Option<&'static str>,
+    execution_state: Option<&'static str>,
+    execution_state_camel: Option<&'static str>,
+    terminal_reason: ErrorTextOrPrepared,
+    terminal_reason_camel: ErrorTextOrPrepared,
+    ok_flag: Option<bool>,
+    has_output_key: bool,
+    output_nonempty_trimmed: bool,
+    stdout_nonempty_trimmed: bool,
+    output_pr_links: Vec<PrLink>,
+}
+
+impl BatchJsonProbe {
+    fn exit_code(&self) -> Option<i64> {
+        let top = match self.exit_code_snake {
+            Some(v) => v,
+            None => self.exit_code_camel,
+        };
+        top.or(self.result_exit_code)
+            .and_then(|code| i32::try_from(code).ok().map(i64::from))
+    }
+
+    fn duration_ms(&self) -> Option<i64> {
+        let raw = match self.duration_ms_snake {
+            Some(v) => v,
+            None => self.duration_ms_camel,
+        };
+        raw.and_then(|ms| u32::try_from(ms).ok().map(i64::from))
+    }
+
+    fn terminal_status(&self) -> Option<&'static str> {
+        self.terminal_status
+            .or(self.terminal_status_camel)
+            .or(self.status)
+            .or(self.outcome)
+    }
+
+    fn execution_state(&self) -> Option<&'static str> {
+        self.execution_state.or(self.execution_state_camel)
+    }
+
+    fn take_terminal_reason(&mut self) -> ErrorTextOrPrepared {
+        if self.terminal_reason.is_some() {
+            std::mem::take(&mut self.terminal_reason)
+        } else {
+            std::mem::take(&mut self.terminal_reason_camel)
+        }
+    }
+
+    fn has_nonempty_mixed_output(&self) -> bool {
+        if self.has_output_key {
+            self.output_nonempty_trimmed
+        } else {
+            self.stdout_nonempty_trimmed
+        }
+    }
+}
+
+struct NonEmptyTrimmedString(bool);
+
+impl<'de> Deserialize<'de> for NonEmptyTrimmedString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = NonEmptyTrimmedString;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional string")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(NonEmptyTrimmedString(!v.trim().is_empty()))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(NonEmptyTrimmedString(false))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(NonEmptyTrimmedString(false))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(NonEmptyTrimmedString(false))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(NonEmptyTrimmedString(false))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(NonEmptyTrimmedString(false))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(NonEmptyTrimmedString(false))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(NonEmptyTrimmedString(false))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+impl FromJsonMap for BatchJsonProbe {
+    fn from_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut p = Self::default();
+        while let Some(key) = map.next_key::<FieldKey>()? {
+            match key.as_str() {
+                "command" => {
+                    p.has_shell_pr_marker = true;
+                    skip_value(&mut map)?;
+                }
+                "chunk_id" => {
+                    p.has_shell_env_marker = true;
+                    skip_value(&mut map)?;
+                }
+                "terminal_status" => {
+                    p.has_shell_pr_marker = true;
+                    p.has_shell_env_marker = true;
+                    p.terminal_status = map.next_value::<LenientStatusWord>()?.0;
+                }
+                "terminalStatus" => {
+                    p.has_shell_env_marker = true;
+                    p.terminal_status_camel = map.next_value::<LenientStatusWord>()?.0;
+                }
+                "status" => p.status = map.next_value::<LenientStatusWord>()?.0,
+                "outcome" => p.outcome = map.next_value::<LenientStatusWord>()?.0,
+                "execution_state" => {
+                    p.has_shell_pr_marker = true;
+                    p.has_shell_env_marker = true;
+                    p.execution_state = map.next_value::<LenientStatusWord>()?.0;
+                }
+                "executionState" => {
+                    p.has_shell_env_marker = true;
+                    p.execution_state_camel = map.next_value::<LenientStatusWord>()?.0;
+                }
+                "exit_code" => {
+                    p.has_shell_pr_marker = true;
+                    p.has_shell_env_marker = true;
+                    p.exit_code_snake = Some(map.next_value::<LenientI64>()?.0);
+                }
+                "exitCode" => {
+                    p.has_shell_env_marker = true;
+                    p.exit_code_camel = map.next_value::<LenientI64>()?.0;
+                }
+                "result" => {
+                    p.result_exit_code = map.next_value::<MuseResultField>()?.exit_code;
+                }
+                "duration_ms" => p.duration_ms_snake = Some(map.next_value::<LenientI64>()?.0),
+                "durationMs" => p.duration_ms_camel = map.next_value::<LenientI64>()?.0,
+                "terminal_reason" => p.terminal_reason = map.next_value::<ErrorTextOrPrepared>()?,
+                "terminalReason" => {
+                    p.terminal_reason_camel = map.next_value::<ErrorTextOrPrepared>()?
+                }
+                "ok" => p.ok_flag = map.next_value::<LenientBool>()?.0,
+                "output" => {
+                    p.has_output_key = true;
+                    let out = map.next_value::<PrLinksAndNonEmpty>()?;
+                    p.output_nonempty_trimmed = out.nonempty_trimmed;
+                    p.output_pr_links = out.links;
+                }
+                "stdout" => {
+                    p.stdout_nonempty_trimmed = map.next_value::<NonEmptyTrimmedString>()?.0;
+                }
+                _ => skip_value(&mut map)?,
+            }
+        }
+        Ok(p)
+    }
+}
+
+#[derive(Default)]
+struct MuseBatchResultText {
+    nonempty_len: bool,
+    nonempty_trimmed: bool,
+    pr_links: Vec<PrLink>,
+    json_probe: Option<BatchJsonProbe>,
+    builtin_error_kind: BuiltinToolFailedKind,
+    builtin_error: ErrorTextOrPrepared,
+    is_read_skill_xml_error: bool,
+}
+
+impl MuseBatchResultText {
+    fn from_str_value(v: &str) -> Self {
+        let trimmed = v.trim();
+        let mut out = Self {
+            nonempty_len: !v.is_empty(),
+            nonempty_trimmed: !trimmed.is_empty(),
+            ..Self::default()
+        };
+        if trimmed.starts_with('{') {
+            if let Ok(LenientObj(Some(mut probe))) =
+                serde_json::from_str::<LenientObj<BatchJsonProbe>>(trimmed)
+            {
+                if probe.has_shell_pr_marker {
+                    out.pr_links = std::mem::take(&mut probe.output_pr_links);
+                } else {
+                    probe.output_pr_links.clear();
+                    out.pr_links = parse_pr_links(v);
+                }
+                out.json_probe = Some(probe);
+                return out;
+            }
+            if looks_like_truncated_shell_wrapper(trimmed) {
+                return out;
+            }
+        }
+        out.pr_links = parse_pr_links(v);
+        if !trimmed.is_empty() && !trimmed.contains('\n') {
+            if starts_with_ascii_case(trimmed, "tool failed: web_fetch failed:") {
+                out.builtin_error_kind = BuiltinToolFailedKind::WebFetchFailed;
+            } else if starts_with_ascii_case(trimmed, "tool failed: web_search failed:") {
+                out.builtin_error_kind = BuiltinToolFailedKind::WebSearchFailed;
+            } else if starts_with_ascii_case(trimmed, "tool failed:") {
+                out.builtin_error_kind = BuiltinToolFailedKind::GenericToolFailed;
+                out.builtin_error = ErrorTextOrPrepared::from_trimmed_str(trimmed);
+            }
+        }
+        if trimmed.starts_with("<read-skill-result") {
+            let first_line = trimmed.lines().next().unwrap_or("");
+            if first_line.contains("status=\"error\"") || first_line.contains("status='error'") {
+                out.is_read_skill_xml_error = true;
+            }
+        }
+        out
+    }
+}
+
+impl<'de> Deserialize<'de> for MuseBatchResultText {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = MuseBatchResultText;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("batch tool result string")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultText::from_str_value(v))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultText::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultText::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultText::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultText::default())
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultText::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(MuseBatchResultText::default())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(MuseBatchResultText::default())
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct MuseBatchResultField {
+    text: MuseBatchResultText,
+    exit_code: Option<i64>,
+}
+
+impl<'de> Deserialize<'de> for MuseBatchResultField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = MuseBatchResultField;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("batch result string or object")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultField {
+                    text: MuseBatchResultText::from_str_value(v),
+                    exit_code: None,
+                })
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut ec1 = None;
+                let mut ec2 = None;
+                while let Some(key) = map.next_key::<FieldKey>()? {
+                    match key.as_str() {
+                        "exit_code" => ec1 = map.next_value::<LenientI64>()?.0,
+                        "exitCode" => ec2 = map.next_value::<LenientI64>()?.0,
+                        _ => skip_value(&mut map)?,
+                    }
+                }
+                Ok(MuseBatchResultField {
+                    text: MuseBatchResultText::default(),
+                    exit_code: ec1.or(ec2),
+                })
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultField::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultField::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultField::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultField::default())
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(MuseBatchResultField::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(MuseBatchResultField::default())
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct MuseBatchResultItem {
+    tool_call_id: Option<String>,
+    tool_call_id_camel: Option<String>,
+    call_id: Option<String>,
+    call_id_camel: Option<String>,
+    tool_name: Option<String>,
+    tool_name_camel: Option<String>,
+    name: Option<String>,
+    is_error_snake: Option<Option<bool>>,
+    is_error_camel: Option<bool>,
+    exit_code_snake: Option<Option<i64>>,
+    exit_code_camel: Option<i64>,
+    result_exit_code: Option<i64>,
+    duration_ms_snake: Option<Option<i64>>,
+    duration_ms_camel: Option<i64>,
+    args: Option<CompactMuseArgs>,
+    // Ordered output slots matching `extract_output_text` and `emit_pr_links`.
+    out_output: MuseBatchResultText,
+    out_stdout: MuseBatchResultText,
+    out_result: MuseBatchResultText,
+    out_content: MuseBatchResultText,
+    out_text: MuseBatchResultText,
+    // Ordered error slots matching `extract_error_text`.
+    err_error: ErrorTextOrPrepared,
+    err_error_message: ErrorTextOrPrepared,
+    err_error_message_camel: ErrorTextOrPrepared,
+    err_stderr: ErrorTextOrPrepared,
+    err_message: ErrorTextOrPrepared,
+}
+
+struct ResolvedBatchToolResult {
+    status: AgentEventStatus,
+    exit_code: Option<i64>,
+    duration_ms: Option<i64>,
+    explicit_error: ErrorTextOrPrepared,
+    has_nonempty_mixed_output: bool,
+}
+
+impl MuseBatchResultItem {
+    fn tool_call_id(&self) -> Option<String> {
+        [
+            self.tool_call_id.as_deref(),
+            self.tool_call_id_camel.as_deref(),
+            self.call_id.as_deref(),
+            self.call_id_camel.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(trim_nonempty)
+    }
+
+    fn tool_name(&self) -> Option<String> {
+        [
+            self.tool_name.as_deref(),
+            self.tool_name_camel.as_deref(),
+            self.name.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(trim_nonempty)
+    }
+
+    fn is_error(&self) -> Option<bool> {
+        match self.is_error_snake {
+            Some(v) => v,
+            None => self.is_error_camel,
+        }
+    }
+
+    fn exit_code(&self) -> Option<i64> {
+        let top = match self.exit_code_snake {
+            Some(v) => v,
+            None => self.exit_code_camel,
+        };
+        top.or(self.result_exit_code)
+            .and_then(|code| i32::try_from(code).ok().map(i64::from))
+    }
+
+    fn duration_ms(&self) -> Option<i64> {
+        let raw = match self.duration_ms_snake {
+            Some(v) => v,
+            None => self.duration_ms_camel,
+        };
+        raw.and_then(|ms| u32::try_from(ms).ok().map(i64::from))
+    }
+
+    fn take_pr_links_in_order(&mut self) -> [Vec<PrLink>; 5] {
+        [
+            std::mem::take(&mut self.out_output.pr_links),
+            std::mem::take(&mut self.out_stdout.pr_links),
+            std::mem::take(&mut self.out_result.pr_links),
+            std::mem::take(&mut self.out_content.pr_links),
+            std::mem::take(&mut self.out_text.pr_links),
+        ]
+    }
+
+    fn take_first_error(&mut self) -> ErrorTextOrPrepared {
+        for slot in [
+            &mut self.err_error,
+            &mut self.err_error_message,
+            &mut self.err_error_message_camel,
+            &mut self.err_stderr,
+            &mut self.err_message,
+        ] {
+            if slot.is_some() {
+                return std::mem::take(slot);
+            }
+        }
+        ErrorTextOrPrepared::None
+    }
+
+    fn take_first_output(&mut self) -> Option<MuseBatchResultText> {
+        for slot in [
+            &mut self.out_output,
+            &mut self.out_stdout,
+            &mut self.out_result,
+            &mut self.out_content,
+            &mut self.out_text,
+        ] {
+            if slot.nonempty_len {
+                return Some(std::mem::take(slot));
+            }
+        }
+        None
+    }
+
+    /// Mirrors `muse_records::parse_batch_tool_result` without retaining raw payload text.
+    fn resolve(mut self, tool_name: &str) -> ResolvedBatchToolResult {
+        let item_is_error = self.is_error();
+        let item_exit_code = self.exit_code();
+        let item_duration_ms = self.duration_ms();
+        let item_explicit_error = self.take_first_error();
+        let mut first_out = self.take_first_output();
+        let is_shell = is_shell_tool(tool_name);
+        let lower_tool = tool_name.to_ascii_lowercase();
+
+        if let Some(ref mut out) = first_out {
+            if let Some(ref mut probe) = out.json_probe {
+                if is_shell && probe.has_shell_env_marker {
+                    let exit_code = probe.exit_code().or(item_exit_code);
+                    let duration_ms = probe.duration_ms().or(item_duration_ms);
+                    let status = match item_is_error {
+                        Some(true) => AgentEventStatus::Failure,
+                        Some(false) => AgentEventStatus::Success,
+                        None => status_from_terminal_fields(
+                            probe.terminal_status(),
+                            probe.execution_state(),
+                            exit_code,
+                            None,
+                        ),
+                    };
+                    let explicit_error = if item_explicit_error.is_some() {
+                        item_explicit_error
+                    } else {
+                        probe.take_terminal_reason()
+                    };
+                    return ResolvedBatchToolResult {
+                        status,
+                        exit_code,
+                        duration_ms,
+                        explicit_error,
+                        has_nonempty_mixed_output: probe.has_nonempty_mixed_output(),
+                    };
+                } else if lower_tool == "write_todos" {
+                    if let Some(ok) = probe.ok_flag {
+                        return ResolvedBatchToolResult {
+                            status: match item_is_error {
+                                Some(true) => AgentEventStatus::Failure,
+                                Some(false) => AgentEventStatus::Success,
+                                None if ok => AgentEventStatus::Success,
+                                None => AgentEventStatus::Failure,
+                            },
+                            exit_code: item_exit_code,
+                            duration_ms: item_duration_ms,
+                            explicit_error: item_explicit_error,
+                            has_nonempty_mixed_output: false,
+                        };
+                    }
+                }
+            }
+        }
+
+        let raw_nonempty_trimmed = first_out.as_ref().is_some_and(|o| o.nonempty_trimmed);
+
+        if let Some(is_error) = item_is_error {
+            return ResolvedBatchToolResult {
+                status: if is_error {
+                    AgentEventStatus::Failure
+                } else {
+                    AgentEventStatus::Success
+                },
+                exit_code: item_exit_code,
+                duration_ms: item_duration_ms,
+                explicit_error: item_explicit_error,
+                has_nonempty_mixed_output: is_shell && raw_nonempty_trimmed,
+            };
+        }
+
+        if let Some(ref mut out) = first_out {
+            let (matched_builtin_error, allow_text_as_error) = match lower_tool.as_str() {
+                "web_fetch" => (
+                    out.builtin_error_kind == BuiltinToolFailedKind::WebFetchFailed,
+                    false,
+                ),
+                "web_search" => (
+                    out.builtin_error_kind == BuiltinToolFailedKind::WebSearchFailed,
+                    false,
+                ),
+                name if is_known_muse_builtin_tool(name) => {
+                    (out.builtin_error_kind != BuiltinToolFailedKind::None, true)
+                }
+                _ => (false, false),
+            };
+            if matched_builtin_error {
+                let explicit_error = if item_explicit_error.is_some() {
+                    item_explicit_error
+                } else if allow_text_as_error {
+                    std::mem::take(&mut out.builtin_error)
+                } else {
+                    ErrorTextOrPrepared::None
+                };
+                return ResolvedBatchToolResult {
+                    status: AgentEventStatus::Failure,
+                    exit_code: item_exit_code,
+                    duration_ms: item_duration_ms,
+                    explicit_error,
+                    has_nonempty_mixed_output: is_shell && raw_nonempty_trimmed,
+                };
+            }
+
+            if lower_tool == "read_skill" && out.is_read_skill_xml_error {
+                return ResolvedBatchToolResult {
+                    status: AgentEventStatus::Failure,
+                    exit_code: item_exit_code,
+                    duration_ms: item_duration_ms,
+                    explicit_error: item_explicit_error,
+                    has_nonempty_mixed_output: false,
+                };
+            }
+        }
+
+        let status = match item_exit_code {
+            Some(code) if code != 0 => AgentEventStatus::Failure,
+            _ => AgentEventStatus::Success,
+        };
+        ResolvedBatchToolResult {
+            status,
+            exit_code: item_exit_code,
+            duration_ms: item_duration_ms,
+            explicit_error: item_explicit_error,
+            has_nonempty_mixed_output: is_shell && raw_nonempty_trimmed,
+        }
+    }
+}
+
+impl FromJsonMap for MuseBatchResultItem {
+    fn from_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<Self, A::Error> {
+        let mut item = Self::default();
+        let mut args_slots: [Option<CompactMuseArgs>; 5] = Default::default();
+        while let Some(key) = map.next_key::<FieldKey>()? {
+            match key.as_str() {
+                "tool_call_id" => item.tool_call_id = map.next_value::<LenientString>()?.0,
+                "toolCallId" => item.tool_call_id_camel = map.next_value::<LenientString>()?.0,
+                "call_id" => item.call_id = map.next_value::<LenientString>()?.0,
+                "callId" => item.call_id_camel = map.next_value::<LenientString>()?.0,
+                "tool_name" => item.tool_name = map.next_value::<LenientString>()?.0,
+                "toolName" => item.tool_name_camel = map.next_value::<LenientString>()?.0,
+                "name" => item.name = map.next_value::<LenientString>()?.0,
+                "is_error" => item.is_error_snake = Some(map.next_value::<LenientBool>()?.0),
+                "isError" => item.is_error_camel = map.next_value::<LenientBool>()?.0,
+                "exit_code" => item.exit_code_snake = Some(map.next_value::<LenientI64>()?.0),
+                "exitCode" => item.exit_code_camel = map.next_value::<LenientI64>()?.0,
+                "duration_ms" => item.duration_ms_snake = Some(map.next_value::<LenientI64>()?.0),
+                "durationMs" => item.duration_ms_camel = map.next_value::<LenientI64>()?.0,
+                "args" => args_slots[0] = map.next_value::<MuseArgsValue>()?.0,
+                "arguments" => args_slots[1] = map.next_value::<MuseArgsValue>()?.0,
+                "raw_args" => args_slots[2] = map.next_value::<MuseArgsValue>()?.0,
+                "rawArgs" => args_slots[3] = map.next_value::<MuseArgsValue>()?.0,
+                "input" => args_slots[4] = map.next_value::<MuseArgsValue>()?.0,
+                "output" => item.out_output = map.next_value::<MuseBatchResultText>()?,
+                "stdout" => item.out_stdout = map.next_value::<MuseBatchResultText>()?,
+                "result" => {
+                    let r = map.next_value::<MuseBatchResultField>()?;
+                    item.out_result = r.text;
+                    item.result_exit_code = r.exit_code;
+                }
+                "content" => item.out_content = map.next_value::<MuseBatchResultText>()?,
+                "text" => item.out_text = map.next_value::<MuseBatchResultText>()?,
+                "error" => item.err_error = map.next_value::<MuseErrorField>()?.0,
+                "error_message" => item.err_error_message = map.next_value::<MuseErrorField>()?.0,
+                "errorMessage" => {
+                    item.err_error_message_camel = map.next_value::<MuseErrorField>()?.0
+                }
+                "stderr" => item.err_stderr = map.next_value::<MuseErrorField>()?.0,
+                "message" => item.err_message = map.next_value::<MuseErrorField>()?.0,
+                _ => skip_value(&mut map)?,
+            }
+        }
+        item.args = args_slots.into_iter().find_map(|s| s);
+        Ok(item)
     }
 }
