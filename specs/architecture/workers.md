@@ -165,6 +165,7 @@ Production uses `trace-flow-agent-ingest`, `collector.trace-flow.dev`, the produ
 - Queue consumption and message acknowledgment/retry
 - Delivery reference validation and off-contract message rejection
 - Agent Message pricing through the shared `MODEL_PRICING` KV catalog
+- OpenRouter catalog lookup on a pricing miss, for Anthropic, OpenAI and Meta models
 - Row mapping for messages, tool events, file events, capability snapshots, pull request links, and review-unit attributions
 - Bounded delivery receipts and organization write coordination
 - Tinybird Events API insertion for versioned canonical facts

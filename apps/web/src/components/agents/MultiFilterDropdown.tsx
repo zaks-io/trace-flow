@@ -23,12 +23,14 @@ export function MultiFilterDropdown({
   onToggle,
   onClear,
   labelMap,
+  renderOptionIcon,
 }: {
   label: string;
   values: string[];
   options: string[];
   onToggle: (value: string) => void;
   onClear: () => void;
+  renderOptionIcon?: (value: string) => React.ReactNode;
   /** Optional value -> display name (e.g. repo fingerprint -> owner/repo). */
   labelMap?: Map<string, string>;
 }) {
@@ -80,6 +82,9 @@ export function MultiFilterDropdown({
               className={cn('flex items-center gap-2 text-xs', selected && 'font-medium')}
             >
               <Check className={cn('h-3 w-3 shrink-0', selected ? 'opacity-100' : 'opacity-0')} />
+              {renderOptionIcon && (
+                <span className="empty:hidden shrink-0">{renderOptionIcon(opt)}</span>
+              )}
               <span className="truncate">{labelMap?.get(opt) ?? opt}</span>
             </DropdownMenuItem>
           );

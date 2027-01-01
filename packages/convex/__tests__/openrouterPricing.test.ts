@@ -78,6 +78,36 @@ describe('OpenRouter catalog refresh', () => {
     );
   });
 
+  it('stores and publishes long-context rates', async () => {
+    const t = initConvexTest();
+    const model = {
+      id: 'openai/gpt-7',
+      pricing: {
+        prompt: '0.000005',
+        completion: '0.00003',
+        overrides: [{ min_prompt_tokens: 272_000, prompt: '0.00001', completion: '0.000045' }],
+      },
+    };
+    const contextTier = {
+      thresholdTokens: 272_001,
+      promptCostPerMillion: 10_000_000,
+      completionCostPerMillion: 45_000_000,
+    };
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [model] }));
+    await t.action(internal.billing.modelPricing.importFromOpenRouterInternal, {});
+    expect(await t.query(internal.billing.modelPricing.listAll, {})).toMatchObject([
+      { provider: 'openrouter', model: model.id, contextTier },
+    ]);
+
+    vi.mocked(fetch)
+      .mockClear()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ data: [model] }));
+    await t.action(internal.billing.pricingSync.publishOpenRouterCatalog, {});
+    const put = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PUT');
+    expect(JSON.parse(String(put?.[1]?.body)).rates[model.id]).toMatchObject({ contextTier });
+  });
+
   it('publishes fallback prices in one write and preserves them on an empty refresh', async () => {
     const t = initConvexTest();
     await t.action(internal.billing.pricingSync.publishOpenRouterCatalog, {});
@@ -176,6 +206,7 @@ describe('OpenRouter catalog refresh', () => {
       completionCostPerMillion: 0,
       source: 'manual',
     });
+    vi.setSystemTime(Date.now() + 30 * 60_000);
     await t.action(internal.billing.modelPricing.importFromOpenRouterInternal, {});
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     const manualRow = await t.query(internal.billing.modelPricing.getInternal, {

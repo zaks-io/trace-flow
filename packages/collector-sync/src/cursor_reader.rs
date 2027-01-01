@@ -29,15 +29,23 @@
 //! fact hashes, and the server-side fact ledger blocks repeat physical Tinybird inserts.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
 use collector_parser::cursor_session::{cursor_repo_hint, cursor_session_fields};
 use collector_parser::session_context::SessionContext;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
-use serde_json::{json, Value};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
-use crate::cursor::{content_hash, ComposerCursor, CursorStore, CursorStoreError};
+#[path = "cursor_project.rs"]
+mod cursor_project;
+use cursor_project::{parse_composer_header, project_bubble, ProjectedBubble};
+
+#[cfg(test)]
+use crate::cursor::content_hash;
+use crate::cursor::{ComposerCursor, CursorStore, CursorStoreError};
 use crate::git_remote::normalize_git_remote;
 use crate::import::ImportWindow;
 use crate::sync_cycle::SyncUnit;
@@ -70,6 +78,9 @@ impl CursorSnapshot {
     pub fn open(live_db: &Path) -> Result<Self, CursorReadError> {
         let conn = Connection::open_with_flags(live_db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(LIVE_DB_BUSY_TIMEOUT)?;
+        // Cap SQLite's page cache (~1 MiB) and disable mmap so scanning multi-GB `state.vscdb`
+        // files never balloons collector RSS.
+        conn.execute_batch("PRAGMA cache_size = -1000; PRAGMA mmap_size = 0;")?;
         // A deferred transaction pins its snapshot at the first read, so read once here.
         conn.execute_batch("BEGIN")?;
         conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
@@ -144,10 +155,6 @@ fn value_bytes<'a>(row: &'a rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<&
     })
 }
 
-fn value_json(bytes: &[u8]) -> Value {
-    serde_json::from_slice(bytes).unwrap_or(Value::Null)
-}
-
 /// Walk the covering key index once per prefix. Carry only unique ids across uploads.
 fn composer_ids(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
@@ -176,15 +183,11 @@ fn composer_ids(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
 fn composer_header(conn: &Connection, id: &str) -> rusqlite::Result<Option<ComposerRow>> {
     conn.prepare_cached("SELECT value FROM cursorDiskKV WHERE key = ?1")?
         .query_row([format!("composerData:{id}")], |row| {
-            let parsed = value_json(value_bytes(row, 0)?);
+            let parsed = parse_composer_header(value_bytes(row, 0)?);
             Ok(ComposerRow {
                 composer_id: id.to_owned(),
-                model_name: parsed
-                    .get("modelConfig")
-                    .and_then(|m| m.get("modelName"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                created_at_ms: parsed.get("createdAt").and_then(Value::as_i64),
+                model_name: parsed.model_name,
+                created_at_ms: parsed.created_at_ms,
             })
         })
         .optional()
@@ -208,20 +211,20 @@ pub fn list_composers(snap: &CursorSnapshot) -> Result<Vec<ComposerRow>, CursorR
 
 const BUBBLE_QUERY: &str = "SELECT value FROM cursorDiskKV WHERE key GLOB ?1";
 
-/// Read every bubble for one composer, ordered by `(createdAt, bubbleId)`, normalized into the records
-/// the Cursor emitters consume: the raw bubble Value with the session's `__composer_id` and `__model`
-/// stamped on (the bubble body carries neither — the key holds the id, the composer holds the model).
+/// Read every bubble for one composer, projected to only the fields `collector-parser` consumes
+/// and paired with each bubble's raw SHA-256 digest for change detection, ordered by
+/// `(createdAt, bubbleId)`.
 fn read_bubbles_bounded(
     conn: &Connection,
     composer: &ComposerRow,
     budget: usize,
-) -> Result<Option<(Vec<Value>, usize)>, CursorReadError> {
+) -> Result<Option<(Vec<ProjectedBubble>, usize)>, CursorReadError> {
     let pattern = format!("bubbleId:{}:*", glob_escape(&composer.composer_id));
     let mut stmt = conn.prepare_cached(BUBBLE_QUERY)?;
     let mut rows = stmt.query([&pattern])?;
     let mut bytes = 0usize;
     let metadata = composer.composer_id.len() + composer.model_name.as_ref().map_or(0, String::len);
-    let mut bubbles: Vec<Value> = Vec::new();
+    let mut bubbles: Vec<ProjectedBubble> = Vec::new();
     while let Some(row) = rows.next()? {
         let value = value_bytes(row, 0)?;
         bytes = bytes.saturating_add(value.len()).saturating_add(metadata);
@@ -229,17 +232,8 @@ fn read_bubbles_bounded(
             // Leave this id for a fresh transaction. Never split a composer or keep a partial read.
             return Ok(None);
         }
-        let mut bubble = value_json(value);
-        if bubble.is_null() {
-            continue; // a NULL or malformed bubble is skipped, not fatal — the rest still syncs
-        }
-        if let Value::Object(map) = &mut bubble {
-            map.insert("__composer_id".to_string(), json!(composer.composer_id));
-            map.insert("__model".to_string(), json!(composer.model_name));
-            if let Some(started) = composer.created_at_ms {
-                map.insert("__started_at".to_string(), json!(started));
-            }
-            bubbles.push(bubble);
+        if let Some(projected) = project_bubble(value, composer) {
+            bubbles.push(projected);
         }
     }
 
@@ -249,10 +243,10 @@ fn read_bubbles_bounded(
             .unwrap_or_default()
     }
     bubbles.sort_by(|a, b| {
-        bubble_created_at_ms(a)
+        bubble_created_at_ms(&a.record)
             .unwrap_or(i64::MIN)
-            .cmp(&bubble_created_at_ms(b).unwrap_or(i64::MIN))
-            .then_with(|| bubble_id(a).cmp(bubble_id(b)))
+            .cmp(&bubble_created_at_ms(&b.record).unwrap_or(i64::MIN))
+            .then_with(|| bubble_id(&a.record).cmp(bubble_id(&b.record)))
     });
     Ok(Some((bubbles, bytes)))
 }
@@ -268,13 +262,73 @@ fn bubble_created_at_ms(bubble: &Value) -> Option<i64> {
 }
 
 /// The newest bubble `createdAt` (epoch ms) in a composer, or `None` for an empty/timestamp-less session.
+#[cfg(test)]
 fn max_bubble_created_at(bubbles: &[Value]) -> Option<i64> {
     bubbles.iter().filter_map(bubble_created_at_ms).max()
 }
 
-/// The change watermark for an assembled composer. Hash the ordered normalized bubbles after header
-/// metadata injection so content edits and header changes are visible even when count and timestamps stay
-/// fixed. Count and newest timestamp remain useful diagnostics and legacy change signals.
+/// The change watermark for a projected composer: hashes parser version, injected header metadata,
+/// and the raw SHA-256 of every ordered bubble so any content or header edit changes the watermark
+/// without keeping full raw bubble ASTs in memory. Also returns the optional newest bubble
+/// `createdAt` timestamp (distinct from `0` when absent).
+fn watermark_projected(
+    composer: &ComposerRow,
+    bubbles: &[ProjectedBubble],
+    parser_version: Option<&str>,
+) -> (ComposerCursor, Option<i64>) {
+    let mut hasher = Sha256::new();
+    hasher.update(b"cursor-v2\0");
+    if let Some(version) = parser_version {
+        hasher.update((version.len() as u64).to_le_bytes());
+        hasher.update(version.as_bytes());
+    } else {
+        hasher.update(u64::MAX.to_le_bytes());
+    }
+    hasher.update((composer.composer_id.len() as u64).to_le_bytes());
+    hasher.update(composer.composer_id.as_bytes());
+    match &composer.model_name {
+        Some(model) => {
+            hasher.update((model.len() as u64).to_le_bytes());
+            hasher.update(model.as_bytes());
+        }
+        None => hasher.update(u64::MAX.to_le_bytes()),
+    }
+    match composer.created_at_ms {
+        Some(ts) => {
+            hasher.update([1u8]);
+            hasher.update(ts.to_le_bytes());
+        }
+        None => hasher.update([0u8]),
+    }
+    hasher.update((bubbles.len() as u64).to_le_bytes());
+    let mut max_created: Option<i64> = None;
+    for b in bubbles {
+        hasher.update(b.raw_sha256);
+        if let Some(ts) = bubble_created_at_ms(&b.record) {
+            max_created = Some(match max_created {
+                Some(prev) => prev.max(ts),
+                None => ts,
+            });
+        }
+    }
+    let digest = hasher.finalize();
+    let mut hash = String::with_capacity("sha256:".len() + digest.len() * 2);
+    hash.push_str("sha256:");
+    for byte in digest {
+        let _ = write!(hash, "{byte:02x}");
+    }
+    (
+        ComposerCursor {
+            composer_id: composer.composer_id.clone(),
+            bubble_count: bubbles.len() as i64,
+            max_created_at: max_created.unwrap_or(0),
+            content_hash: Some(hash),
+        },
+        max_created,
+    )
+}
+
+#[cfg(test)]
 fn watermark(
     composer_id: &str,
     bubbles: &[Value],
@@ -390,7 +444,10 @@ mod tests {
     ) -> Result<Vec<Value>, CursorReadError> {
         Ok(read_bubbles_bounded(&snap.conn, composer, usize::MAX)?
             .unwrap()
-            .0)
+            .0
+            .into_iter()
+            .map(|b| b.record)
+            .collect())
     }
 
     /// An in-memory `cursorDiskKV` fixture.
@@ -826,7 +883,8 @@ mod tests {
         };
         assert_eq!(cursor.composer_id, "c1");
         assert_eq!(cursor.bubble_count, 2);
-        assert_eq!(units[0].records.len(), 2);
+        // `b1` (user) emits a message fact; `b2` is an empty assistant bubble without text/tokens.
+        assert_eq!(units[0].facts.messages.len(), 1);
 
         // Advance the watermark and re-run: the unchanged composer is now skipped.
         store.advance_composer(AgentSource::Cursor, cursor).unwrap();
@@ -1003,7 +1061,7 @@ mod tests {
             let batch = reader.next_batch(&store).unwrap().unwrap();
             assert_eq!(batch.len(), 1);
             assert_eq!(batch[0].ctx.vendor_session_id, id);
-            assert_eq!(batch[0].records.len(), bubbles);
+            assert_eq!(batch[0].facts.messages.len(), bubbles);
         }
         assert!(reader.next_batch(&store).unwrap().is_none());
         assert!(reader.is_complete().unwrap());

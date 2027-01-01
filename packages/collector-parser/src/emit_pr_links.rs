@@ -30,7 +30,7 @@ use std::sync::LazyLock;
 
 use collector_contracts::enums::{PullRequestLinkConfidence, PullRequestLinkEvidence};
 use collector_contracts::facts::AgentPullRequestLinkFact;
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde_json::Value;
 
 use crate::session_context::SessionContext;
@@ -49,25 +49,36 @@ use crate::timestamp::rfc3339_to_epoch_ms;
 /// [`parse_pr_links`], not here: the `regex` crate has no look-behind, so the preceding character is
 /// checked after the match.
 static REVIEW_URL_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+    RegexBuilder::new(
         r"(?i)([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)/([A-Za-z0-9_](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*)/(?:pull/(\d+)|pulls/(\d+)|-/merge_requests/(\d+)|pull-requests/(\d+))",
     )
+    .dfa_size_limit(64 * 1024)
+    .build()
     .expect("review url pattern")
 });
 
 /// A parsed canonical hosted-review link, normalized to its `https://` form. Only public repo
 /// coordinates (host/owner/repo/number) are kept — the surrounding text is never carried onto a fact.
-struct PrLink {
-    host: String,
-    owner: String,
-    repo: String,
-    number: i64,
-    url: String,
+#[derive(Clone)]
+pub(crate) struct PrLink {
+    pub(crate) host: String,
+    pub(crate) owner: String,
+    pub(crate) repo: String,
+    pub(crate) number: i64,
+    pub(crate) url: String,
+}
+
+/// Canonical hosted-review URLs found in `text`, in first-appearance order.
+pub fn extract_pr_link_urls(text: &str) -> Vec<String> {
+    parse_pr_links(text)
+        .into_iter()
+        .map(|link| link.url)
+        .collect()
 }
 
 /// Every canonical hosted-review link in `text`, in first-appearance order (duplicates are collapsed
 /// later, at session scope). A `number` that overflows `u32` (the ingest wire bound) is skipped.
-fn parse_pr_links(text: &str) -> Vec<PrLink> {
+pub(crate) fn parse_pr_links(text: &str) -> Vec<PrLink> {
     let bytes = text.as_bytes();
     REVIEW_URL_PATTERN
         .captures_iter(text)

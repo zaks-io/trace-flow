@@ -25,6 +25,8 @@
 //! live here for local-only lookup — they are never uploaded. Last-sync timestamps, Source
 //! enablement, and job status are separate local state for later leaves.
 
+use std::fmt::Write as _;
+use std::io;
 use std::path::Path;
 
 use collector_contracts::envelope::AgentIngestFacts;
@@ -44,6 +46,8 @@ use sha2::{Digest, Sha256};
 // the row into the PK b-tree drops a redundant index.
 const MIGRATION: &str = "PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
+PRAGMA cache_size = -1000;
+PRAGMA mmap_size = 0;
 CREATE TABLE IF NOT EXISTS file_cursors (
     org_id            TEXT    NOT NULL,
     source            TEXT    NOT NULL,
@@ -660,22 +664,29 @@ impl CursorStore {
         source: AgentSource,
         cursors: &[FactCursor],
     ) -> Result<(), CursorStoreError> {
-        let mut stmt = self.conn.prepare_cached(
-            "INSERT INTO fact_cursors \
-                (org_id, source, category, fact_identity, content_hash) \
-             VALUES (?1, ?2, ?3, ?4, ?5) \
-             ON CONFLICT(org_id, source, category, fact_identity) DO UPDATE SET \
-                content_hash = excluded.content_hash",
-        )?;
-        for cursor in cursors {
-            stmt.execute(params![
-                self.org_id,
-                source_key(source),
-                cursor.category,
-                cursor.fact_identity,
-                cursor.content_hash,
-            ])?;
+        if cursors.is_empty() {
+            return Ok(());
         }
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO fact_cursors \
+                    (org_id, source, category, fact_identity, content_hash) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT(org_id, source, category, fact_identity) DO UPDATE SET \
+                    content_hash = excluded.content_hash",
+            )?;
+            for cursor in cursors {
+                stmt.execute(params![
+                    self.org_id,
+                    source_key(source),
+                    cursor.category,
+                    cursor.fact_identity,
+                    cursor.content_hash,
+                ])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 }
@@ -827,13 +838,27 @@ fn identity<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
         .join("|")
 }
 
+struct Sha256Writer(Sha256);
+
+impl io::Write for Sha256Writer {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 pub(crate) fn content_hash<T: serde::Serialize>(value: &T) -> Result<String, CursorStoreError> {
-    let encoded = serde_json::to_vec(value)?;
-    let digest = Sha256::digest(encoded);
+    let mut writer = Sha256Writer(Sha256::new());
+    serde_json::to_writer(&mut writer, value)?;
+    let digest = writer.0.finalize();
     let mut out = String::with_capacity("sha256:".len() + digest.len() * 2);
     out.push_str("sha256:");
     for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
+        let _ = write!(out, "{byte:02x}");
     }
     Ok(out)
 }

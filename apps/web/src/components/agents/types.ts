@@ -10,7 +10,7 @@ export const AGENT_GROUP_BY_LABEL = {
   repo: 'Project',
 } as const;
 
-/** High-cardinality usage splits cap the chart at the top-N series plus "Other". */
+/** Project and neutral model series each have a top-N cap. */
 export const USAGE_GROUP_TOP_N = 8;
 
 /** Output of `pipes/agent_repo_directory.pipe` — raw fields the client resolves to a name. */
@@ -129,7 +129,7 @@ export interface AgentTimeseriesRow {
   tool_unknown_count: number;
 }
 
-/** Palette for dynamic group-value series; cycles when there are more groups than colors. */
+/** Rank palette for projects. */
 export const AGENT_GROUP_COLORS = [
   'var(--color-chart-1)',
   'var(--color-chart-2)',

@@ -24,6 +24,7 @@
 use serde_json::Value;
 
 use collector_parser::claude_records::drop_fork_copies;
+use collector_parser::stream_claude::ClaudeStreamMeta;
 use collector_parser::timestamp::rfc3339_to_epoch_ms;
 
 /// The session-identity fields carried by a Claude transcript's records (as opposed to the git facts,
@@ -38,6 +39,17 @@ pub struct ClaudeSessionFields {
     pub cwd: Option<String>,
     /// The branch the record recorded, used only as a fallback when live git resolution finds none.
     pub git_branch: Option<String>,
+}
+
+/// Convert streamed Claude session metadata into [`ClaudeSessionFields`].
+pub fn claude_session_fields_from_meta(meta: &ClaudeStreamMeta) -> ClaudeSessionFields {
+    ClaudeSessionFields {
+        vendor_session_id: meta.vendor_session_id.clone(),
+        agent_id: meta.agent_id.clone(),
+        vendor_started_at: meta.vendor_started_at,
+        cwd: meta.cwd.clone(),
+        git_branch: meta.git_branch.clone(),
+    }
 }
 
 /// Extract the per-session identity fields from one Claude transcript's `records`. Pure: see the module

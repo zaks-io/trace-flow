@@ -46,7 +46,7 @@ workflow logic lives in the global skills from `zaks-io/skills`.
   resolved review threads, and `CI Status`
 - Branch prefix: none enforced by repo; local Codex branches should use `codex/`
   unless the user or issue asks otherwise
-- Package manager: bun (`packageManager: bun@1.3.5`, lockfile `bun.lock`)
+- Package manager: bun (version pinned by `packageManager` in `package.json`, lockfile `bun.lock`)
 - Install: `bun install`; CI and remote setup use `bun install --frozen-lockfile`
 - Worktree install: `bash setup-worktree.sh`; standalone install: `bun install --frozen-lockfile`
 - Full local gate: `bun run ci:check` (`scripts/ci-check.sh` sets non-production

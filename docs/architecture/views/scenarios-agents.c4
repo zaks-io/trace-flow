@@ -336,7 +336,7 @@ views 'Scenarios' {
     traceflow.agentConsumer.delivery -> traceflow.agentDeliveries 'reads and decrypts the envelope'
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'begins the write with its reservation and write permit'
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.pricing 'prices message facts'
-    traceflow.agentConsumer.pricing -> traceflow.modelPricing 'reads pricing:{provider}:{model}'
+    traceflow.agentConsumer.pricing -> traceflow.modelPricing 'reads model prices, then the OpenRouter catalog on a miss'
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.factWriter 'writes fact categories'
     traceflow.agentConsumer.factWriter -> traceflow.tinybird.agentFacts 'inserts versioned facts into six datasources'
     traceflow.agentConsumer.delivery -> traceflow.agentConsumer.coordinator 'finishes the delivery and marks dirty days'

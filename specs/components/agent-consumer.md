@@ -17,7 +17,8 @@ its own delivery. Reserved members can reach the queue while other members wait 
 
 1. Receives `AgentDeliveryReference` messages from `agent-ingest-{env}`.
 2. Loads and validates each tenant-bound encrypted R2 delivery.
-3. Prices Agent Message facts using the shared `MODEL_PRICING` KV catalog.
+3. Prices Agent Message facts using the shared `MODEL_PRICING` KV catalog. A model without its own
+   record is looked up in the published OpenRouter catalog, for Anthropic, OpenAI and Meta models only.
 4. Stores an immutable encrypted row plan for retries.
 5. Acquires an organization write permit and writes versioned facts to Tinybird.
 6. Reconciles uncertain writes through delivery receipts.
@@ -29,6 +30,11 @@ request becomes a delivery with its own revision. Under the write permit it veri
 has a live matching original, and the coordinator confirms that no recent removal took that original
 and that the day received no upload in the last 15 minutes. It then writes only tombstones. A failed
 check deletes nothing and completes, so it cannot block uploads.
+
+`TraceRecovery.repriceMessages` lets an operator price messages that were stored without a cost, using
+rates in the request. Each delivery covers up to 200 live messages of one day, source and model, and
+rewrites only those whose cost is still null. The coordinator refuses it after a recent upload to the
+day, or when it names a message that was recently removed or priced by another request.
 
 The separate snapshot queue runs bounded Copy jobs. A manifest publishes captured dates only after
 all nine snapshot targets succeed. Product endpoints read the latest published generation per date.
@@ -49,23 +55,23 @@ all its storage; no legacy records are carried into the new dead-letter store.
 
 ## Bindings
 
-| Binding                              | Type           | Purpose                                        |
-| ------------------------------------ | -------------- | ---------------------------------------------- |
-| `AGENT_QUEUE`                        | Queue          | Agent delivery references                      |
-| `AGENT_SNAPSHOT_QUEUE`               | Queue          | Snapshot work                                  |
-| `AGENT_DELIVERIES`                   | R2             | Encrypted delivery buffers and row plans       |
-| `MODEL_PRICING`                      | KV             | Shared model pricing catalog                   |
-| `AGENT_DELIVERY`                     | Durable Object | Delivery receipts and retry progress           |
-| `AGENT_DELIVERY_COORDINATOR`         | Durable Object | Organization revisions and snapshots           |
-| `AGENT_SNAPSHOT_CAPACITY`            | Durable Object | Global snapshot admission                      |
-| `AGENT_DEAD_LETTERS`                 | Durable Object | Shared dead-letter preservation and recovery   |
-| `TINYBIRD_TOKEN`                     | Secret         | Tinybird Events API append token               |
-| `TINYBIRD_AGENT_DELIVERY_READ_TOKEN` | Secret         | Identity, receipt and removal lookups          |
-| `TINYBIRD_AGENT_SNAPSHOT_TOKEN`      | Secret         | Snapshot Copy starts, discovery, and manifests |
-| `TINYBIRD_AGENT_SNAPSHOT_JOBS_TOKEN` | Secret         | Copy job status reads                          |
-| `TINYBIRD_HOST`                      | Variable       | Tinybird regional API host                     |
-| `BODY_ENCRYPTION_ROOT_KEY`           | Secret         | Delivery encryption                            |
-| `SENTRY_DSN`                         | Secret         | Error monitoring                               |
+| Binding                              | Type           | Purpose                                          |
+| ------------------------------------ | -------------- | ------------------------------------------------ |
+| `AGENT_QUEUE`                        | Queue          | Agent delivery references                        |
+| `AGENT_SNAPSHOT_QUEUE`               | Queue          | Snapshot work                                    |
+| `AGENT_DELIVERIES`                   | R2             | Encrypted delivery buffers and row plans         |
+| `MODEL_PRICING`                      | KV             | Shared model pricing catalog                     |
+| `AGENT_DELIVERY`                     | Durable Object | Delivery receipts and retry progress             |
+| `AGENT_DELIVERY_COORDINATOR`         | Durable Object | Organization revisions and snapshots             |
+| `AGENT_SNAPSHOT_CAPACITY`            | Durable Object | Global snapshot admission                        |
+| `AGENT_DEAD_LETTERS`                 | Durable Object | Shared dead-letter preservation and recovery     |
+| `TINYBIRD_TOKEN`                     | Secret         | Tinybird Events API append token                 |
+| `TINYBIRD_AGENT_DELIVERY_READ_TOKEN` | Secret         | Identity, receipt, removal and repricing lookups |
+| `TINYBIRD_AGENT_SNAPSHOT_TOKEN`      | Secret         | Snapshot Copy starts, discovery, and manifests   |
+| `TINYBIRD_AGENT_SNAPSHOT_JOBS_TOKEN` | Secret         | Copy job status reads                            |
+| `TINYBIRD_HOST`                      | Variable       | Tinybird regional API host                       |
+| `BODY_ENCRYPTION_ROOT_KEY`           | Secret         | Delivery encryption                              |
+| `SENTRY_DSN`                         | Secret         | Error monitoring                                 |
 
 ## Failure semantics
 
@@ -73,6 +79,7 @@ all its storage; no legacy records are carried into the new dead-letter store.
   Sentry error, and retries until it dead-letters. The consumer does not acknowledge it.
 - Invalid delivery references and dispatch failures retry.
 - Pricing misses leave `cost_usd` null when usage or pricing coverage is insufficient.
+- A failed pricing read fails the delivery, so its retry can still price the messages.
 - Ambiguous Tinybird outcomes require receipt reconciliation before another insert.
 - Expired uncertain deliveries leave affected dates incomplete, preventing partial publication.
 - DLQ payloads are preserved before acknowledgement. Preservation failures retry; erased-organization
@@ -87,6 +94,10 @@ all its storage; no legacy records are carried into the new dead-letter store.
 - `apps/agent-consumer/src/delivery-rows.ts`: Immutable priced row plans
 - `apps/agent-consumer/src/fact-removal.ts`: Operator removal of copied facts
 - `apps/agent-consumer/src/fact-copy-match.ts`: Proof that two facts are the same event
+- `apps/agent-consumer/src/message-repricing.ts`: Operator pricing of messages stored without a cost
+- `apps/agent-consumer/src/repriced-messages.ts`: Messages that were just priced, or cannot be
+- `apps/agent-consumer/src/operator-request.ts`: Validation and identity shared by operator requests
 - `apps/agent-consumer/src/pricing.ts`: Model-cost lookup and calculation
+- `packages/pricing/src/openrouter-pricing.ts`: OpenRouter catalog lookup shared with the Proxy Consumer
 - `apps/agent-consumer/src/rows.ts`: Tinybird row mapping
 - `apps/agent-consumer/src/dead-letters.ts`: Shared dead-letter preservation and recovery

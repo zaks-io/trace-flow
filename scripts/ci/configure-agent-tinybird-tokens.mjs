@@ -31,6 +31,7 @@ export const AGENT_TINYBIRD_TOKENS = [
       'PIPES:READ:agent_delivery_receipt',
       'PIPES:READ:agent_fact_identity_day_batch',
       'PIPES:READ:agent_fact_removal_rows',
+      'PIPES:READ:agent_unpriced_message_rows',
     ],
   },
   {

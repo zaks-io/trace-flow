@@ -14,8 +14,17 @@ import {
   verifyFactRemoval,
   type FactRemoval,
 } from './fact-removal';
+import {
+  messageKey,
+  messageRepricingReference,
+  priceUnpricedMessages,
+  repricingSizeRefusal,
+  validateMessageRepricing,
+  type MessageRepricing,
+  type MessageRepricingTotals,
+} from './message-repricing';
 import type { FactRemovalRefusal } from './removed-facts';
-import type { FactRemovalStatus } from './agent-delivery';
+import type { FactRemovalStatus, MessageRepricingStatus } from './agent-delivery';
 import type { ResumeSnapshotInput } from './snapshot-recovery';
 import { discoverSnapshotCopy } from './snapshot-tinybird';
 import { WorkerEntrypoint } from 'cloudflare:workers';
@@ -308,6 +317,60 @@ class TraceRecoveryEntrypoint extends WorkerEntrypoint<AgentConsumerEnv> {
     const coordinator = this.env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`);
     const recent = await coordinator.checkRecentUpload({ day: removal.day });
     return recent.length > 0 ? recent : null;
+  }
+
+  /** Reports what a repricing would store now. Writes nothing. */
+  async checkMessageRepricing(
+    orgId: string,
+    input: unknown,
+  ): Promise<MessageRepricingTotals & { refused: string | null }> {
+    const normalized = normalizeAgentShardId(orgId);
+    return this.previewRepricing(normalized, validateMessageRepricing(input, Date.now()));
+  }
+
+  /**
+   * Prices one page of messages that were stored without a cost. Repeating a request returns its
+   * current status.
+   */
+  async repriceMessages(orgId: string, input: unknown): Promise<MessageRepricingStatus> {
+    const normalized = normalizeAgentShardId(orgId);
+    const repricing = validateMessageRepricing(input, Date.now());
+    const proposed = await messageRepricingReference(normalized, repricing, Date.now());
+    const host = this.env.AGENT_DELIVERY.getByName(proposed.key);
+    const existing = await host.repricingStatus(normalized);
+    if (existing) return existing;
+    const { refused, ...totals } = await this.previewRepricing(normalized, repricing);
+    // Neither result registers anything, so the same request can be sent again later.
+    if (refused !== null)
+      return { reference: proposed, phase: 'refused', revision: null, refused, totals: null };
+    if (totals.messages === 0)
+      return { reference: proposed, phase: 'complete', revision: null, refused: null, totals };
+    const { reference, revision } = await host.registerRepricing(proposed, repricing);
+    // Without a revision, the receipt's alarm registers and queues the request once uploads resume.
+    if (revision !== null)
+      await this.env.AGENT_QUEUE.send({ ...reference, delivery_revision: revision });
+    Sentry.captureMessage('agent_consumer.message_repricing_requested', {
+      level: 'info',
+      extra: {
+        orgId: normalized,
+        key: reference.key,
+        messages: totals.messages,
+        costUsd: totals.costUsd,
+        ...repricing,
+      },
+    });
+    return { reference, phase: 'registered', revision, refused: null, totals: null };
+  }
+
+  private async previewRepricing(orgId: string, repricing: MessageRepricing) {
+    const { rows, totals } = await priceUnpricedMessages(this.env, orgId, repricing);
+    const refused =
+      repricingSizeRefusal(rows) ??
+      (await this.env.AGENT_DELIVERY_COORDINATOR.getByName(`org:${orgId}`).checkMessageRepricing({
+        day: repricing.day,
+        messageKeys: rows.map(messageKey),
+      }));
+    return { ...totals, refused };
   }
 
   listRecovery(shardId: string, options: RecoveryPageOptions = {}): Promise<RecoveryPage> {

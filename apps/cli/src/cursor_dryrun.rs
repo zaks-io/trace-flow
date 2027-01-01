@@ -2,7 +2,6 @@
 // Trace Flow Collector CLI: the hidden `cursor-dryrun` verification command.
 
 use anyhow::{Context, Result};
-use collector_contracts::AgentSource;
 use collector_embedder::sources;
 
 use crate::scope::Layout;
@@ -13,8 +12,7 @@ use crate::scope::Layout;
 /// the local path that failed, so the user can fix it.
 pub fn run(layout: &Layout) -> Result<()> {
     use collector_contracts::enums::TokenCoverage;
-    use collector_parser::assemble::session_facts;
-    use collector_sync::{assemble_cursor_units, CursorStore, ImportWindow};
+    use collector_sync::{cursor_reader::CursorBatches, CursorStore, ImportWindow};
 
     let Some(db) = sources::cursor_db_path(&layout.home).filter(|p| p.exists()) else {
         println!("No Cursor state.vscdb found (Cursor not installed, or unsupported platform).");
@@ -27,24 +25,31 @@ pub fn run(layout: &Layout) -> Result<()> {
     // Admit every composer regardless of age: cutoff 0 via a first-incremental window at +24h.
     let window = ImportWindow::first_incremental(24 * 60 * 60 * 1000);
 
-    let units =
-        assemble_cursor_units(&db, &store, window, false).context("assemble cursor units")?;
+    let mut batches = CursorBatches::open(&db, window, false).context("open cursor batches")?;
 
-    let (mut messages, mut tools, mut files, mut prs) = (0usize, 0usize, 0usize, 0usize);
+    let (mut composers, mut messages, mut tools, mut files, mut prs) =
+        (0usize, 0usize, 0usize, 0usize, 0usize);
     let (mut partial, mut missing, mut full) = (0usize, 0usize, 0usize);
-    for unit in &units {
-        let facts = session_facts(AgentSource::Cursor, &unit.records, &unit.ctx);
-        messages += facts.messages.len();
-        tools += facts.tool_events.len();
-        files += facts.file_events.len();
-        prs += facts.pull_request_links.len();
-        for m in &facts.messages {
-            match m.token_coverage {
-                TokenCoverage::Partial => partial += 1,
-                TokenCoverage::Missing => missing += 1,
-                TokenCoverage::Full => full += 1,
+    while let Some(batch) = batches
+        .next_batch(&store)
+        .context("assemble cursor batch")?
+    {
+        for unit in batch {
+            composers += 1;
+            let facts = unit.facts;
+            messages += facts.messages.len();
+            tools += facts.tool_events.len();
+            files += facts.file_events.len();
+            prs += facts.pull_request_links.len();
+            for m in &facts.messages {
+                match m.token_coverage {
+                    TokenCoverage::Partial => partial += 1,
+                    TokenCoverage::Missing => missing += 1,
+                    TokenCoverage::Full => full += 1,
+                }
             }
         }
+        collector_embedder::memory::reclaim_memory();
     }
 
     let pct = |n: usize| {
@@ -55,7 +60,7 @@ pub fn run(layout: &Layout) -> Result<()> {
         }
     };
     println!("Cursor state.vscdb dry-run (read-only, counts only):");
-    println!("  composers (sessions): {}", units.len());
+    println!("  composers (sessions): {composers}");
     println!("  messages:             {messages}");
     println!("  tool events:          {tools}");
     println!("  file events:          {files}");

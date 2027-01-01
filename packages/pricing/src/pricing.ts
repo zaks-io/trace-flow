@@ -41,29 +41,41 @@ export interface ResolvedPricing {
   pricing: ModelPricing;
 }
 
-async function lookupPricing(
-  kv: PricingStore,
-  provider: string,
-  model: string,
-): Promise<ResolvedPricing | null> {
-  // Try exact match first
-  const exactKey = `pricing:${provider}:${model}`;
-  const exactMatch = await kv.get<ModelPricing>(exactKey, 'json');
-  if (exactMatch) {
-    return { key: exactKey, pricing: exactMatch };
-  }
+/** One model name to look up in one provider's catalog. */
+export interface CatalogCandidate {
+  provider: string;
+  model: string;
+}
 
-  // Fall back to prefix match (without date suffix)
+/** The exact name, then the same name without its date suffix. */
+function withFamily({ provider, model }: CatalogCandidate): CatalogCandidate[] {
   const prefix = extractModelPrefix(model);
-  if (prefix) {
-    const prefixKey = `pricing:${provider}:${prefix}`;
-    const prefixMatch = await kv.get<ModelPricing>(prefixKey, 'json');
-    if (prefixMatch) {
-      return { key: prefixKey, pricing: prefixMatch };
-    }
-  }
+  return prefix
+    ? [
+        { provider, model },
+        { provider, model: prefix },
+      ]
+    : [{ provider, model }];
+}
 
+// Workers KV rejects longer keys, and the importer never publishes one, so no price can exist there.
+const MAX_KV_KEY_BYTES = 512;
+
+async function firstPriced(
+  kv: PricingStore,
+  candidates: CatalogCandidate[],
+): Promise<ResolvedPricing | null> {
+  for (const { provider, model } of candidates) {
+    const key = `pricing:${provider}:${model}`;
+    if (new TextEncoder().encode(key).length > MAX_KV_KEY_BYTES) continue;
+    const pricing = await kv.get<ModelPricing>(key, 'json');
+    if (pricing) return { key, pricing };
+  }
   return null;
+}
+
+function parseResolved(resolved: ResolvedPricing | null): ResolvedPricing | null {
+  return resolved && { key: resolved.key, pricing: parseModelPricing(resolved.pricing) };
 }
 
 export async function resolvePricing(
@@ -71,8 +83,7 @@ export async function resolvePricing(
   provider: string,
   model: string,
 ): Promise<ResolvedPricing | null> {
-  const resolved = await lookupPricing(kv, provider, model);
-  return resolved ? { key: resolved.key, pricing: parseModelPricing(resolved.pricing) } : null;
+  return parseResolved(await firstPriced(kv, withFamily({ provider, model })));
 }
 
 const CANONICAL_CATALOG_PROVIDERS: Readonly<Record<string, string>> = {
@@ -132,7 +143,7 @@ function canonicalCatalogProviders(provider: string, model: string): string[] {
 }
 
 /**
- * Resolves pricing with exact-match-before-alias precedence:
+ * Lists the names to look up for a model, with exact-match-before-alias precedence:
  *  1. Exact / date-stripped match under `provider`.
  *  2. If `provider` is a native executor/agent namespace (`codex`, `claude`, `antigravity`,
  *     `muse`), exact / date-stripped match under its canonical first-party catalog provider(s)
@@ -144,40 +155,27 @@ function canonicalCatalogProviders(provider: string, model: string): string[] {
  * Checking canonical exact entries before executor base-model aliases ensures an exact variant
  * price (e.g. `pricing:google:gemini-4-neon-high`) is never shadowed by a base-model override on
  * the executor namespace (`pricing:antigravity:gemini-4-neon`).
- *
- * Invalid present catalog entries throw through {@link parseModelPricing} rather than falling
- * through to a lower-precedence key.
+ */
+export function catalogCandidates(provider: string, model: string): CatalogCandidate[] {
+  const providers = [provider, ...canonicalCatalogProviders(provider, model)];
+  const exact = providers.map((candidate) => ({ provider: candidate, model }));
+  const aliases = providers.flatMap((candidate) => {
+    const alias = resolveCatalogModelAlias(candidate, model);
+    return alias ? [{ provider: candidate, model: alias }] : [];
+  });
+  return [...exact, ...aliases].flatMap(withFamily);
+}
+
+/**
+ * Resolves the first {@link catalogCandidates} entry with a price. Invalid present catalog entries
+ * throw through {@link parseModelPricing} rather than falling through to a lower-precedence key.
  */
 export async function resolvePricingWithFallbacks(
   kv: PricingStore,
   provider: string,
   model: string,
 ): Promise<ResolvedPricing | null> {
-  const canonicals = canonicalCatalogProviders(provider, model);
-
-  const direct = await resolvePricing(kv, provider, model);
-  if (direct) return direct;
-
-  for (const canonical of canonicals) {
-    const canonicalDirect = await resolvePricing(kv, canonical, model);
-    if (canonicalDirect) return canonicalDirect;
-  }
-
-  const alias = resolveCatalogModelAlias(provider, model);
-  if (alias) {
-    const aliasDirect = await resolvePricing(kv, provider, alias);
-    if (aliasDirect) return aliasDirect;
-  }
-
-  for (const canonical of canonicals) {
-    const canonicalAlias = resolveCatalogModelAlias(canonical, model);
-    if (canonicalAlias) {
-      const resolved = await resolvePricing(kv, canonical, canonicalAlias);
-      if (resolved) return resolved;
-    }
-  }
-
-  return null;
+  return parseResolved(await firstPriced(kv, catalogCandidates(provider, model)));
 }
 
 export async function getPricing(
@@ -185,7 +183,7 @@ export async function getPricing(
   provider: string,
   model: string,
 ): Promise<ModelPricing | null> {
-  return (await lookupPricing(kv, provider, model))?.pricing ?? null;
+  return (await firstPriced(kv, withFamily({ provider, model })))?.pricing ?? null;
 }
 
 /**
@@ -197,31 +195,7 @@ export async function getPricingWithFallbacks(
   provider: string,
   model: string,
 ): Promise<ModelPricing | null> {
-  const canonicals = canonicalCatalogProviders(provider, model);
-
-  const direct = await getPricing(kv, provider, model);
-  if (direct) return direct;
-
-  for (const canonical of canonicals) {
-    const canonicalDirect = await getPricing(kv, canonical, model);
-    if (canonicalDirect) return canonicalDirect;
-  }
-
-  const alias = resolveCatalogModelAlias(provider, model);
-  if (alias) {
-    const aliasDirect = await getPricing(kv, provider, alias);
-    if (aliasDirect) return aliasDirect;
-  }
-
-  for (const canonical of canonicals) {
-    const canonicalAlias = resolveCatalogModelAlias(canonical, model);
-    if (canonicalAlias) {
-      const resolved = await getPricing(kv, canonical, canonicalAlias);
-      if (resolved) return resolved;
-    }
-  }
-
-  return null;
+  return (await firstPriced(kv, catalogCandidates(provider, model)))?.pricing ?? null;
 }
 
 /**

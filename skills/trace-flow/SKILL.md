@@ -58,7 +58,7 @@ The user signs in through the browser, then explicitly selects **Start syncing**
 local and read-only before that action. Claude Code, Codex CLI, Antigravity, and Muse Code are
 supported on macOS/Windows desktop and macOS/Linux CLI; Cursor is supported on macOS. For Linux or
 headless hosts, prebuilt CLI binaries are published on
-[GitHub Releases](https://github.com/zaks-io/trace-flow/releases). CLI 0.3.0 includes Antigravity
+[GitHub Releases](https://github.com/zaks-io/trace-flow/releases). CLI 0.3.2 includes Antigravity
 and Muse Code support. Do not tell users to pipe `/install.sh` into a shell because that route is
 not published.
 

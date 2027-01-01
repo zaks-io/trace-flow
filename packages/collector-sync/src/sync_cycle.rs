@@ -28,7 +28,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use collector_api_client::{CollectorApiClient, IngestError, IngestResult, InvalidEnvelopeCause};
-use collector_contracts::{AgentIngestEnvelope, AgentSource};
+use collector_contracts::{AgentIngestEnvelope, AgentIngestFacts, AgentSource};
+use collector_parser::assemble::session_facts;
 use collector_parser::session_context::SessionContext;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -87,14 +88,31 @@ impl IngestClient for CollectorApiClient {
 }
 
 /// One session's work for a cycle. The source is the cycle's (carried on [`BatchMeta`]); a unit holds
-/// the parsed transcript records to assemble, the identity context stamped onto every fact, and the
+/// the parsed, redacted session facts to batch, the identity context stamped onto every fact, and the
 /// cursor to persist **iff** every POST carrying its facts is accepted.
 pub struct SyncUnit {
-    pub records: Vec<Value>,
+    pub facts: AgentIngestFacts,
     pub ctx: SessionContext,
     /// The source-shaped watermark *after* this batch — committed only on `Ok`. A file's
     /// mtime/offset/head-hash for JSONL sources, a composer's bubble-count/newest-timestamp for Cursor.
     pub next_cursor: UnitCursor,
+}
+
+impl SyncUnit {
+    /// Build a [`SyncUnit`] from raw transcript records, dropping the records once facts are emitted.
+    pub fn from_records(
+        source: AgentSource,
+        records: &[Value],
+        ctx: SessionContext,
+        next_cursor: UnitCursor,
+    ) -> Self {
+        let facts = session_facts(source, records, &ctx);
+        Self {
+            facts,
+            ctx,
+            next_cursor,
+        }
+    }
 }
 
 /// The outcome of one [`run_sync_cycle`].
@@ -319,13 +337,13 @@ async fn drain<C: IngestClient>(
         let Some(completed) = inflight.next().await else {
             break;
         };
-        let (batch, result) = completed?;
+        let (batch_units, result) = completed?;
         match result {
             Ok(_) => {
-                for &index in &batch.units {
+                for &index in &batch_units {
                     units[index].next_cursor.advance(store, meta.source)?;
                 }
-                report.advanced += batch.units.len() as u32;
+                report.advanced += batch_units.len() as u32;
             }
             Err(IngestError::InvalidEnvelope(detail)) => {
                 report
@@ -336,7 +354,7 @@ async fn drain<C: IngestClient>(
                         .vendor_session_ids
                         .contains(&units[*index].ctx.vendor_session_id)
                 };
-                if let [unit] = batch.units[..] {
+                if let [unit] = batch_units[..] {
                     rejected.push(Rejected {
                         unit,
                         named: named(&unit),
@@ -344,9 +362,9 @@ async fn drain<C: IngestClient>(
                     });
                 } else {
                     let (suspects, rest): (Vec<usize>, Vec<usize>) =
-                        batch.units.iter().partition(|index| named(index));
+                        batch_units.iter().partition(|index| named(index));
                     if suspects.is_empty() || rest.is_empty() {
-                        batch.units.iter().for_each(|&u| pending.requeue(vec![u]));
+                        batch_units.iter().for_each(|&u| pending.requeue(vec![u]));
                     } else {
                         pending.requeue(rest);
                         suspects.into_iter().for_each(|u| pending.requeue(vec![u]));
@@ -354,7 +372,7 @@ async fn drain<C: IngestClient>(
                 }
             }
             Err(err) => {
-                report.failed += batch.units.len() as u32;
+                report.failed += batch_units.len() as u32;
                 let fatal = is_cycle_fatal(&err);
                 if err.is_backoff() {
                     report.throttled = true;
@@ -399,25 +417,29 @@ async fn drain<C: IngestClient>(
 
 /// These futures are polled only on the cycle task. Commit each acknowledgment before another await
 /// so dropping an unfinished upload cannot discard accepted progress. No POSTs run after drop.
+/// Consumes each envelope as it completes so serialized facts do not linger across later POSTs.
 async fn post_batch<C: IngestClient>(
     client: &C,
     store: &CursorStore,
     source: AgentSource,
     batch: PreparedBatch,
     cancel: Option<&CancellationToken>,
-) -> Result<(PreparedBatch, IngestResult), CursorStoreError> {
+) -> Result<(Vec<usize>, IngestResult), CursorStoreError> {
+    let PreparedBatch {
+        envelopes, units, ..
+    } = batch;
     let mut accepted = None;
-    for envelope in &batch.envelopes {
+    for envelope in envelopes {
         match client.ingest(&envelope.envelope, cancel).await {
             Ok(result) => {
                 store.advance_facts(source, &envelope.fact_cursors)?;
                 accepted = Some(result);
             }
-            Err(error) => return Ok((batch, Err(error))),
+            Err(error) => return Ok((units, Err(error))),
         }
     }
     Ok((
-        batch,
+        units,
         Ok(accepted.expect("a prepared batch always has an envelope")),
     ))
 }
@@ -429,7 +451,6 @@ mod tests {
     use collector_api_client::error::IngestOk;
     use collector_api_client::InvalidEnvelopeDetail;
     use collector_contracts::AgentSource;
-    use collector_parser::assemble::session_facts;
     use serde_json::json;
     use std::cell::{Cell, RefCell};
     use std::collections::{HashSet, VecDeque};
@@ -486,7 +507,7 @@ mod tests {
 
     fn unit(path: &str) -> SyncUnit {
         SyncUnit {
-            records: Vec::new(),
+            facts: AgentIngestFacts::default(),
             ctx: SessionContext::default(),
             next_cursor: UnitCursor::File(FileCursor {
                 file_path: path.to_string(),
@@ -505,36 +526,44 @@ mod tests {
             ..SessionContext::default()
         };
         ctx.normalized_git_remote = "github.com/acme/app".to_string();
-        SyncUnit {
-            records: vec![json!({
-                "type": "assistant",
-                "timestamp": "2026-05-25T23:37:23.355Z",
-                "message": {
-                    "id": "msg_1",
-                    "model": model,
-                    "role": "assistant",
-                    "content": [{ "type": "text", "text": "hello" }],
-                    "usage": {
-                        "input_tokens": 10,
-                        "output_tokens": 20,
-                        "cache_read_input_tokens": 0,
-                        "cache_creation_input_tokens": 0
-                    }
+        let records = vec![json!({
+            "type": "assistant",
+            "timestamp": "2026-05-25T23:37:23.355Z",
+            "message": {
+                "id": "msg_1",
+                "model": model,
+                "role": "assistant",
+                "content": [{ "type": "text", "text": "hello" }],
+                "usage": {
+                    "input_tokens": 10,
+                    "output_tokens": 20,
+                    "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": 0
                 }
-            })],
+            }
+        })];
+        SyncUnit::from_records(
+            AgentSource::Claude,
+            &records,
             ctx,
-            next_cursor: UnitCursor::File(FileCursor {
+            UnitCursor::File(FileCursor {
                 file_path: path.to_string(),
                 mtime_ms: 1.0,
                 byte_offset: 10,
                 content_hash_head: "h".to_string(),
             }),
-        }
+        )
     }
 
     fn multi_message_unit(path: &str, count: usize, model: &str) -> SyncUnit {
-        let mut unit = message_unit(path, model);
-        unit.records = (0..count)
+        let mut ctx = SessionContext {
+            parent_vendor_session_id: String::new(),
+            vendor_session_id: path.to_string(),
+            vendor_started_at: Some(1_778_964_000_000),
+            ..SessionContext::default()
+        };
+        ctx.normalized_git_remote = "github.com/acme/app".to_string();
+        let records: Vec<Value> = (0..count)
             .map(|index| {
                 json!({
                     "type": "assistant",
@@ -554,11 +583,27 @@ mod tests {
                 })
             })
             .collect();
-        unit
+        SyncUnit::from_records(
+            AgentSource::Claude,
+            &records,
+            ctx,
+            UnitCursor::File(FileCursor {
+                file_path: path.to_string(),
+                mtime_ms: 1.0,
+                byte_offset: 10,
+                content_hash_head: "h".to_string(),
+            }),
+        )
     }
 
     fn tool_unit(path: &str, tool_ids: &[&str]) -> SyncUnit {
-        let mut unit = message_unit(path, "claude-opus-4-7");
+        let mut ctx = SessionContext {
+            parent_vendor_session_id: String::new(),
+            vendor_session_id: path.to_string(),
+            vendor_started_at: Some(1_778_964_000_000),
+            ..SessionContext::default()
+        };
+        ctx.normalized_git_remote = "github.com/acme/app".to_string();
         let mut content = vec![json!({ "type": "text", "text": "hello" })];
         content.extend(tool_ids.iter().map(|id| {
             json!({
@@ -568,15 +613,40 @@ mod tests {
                 "input": { "command": "git status" }
             })
         }));
-        unit.records[0]["message"]["content"] = json!(content);
-        unit
+        let records = vec![json!({
+            "type": "assistant",
+            "timestamp": "2026-05-25T23:37:23.355Z",
+            "message": {
+                "id": "msg_1",
+                "model": "claude-opus-4-7",
+                "role": "assistant",
+                "content": content,
+                "usage": {
+                    "input_tokens": 10,
+                    "output_tokens": 20,
+                    "cache_read_input_tokens": 0,
+                    "cache_creation_input_tokens": 0
+                }
+            }
+        })];
+        SyncUnit::from_records(
+            AgentSource::Claude,
+            &records,
+            ctx,
+            UnitCursor::File(FileCursor {
+                file_path: path.to_string(),
+                mtime_ms: 1.0,
+                byte_offset: 10,
+                content_hash_head: "h".to_string(),
+            }),
+        )
     }
 
     /// A Cursor-source unit committing a per-composer watermark, to exercise the [`UnitCursor::Composer`]
     /// advance path through the same cycle.
     fn composer_unit(composer_id: &str) -> SyncUnit {
         SyncUnit {
-            records: Vec::new(),
+            facts: AgentIngestFacts::default(),
             ctx: SessionContext::default(),
             next_cursor: UnitCursor::Composer(ComposerCursor {
                 composer_id: composer_id.to_string(),
@@ -1081,11 +1151,10 @@ mod tests {
         let model = "m".repeat(1_000);
         let unit = multi_message_unit("/large.jsonl", 7, &model);
         let sizing_unit = multi_message_unit("/sizing.jsonl", 2, &model);
-        let two_message_facts =
-            session_facts(AgentSource::Claude, &sizing_unit.records, &sizing_unit.ctx);
+        let two_message_facts = &sizing_unit.facts;
         let tuning = SyncTuning {
             max_sessions_per_batch: 10,
-            max_batch_bytes: serialized_facts_bytes(&two_message_facts),
+            max_batch_bytes: serialized_facts_bytes(two_message_facts),
             max_concurrent_uploads: 1,
         };
 
@@ -1142,7 +1211,7 @@ mod tests {
             .get(AgentSource::Claude, "/large.jsonl")
             .unwrap()
             .is_none());
-        let original_facts = session_facts(AgentSource::Claude, &unit.records, &unit.ctx);
+        let original_facts = unit.facts.clone();
         let accepted_messages: HashSet<_> = first.envelopes.borrow()[..2]
             .iter()
             .flat_map(|envelope| envelope.facts.messages.iter().cloned())
@@ -1263,7 +1332,7 @@ mod tests {
         ]));
         let store = CursorStore::open_in_memory("org").unwrap();
         let unit = multi_message_unit("/large.jsonl", 3, "claude-opus-4-7");
-        let original = session_facts(AgentSource::Claude, &unit.records, &unit.ctx);
+        let original = unit.facts.clone();
         let mut orch = syncing_orchestrator();
         let token = CancellationToken::new();
         let (report, _) = run_sync_cycle_tuned(

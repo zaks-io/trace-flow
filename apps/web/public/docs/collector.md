@@ -38,11 +38,11 @@ does not upload raw transcripts.
 The `trace-flow` CLI runs on macOS (Apple silicon or Intel) and on Linux (x86_64 or ARM64) with
 glibc 2.39 or newer, such as Ubuntu 24.04 or Debian 13 and later. Prebuilt binaries and a shell
 installer are published on [GitHub Releases](https://github.com/zaks-io/trace-flow/releases).
-CLI 0.3.0 includes Antigravity and Muse Code support.
+CLI 0.3.2 includes Antigravity and Muse Code support.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/zaks-io/trace-flow/releases/download/trace-flow-cli-v0.3.0/trace-flow-cli-installer.sh | sh
+  https://github.com/zaks-io/trace-flow/releases/download/trace-flow-cli-v0.3.2/trace-flow-cli-installer.sh | sh
 ```
 
 To build from `main`, use a current stable Rust toolchain from [rustup](https://rustup.rs).

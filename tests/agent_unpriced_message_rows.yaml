@@ -1,0 +1,33 @@
+# Only live assistant messages with token data and no cost are returned, for one organization, event
+# day, source and model.
+
+- name: unpriced_message
+  description: unpriced message
+  expected_http_status: 200
+  parameters: org_id=org_test&day=2026-05-20&source=claude&model=claude-opus-4-7
+  expected_result: |
+    {"DeliverySequence":1,"ContentHash":"840efa0d8ca03a3cc9174d3a561a184b873875997ed420a75cb008d12f8a4c93","IsDeleted":0,"OrgId":"org_test","UserId":"user_1","CollectorId":"col_1","CollectorCredentialId":"cred_1","session_pk":"s3","message_pk":"msg_6","repo_fingerprint":"repo_abc","repo_source":"remote","source":"claude","parser_version":"v1","EventAt":"2026-05-20 08:30:00.000","IngestedAt":"2026-05-20 12:00:00.000","VendorStartedAt":"2026-05-20 10:00:00.000","vendor_session_id":"s3","vendor_message_id":"vmsg_m6","turn_index":0,"role":"assistant","model":"claude-opus-4-7","input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_creation_tokens":0,"cache_creation_5m_tokens":0,"cache_creation_1h_tokens":0,"reasoning_tokens":0,"token_coverage":"full","cache_coverage":"full","agent_depth":0,"is_subagent_spawn":0,"is_sidechain":0,"agent_id":"","normalized_git_remote":"","repo_path_fallback":"","git_branch":"","git_head_sha":"","dropped_sensitive":0,"cost_usd":null,"parent_vendor_session_id":"","parent_session_pk":""}
+
+- name: next_page
+  description: next page
+  expected_http_status: 200
+  parameters: org_id=org_test&day=2026-05-20&source=claude&model=claude-opus-4-7&after_session_pk=s3&after_message_pk=msg_6
+  expected_result: ''
+
+- name: missing_token_data
+  description: missing token data
+  expected_http_status: 200
+  parameters: org_id=org_cov&day=2026-05-20&source=claude&model=composer-1
+  expected_result: ''
+
+- name: other_day
+  description: other day
+  expected_http_status: 200
+  parameters: org_id=org_test&day=2026-05-21&source=claude&model=claude-opus-4-7
+  expected_result: ''
+
+- name: other_source
+  description: other source
+  expected_http_status: 200
+  parameters: org_id=org_test&day=2026-05-20&source=codex&model=claude-opus-4-7
+  expected_result: ''

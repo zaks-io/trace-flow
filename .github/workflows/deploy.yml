@@ -68,7 +68,7 @@ jobs:
 
       - name: Test
         run: |
-          node --test scripts/ci/body-retention.test.mjs scripts/ingest-recovery/worker.test.mjs
+          node --test scripts/ci/body-retention.test.mjs scripts/ingest-recovery/worker.test.mjs scripts/ingest-recovery/reprice.test.mjs
           bun run test
 
       - name: Install Linux system dependencies

@@ -1,3 +1,13 @@
+import {
+  agentSourceMaker,
+  hasProviderColors,
+  modelMaker,
+  PROVIDER_NAMES,
+  PROVIDER_ORDER,
+  PROVIDER_STEPS,
+  providerColor,
+  type ProviderId,
+} from '../shared/modelMaker';
 import { parseTinybirdDate } from '@/lib/format';
 import { localDay, type AgentWindow } from './filters';
 import {
@@ -8,7 +18,10 @@ import {
   type AgentUsageGroupBy,
 } from './types';
 
-interface UsageSeries {
+export interface UsageSeries {
+  maker: ProviderId | null;
+  hatched: boolean;
+  isMakerOther: boolean;
   id: string;
   value: string | null;
   name: string;
@@ -33,19 +46,82 @@ export const SOURCE_LABELS = new Map([
   ['antigravity', 'Antigravity'],
 ]);
 
-// A source keeps its color even when its contribution moves to a different rank.
-const SOURCE_COLORS = new Map([
-  ['claude', AGENT_GROUP_COLORS[0]],
-  ['codex', AGENT_GROUP_COLORS[1]],
-  ['antigravity', AGENT_GROUP_COLORS[2]],
-  ['muse', AGENT_GROUP_COLORS[3]],
-  ['cursor', AGENT_GROUP_COLORS[4]],
-]);
-
 function usageLabel(value: string, group: AgentUsageGroupBy, labelFor: (repo: string) => string) {
   if (!value) return 'Unassigned';
   if (group === 'repo') return labelFor(value);
   return group === 'source' ? (SOURCE_LABELS.get(value) ?? value) : value;
+}
+
+type Volume = { current: number; prior: number };
+
+function byVolume(a: Volume, b: Volume) {
+  return b.current - a.current || b.prior - a.prior;
+}
+
+function stackOrder(maker: ProviderId | null) {
+  if (hasProviderColors(maker)) return PROVIDER_ORDER.indexOf(maker);
+  return maker ? PROVIDER_ORDER.length : PROVIDER_ORDER.length + 1;
+}
+
+// A single ranking and key map covers both windows, including prior-only models.
+function usageSeries(
+  totals: Map<string, Volume>,
+  group: AgentUsageGroupBy,
+  labelFor: (repo: string) => string,
+) {
+  const ranked = [...totals].sort(([, a], [, b]) => byVolume(a, b));
+  const ids = new Map<string, string>();
+  const buckets = new Map<string, UsageSeries>();
+  const counts = new Map<ProviderId, number>();
+  let neutralCount = 0;
+  for (const [index, [key, volume]] of ranked.entries()) {
+    let maker =
+      group === 'model' ? modelMaker(key) : group === 'source' ? agentSourceMaker(key) : null;
+    let step = 0;
+    let fold = group === 'repo' && index >= USAGE_GROUP_TOP_N;
+    if (group === 'model') {
+      if (hasProviderColors(maker)) {
+        step = counts.get(maker) ?? 0;
+        counts.set(maker, step + 1);
+        fold = step >= PROVIDER_STEPS.length;
+      } else if (!maker || neutralCount++ >= USAGE_GROUP_TOP_N) {
+        maker = null;
+        fold = true;
+      }
+    }
+    const isMakerOther = fold && maker !== null;
+    const id = fold ? (maker ? 'other_' + maker : 'other') : 'g' + index;
+    ids.set(key, id);
+    const series = buckets.get(id) ?? {
+      id,
+      maker,
+      isMakerOther,
+      hatched: isMakerOther,
+      value: fold ? null : key,
+      name: fold
+        ? maker
+          ? 'Other ' + PROVIDER_NAMES[maker]
+          : 'Other'
+        : usageLabel(key, group, labelFor),
+      color:
+        group === 'repo' && !fold
+          ? AGENT_GROUP_COLORS[index]
+          : providerColor(maker, fold ? 0 : step),
+      current: 0,
+      prior: 0,
+    };
+    series.current += volume.current;
+    series.prior += volume.prior;
+    buckets.set(id, series);
+  }
+  const series = [...buckets.values()];
+  if (group !== 'repo') {
+    series.sort(
+      (a, b) =>
+        stackOrder(a.maker) - stackOrder(b.maker) || (a.maker ?? '').localeCompare(b.maker ?? ''),
+    );
+  }
+  return { ids, series, contributions: group === 'repo' ? series : [...series].sort(byVolume) };
 }
 
 type UsageRow = Pick<AgentTimeseriesRow, AgentMetric | 'bucket_start' | 'group_value'>;
@@ -70,7 +146,7 @@ export function pivotByGroup({
   const comparable = period.days > 0 && !historyFailed && period.priorStart >= period.cutoff;
   const weekly = period.range === '90d';
   const markers = period.range === '7d';
-  const totals = new Map<string, { current: number; prior: number }>();
+  const totals = new Map<string, Volume>();
   const start = new Date(period.start);
   const lookback = Math.max(period.days, 6);
   const days: Day[] = Array.from({ length: lookback + period.days }, (_, i) => ({
@@ -95,36 +171,9 @@ export function pivotByGroup({
     entries.push({ day, key, value });
   }
 
-  // Rank once for both windows. Synthetic keys avoid collisions with dotted model names.
-  const ranked = [...totals].sort(([, a], [, b]) => b.current - a.current || b.prior - a.prior);
-  const keep = groupBy === 'source' ? ranked.length : USAGE_GROUP_TOP_N;
-  const series: UsageSeries[] = ranked.slice(0, keep).map(([value, total], i) => ({
-    value,
-    ...total,
-    id: 'g' + i,
-    name: usageLabel(value, groupBy, labelFor),
-    color:
-      groupBy === 'source'
-        ? (SOURCE_COLORS.get(value) ?? 'var(--color-muted-foreground)')
-        : AGENT_GROUP_COLORS[i % AGENT_GROUP_COLORS.length],
-  }));
-  const ids = new Map(series.map((item) => [item.value, item.id]));
-  if (ranked.length > keep) {
-    const other = { current: 0, prior: 0 };
-    for (const [, total] of ranked.slice(keep)) {
-      other.current += total.current;
-      other.prior += total.prior;
-    }
-    series.push({
-      value: null,
-      id: 'other',
-      name: 'Other',
-      color: 'var(--color-muted-foreground)',
-      ...other,
-    });
-  }
+  const { ids, series, contributions } = usageSeries(totals, groupBy, labelFor);
   for (const { day, key, value } of entries) {
-    const id = ids.get(key) ?? 'other';
+    const id = ids.get(key)!;
     day.values[id] = (day.values[id] ?? 0) + value;
   }
   const total = series.reduce((sum, s) => sum + s.current, 0);
@@ -167,7 +216,18 @@ export function pivotByGroup({
     : weekly
       ? 'Prior 90d daily average'
       : '7-day trailing average';
-  return { series, points, total, prior, comparable, referenceLabel, weekly, markers };
+  return {
+    groupBy,
+    contributions,
+    series,
+    points,
+    total,
+    prior,
+    comparable,
+    referenceLabel,
+    weekly,
+    markers,
+  };
 }
 
 export type UsageChartData = ReturnType<typeof pivotByGroup>;

@@ -1,31 +1,26 @@
-import type { ModelPricing } from './model-pricing';
+import type { ContextTierPricing, ModelPricing, ModelRates } from './model-pricing';
 
 const OPENROUTER_PRICE_MULTIPLIER = 1_000_000_000_000;
 export const OPENROUTER_MODELS_URL =
   'https://openrouter.ai/api/v1/models?output_modalities=text,decisions';
 export const OPENROUTER_PRICING_TTL_SECONDS = 24 * 60 * 60;
 
+interface OpenRouterRates {
+  prompt: string;
+  completion: string;
+  input_cache_read?: string;
+  input_cache_write?: string;
+  input_cache_write_1h?: string;
+  internal_reasoning?: string;
+}
+
 export interface OpenRouterModel {
   id: string;
   canonical_slug?: string;
   alias_target?: { slug: string } | null;
-  pricing: {
-    prompt: string;
-    completion: string;
-    input_cache_read?: string;
-    input_cache_write?: string;
-    input_cache_write_1h?: string;
-    internal_reasoning?: string;
+  pricing: OpenRouterRates & {
+    overrides?: (Partial<OpenRouterRates> & { min_prompt_tokens?: number })[];
   };
-}
-
-export interface OpenRouterModelRates {
-  promptCostPerMillion: number;
-  completionCostPerMillion: number;
-  cacheReadCostPerMillion?: number;
-  cacheWriteCostPerMillion?: number;
-  cacheWrite1hCostPerMillion?: number;
-  reasoningCostPerMillion?: number;
 }
 
 export function parseOpenRouterModelId(id: string): { provider: string; model: string } | null {
@@ -48,15 +43,41 @@ function requiredPriceStringToMicrodollars(price: string): number {
   return rate;
 }
 
-export function convertOpenRouterModelRates(model: OpenRouterModel): OpenRouterModelRates {
+function convertRates(pricing: OpenRouterRates): Omit<ModelRates, 'contextTier'> {
   return {
-    promptCostPerMillion: requiredPriceStringToMicrodollars(model.pricing.prompt),
-    completionCostPerMillion: requiredPriceStringToMicrodollars(model.pricing.completion),
-    cacheReadCostPerMillion: priceStringToMicrodollars(model.pricing.input_cache_read),
-    cacheWriteCostPerMillion: priceStringToMicrodollars(model.pricing.input_cache_write),
-    cacheWrite1hCostPerMillion: priceStringToMicrodollars(model.pricing.input_cache_write_1h),
-    reasoningCostPerMillion: priceStringToMicrodollars(model.pricing.internal_reasoning),
+    promptCostPerMillion: requiredPriceStringToMicrodollars(pricing.prompt),
+    completionCostPerMillion: requiredPriceStringToMicrodollars(pricing.completion),
+    cacheReadCostPerMillion: priceStringToMicrodollars(pricing.input_cache_read),
+    cacheWriteCostPerMillion: priceStringToMicrodollars(pricing.input_cache_write),
+    cacheWrite1hCostPerMillion: priceStringToMicrodollars(pricing.input_cache_write_1h),
+    reasoningCostPerMillion: priceStringToMicrodollars(pricing.internal_reasoning),
   };
+}
+
+/**
+ * Long-context rates from `pricing.overrides`. An entry inherits every rate it omits from the base
+ * price, applies strictly above `min_prompt_tokens`, and must be skipped when it carries any other
+ * condition, such as a time of day. Our catalog holds one tier, so the lowest threshold wins.
+ * https://openrouter.ai/docs/guides/overview/models#pricing-overrides
+ */
+function convertContextTier(pricing: OpenRouterModel['pricing']): ContextTierPricing | undefined {
+  let lowest: ContextTierPricing | undefined;
+  for (const { min_prompt_tokens: minPromptTokens, ...rates } of pricing.overrides ?? []) {
+    if (minPromptTokens === undefined || !Object.keys(rates).every((key) => key in pricing)) {
+      continue;
+    }
+    const thresholdTokens = minPromptTokens + 1;
+    if (!Number.isSafeInteger(thresholdTokens) || thresholdTokens <= 0) {
+      throw new Error('OpenRouter context thresholds must be nonnegative integers');
+    }
+    if (lowest && lowest.thresholdTokens <= thresholdTokens) continue;
+    lowest = { thresholdTokens, ...convertRates({ ...pricing, ...rates }) };
+  }
+  return lowest;
+}
+
+export function convertOpenRouterModelRates(model: OpenRouterModel): ModelRates {
+  return { ...convertRates(model.pricing), contextTier: convertContextTier(model.pricing) };
 }
 
 export function convertOpenRouterModelPricing(
@@ -129,7 +150,7 @@ export const OPENROUTER_CATALOG_KEY = 'catalog:openrouter:v1';
 
 export interface OpenRouterCatalog {
   updatedAt: number;
-  rates: Record<string, OpenRouterModelRates>;
+  rates: Record<string, ModelRates>;
 }
 
 export function buildOpenRouterCatalog(
@@ -138,7 +159,7 @@ export function buildOpenRouterCatalog(
 ): OpenRouterCatalog {
   const index = indexOpenRouterModels(models);
   if (!index.size) throw new Error('OpenRouter returned no valid prices');
-  const rates = new Map<string, OpenRouterModelRates>();
+  const rates = new Map<string, ModelRates>();
   const bareNames = new Set<string>();
   for (const [id, entry] of index) {
     rates.set(id, convertOpenRouterModelRates(entry));

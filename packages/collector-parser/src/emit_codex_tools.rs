@@ -24,7 +24,7 @@ use std::sync::LazyLock;
 
 use collector_contracts::enums::AgentEventStatus;
 use collector_contracts::facts::AgentToolEventFact;
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde_json::Value;
 
 use crate::command::{classify_redacted_command, CommandClassification};
@@ -47,7 +47,10 @@ const MAX_DURATION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// Codex appends a `Process exited with code N` line to an exec output. Anchored per-line
 /// (case-insensitive, multiline) so it matches the status line, not an occurrence inside command text.
 static EXIT_CODE_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?im)^Process exited with code (-?\d+)[ \t]*$").expect("exit code pattern")
+    RegexBuilder::new(r"(?im)^Process exited with code (-?\d+)[ \t]*$")
+        .dfa_size_limit(64 * 1024)
+        .build()
+        .expect("exit code pattern")
 });
 
 /// The record's `payload.type` (`function_call`, `function_call_output`, `message`, …), or `None`.
@@ -151,7 +154,7 @@ fn custom_status_from_output(output_record: Option<&Value>) -> AgentEventStatus 
 /// dangling call, or an MCP tool whose output carries no process code). Codex writes the status line in
 /// the preamble (before the `Output:` body), so the first match is the authoritative one; a later
 /// occurrence echoed by the command's own output is ignored.
-fn exit_code_from_output(output: Option<&str>) -> Option<i64> {
+pub(crate) fn exit_code_from_output(output: Option<&str>) -> Option<i64> {
     let text = output?;
     EXIT_CODE_PATTERN
         .captures_iter(text)

@@ -13,9 +13,16 @@ const PIPELINE_METHODS = {
     'resumeSnapshot',
     'checkFactRemoval',
     'removeCopiedFacts',
+    'checkMessageRepricing',
+    'repriceMessages',
   ]),
 };
-const READ_METHODS = new Set(['listRecovery', 'inspectDeliveryStatus', 'checkFactRemoval']);
+const READ_METHODS = new Set([
+  'listRecovery',
+  'inspectDeliveryStatus',
+  'checkFactRemoval',
+  'checkMessageRepricing',
+]);
 const METHODS = new Set(Object.values(PIPELINE_METHODS).flatMap((methods) => [...methods]));
 
 export default {

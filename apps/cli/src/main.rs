@@ -125,9 +125,13 @@ enum ServiceAction {
     Uninstall,
 }
 
-#[tokio::main]
-async fn main() {
-    if let Err(err) = run().await {
+fn main() {
+    collector_embedder::memory::configure_allocator();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build async runtime");
+    if let Err(err) = runtime.block_on(run()) {
         // One clean error line plus the cause chain; no panics, no secrets (errors never carry the
         // credential — see CollectorApiClientConfig's manual Debug).
         eprintln!("error: {err:#}");

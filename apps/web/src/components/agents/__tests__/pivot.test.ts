@@ -120,13 +120,27 @@ describe('usage comparisons', () => {
       ],
       history: [row(-1, 'cursor', 1)],
     });
+    expect(month.series.map((s) => s.value)).toEqual([
+      'claude',
+      'antigravity',
+      'codex',
+      'muse',
+      'cursor',
+    ]);
+    expect(month.contributions.map((s) => s.value)).toEqual([
+      'claude',
+      'codex',
+      'antigravity',
+      'muse',
+      'cursor',
+    ]);
     const colors = Object.fromEntries(month.series.map((s) => [s.value, s.color]));
     expect(colors).toEqual({
-      claude: 'var(--color-chart-1)',
-      codex: 'var(--color-chart-2)',
-      antigravity: 'var(--color-chart-3)',
-      muse: 'var(--color-chart-4)',
-      cursor: 'var(--color-chart-5)',
+      claude: 'var(--provider-anthropic)',
+      codex: 'var(--provider-openai)',
+      antigravity: 'var(--provider-google)',
+      muse: 'var(--provider-meta)',
+      cursor: 'var(--provider-cursor)',
     });
     const current = [
       row(0, 'antigravity', 1, week),
@@ -134,8 +148,8 @@ describe('usage comparisons', () => {
     ];
     const weekly = pivotByGroup({ ...options, period: week, current });
     expect(weekly.series.map((s) => [s.value, s.color])).toEqual([
-      ['muse', colors.muse],
       ['antigravity', colors.antigravity],
+      ['muse', colors.muse],
     ]);
     const tokens = pivotByGroup({ ...options, period: week, current, metric: 'total_tokens' });
     expect(tokens.series.map((s) => [s.value, s.color])).toEqual([
@@ -194,10 +208,10 @@ describe('usage comparisons', () => {
     ]);
   });
 
-  it('keeps one shared top eight with a non-filterable tail, including dotted model names', () => {
+  it('keeps a shared top eight with a non-filterable tail for projects', () => {
     const chart = pivotByGroup({
       ...options,
-      groupBy: 'model',
+      groupBy: 'repo',
       metric: 'total_tokens',
       current: Array.from({ length: 10 }, (_, i) => row(0, 'model.' + i, i)),
       history: [row(-1, 'old', 8)],
@@ -207,6 +221,73 @@ describe('usage comparisons', () => {
     expect(chart.points[0].values.other).toBe(1002);
     expect(chart.total).toBe(5010);
     expect(chart.prior).toBe(501);
+  });
+
+  it('ranks within a maker, folds each tail once and conserves both windows', () => {
+    const chart = pivotByGroup({
+      ...options,
+      groupBy: 'model',
+      current: [
+        row(0, 'o3', 12),
+        row(0, 'gpt-4.1', 4),
+        row(0, 'gpt-5', 4),
+        row(0, 'codex-mini', 2),
+        row(0, 'claude-1', 1),
+        row(0, 'grok-4', 6),
+        row(0, 'local', 8),
+        row(0, 'private', 7),
+      ],
+      history: [row(-1, 'gpt-5', 8), row(-1, 'gpt-3', 7), row(-1, 'custom', 1)],
+    });
+    expect(chart.series.map((s) => s.name)).toEqual([
+      'claude-1',
+      'o3',
+      'gpt-5',
+      'gpt-4.1',
+      'Other OpenAI',
+      'grok-4',
+      'Other',
+    ]);
+    expect(chart.series.slice(1, 5).map((s) => s.color)).toEqual([
+      'var(--provider-openai)',
+      'var(--provider-openai-light)',
+      'var(--provider-openai-dark)',
+      'var(--provider-openai)',
+    ]);
+    const other = chart.series[4];
+    expect(other).toMatchObject({
+      maker: 'openai',
+      hatched: true,
+      isMakerOther: true,
+      value: null,
+      current: 2,
+      prior: 7,
+    });
+    expect(chart.series.at(-1)).toMatchObject({
+      maker: null,
+      hatched: false,
+      value: null,
+      current: 15,
+      prior: 1,
+      color: 'var(--color-muted-foreground)',
+    });
+    expect(chart.points[0].values[other.id]).toBe(2);
+    expect(chart.points[0].values.other).toBe(15);
+    expect(chart.total).toBe(44);
+    expect(chart.prior).toBe(16);
+  });
+
+  it('caps each color family independently of the neutral model cap', () => {
+    const current = ['claude', 'gpt', 'kimi'].flatMap((name) =>
+      Array.from({ length: 9 }, (_, i) => row(0, name + i, 1)),
+    );
+    const chart = pivotByGroup({ ...options, groupBy: 'model', current });
+    expect(chart.series.filter((s) => !s.value).map((s) => [s.name, s.current])).toEqual([
+      ['Other Anthropic', 6],
+      ['Other OpenAI', 6],
+      ['Other', 1],
+    ]);
+    expect(chart.total).toBe(27);
   });
 
   it('does not invent a zero comparison from failed or retention-limited history', () => {

@@ -286,6 +286,11 @@ requireMatch(
   'removal lookup must not copy tool excerpts into tombstones',
 );
 requireMatch(
+  'pipes/agent_unpriced_message_rows.pipe',
+  /FROM agent_message_fact_versions FINAL\s+PREWHERE OrgId = [^\n]*\n\s+AND toDate\(EventAt\) = [^\n]*\n\s+AND \(session_pk, message_pk\) > [^\n]*\n\s+WHERE IsDeleted = 0\s+AND role = 'assistant'[\s\S]*?AND cost_usd IS NULL\s+AND token_coverage != 'missing'\s+ORDER BY session_pk, message_pk\s+LIMIT 200/,
+  'repricing lookup must return only live unpriced messages, chosen after FINAL merges versions',
+);
+requireMatch(
   'datasources/agent_fact_identity_days.datasource',
   /ENGINE_TTL "toDateTime\(EventDay\) \+ toIntervalYear\(1\) \+ toIntervalDay\(1\)"/,
   'day-grain identity metadata must outlive every fact timestamp in the retained day',

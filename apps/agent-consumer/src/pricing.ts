@@ -3,6 +3,7 @@ import {
   calculateCost,
   getPricingWithFallbacks,
   microdollarsToDollars,
+  openRouterPricingReader,
   type ModelPricing,
 } from '@trace-flow/pricing';
 
@@ -22,14 +23,25 @@ const SOURCE_PROVIDER: Record<AgentSource, string> = {
 };
 
 /**
+ * Providers whose own list price OpenRouter repeats. Its Gemini listings carry discounts Google
+ * does not offer, so a new Gemini model stays unpriced until models.dev lists it (ADR 0012).
+ */
+const OPENROUTER_LIST_PRICE_PROVIDERS = ['anthropic', 'openai', 'meta'];
+
+/**
  * Resolves model pricing once per `(provider, model)` for the lifetime of one queue batch. A
  * backfill of thousands of messages across a handful of models makes O(distinct models) KV reads,
  * never one read per message. A resolved `null` is cached too, so unpriced models are not re-fetched.
+ * A model without a record of its own is looked up in the published OpenRouter catalog. Either read
+ * failing fails the delivery, because its retry can still price the message and a stored null cannot.
  */
 export class PriceCache {
   private readonly cache = new Map<string, ModelPricing | null>();
+  private readonly fallback: ReturnType<typeof openRouterPricingReader>;
 
-  constructor(private readonly kv: KVNamespace) {}
+  constructor(private readonly kv: KVNamespace) {
+    this.fallback = openRouterPricingReader(kv, OPENROUTER_LIST_PRICE_PROVIDERS);
+  }
 
   async resolve(provider: string, model: string): Promise<ModelPricing | null> {
     const key = `${provider}:${model}`;
@@ -37,14 +49,29 @@ export class PriceCache {
     if (cached !== undefined) {
       return cached;
     }
-    const pricing = await getPricingWithFallbacks(this.kv, provider, model);
+    const pricing =
+      (await getPricingWithFallbacks(this.kv, provider, model)) ??
+      (await this.fallback(provider, model));
     this.cache.set(key, pricing);
     return pricing;
   }
 }
 
+export const TOKEN_FIELDS = [
+  'input_tokens',
+  'output_tokens',
+  'cache_read_tokens',
+  'cache_creation_tokens',
+  'cache_creation_5m_tokens',
+  'cache_creation_1h_tokens',
+  'reasoning_tokens',
+] as const;
+
+/** A queued fact or a stored row. Both use the same names for token counts. */
+export type MessageTokens = Pick<AgentMessageQueueFact, (typeof TOKEN_FIELDS)[number]>;
+
 /** Agent Message token fields → the shared {@link LLMTokenUsage} pricing input. */
-function toTokenUsage(fact: AgentMessageQueueFact): LLMTokenUsage {
+function toTokenUsage(fact: MessageTokens): LLMTokenUsage {
   return {
     // Full input context drives the context-tier threshold (e.g. gpt-5.5 above 200k); the billed
     // input is the explicit uncached + cache components below, so this never double-counts.
@@ -57,6 +84,10 @@ function toTokenUsage(fact: AgentMessageQueueFact): LLMTokenUsage {
     cacheCreation1hTokens: fact.cache_creation_1h_tokens,
     reasoningTokens: fact.reasoning_tokens,
   };
+}
+
+export function messageCostUsd(tokens: MessageTokens, pricing: ModelPricing): number {
+  return microdollarsToDollars(calculateCost(toTokenUsage(tokens), pricing).totalCostMicrodollars);
 }
 
 /**
@@ -74,9 +105,5 @@ export async function priceMessage(
   }
   const provider = SOURCE_PROVIDER[source];
   const pricing = await cache.resolve(provider, fact.model);
-  if (!pricing) {
-    return null;
-  }
-  const { totalCostMicrodollars } = calculateCost(toTokenUsage(fact), pricing);
-  return microdollarsToDollars(totalCostMicrodollars);
+  return pricing && messageCostUsd(fact, pricing);
 }
